@@ -116,11 +116,26 @@ dependencies. See [byte I/O](../../crates/memobits-core/byte-io.md) for range
 checks and [fixed-list](../../examples/topics/fixed-list/README.md) for
 allocation refusal.
 
+### Choose how to handle a missing value
+
+| Intent | Form | Example |
+| --- | --- | --- |
+| Skip optional work | `if let Some(k) := lookup() { ... }` | [Cron](../../examples/apps/cron/src/parse.mb) tries a named month before parsing digits. |
+| Stop scanning on absence | `loop let Some(b) := next() { ... }` | [Log analyzer](../../examples/apps/log-analyzer/src/log.mb) reads status bytes until the input ends or a separator appears. |
+| Exit the current path | `let Some(i) := found else { return; };` | [INI editor](../../examples/apps/ini-config/src/validator.mb) creates a missing section and returns before indexing. |
+| Keep the first value | `first ??= line_number(index);` | [Diff](../../examples/apps/diff/src/unified.mb) computes a hunk start only on the first contributing line. |
+
+Use `var` in place of `let` when the extracted binding must change.
+The [guide](../../examples/guide/src/enums_outcomes.mb) tests both forms.
+A diverging `else` must leave the current path so the binding exists on
+every path that reaches the next statement.
+
 ## 3. Build the task list
 
 Create an empty project outside the checkout. Put the next three blocks
 in the named files. The program stores tasks for one session. The command
-`done` always targets the first task, even if it is already complete.
+`done` completes the oldest unfinished task. Repeating it after all tasks
+are complete leaves the list unchanged.
 
 ```sh
 work=$(mktemp -d)
@@ -165,31 +180,41 @@ fn main() -> i32 ! Error {
 ### `src/todo.mb`
 
 ```memobits
-use main::input_line;
-use main::say;
+use main::{input_line, say};
 
 type Task { title: string, done: bool }
 
-fn add(tasks: share List<Task>, title: string) {
-    tasks.push(Task { title: title, done: false });
+extend Task {
+    fn construct(title: string) -> Self {
+        Self { title, done: false }
+    }
+
+    fn print(borrow self) {
+        if self.done { say("[x] "); } else { say("[ ] "); }
+        say(self.title.borrow());
+        say("\n");
+    }
 }
 
-fn complete_first(tasks: share List<Task>) -> bool {
-    if tasks.len() == 0 { return false; }
-    tasks[0].done = true;
+fn add(tasks: share List<Task>, title: string) {
+    tasks.push(Task(title));
+}
+
+fn next_pending(tasks: borrow List<Task>) -> u32? {
+    loop index, task in tasks {
+        if !task.done { return Some(index); }
+    }
+    None
+}
+
+fn complete_next(tasks: share List<Task>) -> bool {
+    let Some(index) := next_pending(tasks.borrow()) else { return false; };
+    tasks[index].done = true;
     true
 }
 
 fn print_tasks(tasks: borrow List<Task>) {
-    loop i in 0..tasks.len() {
-        if tasks[i].done {
-            say("[x] ");
-        } else {
-            say("[ ] ");
-        }
-        say(tasks[i].title.borrow());
-        say("\n");
-    }
+    loop task in tasks { task.print(); }
 }
 
 pub fn run() -> i32 ! Error {
@@ -197,9 +222,9 @@ pub fn run() -> i32 ! Error {
     say("Commands: add <title>, done, list, quit\n");
     loop {
         say("> ");
-        let line := match input_line() {
-            Some(input) => input,
-            None => { say("\n"); break; }
+        let Some(line) := input_line() else {
+            say("\n");
+            break;
         };
 
         if line.starts_with("add ") {
@@ -210,10 +235,10 @@ pub fn run() -> i32 ! Error {
             add(tasks.share(), title);
             say("Added.\n");
         } else if line.len() == 4 && line.starts_with("done") {
-            if complete_first(tasks.share()) {
-                say("First task completed.\n");
+            if complete_next(tasks.share()) {
+                say("Task completed.\n");
             } else {
-                say("There are no tasks.\n");
+                say("No pending tasks.\n");
             }
         } else if line.len() == 4 && line.starts_with("list") {
             print_tasks(tasks.borrow());
@@ -228,17 +253,29 @@ pub fn run() -> i32 ! Error {
 
 test fn task_list_stores_and_completes() {
     var tasks: List<Task> = [];
-    add(tasks.share(), "write tests".concat(""));
+    add(tasks.share(), "write tests");
     assert(tasks.len() == 1);
     assert(!tasks[0].done);
-    assert(complete_first(tasks.share()));
+    assert(complete_next(tasks.share()));
     assert(tasks[0].done);
     assert(tasks[0].title.len() == 11);
 }
 
+test fn completion_skips_finished_tasks() {
+    var tasks: List<Task> = [];
+    add(tasks.share(), "first");
+    add(tasks.share(), "second");
+    assert(complete_next(tasks.share()));
+    assert(tasks[0].done);
+    assert(!tasks[1].done);
+    assert(complete_next(tasks.share()));
+    assert(tasks[1].done);
+    assert(!complete_next(tasks.share()));
+}
+
 test fn completion_on_empty_list_is_safe() {
     var tasks: List<Task> = [];
-    assert(!complete_first(tasks.share()));
+    assert(!complete_next(tasks.share()));
     assert(tasks.len() == 0);
 }
 ```
@@ -247,10 +284,10 @@ test fn completion_on_empty_list_is_safe() {
 
 | Operation | Ownership decision |
 | --- | --- |
-| Read a line | `Some(input)` hands the string to the loop. `None` ends the session at EOF. |
+| Read a line | `Some(line)` hands the string to the loop. `None` ends the session at EOF. |
 | Strip `add ` | The ASCII prefix ends at byte 4. `slice` copies the title so it can outlive the line. |
 | Add | `tasks.share()` lends exclusive access. The title moves into the record and the record into the List. |
-| Complete | Check the length before indexing. Only the flag changes. |
+| Complete | Search through a borrow. Return the index by value so the loan ends before the flag changes. |
 | Print | `tasks.borrow()` gives read access. Borrowing the title avoids moving it out of the List. |
 
 `let` fixes a binding. `var` permits mutation. In both cases the owner
@@ -258,16 +295,21 @@ can transfer a value. When choosing a parameter, ask whether the callee
 must keep the value, modify it during the call, or only inspect it.
 Compare the [ownership examples](../../examples/guide/src/ownership.mb).
 
-**Exercise after section 4.** Change `done` to complete the first unfinished task.
-Write a test with two tasks. Call the function twice and check each flag
-separately. A third call should return false. The original implementation
-will report success on that third call. Scan the indices and return as
-soon as you change a flag.
+### Why return an index?
+
+The indexed loop borrows each task. Returning a `u32` gives the caller a
+position it can use after the read ends. The list stays in the same order
+between lookup and update. Inserting or removing tasks here could invalidate
+that position. The `else` branch exits before indexing when the search fails.
+
+**Exercise after section 4.** Add an `undo` command that reopens the most
+recently completed task. Decide how to represent completion order if users
+can eventually choose a task by name. Test the empty history first.
 
 ## 4. Verify the host boundary
 
 Run these commands in the temporary project before changing the exercise.
-Formatting updates the source files if needed. Both tests should pass.
+Formatting updates the source files if needed. All three tests should pass.
 
 ```sh
 mb fmt
@@ -277,16 +319,43 @@ mb test --allow console
 mb build --output task-list.wasm
 ```
 
-Use a repeatable session to exercise UTF-8 and both display states.
-The same input should print `[ ] café` followed later by `[x] café`.
+### Replay the task list
+
+Save these lines as `session.txt`, including the newline after `quit`.
+
+```stdin
+add café
+add tea
+list
+done
+list
+done
+done
+quit
+```
 
 ```sh
-session() {
-    printf 'add café\nlist\ndone\nlist\nquit\n'
-}
-session | mb run --allow console
-session | mb run task-list.wasm --allow console
-session | mb exec task-list.wasm --allow console
+mb run --allow console < session.txt
+mb run task-list.wasm --allow console < session.txt
+mb exec task-list.wasm --allow console < session.txt
+```
+
+Compare each run with this transcript. The second listing shows that
+completing the first task leaves the second pending. The last `done`
+has no task left to change.
+
+```text
+Commands: add <title>, done, list, quit
+> Added.
+> Added.
+> [ ] café
+[ ] tea
+> Task completed.
+> [x] café
+[ ] tea
+> Task completed.
+> No pending tasks.
+> Result: Ok(i32(0))
 ```
 
 The first command compiles source. The second runs the saved module with

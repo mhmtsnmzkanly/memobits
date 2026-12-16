@@ -15,6 +15,13 @@ The parser accepts member-call spellings such as `value.borrow()`,
 `value.share()`, and `value.copy()` as ordinary call and field syntax; it does
 not assign access or copying semantics to them.
 
+Use the [quick reference](../../docs/language/quick-reference.md) for
+the current surface syntax. The parser accepts `if let`, `if var`,
+`loop let`, `loop var` and bindings with a diverging `else` block.
+An indexed loop binds the index before the element. In expressions
+`in` tests range membership. The lexer emits separate question marks,
+so the parser checks adjacency to distinguish `??=` from propagation.
+
 The parser resolves `loop label:` names inside the body. Jump nodes store
 the number of intervening loops. An anonymous function starts with an
 empty label stack. The formatter keeps labels and their spelling.
@@ -35,7 +42,8 @@ from writing. Compound operators and unequal counts are SE002.
 
 Struct literals `Name { field: expression, ... }` (path names such as
 `geom::Point { .. }` are allowed) keep their initialisers in source order.
-`Name { x }` expands to `Name { x: x }`. A trailing comma is accepted. A literal is **not** parsed where a `{` would start a
+`Name { x }` expands to `Name { x: x }`. An owned update ends with `..base`,
+where the base can be a call or another expression. A literal is **not** parsed where a `{` would start a
 block right after an expression: directly in an `if` condition
 (`if p == P { x: 1 } { .. }`) the parser reports SE002 and asks for parentheses,
 as in Rust. Parenthesised (`if (P { x: 1 }).x == 1 { .. }`) or otherwise
@@ -55,7 +63,7 @@ with one `MatchArm { pattern, body }` per arm, in source order. A pattern is `_`
 (`PatternKind::Wildcard`), a lone identifier (`PatternKind::Binding`, which analysis resolves
 to a bare variant or a binding), a variant path with optional slots
 (`PatternKind::Variant { path, slots }`) or a tuple (`PatternKind::Tuple`). Every slot is
-itself a pattern, so patterns nest to any depth. Arms are
+itself a pattern. The parser limits pattern nesting to 256 levels. Arms are
 separated by commas, which may be omitted after a block-like body (`{`, `if`, `match`);
 `return`, `break` and `continue` are accepted directly as an arm body (parsed as a
 one-statement block); `=>` is a token. The scrutinee is parsed like an `if` condition, so a
@@ -66,7 +74,8 @@ pattern before analysis; an array repeat count `[v; name]` accepts any identifie
 is left to analysis.
 
 Single-line UTF-8 string literals support newline, carriage return, tab,
-backslash and quote escapes. Default parameter values are not supported.
+backslash and quote escapes. Direct calls support named arguments and parameter defaults. A result
+`defaults` expression applies to a valueless exit and has a separate role.
 Generic parameters and type arguments are
 parsed for functions, nominal types, interfaces, extensions and struct literals;
 the later pipeline determines which generic forms are executable. Match syntax

@@ -5,6 +5,11 @@ the runnable guide already uses, made precise; the binding decision is in
 [language rules](rules.md#14-tests-and-formatting).
 Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md#formatting).
 
+Keep `??=` together in `timeout ??= 30;`. A space or comment before
+the equals sign changes the token adjacency used by the parser. Formatting
+preserves the choice between `Point { x }` and `Point { x: x }`. It also
+preserves explicit interface selection such as `cart.WithFee::total()`.
+
 ## Guarantees
 
 1. **Meaning-preserving.** The formatter only chooses white space between

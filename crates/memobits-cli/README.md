@@ -177,14 +177,15 @@ context is `u32` like the other bitwise operators; `const` items and static fold
 same integer module as the runtime lowering. Inside an `extend` block (inherent, trailing
 or `extend T of Interface`) `Self` names the extended type with its generic and const
 arguments: it works in parameter and result types, `let` annotations, `Self { .. }`
-literals and destructuring and `Self::Variant` paths (expressions and patterns). Outside
-`extend` blocks it is SE002 ("only available inside an `extend` block"), and in
-`interface` declarations SE002 "not supported yet". `Self<..>`, a bare `Self` value and
-`Self::X` as a type are SE002.
+literals and destructuring and `Self::Variant` paths (expressions and patterns). An interface constant may
+declare `const Min: Self;`. Interface method signatures still reject `Self`.
+A receiver-free `construct` enables `Type(...)` and `Self(...)`. For
+`T()` through a generic bound, see [Construct](../../docs/language/builtins-and-stdlib.md#generic-construction).
+
 Generics (H3): a generic function takes any number of type parameters and `const N: u32`
 parameters and bounds `where T: A + B, U: C` (one evidence per bound, selected at the call
-or forwarded by the enclosing generic function; a method call picks the interface with
-`of`). Every argument is inferred from the call arguments and the expected result;
+or forwarded by the enclosing generic function; a call can select a method with
+`cart.Subtotal::total()` or `cart.total() of Subtotal`). Every argument is inferred from the call arguments and the expected result;
 parameter and result types may use `array<T, N>`, `List<T>`, `T?`, `T ! E`, tuples,
 nominal generics and function types, with `borrow`/`share` access. `T::Name` is an
 associated type of `T`'s bounds (`T::Interface::Name` when several bounds define `Name`).

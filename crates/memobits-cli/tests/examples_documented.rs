@@ -83,6 +83,55 @@ fn artifact_stdout(label: &str, output: &Output) -> String {
 }
 
 #[test]
+fn masterclass_task_list_matches_transcript() {
+    let guide = include_str!("../../../docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md");
+    let project = Fixture::new("masterclass-task-list");
+    for (file, fence) in [
+        ("project.toml", "```toml"),
+        ("src/main.mb", "```memobits"),
+        ("src/todo.mb", "```memobits"),
+    ] {
+        let heading = format!("### `{file}`");
+        project.write(
+            file,
+            fenced_block_after(guide, &heading, fence).expect(file),
+        );
+    }
+    check_clean_success("format", &project.run(&["fmt", "--check"]));
+    let tests = artifact_stdout("tests", &project.run(&["test", "--allow", "console"]));
+    assert!(tests.contains("3 passed; 0 failed"), "{tests}");
+    check_clean_success(
+        "build",
+        &project.run(&["build", "--output", "task-list.wasm"]),
+    );
+    let denied = project.run(&["run", "task-list.wasm"]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("PE004"));
+
+    let heading = "### Replay the task list";
+    let input = fenced_block_after(guide, heading, "```stdin").unwrap();
+    let expected = text_block_after(guide, heading).unwrap();
+    let manifest = project.0.join("project.toml");
+    let artifact = project.0.join("task-list.wasm");
+    let wasm = artifact.to_str().unwrap();
+    for args in [
+        &[
+            "run",
+            "--project",
+            manifest.to_str().unwrap(),
+            "--allow",
+            "console",
+        ][..],
+        &["run", wasm, "--allow", "console"],
+        #[cfg(feature = "wasmtime")]
+        &["exec", wasm, "--allow", "console"],
+    ] {
+        let output = run_with_stdin(args, &input);
+        assert_eq!(artifact_stdout(args[0], &output), expected, "{args:?}");
+    }
+}
+
+#[test]
 fn expected_output_convention_is_parsed_strictly() {
     let text = "# T\n\n## Expected output\n\nprose\n\n```text\nA\nB\n```\n\n```text\nC\n```\n";
     assert_eq!(expected_output(text).as_deref(), Some("A\nB\n"));

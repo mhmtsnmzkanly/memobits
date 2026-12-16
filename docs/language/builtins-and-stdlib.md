@@ -134,6 +134,7 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | `remove(index: u32) -> T` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |
 | `clear() -> Unit` | `share self` | `core` | Releases all elements and sets length to `0`, retaining capacity. |
 | `xs[i]` / `xs[i] = v` | — | `core` | Bounds-checked `u32` indexing (`RE007` if `i >= len()`). Primitives copy on read; non-copyable elements are places (`borrow`/`share`/projections/`match`/`replace`/`swap`; moving out directly is `TE022`; overwriting releases the previous owner). |
+| `loop i, x in xs` | `borrow` | `core` | Adds a zero-based `u32` index. The same binding works in List comprehensions. |
 | `loop x in xs` | `borrow` | `core` | Binds immutable copies for primitive elements and immutable `borrow T` loans for non-copyable elements. Active loan blocks mutation/moves of `xs` (`BE005`). |
 
 ### `array<T, N>` (`core`)
@@ -150,6 +151,7 @@ of the type.
 | `contains(value: T) -> bool` | `borrow self` | `core` | Numeric and `bool` element types only (`TE017` otherwise). |
 | `index_of(value: T) -> u32?` | `borrow self` | `core` | Numeric and `bool` element types only (`TE017` otherwise). Returns first zero-based index or `None`. |
 | `arr[i]` / `arr[i] = v` | — | `core` | Constant out-of-bounds fails at compile time (`TE008`); dynamic out-of-bounds traps (`RE007`). Non-copyable elements are places with the same rules as `List<T>`. |
+| `loop i, x in arr` | `borrow` | `core` | Binds the `u32` position and the element under the same access rules as single-binding iteration. |
 | `loop x in arr` | `borrow` | `core` | Binds immutable copies for copyable elements and read-only `borrow T` loans for non-copyable elements (`array<string, N>`). |
 
 Core supplies [ByteView and ByteCursor](../../crates/memobits-core/byte-io.md)
@@ -196,6 +198,7 @@ A failed read or write leaves the position unchanged.
 | `opt.is_none() -> bool` | `borrow self` | `core` | `true` for `None`. Receiver must be `T?`. Never moves receiver. |
 | `res.is_ok() -> bool` | `borrow self` | `core` | `true` for `Ok(_)`. Receiver must be `T ! E` or `T ?! E` (`TE007` on `T?`). Never moves receiver. |
 | `res.is_err() -> bool` | `borrow self` | `core` | `true` for `Err(_)`. Receiver must be `T ! E` or `T ?! E`. Never moves receiver. |
+| `opt ??= value;` | mutable place | `core` | Evaluate the right side and store `Some(value)` only when the target is empty. |
 | `opt?.field` or `opt?.method(args)` | — | `core` | Requires an optional receiver (`TE007` otherwise). `None` skips the access and arguments. An optional result passes through, and other results are wrapped in `Some`. |
 | `expr?` | — | `core` | Continues with the success value or returns `None` or `Err(e)` early from a function with a compatible result type. |
 | `try expr else name { handler }` | — | `core` | Unwraps `T ! E` (`name` binds owned `E` in `handler`) or `T?` (omit `name`; `TE030` if given). On `T ?! E`, unwraps only `!` and yields `T?`. `handler` must yield the success type or diverge (`return`/`break`/`continue`). Never catches traps. |
@@ -265,6 +268,16 @@ All methods below take `self` by value (`core` layer).
 | `rotate_left`, `rotate_right` | `(self, count: u32) -> T` | Bitwise rotation at `T`'s width. |
 | `pow` | `(self, exp: u32) -> T` | Checked exponentiation (`0.pow(0) == 1`); `LE001` on static overflow, `RE007` on dynamic overflow. |
 | `abs` | `(self) -> T` | **Signed integers (`i8..i64`) only** (`TE007` on unsigned/floats); traps on `MIN.abs()`. |
+
+## Generic construction
+
+Import `core::ops::Construct` for a generic function such as
+`fn make<T>() -> T where T: Construct { T() }`. Implement the contract with
+`extend Player of Construct { fn construct() -> Self { Player {} } }`
+for an empty record. The bound requires an explicit implementation. An
+inherent constructor can accept arguments or return a typed error when
+called on a concrete type. See [construct_through_a_bound](../../examples/guide/src/generics.mb)
+and [explicit_record_constructor](../../examples/guide/src/aggregates.mb).
 
 ## `core::ops` operator interfaces
 

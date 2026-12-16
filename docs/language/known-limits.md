@@ -11,6 +11,8 @@ a code can have several causes.
 | Situation | Current rule / alternative |
 | --- | --- |
 | SE002 on parameter access or binding | Write `name: borrow T`, `name: share T`; receiver mode precedes self. Use `let x := value` or `let x: T = value`. |
+| Record updates | The base in `Point { x: 4, ..base }` must be owned. Use an explicit copy when supported if the original must remain usable. Explicit fields evaluate before the base. |
+| Interface members | An interface constant can use `Self` as its entire type. Interface method signatures cannot use `Self`. Select overlapping names with `cart.WithFee::total()`. |
 | Struct defaults | A struct literal as a function parameter default still hits TE017. Construct it in an ordinary binding or pass it at the call site. For qualified generic literals, import the type before constructing it. |
 | Bodyless types | Construct `type Token;` with `Token()`. `Token {}` is TE023. A type parameter named `Token` shadows the marker. Calling `Token()` then requires a `Construct` bound (TE007). An alias can construct the same value, but use the declared type name for associated functions such as `Token::make()`. |
 | SE002 on enum syntax | Write `type State [Ready, Done]` without a declaration semicolon; not pub enum. |
