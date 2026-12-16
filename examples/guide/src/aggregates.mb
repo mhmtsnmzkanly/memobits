@@ -579,3 +579,17 @@ test fn record_update_expressions() {
     let compact := DisplayMode { width: 40, ..taller };
     assert(compact.height == 42);
 }
+
+type GuidePlayer { health: i32, level: i32 } extend {
+    fn construct(health: i32 = 40, level: i32 = 2) -> Self {
+        GuidePlayer { health, level }
+    }
+}
+
+test fn explicit_record_constructor() {
+    let player := GuidePlayer();
+    let boss := GuidePlayer(level: 10, health: 90);
+    assert(player.health + player.level == 42);
+    assert(boss.level == 10);
+    assert(boss.health == 90);
+}

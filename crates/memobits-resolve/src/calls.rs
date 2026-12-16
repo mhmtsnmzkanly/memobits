@@ -8,6 +8,7 @@ use memobits_syntax::{
 use crate::{field_defaults::Defaults, Resolution};
 
 pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution, defaults: &Defaults) {
+    let mut public_constructors = BTreeSet::new();
     let mut signatures: BTreeMap<(String, String), Vec<Parameter>> = BTreeMap::new();
     let mut module_imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
 
@@ -23,8 +24,14 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution, defau
         for item in &source.syntax.items {
             match &item.kind {
                 ItemKind::Function {
-                    name, parameters, ..
+                    name,
+                    parameters,
+                    public,
+                    ..
                 } => {
+                    if *public && name.ends_with("::construct") {
+                        public_constructors.insert((module_name.clone(), name.clone()));
+                    }
                     signatures.insert((module_name.clone(), name.clone()), parameters.clone());
                 }
                 ItemKind::Use { path, alias, .. } if path.len() >= 2 => {
@@ -80,6 +87,7 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution, defau
             imports,
             defaults,
             module_imports: &module_imports,
+            public_constructors: &public_constructors,
             signatures: &signatures,
             reexports: &reexports,
             scopes: Vec::new(),
@@ -96,6 +104,7 @@ struct CallDesugarer<'a> {
     module_imports: &'a BTreeMap<String, BTreeMap<String, (String, String)>>,
     current_module: &'a str,
     imports: &'a BTreeMap<String, (String, String)>,
+    public_constructors: &'a BTreeSet<(String, String)>,
     signatures: &'a BTreeMap<(String, String), Vec<Parameter>>,
     reexports: &'a BTreeMap<(String, String), (String, String)>,
     scopes: Vec<BTreeSet<String>>,
@@ -111,7 +120,7 @@ pub fn expand_field_defaults(
     use std::borrow::Cow;
     if !module.items.iter().any(|item| matches!(&item.kind,
         ItemKind::Type { definition: TypeDefinition::Struct(fields), .. } if fields.iter().any(|field| field.default.is_some())
-    )) {
+    ) || matches!(&item.kind, ItemKind::Function { name, .. } if name.ends_with("::construct"))) {
         return Ok(Cow::Borrowed(module));
     }
     let mut expanded = module.clone();
@@ -133,6 +142,7 @@ pub fn expand_field_defaults(
         imports: &BTreeMap::new(),
         defaults: &defaults,
         module_imports: &BTreeMap::new(),
+        public_constructors: &BTreeSet::new(),
         signatures: &signatures,
         reexports: &BTreeMap::new(),
         scopes: Vec::new(),
@@ -204,6 +214,48 @@ impl CallDesugarer<'_> {
 
     fn is_shadowed(&self, name: &str) -> bool {
         self.scopes.iter().rev().any(|scope| scope.contains(name))
+    }
+
+    /// Resolve the type in its declaration module. Reuse the ordinary
+    /// function path for signature expansion and later specialization.
+    fn constructor(&mut self, path: &mut Vec<String>, span: Span) {
+        let self_call = path
+            .first()
+            .is_some_and(|p| p == memobits_syntax::SELF_CONSTRUCTOR);
+        let target = if self_call {
+            &path[1..]
+        } else {
+            path.as_slice()
+        };
+        let target = match target {
+            [ty @ .., member] if !ty.is_empty() && member == "construct" => ty,
+            path => path,
+        };
+        let Some((last, prefix)) = target.split_last() else {
+            return;
+        };
+        if !self_call && prefix.is_empty() && self.is_shadowed(last) {
+            return;
+        }
+        let (module, name) = if prefix.is_empty() {
+            self.imports
+                .get(last)
+                .cloned()
+                .unwrap_or_else(|| (self.current_module.to_owned(), last.clone()))
+        } else {
+            (prefix.join("::"), last.clone())
+        };
+        let key = (module, format!("{name}::construct"));
+        if !self.signatures.contains_key(&key) {
+            return;
+        }
+        if key.0 == self.current_module {
+            *path = vec![key.1];
+        } else if self.public_constructors.contains(&key) {
+            *path = vec![key.0, key.1];
+        } else {
+            self.error(25, span, format!("constructor of '{name}' is private"));
+        }
     }
 
     fn lookup_function<'b>(&self, path: &'b [String]) -> Option<(&'b str, &[Parameter])> {
@@ -450,6 +502,9 @@ impl CallDesugarer<'_> {
                 argument_order,
                 ..
             } => {
+                if let ExprKind::Path(path) = &mut callee.kind {
+                    self.constructor(path, callee.span);
+                }
                 self.expr(callee);
                 for arg in arguments.iter_mut() {
                     self.expr(arg);

@@ -60,6 +60,22 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                     .partition(|method| method.associated);
                 *methods = kept;
                 for method in associated {
+                    if method.name == "construct" {
+                        let value = method.result.as_ref().and_then(|ty| {
+                            if ty.path == ["!"] {
+                                match ty.arguments.first()? {
+                                    crate::TypeArgument::Type(value) => Some(value),
+                                    _ => None,
+                                }
+                            } else {
+                                Some(ty)
+                            }
+                        });
+                        if value.is_none_or(|ty| ty.path != target.path) {
+                            diagnostics
+                                .push(error(method.span, "construct must return Self or Self ! E"));
+                        }
+                    }
                     let Some(body) = method.body else {
                         continue;
                     };

@@ -35,7 +35,8 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F13 · Range patterns and coverage checks
 - [x] F15 · Lazy optional assignment
 - [x] F8 · Owned record updates from expressions including calls and propagation
-- [ ] F18 · Construction via associated functions and Core Construct
+- [x] F18a · Construction via explicit associated functions
+- [ ] F18b · Core Construct and bounded generic construction
 - [ ] F19 · Associated constants, Core numeric constants and structural patterns
 - [ ] F21 · Qualified interface methods, types and constants, including
   inline extensions, generic interfaces and explicit call disambiguation

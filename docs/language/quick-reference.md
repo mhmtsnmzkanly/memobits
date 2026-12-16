@@ -46,6 +46,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Contextual record | `let p: Point = { x: 42, y: 0 };` uses the expected type. `let p := { x: 42 };` makes an anonymous record. |
 | Field default | `type Settings { retries: i32 = 3 }` and `let s := Settings {};` evaluate an omitted field per instance. |
 | Bodyless type | `type Token;` and `let t := Token();` create a nominal type and an owned value. |
+| Explicit constructor | Define `fn construct(...) -> Self` in an extension, then call `Player(level: 2)`. For `Self ! E` use ordinary error handling such as `Age(input)?`. |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
 | Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |

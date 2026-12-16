@@ -169,6 +169,12 @@ records and generics.
   parameters and bounds. Inside `extend`, `Self` names the extended type
   with its generic arguments.
   Associated functions without `self` are called as `Type::name(...)`.
+- A record or enum may define one receiver-free `fn construct(...) -> Self`
+  or `-> Self ! E` in its extension. `Player(...)` calls this function.
+  Named and default arguments follow direct-call rules. A local callable
+  shadows the constructor. An imported type also requires a public
+  constructor. `Self(...)` calls the constructor from its own extension.
+  No field-order constructor or implicit allocation is generated.
 - A bare unit variant such as `Ready` can stand for `State::Ready` when
   an expected enum type selects it. Contexts include annotated bindings,
   concrete function parameters, return values and the other operand of
