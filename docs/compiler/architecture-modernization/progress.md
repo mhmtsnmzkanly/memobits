@@ -28,6 +28,35 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E5.1 Queue and E5.2 hash indexes
+
+Baseline `f80afca` ([E4 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49815626885)).
+Rechecked consumers with `git grep -nE 'Queue|IntMap|IntSet|KeyMap|EqMap|remove\(0\)' -- 'examples/apps/*.mb'`.
+
+**Queue.** Keep the List representation. In [E1.5](#e15-collection-costs)
+the bounded u32 ring wrapped four times at 512 entries and beat shifting
+on both engines. It cannot grow or return a refused owner.
+[Snake](../../../examples/apps/mini-games/src/games/snake/rules.mb)
+needs indexed collision checks and tail removal. The
+[scheduler](../../../examples/apps/generic-scheduler/src/ring.mb)
+overwrites old samples. [Junction](../../../examples/apps/traffic-junction/src/junction.mb)
+selects by lane and priority. None can use a strict FIFO unchanged.
+For a measured FIFO consumer keep enqueue, try_enqueue, dequeue and visit.
+Require wrapped growth to preserve logical order and return the incoming
+owner unchanged on refusal. Reuse the [fixed heap and visit tests](../../../crates/memobits-cli/tests/alloc_layer.rs)
+for retry, early exit and release, adding split storage cases before switching.
+Those tests currently cover the shipping Queue only.
+
+**Map and Set.** Retain linear lookup. The [LRU](../../../examples/apps/lru-cache/src/lru.mb)
+promotes on access and evicts by recency. Its five remaining routes fall
+in the [small sample](core-and-collections.md#hashing-demand-decision)
+where chaining bought no median gain. E1.5 synthetic large misses justify
+profiling real key counts first. A future private index must give equal
+keys equal hashes for their lifetime and preserve dense insertion order.
+Compare forced collisions, deletion, reinsertion and failed rehash with
+the linear reference, including return of both owners. No hash contract
+or implementation is approved by this review.
+
 ### E4 Optimizer decision
 
 Reviewed at `96d9b51` ([E3.3 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49809148786)).

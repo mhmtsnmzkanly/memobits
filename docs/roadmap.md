@@ -23,7 +23,8 @@ shares compiler phases between the CLI and editor. [E3.1](compiler/architecture-
 checks IR boundaries. [E3.2](compiler/architecture-modernization/progress.md#e32-syntax-snapshots-and-edit-experiments)
 measures syntax snapshots. [E3.3](compiler/architecture-modernization/progress.md#e33-transitive-effects)
 tests transitive effects. [E4](compiler/architecture-modernization/progress.md#e4-optimizer-decision)
-keeps DG-2 closed. E5 evaluates Rust Core candidates.
+keeps DG-2 closed. [E5.1 and E5.2](compiler/architecture-modernization/progress.md#e51-queue-and-e52-hash-indexes)
+retain current collections. E5.3 evaluates text construction.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
