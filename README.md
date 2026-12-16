@@ -61,6 +61,7 @@ and the tests that check their output.
 
 ## Documentation
 
+- [Developer Masterclass](docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md)
 - [Documentation index](docs/README.md) and [language rules](docs/language/rules.md)
 - [Compiler architecture](docs/compiler/architecture.md) and [modernization plan](docs/compiler/architecture-modernization/README.md)
 - [Architecture review and measurements](docs/compiler/architecture-modernization/final-report.md)
@@ -70,6 +71,7 @@ and the tests that check their output.
 
 | Crate | Role |
 | --- | --- |
+| [`memobits-compiler`](crates/memobits-compiler/README.md) | Shared compilation API for the CLI and language server |
 | `memobits-project` | `project.toml` loading and module discovery |
 | `memobits-diagnostics` | Source locations, diagnostic codes, rendering |
 | `memobits-syntax` | Lexer, parser, syntax tree |
@@ -77,7 +79,7 @@ and the tests that check their output.
 | `memobits-analysis` | Type and control-flow analysis, lowering to IR |
 | `memobits-ir` | Typed control-flow IR and validation |
 | `memobits-ownership` | Move, borrow, and share checking |
-| `memobits-core` | Integer and String methods, built-in contracts, constant evaluation and Wasm helpers for numbers, strings and lists |
+| `memobits-core` | Built-in contracts, constant evaluation, numeric and text methods, collections and byte I/O |
 | `memobits-wasm` | Wasm emission |
 | `memobits-entry-abi` | Private metadata format for Wasm outcome entries |
 | `memobits-package-abi` | Private package interface metadata for Wasm dependencies |

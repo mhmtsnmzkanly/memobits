@@ -175,7 +175,7 @@ Owned string growth can use the allocator in either memory mode. Keep fixed
 
 ## Queue
 
-The [operation inventory](#operation-inventory) and [archived baselines](progress-through-2026-12-14.md#historical-core-reference)
+The [operation inventory](#operation-inventory) and [archived baselines](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md#historical-core-reference)
 record the CORE-01 inventory, CORE-02 primitive pilot and initial CORE-03
 migration. As further families move, trace each operation from resolution
 and type checking through constant evaluation, ownership, typed IR and
@@ -382,6 +382,6 @@ target/debug/mb test --project examples/guide/project.toml collections::
 cargo test --locked -j2 -p memobits-cli --test alloc_layer
 ```
 
-Use the [archived collection history and pilot measurements](progress-through-2026-12-14.md#historical-core-reference)
+Use the [archived collection history and pilot measurements](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md#historical-core-reference)
 to reproduce earlier comparisons. Run the [full checks](verification.md#local-and-ci-checks)
 against the current revision before reporting verification.

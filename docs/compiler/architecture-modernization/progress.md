@@ -23,7 +23,7 @@ each change. A local pass applies only to the tested revision.
   Ordered visits are implemented. Hashing remains conditional.
   See [measurements](#b13-step-8-collection-measurements) and the
   [MEM-01 acceptance review](core-and-collections.md#mem-01-acceptance-review).
-- **Earlier work.** The [archive through 2026-12-14](progress-through-2026-12-14.md)
+- **Earlier work.** The [archive through 2026-12-14](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md)
   preserves the original plan, CI evidence, package history and Core baselines.
   The earlier review covered Phases 1–4 locally. Some FW-07 findings remain
   open. Phases 5 and 6 still require the DG-2 decision.
@@ -377,7 +377,7 @@ MEMOBITS_REVIEW=1 CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32 carg
 ### E1.4 Memory stability
 
 2026-12-16, baseline `76af9a6` ([E1.3 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49764902871)).
-The [FW-07 archive](progress-through-2026-12-14.md#fw-07--stress-test-findings-batch-2026-12-08)
+The [FW-07 archive](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md#fw-07--stress-test-findings-batch-2026-12-08)
 lists no outstanding LE900 or TE018 memory reproducer. The five original
 ownership families (owned String fields, derived errors, optional Box
 chains, forwarded shared Lists and destructured records) still pass the
@@ -702,7 +702,7 @@ gate decisions below independently of implementation.
 ### D3 Optimization gate
 
 The [Phase 5 packages](work-packages.md#phase-5--verified-optimization-engine)
-remain deferred. The [earlier DG-2 review](progress-through-2026-12-14.md#dg-2--wp-09--final-architectural-review-2026-12-09)
+remain deferred. The [earlier DG-2 review](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md#dg-2--wp-09--final-architectural-review-2026-12-09)
 requires an owner decision and a measured case. In the
 [B13 experiment](progress.md#b13-step-8-collection-measurements) the
 repeatable cost was parsing and checking source during compilation.

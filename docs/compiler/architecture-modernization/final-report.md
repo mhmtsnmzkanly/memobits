@@ -141,7 +141,7 @@ Source, Core on both engines and the Component returned `Ok(i32(42))`.
 Two independent release test builds were byte-identical at 894034 bytes
 (SHA-256 `08b0f56329896c2bd7fd94793fc232ee9b6ba517ece42ad75e24c80d9f620b6a`).
 Both passed all 345 tests. The ordinary module was 3767 bytes.
-The [WP-01c archive](progress-through-2026-12-14.md) recorded 264 tests
+The [WP-01c archive](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md) recorded 264 tests
 and 3694 bytes. Both the input program and artifact schema have changed
 since then.
 

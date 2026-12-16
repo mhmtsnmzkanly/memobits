@@ -8,7 +8,7 @@ behavior. Every implementation package adds or preserves targeted regression
 coverage and updates [progress](progress.md).
 
 WP-00, FW-00 through FW-06, DG-1 and Phases 1–4 have local verification
-records in the [archive](progress-through-2026-12-14.md). FW-07 remains
+records in the [archive](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md). FW-07 remains
 partially verified. Use the [current ledger](progress.md) for follow-ups.
 The [roadmap work list](../../roadmap.md#work-list) and
 [collection next steps](core-and-collections.md#next-steps) replace the

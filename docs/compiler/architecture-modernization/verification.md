@@ -50,7 +50,7 @@ release CI when release packaging or artifacts change.
 
 If package dependency tests become flaky again, compare repeated parallel
 runs of `cargo test --locked -p memobits-analysis --test package_dependencies`
-with a diagnostic run using `-- --test-threads=1`. The [WP-00 archive](progress-through-2026-12-14.md)
+with a diagnostic run using `-- --test-threads=1`. The [WP-00 archive](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md)
 records the original fixture isolation fix and its validation. Keep the
 parallel check for acceptance.
 

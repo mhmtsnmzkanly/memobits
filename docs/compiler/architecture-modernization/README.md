@@ -2,7 +2,7 @@
 
 Start with the [ordered work list](../../roadmap.md#work-list) and the
 [progress ledger](progress.md). This plan describes how to execute and
-verify a package. The [archive through 2026-12-14](progress-through-2026-12-14.md)
+verify a package. The [archive through 2026-12-14](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md)
 records the original plan and baseline. Check the current revision before
 using any historical result. Work on one bounded package per change.
 
@@ -183,7 +183,7 @@ Use the [roadmap](../../roadmap.md#work-list) for task order. Keep
 regression tests when moving the implementation they cover.
 
 - **DG-1** authorized the measured architecture work in Phases 1–4.
-  [Earlier records](progress-through-2026-12-14.md) include the local
+  [Earlier records](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md) include the local
   verification of those packages. Some FW-07 findings remain open.
 - **DG-2** requires an explicit owner decision backed by baseline
   measurements (WP-01c) or a duplication finding (WP-01b/01d). Phases

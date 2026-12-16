@@ -37,9 +37,9 @@ already exercises that distinction.
 ## Executable literals and ownership
 
 Double-quoted literals carry UTF-8 text and support `\n`, `\r`, `\t`, `\\`,
-and `\"`. Physical LF and CR are rejected inside double quotes. A literal
-with `{name}` placeholders is an interpolation (see
-[the G4 decisions](../implementation-details.md#shipped-g4-details-2026-11-24)). `{{` and
+and `\"`. Physical LF and CR are rejected inside double quotes. See the
+[interpolation tests](../../../examples/guide/src/text.mb) for expressions
+and formatting. `{{` and
 `}}` are literal braces, and a literal without placeholders is static text.
 
 Backtick-delimited raw literals preserve UTF-8 text, physical line endings,
