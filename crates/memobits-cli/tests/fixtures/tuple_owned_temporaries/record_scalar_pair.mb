@@ -1,0 +1,62 @@
+use alloc;
+type Note { id: u32, note: string }
+extend Note of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+fn note() -> Note {
+    let text := "key".concat("");
+    Note { id: 1, note: text }
+}
+fn make() -> (Note, i32) { (note(), 39) }
+fn consume(pair: (Note, i32)) -> i32 {
+    let (key, count) := pair;
+    count + (key.note.len() as i32)
+}
+fn early(stop: bool) -> i32 {
+    let (key, count) := make();
+    if stop { return count; }
+    count + (key.note.len() as i32)
+}
+fn pressure(n: u32, map: share KeyMap<Note, i32>, extra: Note) -> (Note, i32)? {
+    if n == 0 {
+        map.try_put(extra, 39)
+    } else {
+        var block: List<u8> = [];
+        block.try_reserve(n);
+        let before := block.capacity();
+        let result := pressure(n / 2, map.share(), extra);
+        assert(before == block.capacity());
+        result
+    }
+}
+fn main() -> i32 {
+    var full: KeyMap<Note, i32> = KeyMap::with_capacity(8);
+    loop i in 0..8 {
+        let item := Note { id: i as u32, note: "kept".concat("") };
+        full.put(item, 1);
+    }
+    let extra := Note { id: 99, note: "key".concat("") };
+    let rejected := pressure(32768, full.share(), extra);
+    let retry := try rejected else { return 7; };
+    let (retry_key, retry_value) := retry;
+    if !full.try_put(retry_key, retry_value).is_none() { return 8; }
+    if full.len() != 9 { return 9; }
+    var notes: KeyMap<Note, i32> = KeyMap::new();
+    let query := note();
+    loop i in 0..4096 {
+        let (_, count) := make();
+        let (key, _) := make();
+        let both := (key, note());
+        let (a, b) := both;
+        let text := "tag".concat("");
+        let outer := (make(), text);
+        let ((nested, n), tag) := outer;
+        if nested.note.len() != 3 || n != count || tag.len() != 3 { return 1; }
+        if !notes.try_put(a, 0).is_none() { return 2; }
+        if !notes.try_put(b, count).is_none() { return 3; }
+        let entry := try notes.take(query.borrow()) else { return 4; };
+        if consume(entry) != 42 { return 5; }
+        if early(true) != 39 || early(false) != 42 { return 6; }
+    }
+    42
+}

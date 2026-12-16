@@ -24,7 +24,8 @@ pub use ops::{
     InterpolationRadix, Operand, Source, StringSearchMode, UnaryOp, UseMode,
 };
 pub use owner_model::{
-    is_nominal_string_owner, is_string_owner_transport, OwnerStructDef, OwnerTyView, OwnerTypeModel,
+    is_nominal_string_owner, is_string_owner_transport, is_tuple_owner, OwnerStructDef,
+    OwnerTyView, OwnerTypeModel,
 };
 pub use program::{Block, Function, Local, LocalKind, Program, ValidationError};
 pub use type_queries::{borrowed_string_option_count_in, borrowed_string_option_depth_in};

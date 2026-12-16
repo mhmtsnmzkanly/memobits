@@ -962,30 +962,7 @@ struct Builder<'a> {
 }
 
 fn is_string_tuple_type(types: &[TypeFact], ty: &Type) -> bool {
-    fn contains_owned_string(types: &[TypeFact], ty: &Type, visited: &mut HashSet<u32>) -> bool {
-        match ty {
-            Type::String | Type::List(_) | Type::Box(_) => true,
-            Type::Struct(id) => {
-                let Some(info) = types.get(id.0 as usize) else {
-                    return false;
-                };
-                if info.module != "\0tuple" || !visited.insert(id.0) {
-                    return false;
-                }
-                let owns = info
-                    .fields
-                    .iter()
-                    .any(|field| contains_owned_string(types, &field.ty, visited));
-                visited.remove(&id.0);
-                owns
-            }
-            Type::Enum(_) | Type::Array { .. } => is_string_owner_aggregate_type(types, ty),
-            _ => false,
-        }
-    }
-    matches!(ty, Type::Struct(id)
-        if types.get(id.0 as usize).is_some_and(|info| info.module == "\0tuple")
-            && contains_owned_string(types, ty, &mut HashSet::new()))
+    memobits_ir::is_tuple_owner(&FactOwnerModel(types), ty)
 }
 
 /// Nominal String-owning struct (flat or nested), classified by the shared
@@ -995,6 +972,15 @@ struct FactOwnerModel<'t>(&'t [TypeFact]);
 
 impl memobits_ir::OwnerTypeModel for FactOwnerModel<'_> {
     type Ty = Type;
+    fn tuple_fields(&self, ty: &Type) -> Option<(u32, Vec<Type>)> {
+        let Type::Struct(id) = ty else { return None };
+        let def = self.0.get(id.0 as usize)?;
+        (def.module == "\0tuple").then(|| (id.0, def.fields.iter().map(|f| f.ty.clone()).collect()))
+    }
+    fn owns_heap(&self, ty: &Type) -> bool {
+        matches!(ty, Type::String | Type::List(_) | Type::Box(_))
+            || is_string_owner_aggregate_type(self.0, ty)
+    }
     fn view<'a>(&self, ty: &'a Type) -> memobits_ir::OwnerTyView<'a, Type> {
         use memobits_ir::OwnerTyView as View;
         match ty {

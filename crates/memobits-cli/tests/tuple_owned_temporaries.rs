@@ -41,20 +41,14 @@ fn temporary_owned_string_tuple_transfers_to_call_and_cleans_on_later_exit() {
 }
 
 #[test]
-fn nested_nominal_string_owning_tuple_temporaries_keep_the_existing_transport_gate() {
+fn record_and_bool_literal_moves_into_a_call() {
     let fixture = make_fixture();
     fixture.source(
         "type Holder { text: string } fn consume(pair: (Holder, bool)) {} fn main() -> i32 { let text := \"x\".concat(\"\"); let inner := Holder { text: text }; consume((inner, true)); 0 }",
     );
-    let build = fixture.run(&["build"]);
-    assert_eq!(build.status.code(), Some(1), "{build:?}");
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(stderr.contains("TE017"), "{stderr}");
-    assert!(
-        stderr
-            .contains("owned tuple calls cannot transport nested String-owning aggregates other than tuples in this slice"),
-        "{stderr}"
-    );
+    let run = fixture.run(&["run"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: i32(0)\n");
 }
 
 #[test]
@@ -76,6 +70,29 @@ fn record_and_string_tuples_destructure_and_transfer_within_one_fixed_page() {
     let build = fixture.run(&["build", "--output", "tuple-record-string.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "tuple-record-string.wasm"]);
+    assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn record_and_scalar_tuples_destructure_and_transfer_within_one_fixed_page() {
+    let fixture = project_fixture(
+        "memobits-tuple-record-scalar",
+        "[package]\nname='tuple-record-scalar'\n[host.cli]\nentry='main::main'\n\
+         allocator='fixed'\nfixed_heap_pages=1\n",
+        &[],
+    );
+    fixture.source(include_str!(
+        "fixtures/tuple_owned_temporaries/record_scalar_pair.mb"
+    ));
+
+    let source = fixture.run(&["run"]);
+    assert!(source.status.success(), "source failed: {source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = fixture.run(&["build", "--output", "tuple-record-scalar.wasm"]);
+    assert!(build.status.success(), "build failed: {build:?}");
+    let wasm = fixture.run(&["run", "tuple-record-scalar.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
     assert_eq!(wasm.stdout, source.stdout);
 }

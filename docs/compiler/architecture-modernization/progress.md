@@ -28,6 +28,39 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E1.2 Record tuple transport
+
+2026-12-16, baseline `3d83aeb`. A4 now covers internal calls, returns
+and whole-value patterns for tuples whose only heap storage belongs to
+admitted records. The [shared model](../../../crates/memobits-ir/src/owner_model.rs)
+tests each owner independently. IR checks inline cycles before transport.
+The old record-only fixture failed with TE017 before the change. Review
+identified a cycle through a nominal edge and an unsupported sibling case.
+The [analysis tests](../../../crates/memobits-analysis/tests/destructure.rs)
+now cover both, including rejection by Wasm compilation. Projected moves
+and by-value transport of a nominal wrapper around a tuple remain gated.
+
+The [fixed-page fixture](../../../crates/memobits-cli/tests/fixtures/tuple_owned_temporaries/record_scalar_pair.mb)
+retries an insertion after refused growth, then exercises replacement,
+take, discard, repeated fields, nested patterns and early exits 4,096
+times from source and Wasm. The guide passed 349 tests from source and
+standalone Wasm. All four documented execution modes returned 42.
+
+Local Linux verification used two build jobs, two test threads, no debug
+info and incremental compilation off. The workspace run exposed three
+obsolete rejection expectations in one D2 test. They now exercise successful
+execution. The D2 rerun passed all three tests. Full CI covers the default
+and light builds and smoke checks on the resulting revision.
+
+```sh
+cargo test --locked -p memobits-analysis --test destructure
+cargo test --locked -p memobits-cli --test tuple_owned_temporaries
+cargo test --locked --workspace --no-fail-fast
+cargo test --locked -p memobits-cli --test d2_owner_placement
+cargo clippy --locked --workspace --all-targets
+cargo fmt --all -- --check
+```
+
 ### E1.1 Temporary List reads
 
 2026-12-16, baseline `3e9b5e4`. The [E1 plan](roadmap-e.md) starts with

@@ -58,8 +58,8 @@ local verification in the [ledger](progress.md) for scoped `KeyMap.read` and
 | 8. Measurement | See [B13 step 8](progress.md#b13-step-8-collection-measurements) for repeated release builds and same-instance execution in Wasmi and Wasmtime. |
 | 9. MEM-01 acceptance | The [review](#mem-01-acceptance-review) covers source, bundled, external and component builds, including limits of automatic sizing. |
 
-Tuples whose only heap owners are records, such as `(Note, i32)`, still
-report TE017; admitting them needs an IR transport rule change.
+[E1.2](#record-only-tuple-transport) adds internal transfer for tuples
+such as `(Note, i32)` whose only heap owners are admitted records.
 
 ### MEM-01 acceptance review
 
@@ -109,13 +109,10 @@ and timing for small and large cases before choosing a representation.
 
 ### Record-only tuple transport
 
-A4 specifies internal by-value transport. It is a proposal for implementation,
-not a change to the [current limits](../../language/known-limits.md#tuple-ownership-f39).
-The [guide](../../../examples/guide/src/collections.mb) uses
-`KeyMap<KeyedNote, i32>`. On a successful `take`, a caller should be able
-to consume the pair with `let (key, count) := entry;` or pass it whole to
-a helper. Today callers can inspect projections or retry a refused insertion
-by moving the whole optional entry.
+E1.2 implements A4 for internal by-value transport. The
+[guide](../../../examples/guide/src/collections.mb) checks that a
+`KeyMap<KeyedNote, i32>` entry returned by `take` can be split into
+its stored key and count. The following invariants apply.
 
 - Extend the tuple ownership test in
   [owner_model.rs](../../../crates/memobits-ir/src/owner_model.rs) so a
@@ -140,14 +137,11 @@ by moving the whole optional entry.
   no end marker for a consumed tuple. Keep the current diagnostics for
   partial moves, active loans, reuse and unsupported shapes.
 
-Before enabling this path, extend the
-[analysis tests](../../../crates/memobits-analysis/tests/destructure.rs)
-for owner markers, calls, returns and negative cases. Check malformed IR
-independently in the IR and Wasm validators. Extend the
-[fixed-pool tests](../../../crates/memobits-cli/tests/tuple_owned_temporaries.rs)
-with repeated extraction, discards, replacement, early exits and both
-`take` and refusal retry. Compare source and standalone Wasm under one
-fixed page without growth, and add the successful example to the guide.
+The [analysis tests](../../../crates/memobits-analysis/tests/destructure.rs)
+check cleanup markers, extraction modes, invalid cycles and unsupported
+siblings. The [fixed-pool tests](../../../crates/memobits-cli/tests/tuple_owned_temporaries.rs)
+compare source and standalone Wasm under a one-page fixed heap, including
+replacement, early exits, take and retry after refused growth.
 
 ## Design direction
 

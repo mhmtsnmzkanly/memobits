@@ -336,8 +336,11 @@ and quoted strings to locals before interpolating them.
 of 256 levels. `name @ pattern` binds the matched value for primitives and
 in-place borrowing matches. Consuming a nonprimitive value with an `@` binding
 is rejected (TE017). Matching does not grant mutable access. Destructuring from
-field or index projections is rejected. Tuples whose only heap owners are
-records (`(Note, i32)`) cannot be destructured yet (TE017).
+field or index projections is rejected. A tuple can transfer an admitted
+record as its only heap owner. For example, an internal call can return
+`(Note, i32)` and a caller can destructure both fields. Every owning
+field must independently support transfer. This grants no external ABI
+or enclosing record transport privileges.
 
 ## 7. Ownership and references
 

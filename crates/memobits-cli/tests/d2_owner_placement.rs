@@ -271,22 +271,6 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 };"#;
             "TE022",
             "cannot be moved out by field access",
         ),
-        (
-            &format!("{bind} let p: (Label, u32) = (l, 1); let (m, k) := p; }} fn main() {{}}"),
-            "TE017",
-            "tuple destructuring cannot move nested String-owning aggregates",
-        ),
-        // Tuples holding an owner are not yet transported or nested.
-        (
-            &format!("{bind} let p: (Label, u32) = (l, 1); take(p); }} fn main() {{}}"),
-            "TE017",
-            "owned tuple calls cannot transport nested String-owning aggregates",
-        ),
-        (
-            &format!("{bind} let p: (Label, u32) = (l, 1); let q: ((Label, u32), u32) = (p, 2); }} fn main() {{}}"),
-            "TE018",
-            "can only move directly into a new local",
-        ),
     ] {
         f.write("src/main.mb", source);
         let output = f.run(&["build"]);
@@ -294,5 +278,16 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 };"#;
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(code), "{source}: {stderr}");
         assert!(stderr.contains(message), "{source}: {stderr}");
+    }
+    for body in [
+        "let (m, k) := p;",
+        "take(p);",
+        "let q: ((Label, u32), u32) = (p, 2);",
+    ] {
+        let source =
+            format!("{bind} let p: (Label, u32) = (l, 1); {body} }} fn main() {{ make(); }}");
+        f.write("src/main.mb", &source);
+        let output = f.run(&["run"]);
+        assert!(output.status.success(), "{source}: {output:?}");
     }
 }

@@ -1304,3 +1304,19 @@ test fn read_temporary_list_results() {
     assert(indirect().capacity() >= 2u32);
     { temporary_mutable_numbers() };
 }
+
+test fn take_record_and_scalar_entry() {
+    var counts: KeyMap<KeyedNote, i32> = KeyMap::new();
+    let key := KeyedNote { id: 9, note: "stored".concat("") };
+    assert(counts.try_put(key, 42).is_none());
+    let query := KeyedNote { id: 9, note: "lookup" };
+    match counts.take(query.borrow()) {
+        Some(entry) => {
+            let (stored, count) := entry;
+            assert(stored.note.starts_with("stored"));
+            assert(count == 42);
+        }
+        None => assert(false),
+    }
+    assert(counts.len() == 0);
+}

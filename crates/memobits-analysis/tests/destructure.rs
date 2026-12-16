@@ -334,6 +334,10 @@ fn tuples_of_a_string_owning_record_and_a_string_destructure_into_separate_owner
     // The tuple local is consumed by the extraction and never cleaned up
     // itself; the record and the String each get exactly one owner.
     let program = lower_with_pair("let pair := record_pair(); let (named, value) := pair;");
+    check_pair_cleanup(&program, 1);
+}
+
+fn check_pair_cleanup(program: &Program, value_ends: usize) {
     let function = program.functions.last().unwrap();
     let local = |name: &str| {
         function
@@ -357,7 +361,7 @@ fn tuples_of_a_string_owning_record_and_a_string_destructure_into_separate_owner
     };
     assert_eq!(ends(local("pair")), 0);
     assert_eq!(ends(local("named")), 1);
-    assert_eq!(ends(local("value")), 1);
+    assert_eq!(ends(local("value")), value_ends);
     let modes: Vec<UseMode> = function
         .blocks
         .iter()
@@ -371,16 +375,73 @@ fn tuples_of_a_string_owning_record_and_a_string_destructure_into_separate_owner
 }
 
 #[test]
-fn record_tuples_without_direct_string_storage_keep_the_transport_gate() {
+fn record_only_storage_moves_through_calls_and_extraction() {
     let source = format!(
-        "{DECLS} fn main() {{ let text := \"key\".concat(\"\"); \
-         let pair := (Named {{ text: text, count: 1 }}, 2 as u32); let (named, count) := pair; }}"
+        r#"{DECLS}
+        fn make_pair() -> (Named, u32) {{
+            let text := "key".concat("");
+            (Named {{ text: text, count: 1 }}, 2 as u32)
+        }}
+        fn forward(input: (Named, u32)) -> (Named, u32) {{ input }}
+        fn main() {{
+            let original := make_pair();
+            let pair := forward(original);
+            let (named, value) := pair;
+        }}"#
     );
-    let found = lower_module(&parsed(&source), "test", &["main".into()]).expect_err(&source);
+    let program = lower_module(&parsed(&source), "test", &["main".into()]).unwrap();
+    program.validate().unwrap();
+    assert!(memobits_ownership::check_ownership(&program).is_empty());
+    check_pair_cleanup(&program, 0);
+}
+
+#[test]
+fn invalid_record_tuple_edges_fail_ir_and_wasm_validation() {
+    use memobits_ir::{Type, TypeDefKind, TypeId};
+    for through_record in [true, false] {
+        let mut program = lower("let text := \"a\".concat(\"\"); let pair := (Named { text: text, count: 1 }, 2 as u32); let (named, count) := pair;");
+        let tuple = program
+            .types
+            .iter()
+            .position(|d| d.path.module.as_slice() == ["\0tuple"])
+            .unwrap();
+        let record = program
+            .types
+            .iter()
+            .position(|d| d.path.name == "Named")
+            .unwrap();
+        let parent = if through_record { record } else { tuple };
+        let TypeDefKind::Struct { fields } = &mut program.types[parent].kind else {
+            unreachable!()
+        };
+        fields[1].ty = Type::Struct(TypeId(tuple as u32));
+        assert!(!memobits_ir::is_string_owner_transport(
+            &program.types,
+            &Type::Struct(TypeId(tuple as u32))
+        ));
+        assert!(program.validate().is_err());
+        assert!(memobits_wasm::compile(&program, &Default::default()).is_err());
+    }
+}
+
+#[test]
+fn admitted_record_does_not_authorize_unsupported_siblings() {
+    let source = format!(
+        r#"{DECLS}
+        type Wrapped {{ values: (string, string), count: u32 }}
+        fn main() {{
+            let text := "key".concat("");
+            let named := Named {{ text: text, count: 1 }};
+            let values := ("left", "right");
+            let bad := Wrapped {{ values: values, count: 2 }};
+            let pair := (named, bad);
+            let (first, second) := pair;
+        }}"#
+    );
+    let errors = lower_module(&parsed(&source), "test", &["main".into()]).unwrap_err();
     assert!(
-        found.iter().any(|d| d.code.to_string() == "TE017"
-            && d.message
-                .contains("nested String-owning aggregates other than tuples")),
-        "{found:?}"
+        errors.iter().any(|d| d.code.to_string() == "TE017"
+            && d.message.contains("unsupported heap-owning field")),
+        "{errors:?}"
     );
 }
