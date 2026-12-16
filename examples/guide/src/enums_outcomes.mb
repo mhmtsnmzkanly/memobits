@@ -1343,3 +1343,14 @@ test fn pattern_binding_fallback() {
     assert(rectangle_total(Some(Shape::Dot)) == 0);
     assert(rectangle_total(Some(Shape::Rect(5, 7))) == 42);
 }
+
+test fn lazy_optional_assignment() {
+    var timeout: i32? = None;
+    timeout ??= 30;
+    assert((timeout ?? 0) == 30);
+    timeout ??= 42;
+    assert((timeout ?? 0) == 30);
+    var values: array<i32?, 2> = [None, Some(7)];
+    values[0] ??= 42;
+    assert((values[0] ?? 0) == 42);
+}

@@ -345,3 +345,10 @@ fn coalescing_keeps_postfix_propagation_and_nested_option_types() {
         assert!(out.contains(part), "{out}");
     }
 }
+
+#[test]
+fn optional_assignment_is_distinct_from_nested_optional_annotation() {
+    let formatted = fmt("fn f(){var x:i32??=None;x??=Some(42);}");
+    assert!(formatted.contains("x: i32?? = None"), "{formatted}");
+    assert!(formatted.contains("x ??= Some(42)"), "{formatted}");
+}

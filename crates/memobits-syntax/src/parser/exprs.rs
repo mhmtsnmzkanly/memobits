@@ -5,19 +5,41 @@ use crate::ast::{
 };
 
 impl Parser {
-    pub(crate) fn expression_body(&mut self) -> PResult<Block> {
-        let start = self.current().span.start;
-        let tail = self.nested(|p| p.expr(0))?;
+    // Keep the tokens separate in the lexer: `let x: T??=None;` still
+    // ends a nested optional annotation with an ordinary equals sign.
+    fn optional_assignment_ahead(&self) -> bool {
+        self.at("?")
+            && self.next_at("?")
+            && self.current().span.end == self.tokens[self.pos + 1].span.start
+            && self.tokens[self.pos + 1].span.end == self.tokens[self.pos + 2].span.start
+            && matches!(&self.tokens[self.pos + 2].kind, TokenKind::Symbol(s) if s == "=")
+    }
+
+    pub(super) fn assignment_operator(&mut self) -> Option<String> {
+        if self.optional_assignment_ahead() {
+            self.coalescing.push(self.pos);
+            self.advance();
+            self.advance();
+            self.advance();
+            return Some("??=".into());
+        }
         if [
             "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
         ]
         .iter()
-        .any(|symbol| self.at(symbol))
+        .any(|s| self.at(s))
         {
-            let operator = match self.bump().kind {
-                TokenKind::Symbol(symbol) => symbol,
-                _ => unreachable!(),
-            };
+            if let TokenKind::Symbol(s) = self.bump().kind {
+                return Some(s);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn expression_body(&mut self) -> PResult<Block> {
+        let start = self.current().span.start;
+        let tail = self.nested(|p| p.expr(0))?;
+        if let Some(operator) = self.assignment_operator() {
             let value = self.nested(|p| p.expr(0))?;
             let span = self.span(start);
             return Ok(Block {
@@ -557,6 +579,9 @@ impl Parser {
                     },
                 };
                 continue;
+            }
+            if self.optional_assignment_ahead() {
+                break;
             }
             if self.coalescing_ahead() {
                 if minimum > 0 {

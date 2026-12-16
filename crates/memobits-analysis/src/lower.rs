@@ -3046,6 +3046,10 @@ impl<'a> Builder<'a> {
                     operator,
                     value,
                 } => {
+                    if operator == "??=" {
+                        self.lower_optional_assignment(statement.span, target, value);
+                        continue;
+                    }
                     if matches!(target.kind, ExprKind::Index { .. } | ExprKind::Field { .. })
                         || (self.is_whole_owner_overwrite(target, operator)
                             && matches!(self.path(target), PathTarget::Local(local)
@@ -3444,6 +3448,75 @@ impl<'a> Builder<'a> {
                 self.emit(span, InstructionKind::Store { reference, value }, None);
             }
         }
+        Some(())
+    }
+
+    /// Hold one checked place across the tag test and lazy initialization.
+    fn lower_optional_assignment(&mut self, span: Span, target: &Expr, value: &Expr) -> Option<()> {
+        let (root, positions) = self.lower_place(target)?;
+        let place = self.place_reference(root, &positions, Access::Share, target.span)?;
+        let Type::Reference { inner, .. } = self.operand_type(place)? else {
+            return None;
+        };
+        let Type::Enum(id) = *inner else { return None };
+        let mut base = place;
+        base.mode = UseMode::Borrow;
+        let tag = self.emit(
+            span,
+            InstructionKind::EnumTag { base },
+            Some(Type::Primitive(Primitive::U32)),
+        )?;
+        let missing = self.new_block();
+        let done = self.new_block();
+        let edge = |target| Edge {
+            target,
+            arguments: vec![],
+        };
+        self.finish(
+            self.current?,
+            TerminatorKind::Switch {
+                tag: read(tag),
+                ty: id,
+                targets: vec![(0, edge(done)), (1, edge(missing))],
+                default: None,
+            },
+            Some(span),
+        );
+        self.current = Some(missing);
+        let scope = self.owned_locals.len();
+        if let Some(some) = self.construct_variant(value.span, id, 0, std::slice::from_ref(value)) {
+            if self.owns_storage(&Type::Enum(id)) {
+                let staged = self.hidden_local("optional assignment", Type::Enum(id), span);
+                self.initialize_local(staged, consume(some), span);
+                let other = self.place_reference(
+                    op(Source::Local(staged), span),
+                    &[],
+                    Access::Share,
+                    span,
+                )?;
+                self.emit(
+                    span,
+                    InstructionKind::SwapPlaces {
+                        left: place,
+                        right: other,
+                    },
+                    None,
+                );
+            } else {
+                self.emit(
+                    span,
+                    InstructionKind::Store {
+                        reference: place,
+                        value: consume(some),
+                    },
+                    None,
+                );
+            }
+            self.end_owned_locals(scope, span);
+            self.goto(done, vec![], span);
+        }
+        self.owned_locals.truncate(scope);
+        self.current = Some(done);
         Some(())
     }
 
@@ -5747,6 +5820,16 @@ impl<'a> Builder<'a> {
             }
             unreachable!("variant without an inferred type must diverge");
         };
+        self.construct_variant(expr.span, id, variant, arguments)
+    }
+
+    fn construct_variant(
+        &mut self,
+        span: Span,
+        id: memobits_ir::TypeId,
+        variant: u32,
+        arguments: &[Expr],
+    ) -> Option<Operand> {
         let types = self.types;
         let declared = &types[id.0 as usize].variants[variant as usize];
         let mut payload = Vec::with_capacity(arguments.len());
@@ -5783,7 +5866,7 @@ impl<'a> Builder<'a> {
             payload.push(value);
         }
         self.emit(
-            expr.span,
+            span,
             InstructionKind::EnumNew {
                 ty: id,
                 variant,

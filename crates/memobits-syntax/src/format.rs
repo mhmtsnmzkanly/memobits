@@ -1261,6 +1261,9 @@ impl<'a> Formatter<'a> {
         if cur > 0 && self.coalescing[cur - 1] {
             return false;
         }
+        if c == "=" && cur >= 2 && self.coalescing[cur - 2] {
+            return false;
+        }
         if self.coalescing[cur] || (cur >= 2 && self.coalescing[cur - 2]) {
             return true;
         }

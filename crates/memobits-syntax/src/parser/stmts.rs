@@ -548,16 +548,7 @@ impl Parser {
                     statements: assignments,
                     tail: None,
                 })
-            } else if [
-                "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
-            ]
-            .iter()
-            .any(|s| self.at(s))
-            {
-                let operator = match self.bump().kind {
-                    TokenKind::Symbol(s) => s,
-                    _ => unreachable!(),
-                };
+            } else if let Some(operator) = self.assignment_operator() {
                 if self.at("try") {
                     let saved = self.pos;
                     let (try_span, operand, handler) = self.try_parts()?;

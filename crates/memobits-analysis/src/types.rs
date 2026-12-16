@@ -548,7 +548,17 @@ fn flow_block(block: &Block) -> Flow {
             | StatementKind::Destructure { value, .. }
             | StatementKind::TupleDestructure { value, .. }
             | StatementKind::Expression(value) => flow_expr(value),
-            StatementKind::Assign { target, value, .. } => flow_expr(target).then(flow_expr(value)),
+            StatementKind::Assign {
+                target,
+                value,
+                operator,
+            } => {
+                let mut rhs = flow_expr(value);
+                if operator == "??=" {
+                    rhs.falls = true;
+                }
+                flow_expr(target).then(rhs)
+            }
             StatementKind::Return(value) => value
                 .as_ref()
                 .map_or(Flow::STOP, flow_expr)
@@ -2513,6 +2523,20 @@ impl Checker {
                             Ty::Error
                         }
                     };
+                    if operator == "??=" {
+                        let inner = self.option_inner_type(
+                            &target_ty,
+                            target.span,
+                            "`??=` requires a mutable optional target",
+                        );
+                        self.allow_array_value(value);
+                        let actual = self.expr(value, inner.as_ref());
+                        self.reject_extraction(value, &actual);
+                        if let Some(inner) = inner {
+                            self.ensure(&actual, &inner, value.span);
+                        }
+                        continue;
+                    }
                     if operator == "=" {
                         if let ExprKind::Path(path) = &target.kind {
                             if path.len() == 1 {

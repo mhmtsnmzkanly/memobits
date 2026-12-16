@@ -351,6 +351,10 @@ and quoted strings to locals before interpolating them.
   payloads are copied and aggregate payloads are read-only borrows. A named
   local `T?` with primitive `T` is read in place. A consuming match may bind a
   `var fn` payload as mutable.
+- `place ??= value;` evaluates a writable optional place once, including
+  any indices. If it is `None`, evaluate the right side as the payload type
+  and store `Some(value)`. A present value skips the right side entirely.
+  The destination is exclusively reserved during the operation.
 - `try e else [name] { ... }` handles the `Err` (or `None`) case; the handler
   must produce the success type or exit. Without `else`, an error is
   discarded. Postfix `e?` is shorthand for `try e else { return ... }` with
