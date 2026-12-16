@@ -4230,6 +4230,20 @@ impl<'a> Builder<'a> {
         }
     }
 
+    // Projections already extracted into independent owners must still go
+    // through lower_expr. In particular, consuming self may no longer exist.
+    fn optional_base_is_place(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Field { base, name } => {
+                !self.temporary_field_extractions.contains(&self.id(expr))
+                    && !(matches!(&base.kind, ExprKind::Path(path) if path.as_slice() == ["self"])
+                        && self.consuming_self_fields.contains_key(name))
+            }
+            ExprKind::Index { .. } => !self.temporary_index_extractions.contains(&self.id(expr)),
+            _ => matches!(self.ty(expr), Some(Type::Reference { .. })),
+        }
+    }
+
     fn lower_optional_chain(
         &mut self,
         expr: &Expr,
@@ -4240,18 +4254,45 @@ impl<'a> Builder<'a> {
         let span = expr.span;
         let flattened = self.optional_chains[&self.id(expr)];
         let (sink, own_sink) = self.take_value_sink(expr);
-        let source = self.lower_expr(base)?;
-        let Some(opt_ty @ Type::Enum(enum_id)) = self.operand_type(source) else {
-            unreachable!("checked optional chain base")
+        let Some(Type::Enum(result_enum_id)) = self.ty(expr) else {
+            unreachable!("checked optional chain result")
         };
-        let cell = self.hidden_local("optional chain base", opt_ty, span);
-        let moved = self.owned(source)?;
-        self.bind_local(cell, moved, span);
+        // A projected Option belongs to its enclosing place. Hold its address
+        // across the switch, as for an in-place match, so indices run once.
+        let result = &self.types[result_enum_id.0 as usize].variants[0].payload[0];
+        let in_place = self.optional_base_is_place(base)
+            && if arguments.is_some() {
+                self.selected_calls[&self.id(expr)].signature.parameters[0].access == Access::Borrow
+            } else {
+                !flattened
+                    && (matches!(result, Type::Primitive(kind) if *kind != Primitive::Unit)
+                        || self.is_copy_enum(Some(result)))
+            };
+        let base_scope = self.owned_locals.len();
+        let source = if in_place {
+            self.lower_read_receiver(base)?
+        } else {
+            self.lower_expr(base)?
+        };
+        let ty = self.operand_type(source)?;
+        let (enum_id, mode) = match &ty {
+            Type::Reference { inner, .. } if in_place => {
+                let Type::Enum(id) = **inner else {
+                    unreachable!("checked optional place")
+                };
+                (id, UseMode::Borrow)
+            }
+            Type::Enum(id) => (*id, UseMode::Read),
+            _ => unreachable!("checked optional chain base"),
+        };
+        let cell = self.hidden_local("optional chain base", ty, span);
+        let value = self.owned(source)?;
+        self.bind_local(cell, value, span);
+        let mut receiver = op(Source::Local(cell), span);
+        receiver.mode = mode;
         let tag = self.emit(
             span,
-            InstructionKind::EnumTag {
-                base: read(op(Source::Local(cell), span)),
-            },
+            InstructionKind::EnumTag { base: receiver },
             Some(Type::Primitive(Primitive::U32)),
         )?;
         let some_block = self.new_block();
@@ -4281,23 +4322,25 @@ impl<'a> Builder<'a> {
             Some(span),
         );
 
-        let Some(Type::Enum(result_enum_id)) = self.ty(expr) else {
-            unreachable!("checked optional chain result")
-        };
         let payload_ty = self.types[enum_id.0 as usize].variants[0].payload[0].clone();
-
         self.current = Some(some_block);
-        let extracted = self.emit(
-            span,
-            InstructionKind::VariantExtract {
-                base: consume(op(Source::Local(cell), span)),
-                variant: 0,
-                field: 0,
-            },
-            Some(payload_ty.clone()),
-        )?;
-        let payload_local = self.hidden_local("optional chain payload", payload_ty.clone(), span);
-        self.bind_local(payload_local, consume(extracted), span);
+        let payload_local = if in_place {
+            self.variant_reference(receiver, 0, 0, payload_ty, span)?
+        } else {
+            let extracted = self.emit(
+                span,
+                InstructionKind::VariantExtract {
+                    base: consume(receiver),
+                    variant: 0,
+                    field: 0,
+                },
+                Some(payload_ty.clone()),
+            )?;
+            let local = self.hidden_local("optional chain payload", payload_ty, span);
+            self.bind_local(local, consume(extracted), span);
+            local
+        };
+        let payload_ty = self.function.locals[payload_local.0 as usize].ty.clone();
         let payload_scope = self.owned_locals.len();
         let payload_is_owned_heap =
             matches!(payload_ty, Type::String | Type::List(_) | Type::Box(_))
@@ -4416,6 +4459,10 @@ impl<'a> Builder<'a> {
         }
 
         self.current = Some(join_block);
+        if in_place {
+            self.end_owned_locals(base_scope, span);
+            self.owned_locals.truncate(base_scope);
+        }
         if sink.is_some() {
             return self.finish_value_sink(expr, own_sink, true);
         }

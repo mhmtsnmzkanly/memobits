@@ -1206,6 +1206,30 @@ test fn optional_chaining_fields_methods_and_short_circuit() {
     assert(calls == 1);
 }
 
+// A read through an optional field leaves the enclosing record available.
+test fn optional_projection_reads_in_place() {
+    let branch := OptionalBranch { leaf: Some(OptionalLeaf { value: 40 }) };
+    assert((branch.leaf?.value ?? 0) == 40);
+    assert((branch.leaf?.add(2) ?? 0) == 42);
+    assert((branch.leaf?.maybe_value() ?? 0) == 40);
+    let moved := branch;
+    assert((moved.leaf?.value ?? 0) == 40);
+    let empty := OptionalBranch { leaf: None };
+    var calls := 0;
+    let bump := fn() -> i32 { calls++; 1 };
+    assert(empty.leaf?.add(bump()).is_none());
+    assert(calls == 0);
+}
+
+test fn optional_index_is_evaluated_once() {
+    let slots: array<OptionalLeaf?, 2> = [Some(OptionalLeaf { value: 42 }), None];
+    var calls := 0;
+    let index := fn() -> i32 { calls++; 0 };
+    assert((slots[index()]?.value ?? 0) == 42);
+    assert(calls == 1);
+    assert(slots[1]?.value.is_none());
+}
+
 type MatchMeter { count: u32 } extend {
     fn value(borrow self) -> u32 { self.count }
 }

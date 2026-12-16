@@ -849,7 +849,7 @@ impl<'a> Builder<'a> {
     }
     /// `variant_reference_operand`, held in a hidden reference local so the
     /// decision tree can use it in later blocks.
-    fn variant_reference(
+    pub(super) fn variant_reference(
         &mut self,
         base: Operand,
         variant: u32,

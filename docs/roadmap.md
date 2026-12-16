@@ -11,22 +11,23 @@ and [status histogram](../examples/apps/log-analyzer/README.md) exercise
 Core collections on small inputs. Neither establishes a need for a new
 storage layout.
 
+The [TE018 regression](../examples/topics/structs/src/main.mb) now reads
+an optional record field in place. [Fixed-pool coverage](../crates/memobits-cli/tests/alloc_layer.rs)
+checks cleanup for temporary parents.
+
 ## Work list
 
-1. **E6 finding.** Fix [TE018 for optional record fields](language/known-limits.md#optional-fields-inside-records).
-   Test reading a projected optional once without moving or leaking its
-   parent. Keep IR validation intact.
-2. **Recommended measurement.** Replay the same editor edits on an idle runner.
+1. **Recommended measurement.** Replay the same editor edits on an idle runner.
    [E2](compiler/research.md#compiler-and-editor)
    improved median latency but p95 rose from 101.81 to 107.49 ms on a shared
    host. Measure queue time, parsing and semantic checks separately. Verify
    cancellation and stale results before considering a production cache.
-3. **Accepted language work.** Contextual payload variants remain open under
+2. **Accepted language work.** Contextual payload variants remain open under
    [section 15](language/rules.md#15-accepted-not-implemented). Start with
    [contextual unit variants](../examples/guide/src/enums_outcomes.mb).
    Specify inference, evaluation order, ownership and ambiguous cases before
    implementation. Cover both valid programs and diagnostics.
-4. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
+3. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
    or new Core APIs when an application demonstrates a need. Additional host
    services follow [WP-08a](#host-capabilities).
 

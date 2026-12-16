@@ -1120,6 +1120,42 @@ fn main() -> i32 {
 }
 
 #[test]
+fn optional_projection_releases_temporary_parent_on_both_edges() {
+    let project = make_fixture(
+        "allocator='fixed'\nfixed_heap_pages = 1",
+        r#"type Size { width: i32 }
+type Panel { size: Size?, label: string } extend {
+    fn take(self) -> i32 {
+        let label := self.label;
+        (self.size?.width ?? 0) + label.len() as i32
+    }
+}
+fn panel(present: bool) -> Panel {
+    let size: Size? = if present { Some(Size { width: 42 }) } else { None };
+    Panel { size: size, label: "temporary".concat(" panel") }
+}
+fn width(p: borrow Panel) -> i32 { p.size?.width ?? 0 }
+fn main() -> i32 {
+    let kept := panel(true);
+    loop i in 0..4096 {
+        assert((panel(true).size?.width ?? 0) == 42);
+        assert(panel(false).size?.width.is_none());
+    }
+    assert(panel(true).take() == 57);
+    assert(kept.label.len() == 15);
+    width(kept.borrow())
+}"#,
+    );
+    let bytes = project.artifact("optional-projection.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "optional-projection.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn outcome_predicates_release_owned_temporary_receivers_once() {
     let project = make_fixture(
         "allocator='fixed'\nfixed_heap_pages = 1",

@@ -6,16 +6,6 @@ This page describes current limits and practical alternatives. See the
 [compiler research](../compiler/research.md) for measurements. Check the diagnostic message and source location because
 a code can have several causes.
 
-## Optional fields inside records
-
-Reading `panel.size?.width` with a field of type `Size?` currently
-produces TE018 during IR validation. The compiler tries to load the
-whole optional value through a read-only reference. Destructure the
-owned panel first and read `size?.width ?? 0` on the local as in the
-[panel test](../../examples/topics/structs/src/main.mb). This workaround
-consumes the panel. A fix should also cover missing sizes, a present
-size and later use of the original record.
-
 ## Intentional rules and practical alternatives
 
 | Situation | Current rule / alternative |

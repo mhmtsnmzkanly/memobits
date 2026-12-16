@@ -18,6 +18,15 @@ analysis, and ownership checking run as separate checks. See the
 | [Emission](../../crates/memobits-wasm/src/lib.rs) | Check raw input independently, including ownership and export rules | Reject invalid programs before encoding |
 | [Function erasure](../../crates/memobits-wasm/src/function_values.rs) | In debug builds compare blocks, entry, parameter slots, spans, erased signatures, local and value types and indirect-call records with validated input | Fail verification before encoding if the conversion breaks its contract |
 
+For a copyable field read such as `panel.size?.width`, lowering saves
+the address of the optional field once. `EnumTag` reads through that
+borrow. Only the `Some` edge takes a `VariantAddr` and reads the field.
+The parent remains available, and a temporary parent is released after
+the edges join. The same path supports indexed places and borrowed
+receiver methods. Owned receivers retain their consuming extraction.
+See the [regression tests](../../crates/memobits-analysis/tests/outcomes.rs)
+and [fixed-pool checks](../../crates/memobits-cli/tests/alloc_layer.rs).
+
 IR spans use half-open byte ranges. Zero-width spans and absent optional
 locations are valid. Reversed ranges are rejected. The IR has no source
 text, so file bounds and UTF-8 boundaries require the caller's source

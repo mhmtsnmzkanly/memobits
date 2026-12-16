@@ -1,8 +1,9 @@
 # Structs project
 
-The panel test combines a default padding field with optional access
-(`size?.width` after destructuring the panel) and a fallback. It covers
-missing, narrow and explicitly padded layouts. See the [current limit](../../../docs/language/known-limits.md#optional-fields-inside-records).
+The panel test reads `panel.size?.width ?? 0` and then uses
+`panel.padding` on the same record. It covers missing, narrow and
+explicitly padded layouts. The [guide](../../guide/src/enums_outcomes.mb)
+also checks indexed access and skipped method arguments.
 
 `main::main` declares a
 `Size` struct with `i32`, `bool` and `u8` fields, and uses `Point` from

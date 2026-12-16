@@ -831,6 +831,31 @@ fn borrow_option_loan_is_live_only_on_branches_that_use_it() {
 }
 
 #[test]
+fn optional_field_reads_leave_the_enclosing_record_available() {
+    let program = lower(
+        "
+        type Size { width: i32 }
+        type Panel { size: Size?, padding: i32 }
+        type Signal [Go, Stop]
+        type Light { state: Signal }
+        type Gate { light: Light? }
+        fn borrowed(value: borrow Size?) -> i32 { value?.width ?? 0 }
+        fn width(panel: Panel) -> i32 {
+            let w := panel.size?.width ?? 0;
+            assert(borrowed(panel.size.borrow()) == w);
+            w - panel.padding
+        }
+        fn main() -> i32 {
+            let gate := Gate { light: Some(Light { state: Signal::Go }) };
+            assert((gate.light?.state ?? Signal::Stop) == Signal::Go);
+            width(Panel { size: Some(Size { width: 44 }), padding: 2 })
+        }
+        ",
+    );
+    assert!(memobits_ownership::check_ownership(&program).is_empty());
+}
+
+#[test]
 fn optional_chaining_supports_fields_flattening_and_rejects_non_option() {
     let valid = "
         type Inner { pub x: i32, pub maybe: i32? }

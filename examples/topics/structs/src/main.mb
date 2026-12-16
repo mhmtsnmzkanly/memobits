@@ -111,9 +111,8 @@ type Panel {
 }
 
 fn content_width(panel: Panel) -> i32 {
-    let Panel { size: size, padding: padding } := panel;
-    let width := size?.width ?? 0;
-    let inset := padding * 2;
+    let width := panel.size?.width ?? 0;
+    let inset := panel.padding * 2;
     if width > inset { width - inset } else { 0 }
 }
 
