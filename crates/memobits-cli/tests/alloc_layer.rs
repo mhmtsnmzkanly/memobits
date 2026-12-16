@@ -1904,3 +1904,42 @@ fn main() -> i32 {
     succeeds(&run);
     assert_eq!(stdout(&run), "Result: i32(42)\n");
 }
+
+#[test]
+fn record_updates_release_replaced_fields_and_staged_overrides() {
+    let project = make_fixture(
+        "allocator='fixed'\nfixed_heap_pages = 1",
+        r#"type Packet { data: List<u8>, tag: u32 }
+fn payload() -> List<u8> {
+    var bytes: List<u8> = [];
+    bytes.reserve(4096);
+    bytes.push(42);
+    bytes
+}
+fn load(ok: bool) -> Packet ! Error {
+    if !ok { return Err(Error { code: 7 }); }
+    Ok(Packet { data: payload(), tag: 42 })
+}
+fn read(ok: bool) -> u32 ! Error {
+    let packet := Packet { data: payload(), ..load(ok)? };
+    assert(packet.data[0] == 42);
+    Ok(packet.tag)
+}
+fn main() -> i32 {
+    loop i in 0..100 {
+        let failed := read(false);
+        assert(failed.is_err());
+        let n := try read(true) else { return 0; };
+        assert(n == 42);
+    }
+    42
+}"#,
+    );
+    let bytes = project.artifact("record-update.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "record-update.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}

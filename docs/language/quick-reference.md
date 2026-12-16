@@ -40,6 +40,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Range modifiers | `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Both modifiers are optional. |
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` or `Point { x, y }` |
+| Record update | `Settings { volume: 80, ..settings }` consumes the base. Calls such as `..Settings::default()` and `..load()?` also work. |
 | Contextual unit variant | `let state: State = Ready;` or `state == Ready` when the enum type is known. |
 | Contextual payload | `let shape: Shape = Circle(4);` or `match shape { Circle(r) => r, _ => 0 }` |
 | Contextual record | `let p: Point = { x: 42, y: 0 };` uses the expected type. `let p := { x: 42 };` makes an anonymous record. |

@@ -4138,7 +4138,7 @@ impl Checker {
 
     /// `expr.copy()`: a fresh owned value of a primitive type. The receiver is
     /// only read; a primitive behind a reference is copied out of it.
-    fn copy_conversion(&mut self, expression: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+    fn copy_conversion(&mut self, expression: &Expr, receiver: Ty, arguments: &[Expr]) -> Ty {
         if !arguments.is_empty() {
             self.error(
                 10,
@@ -4148,10 +4148,8 @@ impl Checker {
             for argument in arguments {
                 self.expr(argument, None);
             }
-            self.expr(base, None);
             return Ty::Error;
         }
-        let receiver = self.expr(base, None);
         match read_type(receiver) {
             ty @ Ty::Primitive(kind) if kind != "Unit" => ty,
             ty @ (Ty::Never | Ty::Error) => ty,
@@ -9788,8 +9786,28 @@ impl Checker {
                         return self.reference_conversion(expr, base, arguments, access, expected);
                     }
                     if name == "copy" {
+                        self.allow_array_value(base);
+                        let receiver = self.expr(base, None);
+                        if matches!(read_type(receiver.clone()), Ty::Struct(..) | Ty::Enum(..))
+                            && self
+                                .extension_candidates
+                                .iter()
+                                .any(|c| c.interface.is_none() && c.methods.contains_key(name))
+                        {
+                            return self.resolve_inherent_method_call(
+                                expr,
+                                base,
+                                receiver,
+                                name,
+                                type_arguments,
+                                arguments,
+                                expected,
+                                id,
+                                false,
+                            );
+                        }
                         *builtin_method = Some(BuiltinMethod::Copy);
-                        return self.copy_conversion(expr, base, arguments);
+                        return self.copy_conversion(expr, receiver, arguments);
                     }
                     if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
                         let method = if name == "to_utf8_string" {
@@ -10052,6 +10070,20 @@ impl Checker {
                 fields,
             } => {
                 let contextual = path.is_empty() && type_arguments.is_empty();
+                let update = fields
+                    .last()
+                    .is_some_and(|field| field.name == memobits_syntax::RECORD_BASE);
+                if update
+                    && contextual
+                    && !matches!(expected, Some(Ty::Struct(id, _)) if !self.table.info(*id).module.starts_with('\0'))
+                {
+                    self.error(
+                        23,
+                        expr.span,
+                        "record update requires a named or expected record type",
+                    );
+                    return Ty::Error;
+                }
                 let target = if contextual {
                     match expected {
                         Some(ty @ Ty::Struct(id, _))
@@ -10088,6 +10120,14 @@ impl Checker {
                         None
                     }
                 };
+                if update
+                    && (matches!(target, Ty::Tuple(..))
+                        || info_storage
+                            .as_ref()
+                            .is_some_and(|info| info.module.starts_with('\0')))
+                {
+                    self.error(23, expr.span, "record update requires a nominal record");
+                }
                 let info = info_storage.as_ref();
                 if info.is_some_and(|info| info.bodyless) {
                     self.error(
@@ -10103,7 +10143,7 @@ impl Checker {
                 // Written fields precede declaration-ordered defaults. The resolver
                 // already expanded defaults for explicit constructors.
                 let mut defaults = Vec::new();
-                if let Some(info) = info.filter(|_| contextual) {
+                if let Some(info) = info.filter(|_| contextual && !update) {
                     for field in &info.fields {
                         if let Some(helper) = &field.default_helper {
                             if !fields.iter().any(|init| init.name == field.name) {
@@ -10136,6 +10176,13 @@ impl Checker {
                     {
                         // The literal already failed resolution. A generated
                         // default has no concrete type arguments to check.
+                        continue;
+                    }
+                    if init.name == memobits_syntax::RECORD_BASE {
+                        self.allow_array_value(&init.value);
+                        let actual = self.expr(&init.value, Some(&target));
+                        self.reject_extraction(&init.value, &actual);
+                        self.ensure(&actual, &target, init.value.span);
                         continue;
                     }
                     let declared = info
@@ -10183,7 +10230,7 @@ impl Checker {
                         .filter(|field| !seen.contains(&field.name.as_str()))
                         .map(|field| field.name.as_str())
                         .collect();
-                    if !missing.is_empty() {
+                    if !update && !missing.is_empty() {
                         self.error(
                             23,
                             expr.span,

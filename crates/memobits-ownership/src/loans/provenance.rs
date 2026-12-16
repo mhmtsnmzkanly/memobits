@@ -244,6 +244,37 @@ pub(super) fn transfer_provenance(
     consts: &[Option<u128>],
 ) -> bool {
     let Some(output) = instruction.output else {
+        // A record update exchanges a field with a staging local. If the
+        // field carries the record's one borrowed Option, its source loan
+        // follows the contents, not the addresses used for the exchange.
+        if let InstructionKind::SwapPlaces { left, right } = &instruction.kind {
+            let owner = |operand: &Operand| {
+                let memobits_ir::Type::Reference { inner, .. } = type_at(function, operand.source)?
+                else {
+                    return None;
+                };
+                if !is_borrow_option(program, inner) {
+                    return None;
+                }
+                let roots = &state.get(slot(operand.source, function)?)?.roots;
+                // Borrow also carries the underlying string's roots.
+                // Only the container itself is a destination of the swap.
+                let mut holders = roots.iter().filter_map(|place| {
+                    let Root::Local(id) = place.root else {
+                        return None;
+                    };
+                    let local = function.locals.get(id as usize)?;
+                    is_borrow_option(program, &local.ty).then_some(id as usize)
+                });
+                let holder = holders.next()?;
+                holders.next().is_none().then_some(holder)
+            };
+            if let (Some(a), Some(b)) = (owner(left), owner(right)) {
+                let changed = state[a] != state[b];
+                state.swap(a, b);
+                return changed;
+            }
+        }
         if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
             let target_index = target.0 as usize;
             let new = operand_provenance(function, state, value);

@@ -96,7 +96,11 @@ impl Defaults {
         imports: &Imports,
         reexports: &BTreeMap<Key, Key>,
     ) {
-        if self.fields.is_empty() {
+        if self.fields.is_empty()
+            || fields
+                .last()
+                .is_some_and(|field| field.name == memobits_syntax::RECORD_BASE)
+        {
             return;
         }
         let resolve = |module: &str, path: &[String]| {

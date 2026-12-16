@@ -94,15 +94,16 @@ See the [artifact header](artifact-header.md) for the execution metadata.
 - Structs, tuples, enums with payloads, arrays, `string`, `List`, `Box` and
   function values move on owned assignment, owned parameters and returns.
   A moved-from binding cannot be used (BE001).
-- `expr.copy()` reads its receiver and produces a fresh value. Only
-  copyable types can support this operation. It is optional for primitives.
+- Built-in `expr.copy()` reads a primitive value, including through a
+  reference. A record or enum may define an inherent method named
+  `copy`. It is an ordinary explicit call and does not make the type
+  implicitly copyable.
 - Module-level `const NAME: T = expr;` (and `pub const`) is evaluated at
   compile time with checked arithmetic and inlined at every use. Constant
   arrays of scalars and nested constant arrays are allowed up to 4096
   elements, depth 8 and expression depth 64.
 
-**Limits.** Explicit `.copy()` currently accepts non-Unit primitives only,
-including through a reference. There is no copy-on-write, global mutable
+**Limits.** The built-in copy operation accepts non-Unit primitives only. There is no copy-on-write, global mutable
 storage or `static`.
 
 ## 3. Types
@@ -146,6 +147,11 @@ records and generics.
   Without such a target it remains an anonymous record. Giving a previously
   inferred record a nominal type later is a type mismatch (TE002).
   A leading field name and colon distinguish a record from a block.
+  A final `..base` supplies all omitted fields from an owned value of the
+  same record type. Evaluate explicit fields in source order, then the
+  base once. Move the base, release replaced fields and keep all other
+  fields without running defaults or cloning. Ordinary construction
+  visibility applies. A call or propagation expression can supply the base.
   In a named literal or after that first explicit field, a bare field
   `x` means `x: x` with ordinary lookup, evaluation order and moves.
   `{ x }` alone stays a block.

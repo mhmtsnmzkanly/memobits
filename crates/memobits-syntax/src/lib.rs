@@ -17,6 +17,9 @@ pub use core_library::core_module;
 pub const SELF_CONSTRUCTOR: &str = "\0self-constructor";
 /// An unspellable binding for a contextual List construction block.
 pub const LIST_BUILDER: &str = "\0list-builder";
+/// Unspellable field name for a final record update operand. Keeping it in
+/// source order lets ordinary expression walks visit it exactly once.
+pub const RECORD_BASE: &str = "\0record-base";
 mod interpolation;
 mod lexer;
 pub mod numeric;

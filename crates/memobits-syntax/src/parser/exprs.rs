@@ -328,6 +328,19 @@ impl Parser {
         let mut fields = Vec::new();
         while !self.at("}") && !self.eof() {
             let start = self.current().span.start;
+            if self.eat("..") {
+                let value = self.expr(0)?;
+                fields.push(FieldInit {
+                    span: self.span(start),
+                    name: crate::RECORD_BASE.into(),
+                    value,
+                });
+                self.eat(",");
+                if !self.at("}") {
+                    return self.fail("the record update base must be last");
+                }
+                break;
+            }
             let name = self.name()?;
             let value = if self.at(",") || self.at("}") {
                 Node {

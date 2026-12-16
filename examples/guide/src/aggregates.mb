@@ -558,3 +558,24 @@ test fn field_shorthand_moves_owners_and_copies_scalars() {
     let block := { tag };
     assert(block == tag);
 }
+
+// Explicit fields run before the final owned base. A method can build a
+// fresh base when the caller still needs the original.
+type DisplayMode { width: u32 = 80, height: u32 = 24 }
+
+extend DisplayMode {
+    fn default() -> Self { DisplayMode {} }
+    fn copy(borrow self) -> Self {
+        DisplayMode { width: self.width, height: self.height }
+    }
+}
+
+test fn record_update_expressions() {
+    let mode := DisplayMode { width: 120, ..DisplayMode::default() };
+    let taller := DisplayMode { height: 42, ..mode.copy() };
+    assert(mode.height == 24);
+    assert(taller.width == 120);
+    assert(taller.height == 42);
+    let compact := DisplayMode { width: 40, ..taller };
+    assert(compact.height == 42);
+}

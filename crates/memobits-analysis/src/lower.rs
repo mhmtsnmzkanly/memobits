@@ -5700,6 +5700,54 @@ impl<'a> Builder<'a> {
                 };
                 let types = self.types;
                 let definition = &types[id.0 as usize];
+                if let Some((base, overrides)) = fields
+                    .split_last()
+                    .filter(|(base, _)| base.name == memobits_syntax::RECORD_BASE)
+                {
+                    let scope = self.owned_locals.len();
+                    let result = (|| {
+                        // Capture overrides before evaluating the base. A failed
+                        // call or propagation must release already staged owners.
+                        let mut staged = Vec::with_capacity(overrides.len());
+                        for field in overrides {
+                            let slot = struct_field_index(definition, &field.name)?;
+                            let local =
+                                self.stage_replacement(&field.value, &definition.fields[slot].ty)?;
+                            staged.push((slot, local, field.span));
+                        }
+                        let owner = self.stage_replacement(&base.value, &Type::Struct(id))?;
+                        let root = op(Source::Local(owner), expr.span);
+                        for (slot, local, span) in staged {
+                            // Each temporary takes the old field and drops it at
+                            // scope exit. Omitted fields stay in the moved base.
+                            self.swap_into_place(
+                                root,
+                                &[Projection::FieldSlot(slot as u32)],
+                                local,
+                                span,
+                            )?;
+                        }
+                        Some(owner)
+                    })();
+                    let Some(owner) = result else {
+                        self.owned_locals.truncate(scope);
+                        return None;
+                    };
+                    // Forward the whole local directly. Heap records cannot
+                    // escape via a temporary SSA capture at this point.
+                    let retained = self.owned_locals[scope..]
+                        .iter()
+                        .position(|id| *id == owner);
+                    if let Some(index) = retained {
+                        self.owned_locals.remove(scope + index);
+                    }
+                    self.end_owned_locals(scope, expr.span);
+                    self.owned_locals.truncate(scope);
+                    if retained.is_some() {
+                        self.owned_locals.push(owner);
+                    }
+                    return Some(consume(op(Source::Local(owner), expr.span)));
+                }
                 // Evaluate and capture every initialiser in source order, then
                 // hand them to StructNew in declaration order.
                 let scope_start = self.owned_locals.len();

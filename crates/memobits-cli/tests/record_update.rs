@@ -1,0 +1,116 @@
+#[path = "common/app.rs"]
+mod app_support;
+mod common;
+use app_support::app_fixture;
+
+#[test]
+fn updates_run_in_order_and_propagate_a_failed_base() {
+    let f = app_fixture("update-order", "update");
+    assert_eq!(
+        f.result(
+            r#"
+type Settings { count: i32, level: i32 = 3 }
+fn step(log: share List<i32>, n: i32) -> i32 { log.push(n); n }
+fn load(log: share List<i32>, fail: bool) -> Settings ! Error {
+    log.push(3);
+    if fail { return Err(Error { code: 7 }); }
+    Ok(Settings { count: 0, level: 40 })
+}
+fn update(log: share List<i32>, fail: bool) -> Settings ! Error {
+    Ok(Settings { count: step(log, 2), ..load(log, fail)? })
+}
+fn main() -> i32 {
+    var log: List<i32> = [];
+    let s := try update(log.share(), false) else { return 0; };
+    assert(log.len() == 2);
+    assert(log[0] == 2);
+    assert(log[1] == 3);
+    let failed := update(log.share(), true);
+    assert(failed.is_err());
+    s.count + s.level
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
+}
+
+#[test]
+fn replacing_owned_fields_keeps_omitted_owners() {
+    let f = app_fixture("update-owners", "update");
+    assert_eq!(
+        f.result(
+            r#"
+type Row { title: string, values: List<i32> }
+fn main() -> i32 {
+    let row := Row { title: "old", values: [42] };
+    let changed := Row { title: "replacement", ..row };
+    assert(changed.title.len() == 11);
+    changed.values[0]
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
+}
+
+#[test]
+fn update_requires_a_unique_final_owned_base() {
+    let f = app_fixture("update-diagnostics", "update");
+    for (body, code, text) in [
+        ("let t := S { ..s, x: 0 };", "SE002", "last"),
+        ("let t := S { x: 1, x: 2, ..s };", "TE023", "more than once"),
+        ("let t := S { x: 1, ..3 };", "TE002", "expected S"),
+        ("let t := S { ..s }; return s.x;", "BE001", "move"),
+    ] {
+        f.rejects(
+            &format!("type S {{ x: i32 }} fn main() -> i32 {{ let s := S {{ x: 1 }}; {body} 0 }}"),
+            code,
+            text,
+        );
+    }
+}
+
+#[test]
+fn updated_views_retain_the_new_source_loan() {
+    let f = app_fixture("update-view", "update");
+    f.rejects(
+        r#"
+type R { view: (borrow string)? }
+fn main() -> i32 {
+    var a := "hello";
+    let r := R { view: None };
+    let t := R { view: a.view(0,2), ..r };
+    a.push_str("!");
+    match t.view { Some(v) => v.len() as i32, None => 0 }
+}
+"#,
+        "BE005",
+        "borrow",
+    );
+}
+
+#[test]
+fn generic_context_and_borrowed_base() {
+    let f = app_fixture("update-context", "update");
+    assert_eq!(f.result("type S<T> { a: T, b: T } fn main() -> i32 { let s := S<i32> { a: 1, b: 2 }; let t: S<i32> = { a: 40, ..s }; t.a + t.b }"), "Result: i32(42)");
+    f.rejects(
+        "type S { x: i32 } fn bad(s: borrow S) -> S { S { ..s } } fn main() -> i32 { 0 }",
+        "TE017",
+        "reference",
+    );
+}
+
+#[test]
+fn omitted_private_fields_still_require_construction_visibility() {
+    let f = app_fixture("update-private", "update");
+    f.write(
+        "src/other.mb",
+        "pub type S { pub x: i32, y: i32 } pub fn make() -> S { S { x: 1, y: 2 } }",
+    );
+    f.rejects(
+        "use other::{S,make}; fn main() -> i32 { let t := S { x: 3, ..make() }; t.x }",
+        "TE025",
+        "private",
+    );
+}

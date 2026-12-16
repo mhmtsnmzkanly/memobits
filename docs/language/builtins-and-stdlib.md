@@ -39,7 +39,7 @@ built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`, and Core 
 | --- | --- | --- | --- |
 | `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner or reference, including primitive fields, tuple slots and elements. A direct internal call can also borrow a supported temporary such as an owned call result or an interpolating literal. Deref-coerces `Box<T>` when `borrow T` is expected. |
 | `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a `var` owner, a `share` parameter or an aggregate field or element of one. Primitive fields, tuple slots and elements of a named owner can be shared only as immediate `share` arguments (TE017 otherwise). A direct internal call can share a supported temporary owner or projection for that call only. Deref-coerces `Box<T>` when `share T` is expected. |
-| `expr.copy()` | `T` | `core` | Explicit value copy for non-`Unit` primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`, `char`), reading through references if needed. Rejected for aggregates (`TE017`). |
+| `expr.copy()` | `T` | `core` | Explicit value copy for non-`Unit` primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`, `char`), reading through references if needed. Aggregates have no automatic copy operation. A record or enum can define its own `copy` method. |
 
 ## Text: `string`, `char`, and UTF-8 byte conversions
 
