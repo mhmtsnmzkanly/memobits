@@ -1,7 +1,6 @@
-# Component Model interface contract for S5-2b
+# Component Model interface contract
 
-Status: bounded S5-2b slices shipped, updated 2026-12-06. Experimental
-application components support scalar/Unit results, primitive `T?` through
+Experimental application components support scalar/Unit results, primitive `T?` through
 thirty-two nested levels, and `T ! Error` / `T ?! Error` for bool, char,
 integer or float `T` with root or supported derived `Error`. Library
 Components support the bounded signatures listed below. This is not the
@@ -24,7 +23,7 @@ Those adapters copy values across the boundary and clean owned values through
 canonical `post-return`. The private format is not a WIT
 or canonical ABI contract: a Component Model boundary needs its own validated
 adapter, rather than treating the private entry result as a canonical result.
-See [artifact output](../compiler/architecture.md#artifact-output) and [outcome implementation](../compiler/features/outcome-implementation.md).
+See [artifact output](../compiler/architecture.md#artifact-output) and [outcome implementation](../compiler/architecture.md#runtime-engines-and-entry-adapters).
 
 ## WIT type mapping and boundaries
 

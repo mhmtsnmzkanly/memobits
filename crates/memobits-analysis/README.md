@@ -51,8 +51,8 @@ indexed reads and writes, whole-array moves, array-valued branches/results,
 internal owned/borrow/share calls, and row loans. Repetition `[e; N]` evaluates
 the initializer once per element; zero count evaluates it zero times. Moving an
 aggregate row out of an array, storing mutable references to primitive elements and other
-unsupported array forms remain rejected. See the fixed-array implementation
-document for the complete supported boundary.
+unsupported array forms remain rejected. See the [collection rules](../../docs/language/rules.md#10-collections-and-box)
+and the [collection tests](../../examples/guide/src/collections.mb).
 
 ## Structs and type aliases
 
@@ -115,7 +115,7 @@ makes the last extraction `Consume` the whole value, so a source local is moved 
 on later use) and a call result or literal is simply consumed. A struct with no fields
 is consumed by a `Capture`.
 
-Enums (B1, `docs/compiler/features/enum-implementation.md`). `type Shape [ Empty, Circle(f64),
+Enums. `type Shape [ Empty, Circle(f64),
 Rect(i32, i32) ]` is a nominal type in the same table and id space as structs
 (`TypedModule::types` holds `TypeFact`s with `fields` or `variants`). Payloads are
 non-Unit primitives, arrays, structs and enums in any nesting; an empty enum is TE027 and
@@ -130,7 +130,7 @@ whole-value aggregates everywhere structs are (bindings, moves, parameters, resu
 joins, fields, array elements, repetition); there is no equality or field access (TE007/TE024). Lowering emits `EnumNew { ty, variant, payload }`; `FunctionFacts::
 variant_uses` records which expressions are variant constructions.
 
-`match` on owned enums (B2, "B2 checkpoint" in `docs/compiler/features/enum-implementation.md`). The
+`match` on owned enums. The
 scrutinee is an owned local, a call result, a construction or a block/`if`/`match` yielding an
 enum (a reference or element/field place is a borrowing match, see below). Patterns are flat: `Enum::Variant`,
 `Enum::Variant(a, _)`, `_`; a pattern of another enum, an unknown variant, a bare identifier,
@@ -144,7 +144,7 @@ block per arm, extracts each arm's bound payloads with `VariantExtract` (the las
 cell) and joins arm values through a block parameter like `if`. `==`/`!=` on enums stays TE007
 and suggests `match`.
 
-Borrowing `match` (B3, "B3 checkpoint"). A scrutinee whose type is a reference to an enum
+Borrowing `match`. A scrutinee whose type is a reference to an enum
 (`borrow`/`share` parameter or binding, `.borrow()`/`.share()`) or that is an element/field
 place (`a[i]`, `l.shape`) is matched in place (`MatchFact::borrowed`): nothing is consumed,
 primitive payload bindings are copies, aggregate payload bindings are `borrow T` reference

@@ -1,9 +1,7 @@
-# Local package dependencies (S5-3)
+# Local package dependencies
 
-Status: local source and binary dependency support and local lock v1 are
-implemented; remote distribution remains deferred (updated 2026-12-06). This document turns
-the accepted PKG-03/04 manifest rules into a local linking contract. It does
-not add remote fetching or promise a stable cross-language ABI.
+Memobits supports local source and binary dependencies with lock format v1.
+Remote distribution is deferred. The linking contract is private to Memobits.
 
 ## Identity and references
 

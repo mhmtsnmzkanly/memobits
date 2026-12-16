@@ -404,7 +404,7 @@ Imagine an editor checking an unsaved change to `todo.mb`.
 3. For a build, follow [lower and emit](../../crates/memobits-compiler/README.md).
    The backend checks ownership before emission. The client handles final
    packaging and execution. If checking succeeds but a title disappears
-   at runtime, inspect [heap cleanup](../compiler/owned-heap-foundation.md)
+   at runtime, inspect [heap cleanup](../compiler/architecture.md#owner-cleanup)
    around the transfer and the next read.
 
 For a regression, test the narrowest failing layer first. Add a neighboring

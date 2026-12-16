@@ -213,7 +213,7 @@ the call stack; building one with recursive user code is still bounded by the st
 Built-in String/List methods (`len`, `get`, `contains`, `index_of`, `push`, `pop`,
 `clear`, `byte_at`, ...) act on the value inside a named box (writes need a `var` box or
 a `share` parameter); `push_str`/`concat` do not, and `Box` has no `[prelude]` mapping.
-See `docs/compiler/features/box.md` and `examples/apps/tree`.
+See [recursive release](../../docs/compiler/architecture.md#recursive-owner-release) and the [tree example](../../examples/apps/tree/README.md).
 Owned closures (H5): an anonymous function with captures written where an owned `fn(...)`
 value is expected (function result, annotated `let`/`var`, struct field, enum payload,
 tuple/array/List element, `T?`, owned argument) captures by move into a heap environment
@@ -380,8 +380,8 @@ borrow of a named struct owner and read its fields. The caller retains
 cleanup. String fields support borrowed reads and
 replacement on a mutable local using a named owned String, a literal, a
 direct concat, or a direct internal String-returning call. See the
-[local struct example](../../examples/guide/src/main.mb)
-and its [Wasm limits](../../docs/compiler/owned-heap-foundation.md#local-structs-with-string-fields).
+[local struct example](../../examples/guide/src/ownership.mb)
+and its [Wasm limits](../../docs/compiler/architecture.md#owner-cleanup).
 
 Application builds export the manifest entry as `main`. A zero-argument
 application entry supports primitive `T?`, scalar options through thirty-two

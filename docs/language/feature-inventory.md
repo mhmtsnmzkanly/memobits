@@ -1,11 +1,10 @@
 # Memobits language feature inventory
 
-Status reviewed 2026-12-16. Look up a feature here, then follow its evidence
+Look up a feature here, then follow its evidence
 link to a representative test or example. The [rules](rules.md) define the
 intended behavior. [Known limits](known-limits.md) describes current gaps
 and workarounds. The [roadmap](../roadmap.md#work-list) orders remaining
-work. Earlier implementation notes and the November reconciliation table
-are in this file's history at `d1faeba`.
+work.
 
 ## Reading the inventory
 

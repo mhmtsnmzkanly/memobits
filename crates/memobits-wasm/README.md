@@ -8,7 +8,7 @@ project visibility or roots.
 
 `compile_application_traced` exports the selected entry as `main`. A zero-argument
 entry returning primitive `T?`, scalar options nested through thirty-two levels, or `T ! E` / `T ?! E` with supported success payloads uses
-the private [outcome entry adapter](../../docs/compiler/features/outcome-implementation.md).
+the private [outcome entry adapter](../../docs/compiler/architecture.md#runtime-engines-and-entry-adapters).
 It exports an address/size wrapper and its backing memory, and records decoding
 metadata in `memobits.entry`. The CLI selects the exported entry and adds
 private package or Component boundary adapters where required.

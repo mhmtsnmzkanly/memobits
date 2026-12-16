@@ -38,7 +38,7 @@ a code can have several causes.
 
 - A type can pass analysis but still fail with LE900 if the backend cannot
   represent or forward its heap owners. These include `string`, `List` and
-  `Box`. See the [owned heap implementation](../compiler/owned-heap-foundation.md).
+  `Box`. See the [owned heap implementation](../compiler/architecture.md#owner-cleanup).
 - External package and Component interfaces are bounded, versioned contracts,
   not unrestricted export of every internal type. See [package dependencies](package-dependencies.md)
   and the [Component contract](component-model-contract.md) for admitted

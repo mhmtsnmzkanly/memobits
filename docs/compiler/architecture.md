@@ -252,7 +252,7 @@ and Memobits ABI validation check different invariants. A structurally valid
 Wasm module can still violate the entry or host contract.
 
 [Wasm backend](#backend-reference) ·
-[Guest heap](owned-heap-foundation.md) ·
+[Guest heap](#guest-allocator) ·
 [Artifact output and ABI](#artifact-output) ·
 [Backend entry points](../../crates/memobits-wasm/src/lib.rs)
 
@@ -272,9 +272,16 @@ by the runtime decoder. An entry representation change belongs in the
 producer, metadata contract and consumers together. Verify successful and
 failing variants as well as malformed metadata.
 
+For supported outcome entries, `main` returns the address and size of a
+caller-owned cell in `__mb_entry_memory_v1`. The [decoder](../../crates/memobits-runtime/src/entry.rs)
+interprets it using the private `memobits.entry` section. Scalar nested
+options support up to 32 levels. `T ?! E` is an optional success inside
+a result. Preserve the distinction between absence and an error. Use the
+[Component contract](../language/component-model-contract.md) for WIT exports.
+
 [Runtime](../../crates/memobits-runtime/README.md) ·
 [CLI](../../crates/memobits-cli/README.md) ·
-[Outcome entry adapter](features/outcome-implementation.md#application-entry-adapter)
+[Entry ABI](../../crates/memobits-entry-abi/src/lib.rs)
 
 ## Guest memory, host capabilities, and Components
 
@@ -320,7 +327,7 @@ allocation, transfer and post-return cleanup.
 
 Current details of the Wasm backend: value representation, traps, memory
 layout, the guest allocator, host import wrappers and artifact output. The
-[typed IR](typed-ir.md) and [owned heap foundation](owned-heap-foundation.md)
+[typed IR](typed-ir.md) and [guest allocator](#guest-allocator)
 describe the stages around it.
 
 ### Control flow and values
@@ -376,7 +383,7 @@ Wasm type of the callee's signature (signatures are deduplicated with the
 functions' own types). Modules without function values have no table or element
 section. Function values cannot be exported or returned by the entry function.
 
-#### Owned closures (H5, H5b)
+#### Owned closures
 
 Every function type is represented as a wrapper struct `{ call, env }` (a
 tuple-like IR struct named after the signature; the representation does not
@@ -458,12 +465,12 @@ generic message).
 The target memory layout places 16 reserved bytes first, followed by the
 configured stack, static data, and the heap. Address zero is unused.
 `static_data_start(stack_size)` in `crates/memobits-wasm/src/lib.rs` marks the
-first address after the stack. The private [outcome entry adapter](features/outcome-implementation.md)
+first address after the stack. The private [outcome entry adapter](#runtime-engines-and-entry-adapters)
 places its caller-owned return cell there. Reachable String literal data
 follows that cell, or starts just after the stack when the cell is absent.
 The checked static layout planner places these regions and rounds the
 final end up to 64 KiB pages. The
-[owned heap foundation](owned-heap-foundation.md) places growable storage
+[guest allocator](#guest-allocator) places growable storage
 after the literal data.
 
 The stack size is the host setting `stack_size` (bytes, default 1 MiB,
@@ -479,7 +486,7 @@ touched; `memobits-runtime` reports that as `RunError::StackOverflow`
 (`RE008`). Storage placement is a backend decision; language rules, IR and
 ownership do not depend on it. Memory, flag and layout remain experimental ABI.
 
-### Guest allocator (BK1)
+### Guest allocator
 
 `string_heap.rs` holds the private whole-block allocator shared by String,
 List and Box. A block is an 8-byte header (`capacity` at offset 0, `next` at
@@ -525,7 +532,24 @@ function owns two import indices, every later function index shifts by one;
 `Program::heap_strings` treats the `read_line` import as a heap source, so a
 bound `Some(line)` is released at scope exit.
 
-### Recursive owner release (H4, H4b)
+### Owner cleanup
+
+The [ownership checker](../../crates/memobits-ownership/README.md) tracks
+moves and live loans. The Wasm backend emits cleanup for owned strings,
+Lists, Boxes and their containing values. A move transfers the release
+obligation. Borrowed views and static literal bytes do not own the storage.
+
+- Check the active variant before walking an enum payload. For records
+  and arrays, distinguish whole-owner transfer from an in-place field or
+  element read. Test replacements with [owned fields](../../examples/guide/src/ownership.mb).
+- A List can move its elements to a larger block. Release the previous
+  storage without destroying transferred elements. A failed reservation
+  must leave the original owner usable for fallible operations.
+- Exercise early exits, overwritten values and refused allocations with
+  [repeated calls](../../crates/memobits-cli/tests/fw07_memory_stability.rs).
+  A stable page count alone cannot establish that all owners were released.
+
+### Recursive owner release
 
 A type that reaches itself through a `List` or `Box` element cannot have its
 type-directed release walk emitted inline. `crates/memobits-wasm/src/recursive.rs`
@@ -537,7 +561,7 @@ recursive type onto an intrusive worklist (one global head per kind, after the
 five fixed globals); `drain` pops and processes items in a loop, so the call
 depth is constant and no memory is needed beyond the structure. A box item
 links through its block header's free-list word, a list item through its
-descriptor's data word. See `docs/compiler/features/box.md`.
+descriptor's data word.
 
 A `Box` is a one-pointer cell (`box_cell.rs`, 4 bytes): the address of a block
 holding one value at `CONTENT_OFFSET` (8), or 0 when empty.
@@ -644,8 +668,8 @@ and move contract. The CSV fixture can expose which design simplifies actual
 callers. WIT and runtime changes become relevant when the feature crosses an
 external interface or requests host services.
 
-[Current text priorities](../roadmap.md) ·
-[UTF-8 text design](features/utf8-text-slice.md)
+[Text operations](core.md#string-operations) ·
+[UTF-8 examples](../../examples/guide/src/text.mb)
 
 ## Verification for a feature change
 
