@@ -84,3 +84,37 @@ fn main() -> i32 {
         "Result: i32(42)"
     );
 }
+
+#[test]
+fn bounded_construction() {
+    let f = app_fixture("construct-bound", "construct");
+    assert_eq!(
+        f.result(
+            r#"
+use core::ops::Construct;
+type P { value: i32 }
+extend P of Construct { fn construct() -> Self { P { value: 42 } } }
+fn make<T>() -> T where T: Construct { T() }
+fn main() -> i32 { let p := make<P>(); p.value }
+"#
+        ),
+        "Result: i32(42)"
+    );
+    f.rejects(
+        "type P {} fn make<T>() -> T { T() } fn main() -> i32 { let p := make<P>(); 42 }",
+        "TE007",
+        "Construct",
+    );
+    f.rejects("use core::ops::Construct; type P {} extend P of Construct { fn construct(n:i32) -> Self { P {} } } fn main() -> i32 { 42 }","SE002","Construct");
+}
+
+#[test]
+fn imported_constructor_evidence() {
+    let f = app_fixture("construct-evidence", "construct");
+    f.write("src/model.mb", "use core::ops::Construct as Build; pub type P { pub value: i32 } pub extend P of Build { fn construct() -> Self { P { value: 42 } } }");
+    let main = "use model; use model::P; use core::ops::Construct; fn make<T>() -> T where T: Construct { T() } fn main() -> i32 { let p := make<P>(); p.value }";
+    assert_eq!(f.result(main), "Result: i32(42)");
+    f.write("src/model.mb", "use core::ops::Construct; pub type P { pub value: i32 } extend P of Construct { fn construct() -> Self { P { value: 42 } } }");
+    f.rejects(main, "TE007", "no visible implementation");
+    f.rejects("type P<T> { value:T } extend P<i32> { fn construct() -> P<string> { P<string> { value: \"test\" } } } fn main() -> i32 { 42 }", "SE002", "Self");
+}

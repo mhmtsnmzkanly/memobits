@@ -71,6 +71,7 @@ struct ExtensionIdentity {
 
 #[derive(Clone)]
 struct ExtensionCandidate {
+    constructor: Option<String>,
     identity: ExtensionIdentity,
     module: String,
     span: Span,
@@ -8073,6 +8074,21 @@ impl Checker {
             None => MatchPattern::Wildcard,
         }
     }
+    fn bound_constructor(&self, name: &str, ty: &Ty) -> Option<(FunctionId, Ty)> {
+        let evidence = self.generic_evidence.iter().find(|e| {
+            e.parameter == name
+                && e.interface == "core::ops::Construct"
+                && &e.candidate.target == ty
+        })?;
+        let key = evidence.candidate.constructor.as_ref()?;
+        let signature = self.qualified_functions.get(key)?;
+        if !matches!(signature,Ty::Function(params,result,..) if params.is_empty() && result.as_ref()==ty)
+        {
+            return None;
+        }
+        Some((*self.qualified_function_ids.get(key)?, signature.clone()))
+    }
+
     fn expr_impl(
         &mut self,
         owner: Option<u32>,
@@ -9632,6 +9648,19 @@ impl Checker {
                     } else {
                         path.as_slice()
                     };
+                    if let [name] = target {
+                        if !self_type && self.lookup(name).is_none() {
+                            if let Some(ty) = self.generic_types.get(name) {
+                                let constructor = self.bound_constructor(name, ty);
+                                let Some(function) = constructor else {
+                                    self.error(7,expr.span,format!("'{name}()' requires a core::ops::Construct bound and implementation"));
+                                    return Ty::Error;
+                                };
+                                self.generic_path_targets
+                                    .insert(&**callee as *const Expr as usize, function);
+                            }
+                        }
+                    }
                     let shadowed = !self_type
                         && matches!(target, [name] if self.lookup(name).is_some() || self.functions.contains_key(name) || self.generic_types.contains_key(name) || self.generic_consts.contains_key(name));
                     if !shadowed {
@@ -10549,7 +10578,35 @@ fn extension_candidates_for(
                     .map(|ty| (binding.name.clone(), checker.type_path(ty)))
             })
             .collect();
+        // The generated evidence and its lifted function share the method
+        // span. An empty extension through a re-export cannot supply evidence.
+        let constructor = if interface.as_deref() == Some("core::ops::Construct") {
+            let Some(name) = source
+                .syntax
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    ItemKind::Function {
+                        name,
+                        public: exported,
+                        ..
+                    } if item.span == declaration_span
+                        && name.ends_with("::construct")
+                        && (!public || *exported) =>
+                    {
+                        Some(name)
+                    }
+                    _ => None,
+                })
+            else {
+                continue;
+            };
+            Some(format!("{declaration_module}::{name}"))
+        } else {
+            None
+        };
         candidates.push(ExtensionCandidate {
+            constructor,
             identity,
             module: declaration_module,
             span: declaration_span,

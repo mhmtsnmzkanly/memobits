@@ -175,6 +175,12 @@ records and generics.
   shadows the constructor. An imported type also requires a public
   constructor. `Self(...)` calls the constructor from its own extension.
   No field-order constructor or implicit allocation is generated.
+- Import `core::ops::Construct` and implement `extend Player of Construct`
+  with `fn construct() -> Self` to enable `T()` under `where T: Construct`.
+  An inherent constructor alone does not satisfy the bound. Constructors
+  with parameters or a typed error remain available through concrete calls.
+  Across modules, import the implementation module directly with `use model;`
+  and declare `pub extend Player of Construct` in that module.
 - A bare unit variant such as `Ready` can stand for `State::Ready` when
   an expected enum type selects it. Contexts include annotated bindings,
   concrete function parameters, return values and the other operand of

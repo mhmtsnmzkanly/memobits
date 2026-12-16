@@ -50,6 +50,7 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
     let receiver = table.resolve("main", receiver_type).unwrap();
     let method = &methods[0];
     let candidate = |package: &str| ExtensionCandidate {
+        constructor: None,
         identity: ExtensionIdentity {
             package: package.into(),
             module: "main".into(),

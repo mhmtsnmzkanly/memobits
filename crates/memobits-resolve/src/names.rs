@@ -1007,6 +1007,11 @@ impl Checker<'_> {
                         .iter()
                         .rev()
                         .any(|variants| variants.contains(&path[0]))
+                    && !(callee_position
+                        && self
+                            .generic_types
+                            .iter()
+                            .any(|scope| scope.contains(&path[0])))
                     && !(path[0] == "Box" && !self.types.contains("Box"))
                 {
                     let hint = if self.test_names.contains(&path[0]) {

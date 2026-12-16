@@ -20,6 +20,35 @@ fn error(span: Span, message: impl Into<String>) -> Diagnostic {
     d
 }
 
+fn same_type(a: &crate::Type, b: &crate::Type) -> bool {
+    use crate::TypeArgument::*;
+    a.path == b.path
+        && a.arguments.len() == b.arguments.len()
+        && a.arguments
+            .iter()
+            .zip(&b.arguments)
+            .all(|(a, b)| match (a, b) {
+                (Type(a), Type(b)) => same_type(a, b),
+                (TupleField { label: x, ty: a }, TupleField { label: y, ty: b }) => {
+                    x == y && same_type(a, b)
+                }
+                (
+                    Reference {
+                        access: x,
+                        referent: a,
+                        ..
+                    },
+                    Reference {
+                        access: y,
+                        referent: b,
+                        ..
+                    },
+                ) => x == y && same_type(a, b),
+                (Integer(x), Integer(y)) => x.raw == y.raw,
+                _ => a == b,
+            })
+}
+
 pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
     let declared: Vec<(String, Vec<WhereBound>)> = module
         .items
@@ -30,7 +59,62 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
         })
         .collect();
     let mut generated = Vec::new();
+    let constructors: Vec<_> = module
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Use { path, alias, .. } if path == &["core", "ops", "Construct"] => {
+                Some(vec![alias.clone().unwrap_or_else(|| "Construct".into())])
+            }
+            ItemKind::Use { path, alias, .. } if path == &["core", "ops"] => Some(vec![
+                alias.clone().unwrap_or_else(|| "ops".into()),
+                "Construct".into(),
+            ]),
+            _ => None,
+        })
+        .collect();
     for item in &mut module.items {
+        // Keep the interface as evidence and lift the static member through
+        // the same path as inherent constructors.
+        if let ItemKind::Extension {
+            public,
+            target,
+            interface,
+            associated_types,
+            methods,
+        } = &mut item.kind
+        {
+            if interface.path == ["core", "ops", "Construct"]
+                || constructors.contains(&interface.path)
+            {
+                if !associated_types.is_empty()
+                    || !matches!(methods.as_slice(),[m] if m.associated && m.name=="construct" && m.parameters.is_empty() && m.generic_parameters.is_empty() && m.result.as_ref().is_some_and(|r|same_type(r,target)))
+                {
+                    diagnostics.push(error(
+                        item.span,
+                        "Construct requires fn construct() -> Self",
+                    ));
+                    continue;
+                }
+                methods[0].public |= *public;
+                generated.push(Node {
+                    span: methods[0].span,
+                    kind: ItemKind::Extension {
+                        public: methods[0].public,
+                        target: target.clone(),
+                        interface: interface.clone(),
+                        associated_types: vec![],
+                        methods: vec![],
+                    },
+                });
+                item.kind = ItemKind::InherentExtension {
+                    public: *public,
+                    target: target.clone(),
+                    generic_parameters: vec![],
+                    methods: std::mem::take(methods),
+                };
+            }
+        }
         match &mut item.kind {
             ItemKind::InherentExtension {
                 target,
@@ -71,7 +155,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                                 Some(ty)
                             }
                         });
-                        if value.is_none_or(|ty| ty.path != target.path) {
+                        if value.is_none_or(|ty| !same_type(ty, target)) {
                             diagnostics
                                 .push(error(method.span, "construct must return Self or Self ! E"));
                         }

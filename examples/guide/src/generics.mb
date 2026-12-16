@@ -1,6 +1,7 @@
 use aggregates;
 use collections;
 use collections::{Scale, Shelf, Weighed};
+use core::ops::Construct;
 
 type Box<T> { value: T } extend {
     fn read_value(borrow self) -> T { self.value }
@@ -596,4 +597,17 @@ test fn extension_concat_uses_its_declared_signature() {
     let text := "a".concat("b");
     assert(text.len() == 2u32);
     assert(text.starts_with("ab"));
+}
+
+type StartingScore { value: i32 }
+
+extend StartingScore of Construct {
+    fn construct() -> Self { StartingScore { value: 42 } }
+}
+
+fn initial_value<T>() -> T where T: Construct { T() }
+
+test fn construct_through_a_bound() {
+    let score := initial_value<StartingScore>();
+    assert(score.value == 42);
 }

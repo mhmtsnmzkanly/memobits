@@ -1778,6 +1778,7 @@ mod identity_tests {
 
     fn candidate(package: &str, span: Span) -> ExtensionCandidate {
         ExtensionCandidate {
+            constructor: None,
             identity: ExtensionIdentity {
                 package: package.into(),
                 module: "same".into(),

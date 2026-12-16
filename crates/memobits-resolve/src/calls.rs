@@ -164,12 +164,14 @@ impl CallDesugarer<'_> {
                     parameters,
                     body,
                     default_result,
+                    generic_parameters,
                     ..
                 } => {
                     self.scopes.push(
                         parameters
                             .iter()
                             .map(|parameter| parameter.name.clone())
+                            .chain(generic_parameters.iter().map(|p| p.name.clone()))
                             .collect(),
                     );
                     if let Some(default) = default_result {
