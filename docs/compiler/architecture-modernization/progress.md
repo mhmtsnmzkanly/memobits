@@ -28,6 +28,57 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E2 Compiler library
+
+2026-12-16, baseline `d40abbb` ([E1.5 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49779949228)).
+The [compiler library](../../../crates/memobits-compiler/README.md) accepts
+a package graph, target and source overrides. CLI ownership checks, builds,
+test compilation, source execution, external dependencies and LSP requests
+share the project phases. The caller still selects exports, prepares
+external artifacts, maps trap spans and packages the final module. The
+normal dependency tree excludes both engines, the runner and runtime.
+
+Before extraction, the editor called `check_resolved_types` then
+`lower_resolved` on every clean project revision. Both ran the semantic
+checker. The new successful path calls `lower_resolved_for_check` once
+and uses its typed facts to lower. The editor reads that result directly.
+Failed checks can still require a type-only pass and control-flow fallback.
+Stale editor versions no longer trigger publication. The
+[snapshot test](../../../crates/memobits-compiler/tests/snapshot.rs)
+uses a virtual manifest, module and six in-memory revisions. It compares
+ordered diagnostics, spans and related notes against the former editor
+path, including mixed type and ownership failures. The
+[LSP suite](../../../crates/memobits-cli/tests/lsp.rs) covers package
+dependencies, overlays, version ordering and UTF-16 locations.
+
+The [stdio comparison](../tools/editor_latency.py) sent the same edits
+to two debug binaries in ABBA order on Linux. Each session discarded
+three warmups, then measured 100 full replacements of a 100-helper file
+through diagnostic publication. Across 200 samples per binary the median
+fell from 8.97 to 7.98 ms. Nearest-rank p95 rose from 101.81 to 107.49 ms.
+The shared host showed substantial scheduling variation. A repeat on an
+idle host is needed before claiming a tail latency improvement. No persistent
+cache was introduced.
+
+The equivalence script matched stdout, stderr, exit codes and 124 Wasm
+hashes across 62 projects. The binary-package codec library and its JSON
+sidecar also matched byte for byte. The in-memory test, 383 CLI, 27 fixed
+memory package and 18 LSP tests passed. Formatting and Clippy passed.
+Keep the baseline binary at `target/e2-base` before rebuilding the CLI.
+
+```sh
+cargo build --locked -p memobits-cli
+cargo tree --locked -p memobits-compiler -e normal
+cargo test --locked -p memobits-compiler
+cargo test --locked -p memobits-cli --test lsp --test cli --test fixed_memory_packages --no-fail-fast
+cargo clippy --locked -p memobits-compiler -p memobits-cli --all-targets
+cargo fmt --all -- --check
+python3 -B docs/compiler/tools/editor_latency.py target/e2-base target/debug/mb
+MBBIN="$PWD/target/e2-base" bash docs/compiler/tools/equivalence.sh target/e2-e2-base
+MBBIN="$PWD/target/debug/mb" bash docs/compiler/tools/equivalence.sh target/e2-mb
+diff -qr -x build.log target/e2-e2-base target/e2-mb
+```
+
 ### E1.5 Collection costs
 
 2026-12-16, baseline `ac3a167` ([E1.4 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49771719408)).

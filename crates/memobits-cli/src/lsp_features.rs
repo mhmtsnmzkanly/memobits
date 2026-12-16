@@ -295,8 +295,12 @@ impl Server {
             return false;
         };
         let compilation = graph.compilation();
-        let resolution =
-            resolve_packages_with_source_overrides(&compilation, Target::Test, &overrides);
+        let resolution = memobits_compiler::Request {
+            compilation: &compilation,
+            target: Target::Test,
+            sources: &overrides,
+        }
+        .resolve();
         resolution.diagnostics.is_empty()
             && !canceled.load(Ordering::Relaxed)
             && memobits_analysis::check_resolved_types(&compilation.project, &resolution).is_empty()
@@ -378,8 +382,12 @@ impl Server {
         self.add_open_modules(&mut project, &overrides);
         let graph = PackageGraph::declared_with_overrides(project, overrides.clone()).ok()?;
         let compilation = graph.compilation();
-        let resolution =
-            resolve_packages_with_source_overrides(&compilation, Target::Test, &overrides);
+        let resolution = memobits_compiler::Request {
+            compilation: &compilation,
+            target: Target::Test,
+            sources: &overrides,
+        }
+        .resolve();
         if canceled.load(Ordering::Relaxed) || (rename && !resolution.diagnostics.is_empty()) {
             return None;
         }

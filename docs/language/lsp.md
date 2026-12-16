@@ -13,7 +13,7 @@ additions and removals while running.
 
 The server supports full-document and ranged `didChange` updates. Change events
 are applied in order to the in-memory text before diagnostics are published;
-stale versions are ignored. Open buffers survive `didSave`. On `didClose`
+stale versions are ignored without republishing diagnostics. Open buffers survive `didSave`. On `didClose`
 the server reloads a tracked file from disk or clears its diagnostics if
 the workspace no longer contains it. Local file URI aliases share one
 canonical document. Responses use the open client's spelling and UTF-16

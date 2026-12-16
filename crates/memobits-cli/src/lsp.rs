@@ -7,7 +7,7 @@ use features::LocalIndex;
 use file_uri::{path_to_uri, uri_to_path};
 use memobits_diagnostics::{Diagnostic, Severity, SourceId, Span};
 use memobits_project::{discover_modules, Module as ProjectModule, PackageGraph, Project};
-use memobits_resolve::{resolve_packages_with_source_overrides, Target};
+use memobits_resolve::Target;
 use memobits_syntax::{Expr, ExprKind, ItemKind, Pattern, PatternKind, StatementKind, TokenKind};
 use serde_json::{json, Value};
 use std::{
@@ -263,7 +263,9 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     .map_err(|error| error.to_string())?;
             }
             "textDocument/didChange" => {
-                server.did_change(&params);
+                if !server.did_change(&params) {
+                    continue;
+                }
                 server
                     .publish_all(&mut output)
                     .map_err(|error| error.to_string())?;
@@ -543,12 +545,12 @@ impl Server {
         );
     }
 
-    fn did_change(&mut self, params: &Value) {
+    fn did_change(&mut self, params: &Value) -> bool {
         let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
-            return;
+            return false;
         };
         let Some(changes) = params.get("contentChanges").and_then(Value::as_array) else {
-            return;
+            return false;
         };
         if let Some(document) = self.documents.get_mut(uri) {
             let version = params
@@ -558,7 +560,7 @@ impl Server {
                 .zip(document.version)
                 .is_some_and(|(next, prior)| next <= prior)
             {
-                return;
+                return false;
             }
             for change in changes {
                 let Some(text) = change.get("text").and_then(Value::as_str) else {
@@ -590,7 +592,9 @@ impl Server {
             document.version = params
                 .pointer("/textDocument/version")
                 .and_then(Value::as_i64);
+            return true;
         }
+        false
     }
 
     fn did_save(&mut self, params: &Value) {
@@ -693,37 +697,14 @@ impl Server {
             return BTreeMap::new();
         };
         let compilation = graph.compilation();
-        let project = &compilation.project;
-        let resolution = resolve_packages_with_source_overrides(
-            &compilation,
-            Target::Application,
-            &source_overrides,
-        );
-        let mut diagnostics = resolution.diagnostics.clone();
-        if diagnostics.is_empty() {
-            diagnostics.extend(memobits_analysis::check_resolved_types(
-                project,
-                &resolution,
-            ));
-            if diagnostics.is_empty() {
-                match memobits_analysis::lower_resolved(project, &resolution) {
-                    Ok(program) => {
-                        diagnostics.extend(memobits_ownership::check_ownership(&program))
-                    }
-                    Err(lowering_diagnostics) => diagnostics.extend(lowering_diagnostics),
-                }
-            } else if let Err(recovered) = memobits_analysis::lower_resolved_for_check(
-                project,
-                &resolution,
-                memobits_ownership::check_ownership,
-            ) {
-                // Keep the original type diagnostics and add only ownership
-                // findings from validated diagnostic IR, avoiding duplicates.
-                diagnostics.extend(recovered.into_iter().filter(|diagnostic| {
-                    diagnostic.code.category() == memobits_diagnostics::Category::Borrow
-                }));
-            }
+        let checked = memobits_compiler::Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &source_overrides,
         }
+        .check();
+        let diagnostics = checked.editor_diagnostics();
+        let resolution = &checked.resolution;
         let mut by_uri = BTreeMap::<String, Vec<Value>>::new();
         for diagnostic in diagnostics {
             let Some(span) = diagnostic.span else {

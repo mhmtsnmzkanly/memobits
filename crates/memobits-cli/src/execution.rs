@@ -9,7 +9,7 @@ use super::outcome::CommandOutcome;
 use super::permissions::Grants;
 use memobits_ir::{Primitive, Type};
 use memobits_project::{PackageGraph, Project};
-use memobits_resolve::{resolve_packages, Target};
+use memobits_resolve::Target;
 use std::{ffi::OsString, path::PathBuf};
 
 fn display_run_value(value: memobits_runtime::RunValue, ty: Option<&Type>) -> String {
@@ -163,17 +163,13 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         &compilation.binary_artifacts,
     )?;
     let project = &compilation.project;
-    let resolution = resolve_packages(&compilation, Target::Application);
+    let resolution = memobits_compiler::resolve(&compilation, Target::Application);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {
         return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
-    let program = memobits_analysis::lower_resolved_for_check(
-        project,
-        &resolution,
-        memobits_ownership::check_ownership,
-    )
-    .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
+    let program = memobits_compiler::lower(project, &resolution)
+        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_exports(project, &resolution, &program, false)?;
     let entry = exports["main"];
     let result_type = program.functions[entry.0 as usize]

@@ -12,6 +12,7 @@ name = "mb"
 path = "src/main.rs"
 
 [dependencies]
+memobits-compiler = { path = "../memobits-compiler" }
 memobits-runner = { path = "../memobits-runner", default-features = false }
 memobits-project = { path = "../memobits-project" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }

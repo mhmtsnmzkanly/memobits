@@ -3,7 +3,7 @@ use super::errors::{CliError, CliResult};
 use memobits_diagnostics::Span;
 use memobits_ir::{FunctionId, Program, Type, TypeDefKind};
 use memobits_project::{PackageCompilation, Project};
-use memobits_resolve::{resolve_packages, Target};
+use memobits_resolve::Target;
 use std::collections::BTreeMap;
 
 pub(super) fn backend_options(
@@ -11,20 +11,8 @@ pub(super) fn backend_options(
     program: &Program,
     exports: &BTreeMap<String, FunctionId>,
 ) -> CliResult<memobits_wasm::CompileOptions> {
-    let fixed_heap_pages = if project.manifest.alloc() {
-        None
-    } else if let Some(pages) = project.manifest.build.fixed_heap_pages {
-        Some(pages)
-    } else {
-        Some(
-            memobits_wasm::estimate_fixed_heap_pages(program, exports)
-                .map_err(|message| CliError::project(memobits_project::Error::Build(message)))?,
-        )
-    };
-    Ok(memobits_wasm::CompileOptions {
-        stack_size: project.manifest.stack_size(),
-        fixed_heap_pages,
-    })
+    memobits_compiler::backend_options(project, program, exports)
+        .map_err(|message| CliError::project(memobits_project::Error::Build(message)))
 }
 
 fn canonical_function_id(program: &Program, target: &str) -> Option<FunctionId> {
@@ -660,17 +648,13 @@ pub(super) fn compile_tests(
         !project.manifest.alloc(),
         &compilation.binary_artifacts,
     )?;
-    let resolution = resolve_packages(compilation, Target::Test);
+    let resolution = memobits_compiler::resolve(compilation, Target::Test);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {
         return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
-    let program = memobits_analysis::lower_resolved_for_check(
-        project,
-        &resolution,
-        memobits_ownership::check_ownership,
-    )
-    .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
+    let program = memobits_compiler::lower(project, &resolution)
+        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project, &program, &exports)?;
     let mut bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
@@ -770,18 +754,13 @@ pub(super) fn compile_with_locations(
     library: bool,
     component: bool,
 ) -> CliResult<Vec<u8>> {
-    let compiled = if component {
-        if library {
-            memobits_wasm::compile_component_traced(program, exports, options)
-        } else {
-            memobits_wasm::compile_component_application_traced(program, exports["main"], options)
-        }
-    } else if library {
-        memobits_wasm::compile_package_traced(program, exports, options)
+    let output = if library {
+        memobits_compiler::Output::Library(exports)
     } else {
-        memobits_wasm::compile_package_application_traced(program, exports["main"], options)
-    }
-    .map_err(|diagnostics| source_error(diagnostics, resolution))?;
+        memobits_compiler::Output::Application(exports["main"])
+    };
+    let compiled = memobits_compiler::emit(program, output, options, component)
+        .map_err(|diagnostics| source_error(diagnostics, resolution))?;
     if compiled.trap_sites.is_empty() {
         return Ok(compiled.bytes);
     }

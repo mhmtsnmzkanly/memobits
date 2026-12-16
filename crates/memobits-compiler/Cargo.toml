@@ -1,0 +1,14 @@
+[package]
+name = "memobits-compiler"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+memobits-analysis = { path = "../memobits-analysis" }
+memobits-diagnostics = { path = "../memobits-diagnostics" }
+memobits-ir = { path = "../memobits-ir" }
+memobits-ownership = { path = "../memobits-ownership" }
+memobits-project = { path = "../memobits-project" }
+memobits-resolve = { path = "../memobits-resolve" }
+memobits-wasm = { path = "../memobits-wasm" }

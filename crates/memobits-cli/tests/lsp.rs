@@ -787,6 +787,8 @@ fn equivalent_file_uris_share_one_open_buffer_and_workspace() {
         json!({"id":1,"method":"initialize","params":{"workspaceFolders":[{"uri":root},{"uri":alternate}]}}),
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":client,"version":1,"text":"fn main() -> i32 { true }\n"}}}),
         json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":disk,"version":2},"contentChanges":[{"text":"fn main() -> i32 { 42 }\n"}]}}),
+        // A stale edit must not replace the open snapshot or republish it.
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":disk,"version":1},"contentChanges":[{"text":"fn main("}]}}),
         json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{"removed":[{"uri":alternate}],"added":[]}}}),
         json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":disk}}}),
         json!({"id":2,"method":"shutdown"}),

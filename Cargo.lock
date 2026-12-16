@@ -500,6 +500,7 @@ name = "memobits-cli"
 version = "0.1.0"
 dependencies = [
  "memobits-analysis",
+ "memobits-compiler",
  "memobits-diagnostics",
  "memobits-entry-abi",
  "memobits-ir",
@@ -519,6 +520,19 @@ dependencies = [
  "wasmparser 0.263.0",
  "wasmtime",
  "wit-parser",
+]
+
+[[package]]
+name = "memobits-compiler"
+version = "0.1.0"
+dependencies = [
+ "memobits-analysis",
+ "memobits-diagnostics",
+ "memobits-ir",
+ "memobits-ownership",
+ "memobits-project",
+ "memobits-resolve",
+ "memobits-wasm",
 ]
 
 [[package]]

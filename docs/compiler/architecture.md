@@ -132,6 +132,14 @@ signature. For a standalone scalar export the display uses the Wasm type.
 Option and outcome entries use a separate adapter and metadata contract
 described below.
 
+### Shared compiler entry points
+
+The CLI and editor use [memobits-compiler](../../crates/memobits-compiler/README.md)
+for package resolution, checked programs and WebAssembly emission. The
+caller prepares dependencies and presents diagnostics. The editor supplies
+open documents as source overrides. CLI builds retain export selection,
+metadata, packaging and runtime selection.
+
 ### Project loading, syntax, and resolution
 
 1. `memobits-project` reads the manifest and discovers source modules. The

@@ -7,6 +7,9 @@ syntax, public ABI, optimizer or external parser is proposed for adoption here.
 The [E1.3 measurements](progress.md#e13-ownership-cost) supersede the loan
 replay recommendation and the validation counts below for current builds.
 
+The [E2 implementation](progress.md#e2-compiler-library) records the shared
+compiler API and measurements for the clean editor path.
+
 ## Recommendation
 
 The strongest measured candidate is loan replay. In the release build of

@@ -8,7 +8,7 @@ use super::errors::{CliError, CliResult};
 use memobits_project::{
     ExternalSourceArtifact, PackageDependency, PackageGraph, PackageNode, Project,
 };
-use memobits_resolve::{resolve_packages, Target};
+use memobits_resolve::Target;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -133,17 +133,13 @@ impl ExternalSourceBuilds {
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
         validate_fixed_dependencies(policy.is_fixed(), &compilation.binary_artifacts)?;
         let project = &compilation.project;
-        let resolution = resolve_packages(&compilation, Target::Library);
+        let resolution = memobits_compiler::resolve(&compilation, Target::Library);
         print_warnings(&resolution.warnings, &resolution);
         if !resolution.diagnostics.is_empty() {
             return Err(source_error(resolution.diagnostics.clone(), &resolution));
         }
-        let program = memobits_analysis::lower_resolved_for_check(
-            project,
-            &resolution,
-            memobits_ownership::check_ownership,
-        )
-        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
+        let program = memobits_compiler::lower(project, &resolution)
+            .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
         let exports = build_exports(project, &resolution, &program, true)?;
         let options = backend_options(project, &program, &exports)?;
         let mut bytes =

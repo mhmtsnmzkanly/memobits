@@ -13,7 +13,7 @@ use super::outcome::CommandOutcome;
 use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_project::{DependencyKind, PackageGraph, Project};
-use memobits_resolve::{resolve_packages, Target};
+use memobits_resolve::Target;
 use std::{ffi::OsString, fmt::Write, path::PathBuf};
 
 pub(super) fn project_command(
@@ -204,7 +204,7 @@ pub(super) fn project_command(
         } else {
             Target::Application
         };
-        let mut result = resolve_packages(&compilation, target);
+        let mut result = memobits_compiler::resolve(&compilation, target);
         print_warnings(&result.warnings, &result);
         if command == "analyze-project" && result.diagnostics.is_empty() {
             let mut diagnostics = memobits_analysis::check_resolved_types(project, &result);
@@ -214,23 +214,13 @@ pub(super) fn project_command(
             result.diagnostics.extend(diagnostics);
         }
         if command == "ownership-project" && result.diagnostics.is_empty() {
-            let program = memobits_analysis::lower_resolved_for_check(
-                project,
-                &result,
-                memobits_ownership::check_ownership,
-            )
-            .map_err(|diagnostics| source_error(diagnostics, &result))?;
-            result
-                .diagnostics
-                .extend(memobits_ownership::check_ownership(&program));
+            if let Err(errors) = memobits_compiler::check(project, &result) {
+                result.diagnostics.extend(errors);
+            }
         }
         if (command == "build" || command == "check") && result.diagnostics.is_empty() {
-            let program = memobits_analysis::lower_resolved_for_check(
-                project,
-                &result,
-                memobits_ownership::check_ownership,
-            )
-            .map_err(|diagnostics| source_error(diagnostics, &result))?;
+            let program = memobits_compiler::lower(project, &result)
+                .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(project, &result, &program, library)?;
             let options = backend_options(project, &program, &exports)?;
             let bytes = compile_with_locations(
