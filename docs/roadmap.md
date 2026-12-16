@@ -32,7 +32,7 @@ verification. Unchecked items are design targets, not available syntax.
 - [ ] F5 · Diverging fallback for `let` and `var` patterns
 - [ ] F7 · Indexed array and List iteration including comprehensions
 - [ ] F12 · Range membership
-- [ ] F13 · Range patterns and coverage checks
+- [x] F13 · Range patterns and coverage checks
 - [ ] F15 · Lazy optional assignment
 - [ ] F8 · Owned record updates from expressions including calls and propagation
 - [ ] F18 · Construction via associated functions and Core Construct

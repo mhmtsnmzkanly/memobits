@@ -331,6 +331,9 @@ and quoted strings to locals before interpolating them.
   literals, or-patterns (`A | B`, bindings must agree), `_`, bindings and
   `if` guards (guarded arms do not count for exhaustiveness). Arms are
   separated by commas, optional after a block body.
+  Integer literal ranges include the lower bound. `a..b` excludes the upper
+  bound and `a..=b` includes it. Coverage uses the scrutinee integer type
+  and the union of prior unguarded arms.
 - An owned scrutinee is consumed: bound payloads move into the arm, unbound
   owned parts are released once. A scrutinee that cannot be moved (a
   reference, field, element or other place) is matched in place: primitive
