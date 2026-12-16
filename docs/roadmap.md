@@ -24,7 +24,7 @@ verification. Unchecked items are design targets, not available syntax.
 
 - [x] F1 · Named record field shorthand
 - [x] F9 · Expression bodies for functions and methods
-- [ ] F6 · Verify existing repeat arrays including const generics
+- [x] F6 · Verify existing repeat arrays including const generics
 - [ ] F14 · Grouped imports, aliases and re-exports
 - [ ] F2 · Contextual enum payloads in expressions and patterns
 - [ ] F3 · Conditional patterns with `if let` and `if var`
