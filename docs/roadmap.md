@@ -26,7 +26,7 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F9 · Expression bodies for functions and methods
 - [x] F6 · Verify existing repeat arrays including const generics
 - [x] F14 · Grouped imports, aliases and re-exports
-- [ ] F2 · Contextual enum payloads in expressions and patterns
+- [x] F2 · Contextual enum payloads in expressions and patterns
 - [ ] F3 · Conditional patterns with `if let` and `if var`
 - [ ] F4 · Repeated patterns with `loop let` and `loop var`
 - [ ] F5 · Diverging fallback for `let` and `var` patterns
@@ -53,12 +53,7 @@ visibility checks, source diagnostics and the Wasm ABI.
    improved median latency but p95 rose from 101.81 to 107.49 ms on a shared
    host. Measure queue time, parsing and semantic checks separately. Verify
    cancellation and stale results before considering a production cache.
-2. **Accepted language work.** Contextual payload variants remain open under
-   [section 15](language/rules.md#15-accepted-not-implemented). Start with
-   [contextual unit variants](../examples/guide/src/enums_outcomes.mb).
-   Specify inference, evaluation order, ownership and ambiguous cases before
-   implementation. Cover both valid programs and diagnostics.
-3. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
+2. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
    or new Core APIs when an application demonstrates a need. Additional host
    services follow [WP-08a](#host-capabilities).
 

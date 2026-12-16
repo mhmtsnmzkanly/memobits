@@ -51,9 +51,9 @@ fn unknown_or_ambiguous_units_still_need_a_qualifier() {
         "Unknown",
     );
     f.rejects(
-        "use colors::Color; fn main() -> i32 { let c: Color = Mix(1); 0 }",
-        "NE001",
-        "Mix",
+        "use colors::Color; fn main() -> i32 { let c: Color = Mix(true); 0 }",
+        "TE002",
+        "i32",
     );
     f.rejects(
         "type A [On, Off] type B [On, Off] fn main() -> i32 { let b: B = A::On; 0 }",
@@ -63,16 +63,32 @@ fn unknown_or_ambiguous_units_still_need_a_qualifier() {
 }
 
 #[test]
-fn a_unit_name_does_not_enable_an_imported_payload_call() {
+fn expected_import_selects_payload_even_with_a_homonymous_unit() {
     let f = app_fixture("memobits-payload", "payload");
     f.write(
         "src/colors.mb",
         "pub type A [Ready] pub type B [Ready(i32)]",
     );
+    assert_eq!(
+        f.result(
+            r#"
+use colors::{A, B as Value};
+fn make() -> Value { Ready(42) }
+fn get(v: Value) -> i32 { match v { Ready(n) => n } }
+fn main() -> i32 {
+    let a: A = Ready;
+    let b: Value = Ready(42);
+    assert(get(b) == get(make()));
+    get(Ready(42))
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
     f.rejects(
-        "use colors::{A, B}; fn main() -> i32 { let b: B = Ready(42); 0 }",
-        "NE001",
-        "Ready",
+        "use colors::B; fn main() -> i32 { let b := Ready(42); 0 }",
+        "TE005",
+        "qualify",
     );
 }
 

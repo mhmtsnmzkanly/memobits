@@ -172,10 +172,12 @@ records and generics.
   Patterns still use the scrutinee's type. Lexical names take priority. Matching spellings
   never make distinct enums interchangeable. Without a unique expected
   type, qualify the variant. Unknown names remain NE001 and an unresolved
-  variant without context is TE005. Use qualified payload constructors.
-  Existing short payload calls can still resolve when a local declaration
-  already makes the name visible, even if the expected type comes from
-  another module. Importing an enum alone does not introduce those calls.
+  variant without context is TE005.
+- Payload constructors such as `Circle(4)` use the same lexical precedence
+  and visibility when an annotation, parameter or return type selects the
+  enum. A bare call cannot infer its enum from its arguments. Check arity
+  and evaluate each argument once from left to right with the same moves
+  as the qualified form. Patterns use the scrutinee type at each depth.
 - Payload-free enums are automatically copyable and comparable with `==`.
   Enums with payloads move and need a `PartialEq` implementation to compare.
 - Tuples keep positional identity: `(a,)`, `(a, b)`, projections `.0`, `.1`.
@@ -653,7 +655,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Contextual payload variants.
 - Collections continue from the
   [collection criteria](../compiler/core.md#follow-up-criteria).
 

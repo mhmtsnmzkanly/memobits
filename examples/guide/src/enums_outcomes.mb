@@ -1292,3 +1292,10 @@ test fn optional_coalescing() {
     assert(calls == 1);
     assert((empty ?? -1) == -1);
 }
+
+test fn expected_enum_selects_payload() {
+    let shape: Shape = Rect(6, 7);
+    let area := match shape { Rect(w, h) => w * h, _ => 0 };
+    assert(area == 42);
+    assert(shape_size(Circle(42)) == 42);
+}

@@ -6083,6 +6083,32 @@ impl Checker {
             });
         }
     }
+    fn variant_visible(
+        &mut self,
+        path: &[String],
+        span: Span,
+        enum_id: u32,
+        info: &StructInfo,
+    ) -> bool {
+        if path.len() == 1
+            && info.module != self.module
+            && !info.module.starts_with('\0')
+            && self.table.enum_template(enum_id).is_none()
+            && !self.table.imports_enum(&self.module, enum_id)
+        {
+            self.error(
+                5,
+                span,
+                format!(
+                    "import the expected enum or qualify the variant '{}::{}'",
+                    info.name, path[0]
+                ),
+            );
+            return false;
+        }
+        true
+    }
+
     /// A variant written without arguments. Variants with a payload need the
     /// call form (TE028).
     fn unit_variant(
@@ -6110,20 +6136,7 @@ impl Checker {
             );
             return Ty::Error;
         };
-        if path.len() == 1
-            && info.module != self.module
-            && !info.module.starts_with('\0')
-            && self.table.enum_template(*enum_id).is_none()
-            && !self.table.imports_enum(&self.module, *enum_id)
-        {
-            self.error(
-                5,
-                expr.span,
-                format!(
-                    "import the expected enum or qualify the variant '{}::{}'",
-                    info.name, path[0]
-                ),
-            );
+        if !self.variant_visible(path, expr.span, *enum_id, info) {
             return Ty::Error;
         }
         let declared = &info.variants[variant as usize];
@@ -6188,6 +6201,9 @@ impl Checker {
             );
             return Ty::Error;
         };
+        if !self.variant_visible(path, callee.span, *enum_id, info) {
+            return Ty::Error;
+        }
         let declared = &info.variants[variant as usize];
         if declared.payload.is_empty() {
             for argument in arguments {
@@ -8608,7 +8624,7 @@ impl Checker {
                     return ty;
                 }
                 let mut issue = diagnostic(5, expr.span, format!("unresolved name '{}'", path[0]));
-                if self.table.has_unit_variant(&path[0]) {
+                if self.table.has_variant_named(&path[0]) {
                     issue.help = Some(format!(
                         "qualify the variant as Type::{} or supply the expected enum type",
                         path[0]

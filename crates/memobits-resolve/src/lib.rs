@@ -1034,7 +1034,7 @@ fn resolve_with_packages(
             },
         );
     }
-    // Imported unit variants are candidates, never global bindings. The
+    // Imported variants are candidates, never global bindings. The
     // expected type selects the nominal identity during type checking.
     for (module, unresolved) in unresolved_by_module {
         let mut candidates = BTreeSet::new();
@@ -1048,8 +1048,7 @@ fn resolve_with_packages(
                 candidates.extend(
                     variants
                         .iter()
-                        .filter(|v| v.payload.is_empty())
-                        .map(|v| v.name.clone()),
+                        .map(|v| (v.name.clone(), !v.payload.is_empty())),
                 );
             }
         }

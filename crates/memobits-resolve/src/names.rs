@@ -37,7 +37,7 @@ pub(crate) fn check(
     allow_self_type: bool,
     alloc_enabled: bool,
     references: &mut Vec<(UseSite, String)>,
-    unresolved: &mut Vec<(String, Diagnostic)>,
+    unresolved: &mut Vec<((String, bool), Diagnostic)>,
 ) -> (Vec<Diagnostic>, Vec<Qualified>) {
     let prelude: BTreeMap<String, String> = prelude.collect();
     let mut imports = prelude.clone();
@@ -467,7 +467,7 @@ struct Checker<'a> {
     owner: Span,
     /// Uses that do not need a separate module visibility check.
     references: &'a mut Vec<(UseSite, String)>,
-    unresolved: &'a mut Vec<(String, Diagnostic)>,
+    unresolved: &'a mut Vec<((String, bool), Diagnostic)>,
     /// Whether `host allocator` enables compiler-known Box types.
     alloc_enabled: bool,
     /// The module contains `use alloc;`, which permits `alloc::Box<T>`.
@@ -1013,11 +1013,13 @@ impl Checker<'_> {
                         ""
                     };
                     let message = format!("unknown name '{}'{hint}", path[0]);
-                    if !callee_position && !self.imports.is_empty() {
+                    if !self.imports.is_empty() {
                         // Other modules may still be pending. Defer only
                         // unknown bare names until their enums are available.
-                        self.unresolved
-                            .push((path[0].clone(), Self::name_error(1, expr.span, message)));
+                        self.unresolved.push((
+                            (path[0].clone(), callee_position),
+                            Self::name_error(1, expr.span, message),
+                        ));
                     } else {
                         self.error(1, expr.span, message);
                     }

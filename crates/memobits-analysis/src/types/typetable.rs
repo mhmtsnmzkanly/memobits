@@ -1052,15 +1052,14 @@ impl TypeTable {
         })
     }
 
-    pub(super) fn has_unit_variant(&self, name: &str) -> bool {
-        self.types.iter().any(|info| {
-            info.variants
-                .iter()
-                .any(|variant| variant.name == name && variant.payload.is_empty())
-        }) || self.defs.values().any(|definition| {
-            matches!(definition, Def::Generic { definition: TypeDefinition::Enum(variants), .. }
-                if variants.iter().any(|variant| variant.name == name && variant.payload.is_empty()))
-        })
+    pub(super) fn has_variant_named(&self, name: &str) -> bool {
+        self.types
+            .iter()
+            .any(|info| info.variants.iter().any(|variant| variant.name == name))
+            || self.defs.values().any(|definition| {
+                matches!(definition, Def::Generic { definition: TypeDefinition::Enum(variants), .. }
+                if variants.iter().any(|variant| variant.name == name))
+            })
     }
 
     /// Snapshot all definitions in their ID order for retained IR type facts.
