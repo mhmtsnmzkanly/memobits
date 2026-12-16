@@ -146,6 +146,9 @@ records and generics.
   Without such a target it remains an anonymous record. Giving a previously
   inferred record a nominal type later is a type mismatch (TE002).
   A leading field name and colon distinguish a record from a block.
+  In a named literal or after that first explicit field, a bare field
+  `x` means `x: x` with ordinary lookup, evaluation order and moves.
+  `{ x }` alone stays a block.
   Empty `{}` stays a block. Write the type name to use all defaults.
 - `type Token;` has one fieldless value, constructed as `Token()`. Each call
   produces an owned value with ordinary move and borrowing rules. Inside

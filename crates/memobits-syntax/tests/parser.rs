@@ -1063,9 +1063,22 @@ fn parenthesised_and_delimited_struct_literals_are_fine_in_conditions() {
 }
 
 #[test]
+fn field_shorthand_preserves_blocks_and_mixed_initializers() {
+    for source in [
+        "fn f() { let p := P { x }; }",
+        "fn f() { let p := geom::P { x, y: 2, z, }; }",
+        "fn f() { let p := { y: 2, x }; }",
+        "fn f() { if enabled { x } else { y } }",
+    ] {
+        let result = parse(SourceId(0), source);
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    }
+}
+
+#[test]
 fn malformed_struct_literals_and_destructuring_have_clear_diagnostics() {
     for (source, expected) in [
-        ("fn f() { let p := P { x }; }", "shorthand is not supported"),
+        ("fn f() { let p := P { x: }; }", "expected expression"),
         ("fn f() { let p := P { x: 1 y: 2 }; }", "expected '}'"),
         (
             "fn f() { let P { x: Q { y } } := p; }",

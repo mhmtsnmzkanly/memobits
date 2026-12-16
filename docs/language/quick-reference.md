@@ -33,7 +33,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Range values | `let r: Range<i32> = 1..6;` or `let closed: RangeInclusive<u8> = 254..=255;` with fields `start` and `end`. |
 | Range modifiers | `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Both modifiers are optional. |
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
-| Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
+| Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` or `Point { x, y }` |
 | Contextual unit variant | `let state: State = Ready;` or `state == Ready` when the enum type is known. |
 | Contextual record | `let p: Point = { x: 42, y: 0 };` uses the expected type. `let p := { x: 42 };` makes an anonymous record. |
 | Field default | `type Settings { retries: i32 = 3 }` and `let s := Settings {};` evaluate an omitted field per instance. |

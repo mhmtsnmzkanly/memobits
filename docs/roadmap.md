@@ -22,7 +22,7 @@ checks cleanup for temporary parents.
 Start from `147cd32`. Each item gets its own commit, guide coverage and
 verification. Unchecked items are design targets, not available syntax.
 
-- [ ] F1 · Named record field shorthand
+- [x] F1 · Named record field shorthand
 - [ ] F9 · Expression bodies for functions and methods
 - [ ] F6 · Verify existing repeat arrays including const generics
 - [ ] F14 · Grouped imports, aliases and re-exports

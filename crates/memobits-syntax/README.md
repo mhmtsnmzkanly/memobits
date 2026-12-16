@@ -34,9 +34,8 @@ Analysis and lowering use the group boundary to separate evaluation
 from writing. Compound operators and unequal counts are SE002.
 
 Struct literals `Name { field: expression, ... }` (path names such as
-`geom::Point { .. }` are allowed) keep their initialisers in source order; every
-field needs an explicit `name: value` (shorthand `Name { x }` is rejected) and a
-trailing comma is accepted. A literal is **not** parsed where a `{` would start a
+`geom::Point { .. }` are allowed) keep their initialisers in source order.
+`Name { x }` expands to `Name { x: x }`. A trailing comma is accepted. A literal is **not** parsed where a `{` would start a
 block right after an expression: directly in an `if` condition
 (`if p == P { x: 1 } { .. }`) the parser reports SE002 and asks for parentheses,
 as in Rust. Parenthesised (`if (P { x: 1 }).x == 1 { .. }`) or otherwise

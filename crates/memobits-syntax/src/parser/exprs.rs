@@ -300,20 +300,22 @@ impl Parser {
             Ok(super::lists::elements(self.span(start), elements))
         }
     }
-    /// `{ name: expression, ... }` after a struct literal's path.
+    /// Expand a bare field into a path at the original identifier span.
     pub(crate) fn struct_fields(&mut self) -> PResult<Vec<FieldInit>> {
         self.expect("{")?;
         let mut fields = Vec::new();
         while !self.at("}") && !self.eof() {
             let start = self.current().span.start;
             let name = self.name()?;
-            if self.at(",") || self.at("}") {
-                return self.fail(format!(
-                    "struct literal field '{name}' needs a value: write '{name}: expression' (shorthand is not supported)"
-                ));
-            }
-            self.expect(":")?;
-            let value = self.expr(0)?;
+            let value = if self.at(",") || self.at("}") {
+                Node {
+                    span: self.span(start),
+                    kind: ExprKind::Path(vec![name.clone()]),
+                }
+            } else {
+                self.expect(":")?;
+                self.expr(0)?
+            };
             fields.push(FieldInit {
                 span: self.span(start),
                 name,

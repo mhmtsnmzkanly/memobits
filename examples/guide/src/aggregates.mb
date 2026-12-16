@@ -546,3 +546,15 @@ test fn move_fields_through_temporary_indices_and_boxes() {
     assert(bagged.len() == 5);
     assert(deep.len() == 4);
 }
+
+test fn field_shorthand_moves_owners_and_copies_scalars() {
+    let text := "guest";
+    let tag := 42u32;
+    let record := TextRecord { text, tag };
+    assert(record.text.len() == 5);
+    assert(record.tag == tag);
+    let mixed: TextRecord = { text: "admin", tag };
+    assert(mixed.tag == tag);
+    let block := { tag };
+    assert(block == tag);
+}
