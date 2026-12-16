@@ -300,6 +300,12 @@ and quoted strings to locals before interpolating them.
   Element access follows ordinary iteration rules. In a comprehension
   the index is the source position even after a `continue`. Ranges and
   strings do not support indexed iteration (TE017).
+- `x in a..b` tests `a <= x && x < b`. Use `..=` to include the upper
+  bound. The value and both endpoints are evaluated once in written
+  order, even when the first comparison fails. A named range is read
+  without moving it. Membership binds like an ordered comparison, so
+  `x in 0..w && y in 0..h` combines two tests. The integer types must
+  agree, with ordinary contextual typing for integer literals.
 - Iterating a range value reads both bounds before the first iteration.
   The loop neither moves the value nor keeps a loan into the body.
   Later changes to its fields affect subsequent loops only.

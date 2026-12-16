@@ -31,7 +31,7 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F4 · Repeated patterns with `loop let` and `loop var`
 - [x] F5 · Diverging fallback for `let` and `var` patterns
 - [x] F7 · Indexed array and List iteration including comprehensions
-- [ ] F12 · Range membership
+- [x] F12 · Range membership
 - [x] F13 · Range patterns and coverage checks
 - [ ] F15 · Lazy optional assignment
 - [ ] F8 · Owned record updates from expressions including calls and propagation

@@ -650,6 +650,7 @@ impl Parser {
                     |token| matches!(&token.kind, TokenKind::Symbol(symbol) if symbol == "<"),
                 );
             let (operator, power) = match &self.current().kind {
+                TokenKind::Word(s) if s == "in" => (s.clone(), 4),
                 TokenKind::Symbol(s) => {
                     let operator = if shift_right {
                         ">>"
@@ -686,7 +687,30 @@ impl Parser {
             if matches!(operator.as_str(), "<<" | ">>") {
                 self.advance();
             }
-            let right = Box::new(self.expr(power + 1)?);
+            let rhs_start = self.current().span.start;
+            let mut right = Box::new(self.expr(power + 1)?);
+            // Membership takes a range as a single operand. Leave logical
+            // connectives outside the range, as for any other comparison.
+            if operator == "in" && (self.at("..") || self.at("..=")) {
+                let range = if self.eat("..=") {
+                    "..="
+                } else {
+                    self.expect("..")?;
+                    ".."
+                };
+                let end = Box::new(self.expr(power + 1)?);
+                right = Box::new(Node {
+                    span: self.span(rhs_start),
+                    kind: ExprKind::Binary {
+                        operator: range.into(),
+                        left: right,
+                        right: end,
+                    },
+                });
+                if self.at("..") || self.at("..=") {
+                    return self.fail("range operators cannot be chained");
+                }
+            }
             left = Node {
                 span: self.span(start),
                 kind: ExprKind::Binary {

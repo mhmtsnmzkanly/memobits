@@ -151,4 +151,111 @@ impl Builder<'_> {
         let scalar = self.scalar(value)?;
         self.owned(scalar)
     }
+
+    /// Snapshot both bounds without moving a named range or retaining its loan.
+    pub(super) fn snapshot_bounds(
+        &mut self,
+        items: &Expr,
+        item_ty: Type,
+    ) -> Option<(Operand, Operand)> {
+        let span = items.span;
+        let receiver = if matches!(
+            items.kind,
+            ExprKind::Path(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+        ) {
+            self.lower_read_receiver(items)?
+        } else {
+            let value = self.lower_expr(items)?;
+            let owner = self.hidden_local("range value", item_ty, span);
+            self.initialize_local(owner, consume(value), span);
+            op(Source::Local(owner), span)
+        };
+        let mut bound = |slot| {
+            let address = self.field_addr_slot(receiver, slot, Access::Borrow, span)?;
+            let value = self.scalar(address)?;
+            self.owned(value)
+        };
+        let first = bound(0)?;
+        let last = bound(1)?;
+
+        Some((first, last))
+    }
+
+    pub(super) fn lower_membership(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+    ) -> Option<Operand> {
+        let value = self.range_operand(left)?;
+        let Some(ty) = self.ty(right) else {
+            return self.lower_expr(right);
+        };
+        let Type::Struct(id) = (match &ty {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            other => other,
+        }) else {
+            return None;
+        };
+        let inclusive = self.types[id.0 as usize].range_inclusive?;
+        let (start, end) = match &right.kind {
+            ExprKind::Binary {
+                left,
+                right,
+                operator,
+            } if matches!(operator.as_str(), ".." | "..=") => {
+                (self.range_operand(left)?, self.range_operand(right)?)
+            }
+            _ => self.snapshot_bounds(right, ty)?,
+        };
+        let boolean = Type::Primitive(Primitive::Bool);
+        let lower = self.emit(
+            span,
+            InstructionKind::Binary {
+                op: BinaryOp::LessEqual,
+                left: read(start),
+                right: read(value),
+            },
+            Some(boolean.clone()),
+        )?;
+        let upper_block = self.new_block();
+        let join = self.new_block();
+        let result = self.new_value(boolean.clone());
+        self.function.blocks[join.0 as usize]
+            .parameters
+            .push(result);
+        let no = self.constant(span, Constant::Bool(false), boolean.clone())?;
+        self.finish(
+            self.current?,
+            TerminatorKind::Branch {
+                condition: read(lower),
+                then_edge: Edge {
+                    target: upper_block,
+                    arguments: vec![],
+                },
+                else_edge: Edge {
+                    target: join,
+                    arguments: vec![consume(no)],
+                },
+            },
+            Some(span),
+        );
+        self.current = Some(upper_block);
+        let upper = self.emit(
+            span,
+            InstructionKind::Binary {
+                op: if inclusive {
+                    BinaryOp::LessEqual
+                } else {
+                    BinaryOp::Less
+                },
+                left: read(value),
+                right: read(end),
+            },
+            Some(boolean),
+        )?;
+        self.join(join, upper, span);
+        self.current = Some(join);
+        Some(op(Source::Value(result), span))
+    }
 }

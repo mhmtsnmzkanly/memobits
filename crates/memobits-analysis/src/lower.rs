@@ -4482,27 +4482,7 @@ impl<'a> Builder<'a> {
         };
         if let Type::Struct(id) = base_ty {
             if let Some(inclusive) = self.types[id.0 as usize].range_inclusive {
-                // Snapshot both fields before entering the body. No loan of
-                // the range itself needs to survive the first iteration.
-                let span = items.span;
-                let receiver = if matches!(
-                    items.kind,
-                    ExprKind::Path(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
-                ) {
-                    self.lower_read_receiver(items)?
-                } else {
-                    let value = self.lower_expr(items)?;
-                    let owner = self.hidden_local("range value", item_ty, span);
-                    self.initialize_local(owner, consume(value), span);
-                    op(Source::Local(owner), span)
-                };
-                let mut bound = |slot| {
-                    let address = self.field_addr_slot(receiver, slot, Access::Borrow, span)?;
-                    let value = self.scalar(address)?;
-                    self.owned(value)
-                };
-                let first = bound(0)?;
-                let last = bound(1)?;
+                let (first, last) = self.snapshot_bounds(items, item_ty)?;
                 return self.lower_captured_range(statement, first, last, inclusive, body);
             }
         }
@@ -5128,6 +5108,11 @@ impl<'a> Builder<'a> {
                     self.ty(expr),
                 )
             }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } if operator == "in" => self.lower_membership(left, right, expr.span),
             ExprKind::Binary {
                 operator,
                 left,

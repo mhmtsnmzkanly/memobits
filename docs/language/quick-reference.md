@@ -36,6 +36,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Loop | `loop { if done { break; } }`; `loop if cond { ... }`; `loop i in 0..5 { ... }` |
 | Indexed iteration | `loop i, value in items { ... }` binds the zero-based `u32` index and element of an array or List. |
 | Range values | `let r: Range<i32> = 1..6;` or `let closed: RangeInclusive<u8> = 254..=255;` with fields `start` and `end`. |
+| Range membership | `x in 0..width && y in 0..height` or `x in valid` with a named range. |
 | Range modifiers | `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Both modifiers are optional. |
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` or `Point { x, y }` |

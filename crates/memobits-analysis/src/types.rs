@@ -336,6 +336,16 @@ fn render_pattern(pattern: &Pattern) -> String {
     }
 }
 
+fn untyped_range_literal(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Number(raw) => raw.is_untyped_integer(),
+        ExprKind::Unary { operator, operand } => {
+            (operator == "-" || operator == "+") && untyped_range_literal(operand)
+        }
+        _ => false,
+    }
+}
+
 /// A literal pattern's expression as source text.
 fn literal_text(literal: &Expr) -> String {
     match &literal.kind {
@@ -1866,16 +1876,7 @@ impl Checker {
     /// Type of a range loop's bounds: both bounds share one integer type; an
     /// untyped literal bound takes the other bound's type.
     fn range_bounds_type(&mut self, start: &Expr, end: &Expr, hint: Option<&Ty>) -> Ty {
-        fn untyped_literal(expr: &Expr) -> bool {
-            match &expr.kind {
-                ExprKind::Number(raw) => raw.is_untyped_integer(),
-                ExprKind::Unary { operator, operand } => {
-                    (operator == "-" || operator == "+") && untyped_literal(operand)
-                }
-                _ => false,
-            }
-        }
-        let (start_ty, end_ty) = if untyped_literal(start) && !untyped_literal(end) {
+        let (start_ty, end_ty) = if untyped_range_literal(start) && !untyped_range_literal(end) {
             let end_ty = read_type(self.expr(end, hint));
             let start_ty = read_type(self.expr(start, Some(&end_ty)));
             (start_ty, end_ty)
@@ -9002,6 +9003,39 @@ impl Checker {
                     self.error(7, expr.span, message);
                     Ty::Error
                 }
+            }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } if operator == "in" => {
+                self.allow_array_value(right);
+                let value =
+                    (!untyped_range_literal(left)).then(|| read_type(self.expr(left, None)));
+                let hint = match (&value, &right.kind) {
+                    (Some(ty), ExprKind::Binary { operator, .. })
+                        if integer(ty) && right.kind.is_range() =>
+                    {
+                        Some(self.table.instantiate_range(
+                            ty.clone(),
+                            operator == "..=",
+                            right.span,
+                        ))
+                    }
+                    _ => None,
+                };
+                let range = read_type(self.expr(right, hint.as_ref()));
+                let element = match &range {
+                    Ty::Struct(id, _) => self.table.range(*id).map(|(element, _)| element),
+                    _ => None,
+                };
+                let value = value.unwrap_or_else(|| read_type(self.expr(left, element.as_ref())));
+                if let Some(element) = element {
+                    self.ensure(&value, &element, left.span);
+                } else if !matches!(range, Ty::Error | Ty::Never) {
+                    self.error(17, right.span, "membership requires an integer range");
+                }
+                BOOL
             }
             ExprKind::Binary {
                 operator,
