@@ -113,16 +113,9 @@ pub fn prepend_snapshot(
     total_energy: i64,
     active_count: u32,
 ) -> Box<SnapshotNode>? {
-    Some(
-        Box(
-            SnapshotNode {
-                step: step,
-                total_energy: total_energy,
-                active_count: active_count,
-                next: head,
-            },
-        ),
-    )
+    Some(Box(SnapshotNode {
+        step, total_energy, active_count, next: head,
+    }))
 }
 
 pub fn count_snapshots(head: borrow Box<SnapshotNode>?) -> u32 {
@@ -134,12 +127,7 @@ pub fn count_snapshots(head: borrow Box<SnapshotNode>?) -> u32 {
 
 fn make_test_body(id: u32, tag: char, kind: BodyKind, mass: i64) -> Body {
     Body {
-        id: id,
-        tag: tag,
-        kind: kind,
-        mass: mass,
-        pos: Vec3::zero(),
-        vel: Vec3::zero(),
+        id, tag, kind, mass, pos: Vec3::zero(), vel: Vec3::zero(),
     }
 }
 

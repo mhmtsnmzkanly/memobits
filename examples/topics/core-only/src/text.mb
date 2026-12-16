@@ -1,13 +1,6 @@
 // String literals are static data, and read-only operations (`len`,
 // `byte_at`) never allocate. Heap-producing operations can use the fixed
 // reusable pool when this project has an explicit bounded workload.
-fn is_digit(byte: u8?) -> bool {
-    match byte {
-        Some(value) => value >= 48 && value <= 57,
-        None => false,
-    }
-}
-
 fn choose_view(text: borrow string, first: bool) -> (borrow string)? from text {
     if first { text.view(0, 1) } else { text.view(1, text.len()) }
 }
@@ -23,10 +16,9 @@ fn choose_match_view(text: borrow string, first: bool) -> (borrow string)? from 
 pub fn digits(text: borrow string) -> u32 {
     var count: u32 = 0;
     var index: u32 = 0;
-    loop {
-        if index >= text.len() { break; }
-        if is_digit(text.byte_at(index)) { count = count + 1; }
-        index = index + 1;
+    loop let Some(byte) := text.byte_at(index) {
+        if byte in 48..=57 { count++; }
+        index++;
     }
     count
 }
@@ -34,6 +26,10 @@ pub fn digits(text: borrow string) -> u32 {
 test fn digits_of_a_literal() {
     let mixed := "a1b22c333";
     let accents := "é😀";
+    let edges := "/09:";
+    let empty := "";
+    assert(digits(edges.borrow()) == 2);
+    assert(digits(empty.borrow()) == 0);
     assert(digits(mixed.borrow()) == 6);
     assert(digits(accents.borrow()) == 0);
     assert("é😀".len() == 6);

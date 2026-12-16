@@ -4,7 +4,7 @@ pub type Histogram { pub bins: List<u32>, pub lo: f64, pub hi: f64 }
 pub extend Histogram {
     pub fn make(bins: u32, lo: f64, hi: f64) -> Self {
         let counts: List<u32> = [loop i in 0..bins { 0u32 }];
-        Histogram { bins: counts, lo: lo, hi: hi }
+        Histogram { bins: counts, lo, hi }
     }
 
     // Returns false when the value falls outside [lo, hi).

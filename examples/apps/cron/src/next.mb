@@ -18,7 +18,7 @@ fn normalize(t: Time) -> Time {
     if hour >= 24 { hour = 0; day += 1; }
     if day > calendar::days_in_month(year, month) { day = 1; month += 1; }
     if month > 12 { month = 1; year += 1; }
-    Time { year: year, month: month, day: day, hour: hour, minute: minute }
+    Time { year, month, day, hour, minute }
 }
 
 // Classic cron rule: when both day fields are restricted, either may match.
@@ -74,7 +74,7 @@ pub fn next_after(s: borrow parse::Schedule, from: Time) -> Time? {
 }
 
 fn at(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> Time {
-    Time { year: year, month: month, day: day, hour: hour, minute: minute }
+    Time { year, month, day, hour, minute }
 }
 
 fn same(a: borrow Time, b: borrow Time) -> bool {

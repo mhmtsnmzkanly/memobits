@@ -331,7 +331,7 @@ pub extend Ui {
             return;
         }
         let idx := y * self.width + x;
-        self.back[idx] = Cell { ch: ch, fg: fg, bg: bg, bold: bold };
+        self.back[idx] = Cell { ch, fg, bg, bold };
     }
 
     pub fn draw_text(

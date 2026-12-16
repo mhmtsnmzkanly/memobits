@@ -34,7 +34,7 @@ pub fn new_controller(mode: ControllerMode, startup_lost: u32) -> SignalControll
         phase_start_tick: 0u32,
         startup_rem: startup_lost,
         preempt_target: None,
-        mode: mode,
+        mode,
         cycle_count: 0u32,
     }
 }
@@ -58,7 +58,7 @@ pub fn lane_signal(ctrl: borrow SignalController, lane_idx: u32) -> SignalColor 
 // Returns Ok(Some(Green)) if served, Ok(None) if red, Err on invalid index.
 pub fn validate_phase_green(phase_idx: u32, lane_idx: u32) -> SignalColor ?! JunctionError {
     if phase_idx >= types::NUM_PHASES || lane_idx >= types::NUM_LANES {
-        return Err(JunctionError { code: 3u32, phase_idx: phase_idx, lane_idx: lane_idx });
+        return Err(JunctionError { code: 3u32, phase_idx, lane_idx });
     }
     let phase := try types::phase_from_index(phase_idx) else err {
         return Err(err);
@@ -146,15 +146,7 @@ fn build_ctrl(
     cycles: u32,
 ) -> SignalController {
     SignalController {
-        phase: phase,
-        color: color,
-        phase_elapsed: elapsed,
-        green_ticks: green,
-        phase_start_tick: start,
-        startup_rem: startup_rem,
-        preempt_target: preempt,
-        mode: mode,
-        cycle_count: cycles,
+        phase, color, phase_elapsed: elapsed, green_ticks: green, phase_start_tick: start, startup_rem, preempt_target: preempt, mode, cycle_count: cycles,
     }
 }
 

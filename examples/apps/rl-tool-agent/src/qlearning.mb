@@ -144,15 +144,12 @@ pub fn greedy_rollout(q: borrow QTable, grid: borrow array<Tile, 64>) -> Rollout
         }
     }
     Rollout {
-        reached: reached,
-        got_key: agent.has_key,
-        got_plank: agent.has_plank,
-        total_reward: total,
-        treasure_reward: treasure,
-        steps: agent.steps,
-        final_x: agent.x,
-        final_y: agent.y,
-        path: path,
+        reached, got_key: agent
+            .has_key, got_plank: agent
+            .has_plank, total_reward: total, treasure_reward: treasure, steps: agent
+            .steps, final_x: agent
+            .x, final_y: agent
+            .y, path,
     }
 }
 

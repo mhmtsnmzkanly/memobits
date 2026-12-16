@@ -73,7 +73,7 @@ fn find_long_spec(
 
 fn make_opt(long_name: borrow string, short_opt: char?, value: string?) -> ParsedOption {
     let owned := text::clone_str(long_name);
-    ParsedOption { long_opt: owned, short_opt: short_opt, value: value }
+    ParsedOption { long_opt: owned, short_opt, value }
 }
 
 fn parse_long_option(
@@ -274,7 +274,7 @@ pub fn parse_args(
         }
     }
 
-    Ok(ParseResult { options: options, positionals: positionals })
+    Ok(ParseResult { options, positionals })
 }
 
 pub fn has_option(options: borrow List<ParsedOption>, long_opt: string) -> bool {

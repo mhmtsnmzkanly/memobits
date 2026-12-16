@@ -10,7 +10,7 @@ pub type MdError: Error {
 }
 
 pub fn make_error(kind: MdErrorKind, line: u32) -> MdError {
-    MdError { code: 1u32, kind: kind, line: line }
+    MdError { code: 1u32, kind, line }
 }
 
 pub fn error_label(kind: borrow MdErrorKind) -> string {

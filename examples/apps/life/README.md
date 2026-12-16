@@ -2,6 +2,10 @@
 
 Game of Life (B3/S23) and HighLife (B36/S23) on an 8x8 torus, `[host.cli] allocator = "fixed"`.
 
+In [grid.mb](src/grid.mb), `loop index, row in g` reads a row and its
+position together. The first nonzero bit mask ends the search. An empty
+grid returns `None`.
+
 Features exercised: nested `const` arrays as rule tables (`BIRTH[rule][n]`), bit rows in
 `array<u32, 8>`, a type alias, `share`/`borrow` array params, `u32?` with `is_some`/`is_none`,
 numeric suffixes, `write_str` with interpolated counts. A glider returns to its start after 32 generations

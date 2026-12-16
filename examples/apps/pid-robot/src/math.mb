@@ -1,8 +1,5 @@
 // Deterministic PRNG and core floating-point math helpers.
 
-pub const PI: f64 = 3.141592653589793;
-pub const TWO_PI: f64 = 6.283185307179586;
-
 pub type Prng {
     pub state: u32,
 } extend {
@@ -56,12 +53,12 @@ pub fn sqrt_f64(x: f64) -> f64 {
 fn wrap_pi(x: f64) -> f64 {
     var a := x;
     loop {
-        if a <= PI { break; }
-        a -= TWO_PI;
+        if a <= f64::PI { break; }
+        a -= f64::TAU;
     }
     loop {
-        if a >= -PI { break; }
-        a += TWO_PI;
+        if a >= -f64::PI { break; }
+        a += f64::TAU;
     }
     a
 }
@@ -71,9 +68,9 @@ pub fn sin_f64(x: f64) -> f64 {
     let half_pi := 1.5707963267948966;
     var r := wrap_pi(x);
     if r > half_pi {
-        r = PI - r;
+        r = f64::PI - r;
     } else if r < -half_pi {
-        r = -PI - r;
+        r = -f64::PI - r;
     }
     let r2 := r * r;
     let t1 := r;

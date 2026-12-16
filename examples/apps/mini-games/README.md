@@ -2,6 +2,11 @@
 
 A unified CLI console application hosting all 13 interactive Memobits mini games behind a central selection menu, shared console/input/PRNG utilities, and one `project.toml` manifest.
 
+Compare [Connect Four](src/games/connect4/board.mb) and
+[Sudoku](src/games/sudoku/board.mb). The first uses half-open ranges
+for zero-based board positions. The second accepts both endpoints
+of the inclusive ASCII range for digits 1 through 9.
+
 ## Running the application
 
 From the repository root:

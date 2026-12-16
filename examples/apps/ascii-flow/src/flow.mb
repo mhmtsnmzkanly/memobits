@@ -27,13 +27,13 @@ pub type ParseKind [Empty, InvalidId, MissingBracket, MissingArrow]
 pub type ParseError: Error { pub kind: ParseKind }
 
 fn fail(kind: ParseKind) -> ParseError {
-    ParseError { code: 1, kind: kind }
+    ParseError { code: 1, kind }
 }
 
 pub fn empty_graph() -> FlowGraph {
     var nodes: List<Node> = [];
     var edges: List<Edge> = [];
-    FlowGraph { nodes: nodes, edges: edges }
+    FlowGraph { nodes, edges }
 }
 
 // Returns a new list holding the same scalars as `items`.
@@ -122,7 +122,7 @@ fn parse_node(line: borrow List<u32>, start: u32) -> Node ! ParseError {
     }
     let id: List<u32> = [loop i in start..open { line[i] }];
     let label: List<u32> = [loop i in open + 1..close { line[i] }];
-    Ok(Node { id: id, label: label })
+    Ok(Node { id, label })
 }
 
 // True when a node with this id already exists.
@@ -182,7 +182,7 @@ pub fn parse_mermaid_line(line: borrow List<u32>, graph: share FlowGraph) -> boo
     if !has_node(graph.nodes.borrow(), to_id.borrow()) {
         graph.nodes.push(to_node);
     }
-    graph.edges.push(Edge { from_id: from_id, to_id: to_id });
+    graph.edges.push(Edge { from_id, to_id });
     Ok(true)
 }
 

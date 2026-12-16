@@ -109,7 +109,7 @@ pub fn mutate_agent(agent: share Agent, seed: u32) -> u32 {
 // Agent with the identity network: hidden units copy the offset, outputs copy the hidden units.
 pub fn identity_agent(x: i32, y: i32) -> Agent {
     let w: array<f64, 12> = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    Agent { w: w, fitness: 0, x: x, y: y }
+    Agent { w, fitness: 0, x, y }
 }
 
 // Agent with weights uniform in [-0.8, 0.8), drawn from a seeded xorshift stream.
@@ -120,7 +120,7 @@ pub fn random_agent(seed: u32, x: i32, y: i32) -> Agent {
         state = xorshift_next(state);
         w[k] = (unit(state) * 2.0 - 1.0) * 0.8;
     }
-    Agent { w: w, fitness: 0, x: x, y: y }
+    Agent { w, fitness: 0, x, y }
 }
 
 pub fn new_arena(seed: u32) -> Arena {
@@ -136,12 +136,7 @@ pub fn new_arena(seed: u32) -> Arena {
     let rng1 := xorshift_next(seed + 7);
     let rng2 := xorshift_next(rng1);
     Arena {
-        agents: agents,
-        food_x: cell_from(rng1),
-        food_y: cell_from(rng2),
-        rng: rng2,
-        generation: 0,
-        tick: 0,
+        agents, food_x: cell_from(rng1), food_y: cell_from(rng2), rng: rng2, generation: 0, tick: 0,
     }
 }
 

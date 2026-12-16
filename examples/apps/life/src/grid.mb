@@ -66,15 +66,12 @@ pub fn same(a: borrow Grid, b: borrow Grid) -> bool {
     eq
 }
 
-// Row of the first live row, if any.
+// Stop at the first nonempty row.
 pub fn first_live_row(g: borrow Grid) -> u32? {
-    var found: u32? = None;
-    loop r in 0u32..8 {
-        if found.is_none() && g[r] != 0 {
-            found = Some(r);
-        }
+    loop index, row in g {
+        if row != 0 { return Some(index); }
     }
-    found
+    None
 }
 
 test fn blinker_period_two() {

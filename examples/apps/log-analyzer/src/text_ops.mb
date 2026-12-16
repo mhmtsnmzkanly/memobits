@@ -24,13 +24,13 @@ pub fn str_eq_lit(a: borrow string, b: string) -> bool {
 pub fn has_uppercase(text: borrow string) -> bool {
     loop ch in text {
         let code := ch as u32;
-        if code >= 65u32 && code <= 90u32 { return true; }
+        if code in 65u32..=90u32 { return true; }
     }
     false
 }
 
 fn ascii_lower(cp: u32) -> u32 {
-    if cp >= 65u32 && cp <= 90u32 { cp + 32u32 } else { cp }
+    if cp in 65u32..=90u32 { cp + 32u32 } else { cp }
 }
 
 // ASCII case-insensitive substring match over Unicode scalars.

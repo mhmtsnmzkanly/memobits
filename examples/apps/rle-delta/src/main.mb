@@ -39,7 +39,7 @@ fn build_jitter_temp(count: u32) -> List<series::Sample> {
         ts += 1000i64 + jitter;
         let plateau := ((i / 8u32) as i64) * 5i64;
         let ripple: i64 = if i % 4u32 == 0u32 { 1i64 } else { 0i64 };
-        out.push(series::Sample { ts: ts, value: 215i64 + plateau + ripple });
+        out.push(series::Sample { ts, value: 215i64 + plateau + ripple });
     }
     out
 }

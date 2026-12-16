@@ -215,13 +215,10 @@ pub fn step_world(
 
     compact_dead(agents.share());
     TickStats {
-        tick: tick,
-        prey_count: count_species(agents.borrow(), true),
-        predator_count: count_species(agents.borrow(), false),
-        grass_ready: count_grass_ready(grass.borrow()),
-        births: births,
-        predations: predations,
-        starvations: starvations,
+        tick, prey_count: count_species(agents.borrow(), true), predator_count: count_species(
+            agents.borrow(),
+            false,
+        ), grass_ready: count_grass_ready(grass.borrow()), births, predations, starvations,
     }
 }
 

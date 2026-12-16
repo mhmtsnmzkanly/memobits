@@ -32,11 +32,11 @@ pub fn encode(src: borrow string, out: share Buf) -> u32 ! CodecError {
 
 fn value_of(c: u8) -> u32 {
     let v := c as u32;
-    if v >= 65u32 && v <= 90u32 {
+    if v in 65u32..=90u32 {
         v - 65u32
-    } else if v >= 97u32 && v <= 122u32 {
+    } else if v in 97u32..=122u32 {
         v - 71u32
-    } else if v >= 48u32 && v <= 57u32 {
+    } else if v in 48u32..=57u32 {
         v + 4u32
     } else if v == 43u32 {
         62u32

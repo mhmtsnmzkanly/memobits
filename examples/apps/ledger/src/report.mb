@@ -85,17 +85,9 @@ pub fn compute_trial_balance(ledger: borrow Ledger) -> Box<TrialBalance> {
         }
     }
 
-    Box(
-        TrialBalance {
-            total_debits: total_debits,
-            total_credits: total_credits,
-            assets: assets,
-            liabilities: liabilities,
-            equity: equity,
-            revenue: revenue,
-            expense: expense,
-        },
-    )
+    Box(TrialBalance {
+        total_debits, total_credits, assets, liabilities, equity, revenue, expense,
+    })
 }
 
 pub fn is_balanced(tb: borrow TrialBalance) -> bool {

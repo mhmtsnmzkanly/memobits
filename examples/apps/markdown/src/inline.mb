@@ -10,7 +10,7 @@ use text::{
 use types::Inline;
 
 fn is_alnum(b: u8) -> bool {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+    (b in 48u8..=57u8) || (b in 65u8..=90u8) || (b in 97u8..=122u8)
 }
 
 fn find_closing_ticks(src: borrow string, from: u32, end: u32, tick_len: u32) -> u32? {
@@ -136,7 +136,7 @@ fn find_link_end(src: borrow string, open_bracket: u32, end: u32) -> LinkBounds?
         } else if c == 41u8 {
             paren_depth -= 1u32;
             if paren_depth == 0u32 {
-                return Some(LinkBounds { close_bracket: close_bracket, close_paren: j });
+                return Some(LinkBounds { close_bracket, close_paren: j });
             }
             j += 1u32;
         } else {

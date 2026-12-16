@@ -6,12 +6,7 @@ fn rotate_mix(state: u32, byte: u32) -> u32 {
 // A checksum over a fixed array of bytes.
 pub fn checksum(data: borrow array<u8, 6>) -> u32 {
     var state: u32 = 7;
-    var index: u32 = 0;
-    loop {
-        if index >= 6 { break; }
-        state = rotate_mix(state, data[index] as u32);
-        index = index + 1;
-    }
+    loop byte in data { state = rotate_mix(state, byte as u32); }
     state
 }
 

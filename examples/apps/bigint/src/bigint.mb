@@ -66,7 +66,7 @@ pub fn zero() -> BigInt {
 
 pub fn one() -> BigInt {
     let limbs: List<u32> = [1u32];
-    BigInt { sign: Sign::Positive, limbs: limbs }
+    BigInt { sign: Sign::Positive, limbs }
 }
 
 pub fn from_u64(value: u64) -> BigInt {
@@ -83,7 +83,7 @@ pub fn from_u64(value: u64) -> BigInt {
         limbs.push((rem % base64) as u32);
         rem = rem / base64;
     }
-    BigInt { sign: Sign::Positive, limbs: limbs }
+    BigInt { sign: Sign::Positive, limbs }
 }
 
 pub fn from_i64(value: i64) -> BigInt {
@@ -366,7 +366,7 @@ pub fn div_rem(a: borrow BigInt, b: borrow BigInt) -> DivResult ! CalcError {
     }
     let quot := make_bigint(tag_to_sign(sa * sb), q_limbs);
     let rem := make_bigint(tag_to_sign(sa), rem_limbs);
-    Ok(DivResult { quot: quot, rem: rem })
+    Ok(DivResult { quot, rem })
 }
 
 fn byte_or_zero(s: borrow string, i: u32) -> u8 {

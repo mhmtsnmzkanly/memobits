@@ -2,6 +2,10 @@
 
 Differential-drive PID line-follower simulation with a 5-channel noisy IR reflectance sensor array, weighted centroid estimator, 5-tap median filter, and line-loss search recovery over a 2400 mm S-curve chicane course.
 
+[Angle reduction](src/math.mb) uses `f64::PI` for the endpoints and
+`f64::TAU` for one full turn. The [sensor test](src/sensors.mb) uses
+`??` for a missing reading.
+
 Features exercised: `List<T>` (`push`, `insert`, `remove`, indexing, iteration), `Box<T>` deref coercion (`ctrl.share()`), payload-free enums (`TrackKind`, `RobotState`), structs with `pub extend`, derived error `SimError: Error`, `T ?! E` tri-state outcomes (`estimate_line_position`), `is_some`/`is_none`/`is_ok`/`is_err`, closures (`noise_std_fn`, `count_samples` predicate), `const` arrays (`SENSOR_OFFSETS`, `SENSOR_BIAS`), `char as u32`, numeric suffixes (`0u32`, `0x9E37_79B9_u32`), float string interpolation, and `write_str`/`write_scalar`.
 
 Run from the repository root.

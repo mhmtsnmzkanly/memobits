@@ -93,7 +93,7 @@ pub fn compute_stats(ops: borrow List<DiffOp>) -> DiffStats {
             OpKind::Delete => { deleted += 1u32; }
         }
     }
-    DiffStats { kept: kept, inserted: inserted, deleted: deleted }
+    DiffStats { kept, inserted, deleted }
 }
 
 pub fn edit_distance(stats: borrow DiffStats) -> u32 {

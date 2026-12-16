@@ -51,7 +51,7 @@ fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
         None => 0.0,
     };
     let spike := fn(i: u32) -> f64 {
-        if i >= 9u32 && i <= 11u32 { 10.0 } else { 0.0 }
+        if i in 9u32..=11u32 { 10.0 } else { 0.0 }
     };
     var field := init_heat_1d(cfg.width, spike)?;
     var hist := history;

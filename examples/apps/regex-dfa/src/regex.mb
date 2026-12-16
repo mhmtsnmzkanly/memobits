@@ -65,7 +65,7 @@ fn peek(pattern: borrow List<u32>, pos: u32) -> u32 {
 // The recursive parser returns the node index or a `RegexError` whose
 // `offset` is the scalar index of the failure; postfix `?` passes a failure up.
 fn syntax_error(offset: u32) -> RegexError {
-    RegexError { code: 1, offset: offset }
+    RegexError { code: 1, offset }
 }
 
 // atom := letter | '(' alternation ')'
@@ -84,7 +84,7 @@ fn parse_atom(
         pos += 1;
         return Ok(inner);
     }
-    if current >= 97 && current <= 122 {
+    if current in 97..=122 {
         pos += 1;
         return Ok(add_node(nodes.share(), NODE_LITERAL, 0, 0, current - 97));
     }

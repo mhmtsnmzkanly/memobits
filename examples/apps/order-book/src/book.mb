@@ -15,7 +15,7 @@ pub fn new_book() -> OrderBook {
     let bids: List<Order> = [];
     let asks: List<Order> = [];
     let fills: List<Fill> = [];
-    OrderBook { bids: bids, asks: asks, fills: fills, next_seq: 1 }
+    OrderBook { bids, asks, fills, next_seq: 1 }
 }
 
 fn index_in_side(orders: borrow List<Order>, id: u64) -> u32? {
@@ -84,11 +84,7 @@ pub fn submit_order(
         let fill_seq := book.next_seq;
         book.next_seq += 1;
         let fill := Fill {
-            buy_id: buy_id,
-            sell_id: sell_id,
-            price: maker_price,
-            qty: exec_qty,
-            seq: fill_seq,
+            buy_id, sell_id, price: maker_price, qty: exec_qty, seq: fill_seq,
         };
         book.fills.push(fill);
         fill_count += 1;
@@ -108,12 +104,7 @@ pub fn submit_order(
         resting_qty = remaining;
         let resting_side := if is_bid { Side::Bid } else { Side::Ask };
         let resting := Order {
-            id: id,
-            side: resting_side,
-            price: price,
-            qty: qty,
-            remaining: remaining,
-            seq: order_seq,
+            id, side: resting_side, price, qty, remaining, seq: order_seq,
         };
         if is_bid {
             let s := Side::Bid;
@@ -136,11 +127,7 @@ pub fn submit_order(
         OrderStatus::Cancelled
     };
     let ack := OrderAck {
-        id: id,
-        status: status,
-        filled_qty: filled_qty,
-        remaining_qty: resting_qty,
-        fill_count: fill_count,
+        id, status, filled_qty, remaining_qty: resting_qty, fill_count,
     };
     Ok(ack)
 }
@@ -163,11 +150,7 @@ pub fn reduce_order(book: share OrderBook, id: u64, new_qty: u64) -> OrderAck ?!
             }
             book.bids[i].remaining = new_qty;
             let ack := OrderAck {
-                id: id,
-                status: OrderStatus::Open,
-                filled_qty: 0,
-                remaining_qty: new_qty,
-                fill_count: 0,
+                id, status: OrderStatus::Open, filled_qty: 0, remaining_qty: new_qty, fill_count: 0,
             };
             return Ok(Some(ack));
         }
@@ -181,11 +164,7 @@ pub fn reduce_order(book: share OrderBook, id: u64, new_qty: u64) -> OrderAck ?!
             }
             book.asks[i].remaining = new_qty;
             let ack := OrderAck {
-                id: id,
-                status: OrderStatus::Open,
-                filled_qty: 0,
-                remaining_qty: new_qty,
-                fill_count: 0,
+                id, status: OrderStatus::Open, filled_qty: 0, remaining_qty: new_qty, fill_count: 0,
             };
             return Ok(Some(ack));
         }

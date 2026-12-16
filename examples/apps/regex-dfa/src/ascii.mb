@@ -42,7 +42,7 @@ fn capacity() -> RegexError { RegexError { code: 2, offset: None } }
 fn add_state(machine: share Machine, kind: i32, low: i32, high: i32) -> i32 ! RegexError {
     if machine.count >= 128 { return Err(capacity()); }
     let index := machine.count;
-    machine.states[index] = State { kind: kind, low: low, high: high, out1: -1, out2: -1 };
+    machine.states[index] = State { kind, low, high, out1: -1, out2: -1 };
     machine.count += 1;
     Ok(index)
 }
@@ -149,7 +149,7 @@ fn postfix(pattern: borrow string) -> (
             if expect_atom || token_count == 0 { return Err(syntax(index as i32)); }
             if quantified { return Err(syntax(index as i32)); }
             let kind := if current == 42 { STAR } else if current == 43 { PLUS } else { OPTIONAL };
-            if !emit(tokens.share(), token_count.share(), Token { kind: kind, low: 0, high: 0 }) {
+            if !emit(tokens.share(), token_count.share(), Token { kind, low: 0, high: 0 }) {
                 return Err(capacity());
             }
             expect_atom = false;
@@ -228,11 +228,7 @@ fn postfix(pattern: borrow string) -> (
                     return Err(capacity());
                 }
             }
-            if !emit(
-                tokens.share(),
-                token_count.share(),
-                Token { kind: kind, low: low, high: high },
-            ) {
+            if !emit(tokens.share(), token_count.share(), Token { kind, low, high }) {
                 return Err(capacity());
             }
             expect_atom = false;
@@ -302,8 +298,8 @@ fn compile(pattern: borrow string) -> (Machine, i32, i32) ! RegexError {
     };
     let mut_machine := Machine {
         states: [State { kind: EPSILON, low: 0, high: 0, out1: -1, out2: -1 }; 128],
-        class_lows: class_lows,
-        class_highs: class_highs,
+        class_lows,
+        class_highs,
         count: 0,
     };
     var machine := mut_machine;
@@ -333,7 +329,7 @@ fn compile(pattern: borrow string) -> (Machine, i32, i32) ! RegexError {
                 return Err(error);
             };
             machine.states[start].out1 = end;
-            fragments[top] = Fragment { start: start, end: end };
+            fragments[top] = Fragment { start, end };
             top += 1;
         } else if tokens[index].kind == CONCAT {
             if top < 2 { return Err(syntax(index)); }
@@ -361,7 +357,7 @@ fn compile(pattern: borrow string) -> (Machine, i32, i32) ! RegexError {
             connect(machine.share(), left_end, end);
             connect(machine.share(), right_end, end);
             top -= 1;
-            fragments[top - 1] = Fragment { start: start, end: end };
+            fragments[top - 1] = Fragment { start, end };
         } else {
             if top < 1 { return Err(syntax(index)); }
             let child_start := fragments[top - 1].start;
@@ -378,7 +374,7 @@ fn compile(pattern: borrow string) -> (Machine, i32, i32) ! RegexError {
             }
             connect(machine.share(), child_end, end);
             if tokens[index].kind != OPTIONAL { machine.states[child_end].out2 = child_start; }
-            fragments[top - 1] = Fragment { start: start, end: end };
+            fragments[top - 1] = Fragment { start, end };
         }
         index += 1;
     }

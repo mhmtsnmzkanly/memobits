@@ -27,7 +27,7 @@ type Done { name: string, waited: i64, finished: i64 }
 extend Done of Ranked { fn rank(borrow self) -> i64 { 0 - self.waited } }
 
 fn submit(ready: share Heap<Job>, name: string, priority: i64, duration: i64, seq: u32) {
-    ready.push(Job { name: name, priority: priority, duration: duration, seq: seq });
+    ready.push(Job { name, priority, duration, seq });
 }
 
 fn submit_all(ready: share Heap<Job>) {
@@ -62,8 +62,7 @@ fn main() -> i32 ! Error {
                         let finish_at := now + job.duration;
                         let label := job.name.borrow();
                         write_str("t={now} w{worker} start {label}\n");
-                        events
-                            .push(Finish { at: finish_at, worker: worker, started: now, job: job });
+                        events.push(Finish { at: finish_at, worker, started: now, job });
                         free[worker] = false;
                     }
                     None => {}
@@ -80,7 +79,7 @@ fn main() -> i32 ! Error {
                 // Every job is queued at t=0, so its wait is its start time.
                 waits.push(started);
                 durations.add(duration);
-                done.push(Done { name: name, waited: started, finished: at });
+                done.push(Done { name, waited: started, finished: at });
             }
             None => { break; }
         }

@@ -38,9 +38,9 @@ pub fn new_flock(width: i32, height: i32) -> Flock {
     loop i in 0..12 {
         let pos := Vector2 { x: (i * 7) % width, y: (i * 5) % height };
         let vel := Vector2 { x: i % 3 - 1, y: i % 2 };
-        boids.push(Boid { pos: pos, vel: vel });
+        boids.push(Boid { pos, vel });
     }
-    Flock { boids: boids, width: width, height: height }
+    Flock { boids, width, height }
 }
 
 // Maps a coordinate back into [0, size). Input may be one step outside.

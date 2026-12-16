@@ -361,9 +361,9 @@ pub fn compile(pattern: borrow List<u32>) -> Compiled ! regex::RegexError {
     Ok(
         Compiled {
             ast_nodes: nodes.len() / 4,
-            nfa_states: nfa_states,
-            dfa_states: dfa_states,
-            min_states: min_states,
+            nfa_states,
+            dfa_states,
+            min_states,
             trans: min_trans,
             accepting: min_accepting,
         },

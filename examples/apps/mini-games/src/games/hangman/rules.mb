@@ -30,7 +30,7 @@ pub fn new_game() -> HangmanGame {
     HangmanGame {
         secret_word: word,
         guessed_mask: mask,
-        tried: tried,
+        tried,
         mistakes_left: 6,
         max_mistakes: 6,
     }

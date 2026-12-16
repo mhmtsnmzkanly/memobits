@@ -25,7 +25,7 @@ pub type Version {
 }
 
 pub fn make_err(kind: SemVerErrKind, pos: u32) -> SemVerError {
-    SemVerError { code: 1u32, kind: kind, pos: pos }
+    SemVerError { code: 1u32, kind, pos }
 }
 
 pub fn clone_string(s: borrow string) -> string {
@@ -49,13 +49,13 @@ pub fn str_eq(a: borrow string, b: borrow string) -> bool {
 }
 
 fn is_ascii_digit(b: u8) -> bool {
-    b >= 48u8 && b <= 57u8
+    b in 48u8..=57u8
 }
 
 fn is_pre_char_code(code: u32) -> bool {
-    let is_digit := code >= 48u32 && code <= 57u32;
-    let is_upper := code >= 65u32 && code <= 90u32;
-    let is_lower := code >= 97u32 && code <= 122u32;
+    let is_digit := code in 48u32..=57u32;
+    let is_upper := code in 65u32..=90u32;
+    let is_lower := code in 97u32..=122u32;
     let is_dash := code == 45u32;
     is_digit || is_upper || is_lower || is_dash
 }
@@ -219,7 +219,7 @@ pub fn parse_version(text: borrow string) -> Version ! SemVerError {
     let major := parse_u32_range(text, 0u32, d0)?;
     let minor := parse_u32_range(text, d0 + 1u32, d1)?;
     let patch := parse_u32_range(text, d1 + 1u32, core_end)?;
-    Ok(Version { major: major, minor: minor, patch: patch, pre: pre_str })
+    Ok(Version { major, minor, patch, pre: pre_str })
 }
 
 // Returns Ok(None) for empty text, Ok(Some(v)) on valid SemVer, or Err on invalid text.

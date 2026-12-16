@@ -28,7 +28,7 @@ pub fn new_fs() -> FsTree {
             active: true,
         },
     );
-    FsTree { nodes: nodes }
+    FsTree { nodes }
 }
 
 type StepResult {
@@ -168,8 +168,8 @@ fn add_entry(
         .push(
         Node {
             name: owned_name,
-            kind: kind,
-            size: size,
+            kind,
+            size,
             target: owned_target,
             parent: parent_id,
             children: empty_children,

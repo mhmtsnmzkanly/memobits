@@ -31,7 +31,7 @@ fn find_byte(raw: borrow RequestBytes, from: u32, len: u32, wanted: u32) -> u32 
 }
 
 fn fold_case(value: u32) -> u32 {
-    if value >= 65 && value <= 90 { value + 32 } else { value }
+    if value in 65..=90 { value + 32 } else { value }
 }
 
 // Compares raw[start..start+len] with a string literal or owned word.
@@ -107,15 +107,12 @@ pub fn parse_chunk_size(raw: borrow RequestBytes, start: u32, end: u32) -> u32 !
     }
     var value: u32 = 0;
     loop i in start..end {
-        let digit := byte_at(raw, i, end);
-        var nibble: u32 = 0;
-        if digit >= 48 && digit <= 57 {
-            nibble = digit - 48;
-        } else if fold_case(digit) >= 97 && fold_case(digit) <= 102 {
-            nibble = fold_case(digit) - 87;
-        } else {
-            return Err(fail(HttpErrorKind::MalformedHeaders));
-        }
+        let digit := fold_case(byte_at(raw, i, end));
+        let nibble := match digit {
+            48..=57 => digit - 48,
+            97..=102 => digit - 87,
+            _ => { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+        };
         value = value * 16 + nibble;
     }
     Ok(value)
@@ -227,17 +224,10 @@ pub fn parse_request(raw: borrow RequestBytes, len: u32) -> HttpRequest ! HttpEr
         return Err(fail(HttpErrorKind::ChunkedNotSupported));
     }
 
-    Ok(
-        HttpRequest {
-            method: method,
-            path_start: path_start,
-            path_len: path_end - path_start,
-            header_count: count,
-            headers: headers,
-            body_start: body_start,
-            body_len: body_len,
-        },
-    )
+    Ok(HttpRequest {
+        method, path_start, path_len: path_end
+            - path_start, header_count: count, headers, body_start, body_len,
+    })
 }
 
 // Zero-copy lookup: returns the value span of the first header named `name`.

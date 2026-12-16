@@ -10,6 +10,10 @@ pool with the same setting, see [fixed-list](../fixed-list/README.md).
 | `src/text.mb` | read-only `string` operations on literals (`len`, `byte_at`, `starts_with`, `ends_with`, `find`, `split_next`, local and returned `view`) | 6 | 4 |
 | `src/main.mb` | an enum and `match`, and `main` adding the three results | 57911 | 1 |
 
+[Digit counting](src/text.mb) uses `loop let Some(byte)` until `byte_at`
+reaches the end. Only `48..=57` counts as an ASCII digit. The boundary
+test uses `/09:` to include the characters immediately outside the range.
+
 This example itself needs no heap. With `allocator = "fixed"`, `concat`, `push_str`,
 `slice`, `to_utf8_string` and runtime string interpolation can use the
 configured reusable fixed-memory pool; they trap if an allocation cannot fit.

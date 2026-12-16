@@ -2,6 +2,10 @@
 
 Zero-allocation CRC-32 + Base64 + hex helpers (`[host.cli] allocator = "fixed"`).
 
+[Hex decoding](src/hex.mb) matches inclusive ASCII ranges for digits,
+uppercase letters and lowercase letters. The tests cover both alphabets
+and the punctuation immediately outside each range.
+
 Features exercised: 256-entry `const` u32 table, `const` Base64 alphabet, numeric
 suffixes (`0xFF_u8`, `0u32..16`), `write_str`/`write_scalar`, `T ! E` with a derived error,
 `is_err`, `[val; N]` buffers. The CRC check value `0xCBF43926` and the RFC 4648 vectors are asserted.

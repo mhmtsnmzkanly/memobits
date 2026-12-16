@@ -313,13 +313,13 @@ pub fn resolve_deps(
         }
         ResolvePlan {
             status: ResolveStatus::Solved,
-            selected: selected,
+            selected,
             stats: Box(stats),
         }
     } else {
         ResolvePlan {
             status: ResolveStatus::Unsatisfiable,
-            selected: selected,
+            selected,
             stats: Box(stats),
         }
     }

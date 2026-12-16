@@ -44,7 +44,7 @@ pub fn err_from_code(code: u32) -> FsError {
     } else {
         FsErrorKind::RemoveRoot
     };
-    FsError { code: code, kind: kind }
+    FsError { code, kind }
 }
 
 pub fn make_err(kind: FsErrorKind) -> FsError {
@@ -57,7 +57,7 @@ pub fn make_err(kind: FsErrorKind) -> FsError {
         FsErrorKind::InvalidName => 6u32,
         FsErrorKind::RemoveRoot => 7u32,
     };
-    FsError { code: code, kind: kind }
+    FsError { code, kind }
 }
 
 pub fn kind_tag(kind: borrow NodeKind) -> u32 {

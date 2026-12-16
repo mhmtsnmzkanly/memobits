@@ -35,7 +35,7 @@ pub type Heap<T> where T: Ranked { items: List<T> } extend {
 
 pub fn empty_heap<T>() -> Heap<T> where T: Ranked {
     let items: List<T> = [];
-    Heap<T> { items: items }
+    Heap<T> { items }
 }
 
 // Equal indices are a no-op. Distinct indices can be in either order.
@@ -91,7 +91,7 @@ extend Named of Ranked { fn rank(borrow self) -> i64 { self.value } }
 test fn test_heap_orders_plain_values() {
     var heap: Heap<Plain> = empty_heap();
     let values: array<i64, 7> = [5, 3, 9, 1, 7, 2, 8];
-    loop value in values { heap.push(Plain { value: value }); }
+    loop value in values { heap.push(Plain { value }); }
     assert(heap.len() == 7);
     let lowest := heap.peek_rank() ?? -1;
     assert(lowest == 1);

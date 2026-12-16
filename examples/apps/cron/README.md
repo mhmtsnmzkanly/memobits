@@ -2,6 +2,10 @@
 
 Zero-allocation five-field cron expression parser and next-run calculator (`[host.cli] allocator = "fixed"`).
 
+[Named fields](src/parse.mb) use `if let Some(k)` to recognize a
+three-letter month or weekday. Month numbers start at one, while
+Sunday has index zero. Unmatched tokens go through numeric validation.
+
 Features exercised: `const` month and Sakamoto weekday-offset tables, bitmask
 fields (`u64` masks, `1u64 << v`), numeric suffixes (`0u32..64`, `0xDF_u8`),
 `write_str`/`write_scalar`, `T ! E` with a derived `CronError`, `T?`,

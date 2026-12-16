@@ -29,8 +29,8 @@ fn error_is(bytes: array<u8, 8>, length: i32, code: u32, expected: i32?) -> bool
 fn main() -> i32 ! Error {
     let sample: array<u8, 8> = [195, 169, 0, 127, 255, 0, 0, 0];
     try sample.validate_utf8(4) else error {
-        let Utf8Error { code: code, offset: _ } := error;
-        return Err(Error { code: code });
+        let Utf8Error { code, offset: _ } := error;
+        return Err(Error { code });
     }
     Ok(0)
 }

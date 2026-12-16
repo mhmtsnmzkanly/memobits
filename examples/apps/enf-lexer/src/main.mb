@@ -18,7 +18,7 @@ fn space(byte: u8) -> bool {
 }
 
 fn digit(byte: u8) -> bool {
-    byte >= 48 && byte <= 57
+    byte in 48..=57
 }
 
 // Start the cursor at zero for each input and stop scanning after an error.
@@ -51,7 +51,7 @@ fn scan(bytes: borrow Bytes, length: i32, cursor: share i32) -> Scan {
         value = value * 10 + next;
         cursor += 1;
     }
-    Ok(Some(IntegerToken { value: value, start: start, end: cursor.copy() }))
+    Ok(Some(IntegerToken { value, start, end: cursor.copy() }))
 }
 
 fn token_is(scan_result: Scan, value: u32, start: i32, end: i32) -> bool {

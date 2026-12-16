@@ -33,6 +33,16 @@ A suggested reading path, from the language itself to larger programs:
 7. [mini-games](apps/mini-games/README.md): unified CLI application hosting
    all 13 interactive console games behind a central menu.
 
+## Read the language features in context
+
+| Question | Example |
+| --- | --- |
+| Which fields move into a record? | [Job scheduling](apps/generic-scheduler/src/main.mb) moves a job into a finish event. Shorthand fields use the local of the same name. |
+| When does scanning stop? | [Status extraction](apps/log-analyzer/src/log.mb) repeats while a byte exists. [Filtering](apps/log-analyzer/src/pipeline.mb) exits early when either delimiter is missing. |
+| How do I check a board edge? | [Connect Four](apps/mini-games/src/games/connect4/board.mb) uses half-open ranges for rows and columns. |
+| Where do angle constants come from? | [Robot math](apps/pid-robot/src/math.mb) wraps radians with `f64::PI` and `f64::TAU`. |
+| When is an index safe to use after a search? | The [Masterclass task list](../docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md#why-return-an-index) separates the read from the write. |
+
 ## Catalog
 
 Run a topic or application from the repository root by passing its manifest.

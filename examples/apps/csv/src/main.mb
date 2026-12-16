@@ -34,7 +34,7 @@ fn next_field(input: borrow string, cursor: share i32) -> FieldScan {
         if position == length {
             if inside_quotes { return Err(CsvError { code: 2, offset: Some(length) }); }
             if !quoted { field_end = position; }
-            return Ok(Field { start: field_start, end: field_end, delimiter: 0, quoted: quoted });
+            return Ok(Field { start: field_start, end: field_end, delimiter: 0, quoted });
         }
         let byte := input.byte_at(position as u32);
         match byte {
@@ -64,7 +64,7 @@ fn next_field(input: borrow string, cursor: share i32) -> FieldScan {
                                 start: field_start,
                                 end: field_end,
                                 delimiter: 1,
-                                quoted: quoted,
+                                quoted,
                             },
                         );
                     }
@@ -76,7 +76,7 @@ fn next_field(input: borrow string, cursor: share i32) -> FieldScan {
                                 start: field_start,
                                 end: field_end,
                                 delimiter: 2,
-                                quoted: quoted,
+                                quoted,
                             },
                         );
                     }
@@ -90,7 +90,7 @@ fn next_field(input: borrow string, cursor: share i32) -> FieldScan {
                                     start: field_start,
                                     end: field_end,
                                     delimiter: 2,
-                                    quoted: quoted,
+                                    quoted,
                                 },
                             );
                         }
@@ -260,7 +260,7 @@ test fn unterminated_quote_reports_end_offset() {
     let _first := field(input.borrow(), cursor.share());
     match next_field(input.borrow(), cursor.share()) {
         Err(error) => {
-            let CsvError { code: code, offset: offset } := error;
+            let CsvError { code, offset } := error;
             assert(code == 2);
             match offset { Some(position) => assert(position == 13), None => assert(false) }
         }

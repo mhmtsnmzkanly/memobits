@@ -77,7 +77,7 @@ pub fn error_kind_label(kind: borrow ArgErrorKind) -> string {
 
 pub fn make_error(kind: ArgErrorKind, index: u32, scalar: u32, token: string) -> ArgError {
     let code := error_code(kind.borrow());
-    ArgError { code: code, kind: kind, index: index, scalar: scalar, token: token }
+    ArgError { code, kind, index, scalar, token }
 }
 
 pub fn format_error(err: borrow ArgError) -> string {
@@ -94,7 +94,7 @@ pub fn format_error(err: borrow ArgError) -> string {
 }
 
 pub fn opt_spec(short_opt: char?, long_opt: string, arg_req: ArgRequirement) -> OptionSpec {
-    OptionSpec { short_opt: short_opt, long_opt: long_opt, arg_req: arg_req }
+    OptionSpec { short_opt, long_opt, arg_req }
 }
 
 pub fn flag_spec(short_opt: char?, long_opt: string) -> OptionSpec {

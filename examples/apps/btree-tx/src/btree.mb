@@ -46,7 +46,7 @@ pub fn new_tree() -> Tree {
     }
     // Node 0 is an empty leaf and the root.
     arena[2] = 1;
-    Tree { arena: arena }
+    Tree { arena }
 }
 
 fn base(node: u32) -> u32 {
@@ -245,7 +245,7 @@ fn split_node(arena: share List<u64>, node: u32) -> Split {
         arena[base(right)] = (n - mid) as u64;
         arena[base(node)] = mid as u64;
         let sep := arena[key_slot(right, 0)];
-        return Split { happened: true, key: sep, right: right };
+        return Split { happened: true, key: sep, right };
     }
     // The middle key of an internal node moves up and is kept in neither half.
     let sep := arena[key_slot(node, mid)];
@@ -259,7 +259,7 @@ fn split_node(arena: share List<u64>, node: u32) -> Split {
     }
     arena[base(right)] = (n - mid - 1) as u64;
     arena[base(node)] = mid as u64;
-    Split { happened: true, key: sep, right: right }
+    Split { happened: true, key: sep, right }
 }
 
 // Walks from the root to the leaf for `key`, recording the node ids in `path`

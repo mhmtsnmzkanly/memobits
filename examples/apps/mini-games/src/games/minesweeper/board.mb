@@ -20,7 +20,7 @@ pub type GameGrid {
 }
 
 pub fn inside(x: i32, y: i32) -> bool {
-    0 <= x && x < SIDE && 0 <= y && y < SIDE
+    (x in 0..SIDE) && (y in 0..SIDE)
 }
 
 pub fn new_game() -> GameGrid {

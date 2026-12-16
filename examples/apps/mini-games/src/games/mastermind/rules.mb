@@ -43,7 +43,7 @@ pub fn score_guess(secret: borrow ColorCode, guess: borrow ColorCode) -> Feedbac
             }
         }
     }
-    Feedback { bulls: bulls, cows: cows }
+    Feedback { bulls, cows }
 }
 
 test fn test_bulls_and_cows() {

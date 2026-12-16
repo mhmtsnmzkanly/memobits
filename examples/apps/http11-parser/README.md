@@ -4,6 +4,10 @@ This CLI example parses ASCII request heads in a 512-byte array.
 The method is an enum. Paths and header fields are offsets into that
 same array. The host uses `allocator = "fixed"`, so guest memory cannot grow.
 
+[Chunk length parsing](src/parser.mb) folds each byte once, then matches
+the decimal and lowercase hexadecimal ranges. Invalid bytes take the
+same error path as malformed headers.
+
 - [src/types.mb](src/types.mb): `Method`, `HeaderSpan`, `ByteSpan`,
   `HttpRequest`, the error kinds, and the `HttpError` derived error.
 - [src/parser.mb](src/parser.mb): `parse_request`, `header_value`,

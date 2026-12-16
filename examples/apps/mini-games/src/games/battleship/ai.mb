@@ -31,7 +31,7 @@ pub fn player_fleet() -> FleetBoard {
     place_ship(grid.share(), 2, 3, 4);
     place_ship(grid.share(), 5, 0, 3);
     place_ship(grid.share(), 7, 7, 2);
-    FleetBoard { grid: grid, ships_remaining: 14 }
+    FleetBoard { grid, ships_remaining: 14 }
 }
 
 // The AI fleet: 14 ship cells in four horizontal ships.
@@ -41,7 +41,7 @@ pub fn ai_fleet() -> FleetBoard {
     place_ship(grid.share(), 4, 1, 4);
     place_ship(grid.share(), 6, 4, 3);
     place_ship(grid.share(), 9, 0, 2);
-    FleetBoard { grid: grid, ships_remaining: 14 }
+    FleetBoard { grid, ships_remaining: 14 }
 }
 
 // Fires at cell `idx` of `fleet`, records the result in `shots`, and returns

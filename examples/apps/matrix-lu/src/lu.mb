@@ -75,7 +75,7 @@ fn decompose_fields(
         }
     }
 
-    Ok(Some(LuFactor { n: n, data: lu, perm: perm, swap_count: swaps, sign: sign }))
+    Ok(Some(LuFactor { n, data: lu, perm, swap_count: swaps, sign }))
 }
 
 // Computes PA = LU using partial pivoting.

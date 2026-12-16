@@ -135,7 +135,7 @@ pub fn err_code(kind: borrow LedgerErrKind) -> u32 {
 
 pub fn make_err(kind: LedgerErrKind, ref_id: u32, diff: i64) -> LedgerError {
     let code := err_code(kind.borrow());
-    LedgerError { code: code, kind: kind, ref_id: ref_id, diff: diff }
+    LedgerError { code, kind, ref_id, diff }
 }
 
 pub fn err_label(kind: borrow LedgerErrKind) -> string {

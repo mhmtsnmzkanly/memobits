@@ -12,11 +12,13 @@ Run from the repository root:
 cargo run -p memobits-cli -- analyze examples/analysis/numeric.mb
 ```
 
-The example exercises typed parameters, branches, integer limits, mutation,
-shadowing, and function calls. Analysis checks the supported source types and
-loop-control placement; it does not ownership or produce Wasm. The
-supported subset includes arrays, structs, enums, aliases, matches, and
-primitive and aggregate references; unsupported forms receive diagnostics.
+[numeric.mb](numeric.mb) uses `i64::MIN` and `u64::MAX` so the constants
+carry their own types. The call to `clamp` names both bounds. The new
+`score` binding shadows the mutable input after the call.
+
+`mb analyze` checks source types and loop-control placement. Run
+`mb ownership` separately to check moves and loans. Neither command
+produces a Wasm file.
 
 For project-wide imports and library roots, use `examples/topics/numeric`:
 

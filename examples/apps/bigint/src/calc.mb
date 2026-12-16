@@ -21,11 +21,11 @@ fn is_space(c: u32) -> bool {
 }
 
 fn is_digit(c: u32) -> bool {
-    c >= 48u32 && c <= 57u32
+    c in 48u32..=57u32
 }
 
 fn is_alpha(c: u32) -> bool {
-    (c >= 97u32 && c <= 122u32) || (c >= 65u32 && c <= 90u32) || c == 95u32
+    (c in 97u32..=122u32) || (c in 65u32..=90u32) || c == 95u32
 }
 
 fn flush_word(
@@ -37,7 +37,7 @@ fn flush_word(
 ) {
     if word.len() > 0u32 {
         let kind := if is_num { TokKind::Num } else { TokKind::Ident };
-        tokens.push(Token { kind: kind, op: 0u32, pos: start_pos, text: replace(word, "") });
+        tokens.push(Token { kind, op: 0u32, pos: start_pos, text: replace(word, "") });
     }
     is_num = false;
     is_id = false;
@@ -92,7 +92,7 @@ fn tokenize(src: borrow string) -> List<Token> ! CalcError {
                 return Err(CalcError { code: 30u32, pos: idx });
             };
             let s := "{ch}";
-            tokens.push(Token { kind: kind, op: code, pos: idx, text: s });
+            tokens.push(Token { kind, op: code, pos: idx, text: s });
         }
         idx += 1u32;
     }
@@ -240,7 +240,7 @@ fn parse_postfix(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
         };
         val = math::factorial(n);
     }
-    Ok(ParseRes { val: val, pos: cur })
+    Ok(ParseRes { val, pos: cur })
 }
 
 fn parse_power(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {

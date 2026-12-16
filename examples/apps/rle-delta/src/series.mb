@@ -260,13 +260,9 @@ pub fn decode_frame(buf: borrow List<u8>) -> DecodedFrame ! varint::CodecError {
         samples.push(Sample { ts: cur_ts, value: cur_val });
     }
 
-    Ok(
-        DecodedFrame {
-            mode: mode,
-            samples: samples,
-            checksum: actual_csum,
-        },
-    )
+    Ok(DecodedFrame {
+        mode, samples, checksum: actual_csum,
+    })
 }
 
 // Decodes an optional frame: empty buffer returns `Ok(None)` without failing.
@@ -285,17 +281,9 @@ pub fn summarize_frame(buf: borrow List<u8>) -> FrameSummary ! varint::CodecErro
     let n := samples.len();
     let first_ts := samples[0u32].ts;
     let last_ts := samples[n - 1u32].ts;
-    Ok(
-        FrameSummary {
-            mode: mode,
-            count: n,
-            raw_bytes: n * 16u32,
-            encoded_bytes: buf.len(),
-            first_ts: first_ts,
-            last_ts: last_ts,
-            checksum: checksum,
-        },
-    )
+    Ok(FrameSummary {
+        mode, count: n, raw_bytes: n * 16u32, encoded_bytes: buf.len(), first_ts, last_ts, checksum,
+    })
 }
 
 pub fn chain_total_bytes(chain: borrow SegmentChain) -> u32 {
@@ -340,7 +328,7 @@ test fn delta_rle_round_trip() {
     loop i in 0u32..24 {
         let ts := 1_700_000_000_i64 + ((i as i64) * 100i64);
         let val := 420i64 + (((i / 6u32) as i64) * 5i64);
-        samples.push(Sample { ts: ts, value: val });
+        samples.push(Sample { ts, value: val });
     }
     let enc_res := encode_frame(samples.borrow(), EncodingMode::DeltaRle);
     assert(enc_res.is_ok());
@@ -365,7 +353,7 @@ test fn delta_of_delta_compresses_linear_series() {
     loop i in 0u32..64 {
         let ts := 1_000_000_i64 + ((i as i64) * 1000i64);
         let val := 100i64 + ((i as i64) * 3i64);
-        samples.push(Sample { ts: ts, value: val });
+        samples.push(Sample { ts, value: val });
     }
     let encoded := try encode_frame(samples.borrow(), EncodingMode::DeltaOfDeltaRle) else {
         let empty: List<u8> = [];

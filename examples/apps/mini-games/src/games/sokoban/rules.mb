@@ -17,7 +17,7 @@ pub fn cell_index(x: i32, y: i32) -> i32 {
 }
 
 pub fn inside(x: i32, y: i32) -> bool {
-    0 <= x && x < SIZE && 0 <= y && y < SIZE
+    (x in 0..SIZE) && (y in 0..SIZE)
 }
 
 // True when the cell holds a box that has not reached a goal.

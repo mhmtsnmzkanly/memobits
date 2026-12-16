@@ -101,7 +101,7 @@ pub fn run(ui: share Ui) -> SessionOutcome {
                 if all_exact(result.borrow()) {
                     won = true;
                 }
-                rows.push(WordRow { word: guess, result: result });
+                rows.push(WordRow { word: guess, result });
             }
             None => {
                 err_msg = "Invalid guess: enter exactly 5 letters A-Z, or q.";

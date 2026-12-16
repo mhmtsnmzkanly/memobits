@@ -53,9 +53,9 @@ pub fn is_whitespace(scalar: u32) -> bool {
 }
 
 pub fn to_lower_ascii(scalar: u32) -> u32 {
-    if scalar >= 65 && scalar <= 90 { scalar + 32 } else { scalar }
+    if scalar in 65..=90 { scalar + 32 } else { scalar }
 }
 
 pub fn to_upper_ascii(scalar: u32) -> u32 {
-    if scalar >= 97 && scalar <= 122 { scalar - 32 } else { scalar }
+    if scalar in 97..=122 { scalar - 32 } else { scalar }
 }

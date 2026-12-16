@@ -60,16 +60,11 @@ fn main() -> i32 ! Error {
             };
             last_energy = diag.total_energy;
             write_str(render::format_step_line(step, bodies.len(), diag.borrow()));
-            history = Some(
-                Box(
-                    SnapshotNode {
-                        step: step,
-                        total_energy: diag.total_energy,
-                        active_count: bodies.len(),
-                        next: replace(history, None),
-                    },
-                ),
-            );
+            history = Some(Box(SnapshotNode {
+                step, total_energy: diag
+                    .total_energy, active_count: bodies
+                    .len(), next: replace(history, None),
+            }));
         }
     }
 

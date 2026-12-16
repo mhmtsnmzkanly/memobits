@@ -123,7 +123,7 @@ fn find_lane_front(queue: borrow List<Vehicle>, lane_idx: u32) -> u32? {
 // Pops the front vehicle of `lane_idx` using List::remove.
 pub fn try_pop_lane_front(queue: share List<Vehicle>, lane_idx: u32) -> Vehicle ?! JunctionError {
     if lane_idx >= types::NUM_LANES {
-        return Err(JunctionError { code: 2u32, phase_idx: 0u32, lane_idx: lane_idx });
+        return Err(JunctionError { code: 2u32, phase_idx: 0u32, lane_idx });
     }
     let hit := find_lane_front(queue.borrow(), lane_idx);
     match hit {
@@ -201,9 +201,9 @@ pub fn build_arrival_schedule(cfg: borrow SimConfig) -> List<Vehicle> {
                 .push(
                 Vehicle {
                     id: vid,
-                    kind: kind,
+                    kind,
                     approach: app,
-                    turn: turn,
+                    turn,
                     arrival_tick: tick,
                     wait_ticks: 0u32,
                     clearance_ticks: clr,
@@ -328,7 +328,7 @@ pub fn collect_metrics(
         max_wait_ticks: cur_max,
         emergency_served: stats.emergency_served,
         phases_completed: types::phase_log_len(history),
-        cycles: cycles,
+        cycles,
     }
 }
 

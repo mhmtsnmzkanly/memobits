@@ -36,10 +36,10 @@ fn add_rule(
         FieldRule {
             section: sec,
             key: k,
-            kind: kind,
-            required: required,
-            min_val: min_val,
-            max_val: max_val,
+            kind,
+            required,
+            min_val,
+            max_val,
         },
     );
 }

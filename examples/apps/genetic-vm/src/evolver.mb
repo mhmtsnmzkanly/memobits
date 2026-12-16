@@ -132,9 +132,9 @@ pub fn new_population(rng: share Xorshift32, target: borrow List<u8>, size: u32)
     loop _ in 0..size {
         let genes := random_genes(rng.share(), target.len());
         let fitness := count_matches(genes.borrow(), target);
-        individuals.push(Individual { genes: genes, fitness: fitness });
+        individuals.push(Individual { genes, fitness });
     }
-    Population { individuals: individuals, generation: 0 }
+    Population { individuals, generation: 0 }
 }
 
 // Advances one generation. The fittest individual is copied unchanged
@@ -163,7 +163,7 @@ pub fn crossover_and_mutate(
         );
         mutate_genes(child.share(), rng.share(), mutation_rate);
         let fitness := count_matches(child.borrow(), target);
-        next.push(Individual { genes: child, fitness: fitness });
+        next.push(Individual { genes: child, fitness });
     }
     pop.individuals = next;
     pop.generation += 1;

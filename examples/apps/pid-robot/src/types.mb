@@ -66,5 +66,5 @@ pub fn make_segment(kind: TrackKind, length: f64, radius: f64) -> TrackSegment {
         TrackKind::CurveLeft => 1.0 / radius,
         TrackKind::CurveRight => -1.0 / radius,
     };
-    TrackSegment { kind: kind, length: length, curvature: k }
+    TrackSegment { kind, length, curvature: k }
 }

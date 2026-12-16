@@ -2,6 +2,11 @@
 
 INI configuration reader, layered resolver, editor, and schema validator (error tour).
 
+In [set_entry](src/validator.mb), the indexed loop finds the section
+without copying its entries. The `let Some(target_sec) := sec_idx else`
+branch creates a missing section and returns. An existing section keeps
+its position while the keys inside it stay sorted.
+
 Modules:
 - `src/types.mb`: `IniEntry`, `IniSection`, `IniDoc`, `ConfigLayer` (`Box<ConfigLayer>?` parent chain), `FieldRule`/`FieldKind`, and `IniError: Error` with 15 `IniErrorKind` variants.
 - `src/parser.mb`: `parse_ini_into` with LF/CRLF handling, `#`/`;` comments, quoted values with `const` escape tables, `char as u32` scalar checks, and syntax error positions.

@@ -52,7 +52,7 @@ fn read_number() -> Num {
             value = value * 10 + (digit - 48) as i32;
             let next := read_scalar();
             if next < 48 || next > 57 {
-                return Num { value: value, ended: next };
+                return Num { value, ended: next };
             }
             digit = next;
         }

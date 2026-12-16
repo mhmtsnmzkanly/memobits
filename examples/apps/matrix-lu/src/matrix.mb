@@ -24,7 +24,7 @@ pub fn zeros(rows: u32, cols: u32) -> Matrix {
     loop _ in 0u32..(rows * cols) {
         data.push(0.0);
     }
-    Matrix { rows: rows, cols: cols, data: data }
+    Matrix { rows, cols, data }
 }
 
 pub fn identity(n: u32) -> Matrix {
@@ -39,7 +39,7 @@ pub fn from_values(rows: u32, cols: u32, values: List<f64>) -> Matrix ! MatrixEr
     if rows * cols != values.len() {
         return Err(MatrixError { code: 1, row: rows, col: cols });
     }
-    Ok(Matrix { rows: rows, cols: cols, data: values })
+    Ok(Matrix { rows, cols, data: values })
 }
 
 pub extend Matrix {

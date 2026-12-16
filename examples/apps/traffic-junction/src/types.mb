@@ -291,7 +291,7 @@ pub fn default_config(mode: ControllerMode) -> SimConfig {
         total_ticks: 60u32,
         startup_lost: 1u32,
         max_lane_capacity: 16u32,
-        mode: mode,
+        mode,
     }
 }
 

@@ -28,8 +28,8 @@ fn line_has_min_level(line: borrow string, min_level: borrow LogLevel) -> bool {
     let min_rank := log::level_rank(min_level);
     let open_br := "[";
     let close_br := "]";
-    let lb := match line.find(open_br.borrow()) { Some(p) => p, None => { return false; } };
-    let rb := match line.find(close_br.borrow()) { Some(p) => p, None => { return false; } };
+    let Some(lb) := line.find(open_br.borrow()) else { return false; };
+    let Some(rb) := line.find(close_br.borrow()) else { return false; };
     if rb <= lb + 1u32 { return false; }
     match line.view(lb + 1u32, rb) {
         Some(tag) => match log::parse_level(tag) {

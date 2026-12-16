@@ -112,17 +112,12 @@ fn parse_partial(s: borrow string, start: u32, end: u32) -> PartialVer ! SemVerE
         return Ok(PartialVer { major: maj, minor: min, patch: 0u32, pre: "", parts: 2u32 });
     }
     let pat := semver::parse_u32_range(s, d1 + 1u32, core_end)?;
-    Ok(PartialVer { major: maj, minor: min, patch: pat, pre: pre, parts: 3u32 })
+    Ok(PartialVer { major: maj, minor: min, patch: pat, pre, parts: 3u32 })
 }
 
 fn make_comp(clause: u32, op: CompOp, maj: u32, min: u32, pat: u32, pre: string) -> Comparator {
     Comparator {
-        clause: clause,
-        op: op,
-        major: maj,
-        minor: min,
-        patch: pat,
-        pre: semver::clone_string(pre.borrow()),
+        clause, op, major: maj, minor: min, patch: pat, pre: semver::clone_string(pre.borrow()),
     }
 }
 

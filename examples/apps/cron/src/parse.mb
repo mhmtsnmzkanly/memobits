@@ -14,7 +14,7 @@ pub type Schedule {
 }
 
 fn fail(code: u32, position: u32) -> u32 ! CronError {
-    Err(CronError { code: code, position: position })
+    Err(CronError { code, position })
 }
 
 fn find(spec: borrow string, from: u32, to: u32, target: u8) -> u32 {
@@ -38,16 +38,15 @@ fn byte(spec: borrow string, i: u32) -> u8 {
 
 // Looks up a three-letter name (case-insensitive) in a packed name table.
 fn name_index(spec: borrow string, from: u32, names: borrow string, count: u32) -> u32? {
-    var found: u32? = None;
     loop k in 0u32..count {
         var same := true;
         loop j in 0u32..3 {
             let want := byte(names, k * 3 + j);
             if (byte(spec, from + j) & 0xDF_u8) != want { same = false; }
         }
-        if same { found = Some(k); }
+        if same { return Some(k); }
     }
-    found
+    None
 }
 
 // Parses one value in spec[from..to]: digits, or a month/day name when `idx` allows it.
@@ -55,17 +54,11 @@ fn atom(spec: borrow string, from: u32, to: u32, idx: u32) -> u32 ! CronError {
     if from >= to { return fail(2, from); }
     if idx == 3 && to - from == 3 {
         let months := tables::MONTH_NAMES;
-        match name_index(spec, from, months.borrow(), 12) {
-            Some(k) => { return Ok(k + 1); }
-            None => {}
-        }
+        if let Some(k) := name_index(spec, from, months.borrow(), 12) { return Ok(k + 1); }
     }
     if idx == 4 && to - from == 3 {
         let days := tables::DOW_NAMES;
-        match name_index(spec, from, days.borrow(), 7) {
-            Some(k) => { return Ok(k); }
-            None => {}
-        }
+        if let Some(k) := name_index(spec, from, days.borrow(), 7) { return Ok(k); }
     }
     var n: u32 = 0;
     loop i in from..to {

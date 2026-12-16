@@ -2,6 +2,11 @@
 
 Structured log parser and UNIX-style `grep | sort | uniq -c` pipeline over `List<string>`.
 
+In [log.mb](src/log.mb), the first `?` in `extract_status` exits when
+the key is missing. A `loop let Some(b)` reads the numeric suffix until
+the first non-digit or the end of the message. [pipeline.mb](src/pipeline.mb)
+uses `let Some(...) := ... else` to reject missing log delimiters.
+
 Features exercised: `List<string>` and `List<UniqCount>` (`insert`/`remove` insertion sort, `push`), recursive `Box<FilterExpr>` AST, `LogLevel` / `FilterExpr` / `SortOrder` enums, `LogEntry ?! ParseError` (`T ?! E`) with derived `Error`, `is_some`/`is_none`/`is_ok`/`is_err`, `const` severity weight array, `char as u32` smart-case check, closures (`borrow fn(...)`), numeric suffixes (`0u32`, `48u8`), and `write_str` CLI output with string interpolation.
 
 The response histogram uses Core `IntMap<i32>` for the five possible

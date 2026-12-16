@@ -44,7 +44,7 @@ pub fn kind_code(kind: borrow IniErrorKind) -> u32 {
 }
 
 pub fn fail(kind: IniErrorKind, line: u32, column: u32) -> IniError {
-    IniError { code: kind_code(kind.borrow()), kind: kind, line: line, column: column }
+    IniError { code: kind_code(kind.borrow()), kind, line, column }
 }
 
 pub fn kind_name(kind: borrow IniErrorKind) -> string {

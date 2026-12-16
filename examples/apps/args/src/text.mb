@@ -14,7 +14,7 @@ pub fn slice_str(s: borrow string, start: u32, end: u32) -> string {
 
 pub fn is_valid_short_char(ch: char) -> bool {
     let cp := ch as u32;
-    cp >= 33u32 && cp <= 126u32 && cp != 45u32 && cp != 61u32
+    cp in 33u32..=126u32 && cp != 45u32 && cp != 61u32
 }
 
 pub fn utf8_char_len(ch: char) -> u32 {

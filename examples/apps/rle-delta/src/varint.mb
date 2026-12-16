@@ -14,7 +14,7 @@ pub type CodecError: Error {
 }
 
 pub fn make_err(code: u32, offset: u32, kind: ErrKind) -> CodecError {
-    CodecError { code: code, offset: offset, kind: kind }
+    CodecError { code, offset, kind }
 }
 
 const FNV_OFFSET: u32 = 0x811C9DC5_u32;

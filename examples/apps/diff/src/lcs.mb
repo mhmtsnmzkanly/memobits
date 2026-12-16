@@ -45,7 +45,7 @@ pub fn build_dp_table(
         }
     }
 
-    Box(DpTable { rows: rows, cols: cols, cells: cells })
+    Box(DpTable { rows, cols, cells })
 }
 
 pub fn lcs_length(old_lines: borrow List<string>, new_lines: borrow List<string>) -> u32 {

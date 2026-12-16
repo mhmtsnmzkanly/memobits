@@ -44,7 +44,7 @@ pub fn in_range(row: u32, col: u32) -> bool {
 pub fn empty_board() -> SudokuBoard {
     var cells: array<u8, 81> = [0; 81];
     var locked: array<bool, 81> = [false; 81];
-    SudokuBoard { cells: cells, locked: locked }
+    SudokuBoard { cells, locked }
 }
 
 // Builds a board from 81 digit characters. Non-zero digits become locked
@@ -54,7 +54,7 @@ pub fn board_from_text(text: string) -> SudokuBoard {
     loop index in 0..CELLS {
         match text.byte_at(index) {
             Some(byte) => {
-                if byte >= 49 && byte <= 57 {
+                if byte in 49..=57 {
                     board.cells[index] = byte - 48;
                     board.locked[index] = true;
                 }
@@ -181,7 +181,7 @@ pub fn find_hint(board: borrow SudokuBoard) -> Hint {
         if !hint.found && board.cells[index] == 0 {
             let value := sole_candidate(board, index / SIZE, index % SIZE);
             if value != 0 {
-                hint = Hint { found: true, index: index, value: value };
+                hint = Hint { found: true, index, value };
             }
         }
     }

@@ -81,9 +81,9 @@ pub fn encode_rle(values: borrow List<i64>, out: share List<u8>) -> RleStats {
 
     RleStats {
         input_len: n,
-        repeat_runs: repeat_runs,
-        literal_runs: literal_runs,
-        literal_items: literal_items,
+        repeat_runs,
+        literal_runs,
+        literal_items,
     }
 }
 

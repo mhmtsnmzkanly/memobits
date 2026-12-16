@@ -31,7 +31,7 @@ pub const OP_GT: u32 = 2;
 
 pub fn new_table() -> Table {
     var rows: List<Row> = [];
-    Table { rows: rows }
+    Table { rows }
 }
 
 pub fn row_count(table: borrow Table) -> u32 {

@@ -27,8 +27,8 @@ pub fn new_manager() -> TransactionManager {
 // The undo record for `key` as it is right now.
 fn previous_state(tree: borrow Tree, key: u64) -> UndoRecord {
     match tree.search(key) {
-        Some(old) => UndoRecord { key: key, old_value: old, existed: true },
-        None => UndoRecord { key: key, old_value: 0, existed: false },
+        Some(old) => UndoRecord { key, old_value: old, existed: true },
+        None => UndoRecord { key, old_value: 0, existed: false },
     }
 }
 

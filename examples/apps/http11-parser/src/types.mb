@@ -17,7 +17,7 @@ pub type HttpError: Error {
 }
 
 pub fn fail(kind: HttpErrorKind) -> HttpError {
-    HttpError { code: 1, kind: kind }
+    HttpError { code: 1, kind }
 }
 
 // Stable number for each kind, used by the tests.

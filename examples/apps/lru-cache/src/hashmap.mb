@@ -74,7 +74,7 @@ pub type HashMap<K, V>
         let recycled := self.free_slots.pop();
         match recycled {
             Some(slot) => {
-                self.items[slot] = KeyVal<K, V> { key: key, value: value };
+                self.items[slot] = KeyVal<K, V> { key, value };
                 self.hashes[slot] = h;
                 self.alive[slot] = true;
                 self.nexts[slot] = self.buckets[target_idx];
@@ -82,7 +82,7 @@ pub type HashMap<K, V>
             }
             None => {
                 let slot := self.items.len();
-                self.items.push(KeyVal<K, V> { key: key, value: value });
+                self.items.push(KeyVal<K, V> { key, value });
                 self.nexts.push(self.buckets[target_idx]);
                 self.hashes.push(h);
                 self.alive.push(true);
@@ -189,7 +189,7 @@ pub fn new_hash_map<K, V>(
         free_slots: [],
         count: 0u32,
         rehashes: 0u32,
-        eq_fn: eq_fn,
+        eq_fn,
     }
 }
 

@@ -111,7 +111,7 @@ pub fn run_simulation(
         let n_std := noise_std_fn(step);
         let raw := sample_sensors(pose.borrow(), rng.share(), n_std, spike_prob);
         let maybe_ey := try estimate_line_position(raw.borrow()) else err {
-            return Err(SimError { code: err.code, step: step });
+            return Err(SimError { code: err.code, step });
         };
 
         var est_ey := pose.ey;
@@ -134,7 +134,7 @@ pub fn run_simulation(
                 lost_streak += 1u32;
                 lost_total += 1u32;
                 if lost_streak > MAX_LOST_STEPS {
-                    return Err(SimError { code: 2u32, step: step });
+                    return Err(SimError { code: 2u32, step });
                 }
                 if last_err >= 0.0 {
                     state = RobotState::SearchLeft;
@@ -169,17 +169,9 @@ pub fn run_simulation(
         if ae > max_abs_err { max_abs_err = ae; }
 
         if step % 10u32 == 0u32 {
-            samples
-                .push(
-                TelemetrySample {
-                    step: step,
-                    s: pose.s,
-                    ey: pose.ey,
-                    est_ey: est_ey,
-                    steer: steer,
-                    lost: is_lost,
-                },
-            );
+            samples.push(TelemetrySample {
+                step, s: pose.s, ey: pose.ey, est_ey, steer, lost: is_lost,
+            });
         }
         step += 1u32;
     }
@@ -191,16 +183,10 @@ pub fn run_simulation(
         RobotState::SearchRight => false,
     };
     let rms := if step > 0u32 { sqrt_f64(sum_sq_err / (step as f64)) } else { 0.0 };
-    Ok(
-        RunSummary {
-            completed: completed,
-            steps: step,
-            rms_error: rms,
-            max_abs_error: max_abs_err,
-            lost_count: lost_total,
-            final_s: pose.s,
-        },
-    )
+    Ok(RunSummary {
+        completed, steps: step, rms_error: rms, max_abs_error: max_abs_err, lost_count: lost_total, final_s: pose
+            .s,
+    })
 }
 
 fn empty_summary() -> RunSummary {

@@ -94,17 +94,9 @@ pub fn init_heat_2d(
         }
     }
     let sources: List<HeatSource> = [];
-    Ok(
-        Field2D {
-            width: width,
-            height: height,
-            curr: curr,
-            prev: prev,
-            next: next,
-            sources: sources,
-            steps: 0u32,
-        },
-    )
+    Ok(Field2D {
+        width, height, curr, prev, next, sources, steps: 0u32,
+    })
 }
 
 pub fn init_wave_2d(
@@ -156,17 +148,9 @@ pub fn init_wave_2d(
         }
     }
     let sources: List<HeatSource> = [];
-    Ok(
-        Field2D {
-            width: width,
-            height: height,
-            curr: u1,
-            prev: u0,
-            next: next,
-            sources: sources,
-            steps: 1u32,
-        },
-    )
+    Ok(Field2D {
+        width, height, curr: u1, prev: u0, next, sources, steps: 1u32,
+    })
 }
 
 pub fn insert_source(field: share Field2D, index: u32, src: HeatSource) -> bool {

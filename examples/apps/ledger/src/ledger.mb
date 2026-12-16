@@ -24,11 +24,7 @@ pub fn new_ledger() -> Ledger {
     let entries: List<JournalEntry> = [];
     let postings: List<Posting> = [];
     Ledger {
-        accounts: accounts,
-        entries: entries,
-        postings: postings,
-        next_account_id: 1u32,
-        next_entry_id: 1u32,
+        accounts, entries, postings, next_account_id: 1u32, next_entry_id: 1u32,
     }
 }
 
@@ -92,18 +88,9 @@ pub fn open_account(
     }
 
     let owned_name := name.concat("");
-    ledger
-        .accounts
-        .insert(
-        insert_pos,
-        Account {
-            id: id,
-            code: code,
-            name: owned_name,
-            kind: kind,
-            active: true,
-        },
-    );
+    ledger.accounts.insert(insert_pos, Account {
+        id, code, name: owned_name, kind, active: true,
+    });
     Ok(id)
 }
 
@@ -119,15 +106,15 @@ pub fn set_account_active(ledger: share Ledger, code: u32, active: bool) -> () !
 pub fn new_draft(memo: string) -> Draft {
     let lines: List<DraftLine> = [];
     let owned_memo := memo.concat("");
-    Draft { memo: owned_memo, lines: lines }
+    Draft { memo: owned_memo, lines }
 }
 
 pub fn add_line(draft: share Draft, account_code: u32, side: Side, amount: i64) {
-    draft.lines.push(DraftLine { account_code: account_code, side: side, amount: amount });
+    draft.lines.push(DraftLine { account_code, side, amount });
 }
 
 pub fn insert_line(draft: share Draft, index: u32, account_code: u32, side: Side, amount: i64) {
-    draft.lines.insert(index, DraftLine { account_code: account_code, side: side, amount: amount });
+    draft.lines.insert(index, DraftLine { account_code, side, amount });
 }
 
 pub fn remove_line(draft: share Draft, index: u32) -> DraftLine {
@@ -203,15 +190,12 @@ fn post_draft_parts(
         if i >= lines.len() {
             break;
         }
-        postings
-            .push(
-            Posting {
-                entry_id: entry_id,
-                account_id: resolved_ids[i],
-                side: clone_side(lines[i].side.borrow()),
-                amount: lines[i].amount,
-            },
-        );
+        postings.push(Posting {
+            entry_id, account_id: resolved_ids[i], side: clone_side(
+                lines[i].side.borrow(),
+            ), amount: lines[i]
+                .amount,
+        });
         i += 1u32;
     }
 
@@ -458,26 +442,12 @@ pub fn close_to_equity(
             reverses_id: None,
         },
     );
-    ledger
-        .postings
-        .push(
-        Posting {
-            entry_id: entry_id,
-            account_id: nom_id,
-            side: close_nom_side,
-            amount: abs_bal,
-        },
-    );
-    ledger
-        .postings
-        .push(
-        Posting {
-            entry_id: entry_id,
-            account_id: eq_id,
-            side: close_eq_side,
-            amount: abs_bal,
-        },
-    );
+    ledger.postings.push(Posting {
+        entry_id, account_id: nom_id, side: close_nom_side, amount: abs_bal,
+    });
+    ledger.postings.push(Posting {
+        entry_id, account_id: eq_id, side: close_eq_side, amount: abs_bal,
+    });
     Ok(Some(entry_id))
 }
 

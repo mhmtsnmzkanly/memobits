@@ -63,11 +63,9 @@ pub fn parse_level(tag: borrow string) -> LogLevel? {
 
 fn extract_status(msg: borrow string) -> u32? {
     let key := "status=";
-    let pos := match msg.find(key.borrow()) { Some(p) => p + key.len(), None => { return None; } };
+    let pos := msg.find(key.borrow())? + key.len();
     var end := pos;
-    loop {
-        if end >= msg.len() { break; }
-        let b := match msg.byte_at(end) { Some(v) => v, None => { break; } };
+    loop let Some(b) := msg.byte_at(end) {
         if b < 48u8 || b > 57u8 { break; }
         end += 1u32;
     }
@@ -86,7 +84,7 @@ fn slice_part(
 ) -> string ! ParseError {
     match line.slice(start, end) {
         Some(s) => Ok(s),
-        None => Err(ParseError { code: code, line_no: line_no }),
+        None => Err(ParseError { code, line_no }),
     }
 }
 
@@ -100,27 +98,27 @@ pub fn parse_entry(line: borrow string, line_no: u32) -> LogEntry ?! ParseError 
 
     let lb := match line.find(open_br.borrow()) {
         Some(p) => p,
-        None => { return Err(ParseError { code: 1u32, line_no: line_no }); }
+        None => { return Err(ParseError { code: 1u32, line_no }); }
     };
     let rb := match line.find(close_br.borrow()) {
         Some(p) => p,
-        None => { return Err(ParseError { code: 1u32, line_no: line_no }); }
+        None => { return Err(ParseError { code: 1u32, line_no }); }
     };
-    if rb <= lb + 2u32 { return Err(ParseError { code: 1u32, line_no: line_no }); }
+    if rb <= lb + 2u32 { return Err(ParseError { code: 1u32, line_no }); }
 
     let level := match line.view(lb + 2u32, rb) {
         Some(lv) => match parse_level(lv) {
             Some(parsed) => parsed,
-            None => { return Err(ParseError { code: 2u32, line_no: line_no }); }
+            None => { return Err(ParseError { code: 2u32, line_no }); }
         }
-        None => { return Err(ParseError { code: 2u32, line_no: line_no }); }
+        None => { return Err(ParseError { code: 2u32, line_no }); }
     };
     let svc_start := rb + 2u32;
     let sep := match line.find(colon.borrow()) {
         Some(p) => p,
-        None => { return Err(ParseError { code: 3u32, line_no: line_no }); }
+        None => { return Err(ParseError { code: 3u32, line_no }); }
     };
-    if sep <= svc_start { return Err(ParseError { code: 3u32, line_no: line_no }); }
+    if sep <= svc_start { return Err(ParseError { code: 3u32, line_no }); }
 
     let ts := slice_part(line, 0u32, lb, 1u32, line_no)?;
     let service := try slice_part(line, svc_start, sep, 3u32, line_no) else err {
@@ -134,10 +132,10 @@ pub fn parse_entry(line: borrow string, line_no: u32) -> LogEntry ?! ParseError 
         Some(
             LogEntry {
                 timestamp: ts,
-                level: level,
-                service: service,
-                message: message,
-                status: status,
+                level,
+                service,
+                message,
+                status,
             },
         ),
     )

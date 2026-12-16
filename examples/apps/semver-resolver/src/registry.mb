@@ -88,7 +88,7 @@ pub type Registry {
                 minor: ver.minor,
                 patch: ver.patch,
                 pre: semver::clone_string(ver.pre.borrow()),
-                yanked: yanked,
+                yanked,
                 dep_start: self.deps.len(),
                 dep_count: 0u32,
             },
@@ -126,17 +126,9 @@ pub type Registry {
             self.pkg_names.push(semver::clone_string(dep_name));
         }
         let insert_pos := self.releases[rel_id].dep_start + self.releases[rel_id].dep_count;
-        self
-            .deps
-            .insert(
-            insert_pos,
-            DepSpec {
-                target: target,
-                req_text: semver::clone_string(range_expr),
-                comp_start: comp_start,
-                comp_count: comp_count,
-            },
-        );
+        self.deps.insert(insert_pos, DepSpec {
+            target, req_text: semver::clone_string(range_expr), comp_start, comp_count,
+        });
         self.releases[rel_id].dep_count += 1u32;
         loop r in 0u32..self.releases.len() {
             if r != rel_id && self.releases[r].dep_start >= insert_pos {

@@ -194,12 +194,8 @@ pub type LruCache<K, V>
         match recycled {
             Some(slot) => {
                 new_slot = slot;
-                self
-                    .entries[slot] = LruEntry<K, V> {
-                    key: key,
-                    value: value,
-                    prev: buckets::NONE_SLOT,
-                    next: old_head,
+                self.entries[slot] = LruEntry<K, V> {
+                    key, value, prev: buckets::NONE_SLOT, next: old_head,
                 };
                 self.hashes[slot] = h;
                 self.alive[slot] = true;
@@ -208,16 +204,9 @@ pub type LruCache<K, V>
             }
             None => {
                 new_slot = self.entries.len();
-                self
-                    .entries
-                    .push(
-                    LruEntry<K, V> {
-                        key: key,
-                        value: value,
-                        prev: buckets::NONE_SLOT,
-                        next: old_head,
-                    },
-                );
+                self.entries.push(LruEntry<K, V> {
+                    key, value, prev: buckets::NONE_SLOT, next: old_head,
+                });
                 self.nexts.push(self.buckets[target_idx]);
                 self.hashes.push(h);
                 self.alive.push(true);
@@ -352,12 +341,12 @@ pub fn new_lru_cache<K, V>(
             entries: [],
             head: buckets::NONE_SLOT,
             tail: buckets::NONE_SLOT,
-            capacity: capacity,
+            capacity,
             count: 0u32,
             hits: 0u64,
             misses: 0u64,
             evictions: 0u64,
-            eq_fn: eq_fn,
+            eq_fn,
         },
     )
 }

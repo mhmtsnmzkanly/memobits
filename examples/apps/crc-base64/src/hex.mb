@@ -5,14 +5,11 @@ pub fn hex_digit(n: u32) -> u32 {
 
 // Returns the value of an ASCII hex digit, or 255 for anything else.
 pub fn hex_value(c: u32) -> u32 {
-    if c >= 48u32 && c <= 57u32 {
-        c - 48u32
-    } else if c >= 97u32 && c <= 102u32 {
-        c - 87u32
-    } else if c >= 65u32 && c <= 70u32 {
-        c - 55u32
-    } else {
-        255u32
+    match c {
+        48..=57 => c - 48u32,
+        65..=70 => c - 55u32,
+        97..=102 => c - 87u32,
+        _ => 255u32,
     }
 }
 
@@ -23,6 +20,12 @@ test fn digit_round_trip() {
 }
 
 test fn digit_rejects_non_hex() {
+    assert(hex_value(47) == 255);
+    assert(hex_value(58) == 255);
+    assert(hex_value(64) == 255);
+    assert(hex_value(70) == 15);
+    assert(hex_value(71) == 255);
+    assert(hex_value(96) == 255);
     assert(hex_value(103u32) == 255u32);
     assert(hex_value(32u32) == 255u32);
     assert(hex_value(65u32) == 10u32);

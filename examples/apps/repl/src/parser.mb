@@ -16,7 +16,7 @@ pub fn is_space(value: u32) -> bool {
 }
 
 pub fn is_digit(value: u32) -> bool {
-    value >= 48 && value <= 57
+    value in 48..=57
 }
 
 // Advances the cursor past spaces, tabs and line breaks.

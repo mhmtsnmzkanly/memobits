@@ -54,7 +54,7 @@ pub fn all_exact(result: borrow array<GuessResult, 5>) -> bool {
 
 // Uppercases ASCII a-z and leaves every other scalar unchanged.
 pub fn to_upper(scalar: u32) -> u32 {
-    if scalar >= 97 && scalar <= 122 { scalar - 32 } else { scalar }
+    if scalar in 97..=122 { scalar - 32 } else { scalar }
 }
 
 // Accepts exactly five ASCII letters from the line buffer, uppercased.

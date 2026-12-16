@@ -72,7 +72,7 @@ fn read_steps() -> i32 {
         if value == 32 || value == 13 || value == 9 {
             continue;
         }
-        if value >= 48 && value <= 57 {
+        if value in 48..=57 {
             has_digits = true;
             count = append_digit(count, (value - 48) as i32);
         } else if value == 113 || value == 81 {

@@ -45,7 +45,7 @@ fn read_argument() -> i32 {
         if value_scalar == 0x11_0000 || value_scalar == 10 {
             break;
         }
-        if value_scalar >= 48 && value_scalar <= 57 && value < 100000 {
+        if value_scalar in 48..=57 && value < 100000 {
             value = value * 10 + (value_scalar - 48) as i32;
             found = true;
         }

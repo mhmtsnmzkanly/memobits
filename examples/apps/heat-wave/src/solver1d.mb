@@ -51,15 +51,9 @@ pub fn init_heat_1d(len: u32, init_fn: borrow fn(u32) -> f64) -> Field1D ! Solve
         prev.push(v);
         next.push(0.0);
     }
-    Ok(
-        Field1D {
-            len: len,
-            curr: curr,
-            prev: prev,
-            next: next,
-            steps: 0u32,
-        },
-    )
+    Ok(Field1D {
+        len, curr, prev, next, steps: 0u32,
+    })
 }
 
 // Initializes 1D wave with displacement `pos_fn` (u^0) and velocity `vel_fn` (v^0).
@@ -111,15 +105,9 @@ pub fn init_wave_1d(
             u1[i] = u0[i] + dt * vel_fn(i) + 0.5 * c_sq * lap;
         }
     }
-    Ok(
-        Field1D {
-            len: len,
-            curr: u1,
-            prev: u0,
-            next: next,
-            steps: 1u32,
-        },
-    )
+    Ok(Field1D {
+        len, curr: u1, prev: u0, next, steps: 1u32,
+    })
 }
 
 pub fn step_heat_1d(field: share Field1D, r: f64, bc: borrow Boundary) {

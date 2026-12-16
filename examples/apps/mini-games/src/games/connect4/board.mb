@@ -53,7 +53,7 @@ pub fn cell_scalar_at(board: borrow Board, index: u32) -> u32 {
 
 pub fn new_board() -> Board {
     var cells: array<Cell, 42> = [Cell::Empty; 42];
-    Board { cells: cells }
+    Board { cells }
 }
 
 // Drops `player` into `col`. Returns the landing row, or None when the column is full.
@@ -93,7 +93,7 @@ pub fn board_full(board: borrow Board) -> bool {
 }
 
 fn in_bounds(row: i32, col: i32) -> bool {
-    row >= 0 && row < 6 && col >= 0 && col < 7
+    (row in 0..6) && (col in 0..7)
 }
 
 fn owns(board: borrow Board, row: i32, col: i32, player: u32) -> bool {

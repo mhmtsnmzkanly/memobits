@@ -58,7 +58,7 @@ fn parse_line(line: borrow List<u32>, fields: share array<u32, 3>) -> u32 {
         if first == 0 && value != 32 && value != 13 && value != 9 {
             first = value;
         }
-        if value >= 48 && value <= 57 && count < 3 {
+        if value in 48..=57 && count < 3 {
             fields[count] = value - 48;
             count += 1;
         }

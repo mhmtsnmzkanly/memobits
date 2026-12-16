@@ -28,9 +28,9 @@ pub fn parse_coordinate(line: borrow List<u32>) -> Coord? {
     }
     let letter := line[0];
     var col: u32 = 0;
-    if letter >= 65 && letter <= 74 {
+    if letter in 65..=74 {
         col = letter - 65;
-    } else if letter >= 97 && letter <= 106 {
+    } else if letter in 97..=106 {
         col = letter - 97;
     } else {
         return None;
@@ -48,7 +48,7 @@ pub fn parse_coordinate(line: borrow List<u32>) -> Coord? {
         }
         row = 9;
     }
-    Some(Coord { col: col, row: row })
+    Some(Coord { col, row })
 }
 
 fn write_cell_name(idx: u32) {

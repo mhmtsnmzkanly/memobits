@@ -55,17 +55,10 @@ pub fn summarize(history: borrow List<Snapshot>, params: borrow Params) -> Summa
 
     let last_idx := history.len() - 1u32;
     let final_r := history[last_idx].state.r;
-    Ok(
-        Summary {
-            peak_day: peak_day,
-            peak_i: peak_i,
-            s_at_peak: s_at_peak,
-            final_r: final_r,
-            attack_rate: final_r / params.population,
-            peak_incidence: peak_incidence,
-            hit: herd_immunity_threshold(params),
-        },
-    )
+    Ok(Summary {
+        peak_day, peak_i, s_at_peak, final_r, attack_rate: final_r / params
+            .population, peak_incidence, hit: herd_immunity_threshold(params),
+    })
 }
 
 pub fn first_day_where(

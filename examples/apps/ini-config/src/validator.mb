@@ -20,7 +20,7 @@ pub type EntryPos {
 }
 
 fn to_ascii_lower(b: u8) -> u8 {
-    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+    if b in 65u8..=90u8 { b + 32u8 } else { b }
 }
 
 fn str_eq_ascii_ci(a: borrow string, b: borrow string) -> bool {
@@ -76,25 +76,21 @@ pub fn set_entry(
     line: u32,
 ) {
     var sec_idx: u32? = None;
-    loop s in 0u32..sections.len() {
-        if str_eq(sections[s].name.borrow(), section_name) {
+    loop s, section in sections {
+        if str_eq(section.name.borrow(), section_name) {
             sec_idx = Some(s);
             break;
         }
     }
-    var target_sec := 0u32;
-    match sec_idx {
-        Some(idx) => { target_sec = idx; }
-        None => {
-            var new_entries: List<IniEntry> = [];
-            let k0 := clone_heap_str(key);
-            let v0 := clone_heap_str(value);
-            let s0 := clone_heap_str(section_name);
-            new_entries.push(IniEntry { key: k0, value: v0, line: line });
-            sections.push(IniSection { name: s0, line: line, entries: new_entries });
-            return;
-        }
-    }
+    let Some(target_sec) := sec_idx else {
+        var new_entries: List<IniEntry> = [];
+        let k0 := clone_heap_str(key);
+        let v0 := clone_heap_str(value);
+        let s0 := clone_heap_str(section_name);
+        new_entries.push(IniEntry { key: k0, value: v0, line });
+        sections.push(IniSection { name: s0, line, entries: new_entries });
+        return;
+    };
 
     var insert_pos := sections[target_sec].entries.len();
     loop e in 0u32..sections[target_sec].entries.len() {
@@ -112,7 +108,7 @@ pub fn set_entry(
     }
     let k2 := clone_heap_str(key);
     let v2 := clone_heap_str(value);
-    sections[target_sec].entries.insert(insert_pos, IniEntry { key: k2, value: v2, line: line });
+    sections[target_sec].entries.insert(insert_pos, IniEntry { key: k2, value: v2, line });
 }
 
 pub fn remove_entry(

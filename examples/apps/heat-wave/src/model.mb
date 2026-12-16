@@ -118,7 +118,7 @@ pub fn check_stability(params: borrow SimParams) -> f64 ?! SolverError {
 }
 
 pub fn push_history(head: Box<HistoryNode>?, sample: ProbeSample) -> Box<HistoryNode> {
-    Box(HistoryNode { sample: sample, prev: head })
+    Box(HistoryNode { sample, prev: head })
 }
 
 pub fn history_len(head: borrow Box<HistoryNode>?) -> u32 {

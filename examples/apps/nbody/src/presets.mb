@@ -170,7 +170,7 @@ pub fn make_planetary_system(seed: u32) -> List<Body> {
                 tag: '.',
                 kind: BodyKind::Asteroid,
                 mass: m,
-                pos: Vec3 { x: rng(), y: y, z: 0i64 },
+                pos: Vec3 { x: rng(), y, z: 0i64 },
                 vel: Vec3 { x: vx, y: rng(), z: 0i64 },
             },
         );

@@ -158,17 +158,17 @@ pub fn make_initial_state(kind: borrow ModelKind, pop: f64, e0: f64, i0: f64) ->
 }
 
 pub fn sir_params(pop: f64, beta: f64, gamma: f64, dt: f64) -> Params {
-    Params { kind: ModelKind::Sir, population: pop, beta: beta, sigma: 0.0, gamma: gamma, dt: dt }
+    Params { kind: ModelKind::Sir, population: pop, beta, sigma: 0.0, gamma, dt }
 }
 
 pub fn seir_params(pop: f64, beta: f64, sigma: f64, gamma: f64, dt: f64) -> Params {
     Params {
         kind: ModelKind::Seir,
         population: pop,
-        beta: beta,
-        sigma: sigma,
-        gamma: gamma,
-        dt: dt,
+        beta,
+        sigma,
+        gamma,
+        dt,
     }
 }
 

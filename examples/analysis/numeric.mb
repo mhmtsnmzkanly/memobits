@@ -10,10 +10,10 @@ fn clamp(value: i64, lower: i64, upper: i64) -> i64 {
 }
 
 fn main() -> i64 {
-    let minimum: i64 = -9223372036854775808;
-    let maximum: u64 = 18446744073709551615;
+    let minimum := i64::MIN;
+    let maximum := u64::MAX;
     var score: i64 = 10;
     score += 5;
-    let score := clamp(score, 0, 100);
+    let score := clamp(score, lower: 0, upper: 100);
     score + 1
 }

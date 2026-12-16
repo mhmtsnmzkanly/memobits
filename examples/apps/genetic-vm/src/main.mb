@@ -47,7 +47,7 @@ fn read_target() -> List<u8> {
         if value == 0x11_0000 || value == 10 {
             break;
         }
-        if value >= 32 && value <= 126 && target.len() < TARGET_CAPACITY {
+        if value in 32..=126 && target.len() < TARGET_CAPACITY {
             target.push(value as u8);
         }
     }

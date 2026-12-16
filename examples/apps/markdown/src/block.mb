@@ -116,7 +116,7 @@ pub fn parse_fence_open(line: borrow string) -> FenceOpen? {
         i += 1u32;
     }
     let lang := trim_range(line, start + ticks, n);
-    Some(FenceOpen { len: ticks, lang: lang })
+    Some(FenceOpen { len: ticks, lang })
 }
 
 pub fn is_fence_close(line: borrow string, min_len: u32) -> bool {
@@ -179,7 +179,7 @@ pub fn parse_ordered_item(line: borrow string) -> OrderedItem? {
                 return None;
             }
             let text := trim_range(line, m.next + 2u32, n);
-            Some(OrderedItem { number: m.value, text: text })
+            Some(OrderedItem { number: m.value, text })
         }
     }
 }

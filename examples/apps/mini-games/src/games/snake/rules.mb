@@ -83,7 +83,7 @@ fn free_cell(body: borrow List<Point>, offset: u32) -> Point {
         let x := (k as i32) % WIDTH;
         let y := (k as i32) / WIDTH;
         if !on_body(body, x, y) {
-            return Point { x: x, y: y };
+            return Point { x, y };
         }
     }
     Point { x: 0, y: 0 }
@@ -96,12 +96,7 @@ pub fn new_game() -> SnakeGame {
     body.push(Point { x: 2, y: 3 });
     body.push(Point { x: 3, y: 3 });
     SnakeGame {
-        body: body,
-        dir: Direction::Right,
-        food_x: 6,
-        food_y: 3,
-        score: 0,
-        game_over: false,
+        body, dir: Direction::Right, food_x: 6, food_y: 3, score: 0, game_over: false,
     }
 }
 
@@ -171,12 +166,7 @@ test fn test_self_collision() {
     body.push(Point { x: 3, y: 3 });
     body.push(Point { x: 2, y: 3 });
     var game := SnakeGame {
-        body: body,
-        dir: Direction::Up,
-        food_x: 7,
-        food_y: 5,
-        score: 0,
-        game_over: false,
+        body, dir: Direction::Up, food_x: 7, food_y: 5, score: 0, game_over: false,
     };
     let ate := step_snake(game.share(), Direction::Up);
     assert(!ate);

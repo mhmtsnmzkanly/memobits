@@ -279,7 +279,7 @@ pub fn parse_ini_into(input: borrow string, sections: share List<IniSection>) ->
                 if has_entry_key(cur_entries.borrow(), key.borrow()) {
                     return Err(fail(IniErrorKind::DuplicateKey, line_no, lo + 1u32));
                 }
-                cur_entries.push(IniEntry { key: key, value: val, line: line_no });
+                cur_entries.push(IniEntry { key, value: val, line: line_no });
                 entry_count += 1u32;
             }
         }
