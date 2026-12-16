@@ -34,6 +34,10 @@ cargo run -p memobits-cli -- run examples/topics/fixed-list/target/cli/fixed-lis
 
 ## Tests
 
+The [allocation test](../../../crates/memobits-cli/tests/alloc_layer.rs)
+uses the summary below for both the source suite and its standalone test
+module. It also checks the memory maximum and absence of growth instructions.
+
 ```sh
 cargo run -p memobits-cli -- test --project examples/topics/fixed-list/project.toml
 ```

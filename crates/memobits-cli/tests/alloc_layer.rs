@@ -113,9 +113,15 @@ fn fixed_pool_works_in_source_standalone_tests_and_components() {
     assert!(!checks.grows);
     let (initial, maximum) = checks.memory.unwrap();
     assert_eq!(maximum, Some(initial));
-    let tests = project.run(&["test"]);
-    succeeds(&tests);
-    assert!(stdout(&tests).contains("6 passed; 0 failed"));
+    let summary = include_str!("../../../examples/topics/fixed-list/README.md")
+        .lines()
+        .find(|line| line.starts_with("test result: ok. "))
+        .expect("fixed-list must document its test summary");
+    for args in [&["test"][..], &["test", "checks.wasm"]] {
+        let tests = project.run(args);
+        succeeds(&tests);
+        assert_eq!(stdout(&tests).lines().last(), Some(summary), "{args:?}");
+    }
     succeeds(&project.run(&["build", "--component", "--output", "component.wasm"]));
     let component = shape(&fs::read(project.0.join("component.wasm")).unwrap());
     assert!(!component.grows);

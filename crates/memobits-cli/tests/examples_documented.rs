@@ -258,6 +258,20 @@ fn sample_session_examples_match_documented_output() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn standalone_examples_pass_analysis_and_ownership() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/analysis");
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "mb") {
+            for command in ["analyze", "ownership"] {
+                let output = mb(&[command, path.to_str().unwrap()]);
+                check_clean_success(&format!("{command} {}", path.display()), &output);
+            }
+        }
+    }
+}
+
 /// Every example project and standalone analysis input stays formatted: run
 /// `mb fmt --project PATH` (or `mb fmt examples/analysis/*.mb`) after editing.
 #[test]

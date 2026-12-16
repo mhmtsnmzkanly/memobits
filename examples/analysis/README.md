@@ -2,8 +2,9 @@
 
 Use these files to isolate a compiler phase without a manifest or a
 Wasm build. Use the [guide](../guide/README.md) to test runtime behavior.
-The example runner checks formatting, type analysis and ownership on
-all three files. Run the phases separately to isolate a diagnostic.
+Both the [example runner](../../.github/scripts/example-ci.py) and the
+[CLI suite](../../crates/memobits-cli/tests/examples_documented.rs) check
+formatting, type analysis and ownership on all three files. Run the phases separately to isolate a diagnostic.
 
 Run from the repository root:
 
