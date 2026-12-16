@@ -294,3 +294,157 @@ fn collection_scaling() {
         }
     }
 }
+
+fn core_probe(label: &str, source: &str) {
+    let project = make_fixture(
+        "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
+        source,
+    );
+    let bytes = build(&project, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+    let layout = shape(&bytes);
+    assert!(!layout.grows);
+    println!("probe {label} bytes {}", bytes.len());
+    let Some((pages, maximum)) = layout.memory else {
+        // Scalar-only code needs no linear memory on either engine.
+        return fuel(&bytes, 0, 42);
+    };
+    assert_eq!(maximum, Some(pages));
+    execute(&expose_memory(&bytes), pages, 42);
+}
+
+// These top-level application functions end with an unindented brace.
+fn app_function(source: &str, name: &str) -> String {
+    let signature = format!("fn {name}(");
+    let (_, tail) = source.split_once(&signature).expect("application function");
+    let (body, _) = tail.split_once("\n}").expect("function end");
+    format!("{signature}{body}\n}}")
+}
+
+#[test]
+fn markdown_line_construction() {
+    // Use the application's join routine, changing only the two appends.
+    let html = include_str!("../../../../examples/apps/markdown/src/html.mb");
+    let buffered = app_function(html, "join_lines");
+    let concat = buffered.replace("out.push_str(", "out = out.concat(");
+    assert_eq!(concat.matches("out = out.concat(").count(), 2);
+    for (name, routine) in [("concat", concat), ("push", buffered)] {
+        for n in [0u32, 128, 512] {
+            let source = format!(
+                r#"
+                {routine}
+                fn main() -> i32 {{
+                    var lines: List<string> = [];
+                    loop i in 0u32..{n}u32 {{
+                        let line := "é".concat("😀");
+                        lines.push(line);
+                    }}
+                    let result := join_lines(lines.borrow());
+                    let moved := result;
+                    if moved.len() != {length}u32 {{ return -1; }}
+                    loop j in 0u32..lines.len() {{
+                        let start := j * 7u32;
+                        if j > 0 && (moved.byte_at(start - 1) ?? 0) != 10 {{ return -2; }}
+                        if (moved.scalar_at(start) ?? 0) != 233 {{ return -3; }}
+                        if (moved.scalar_at(start + 2) ?? 0) != 128512 {{ return -4; }}
+                    }}
+                    42
+                }}"#,
+                length = (7 * n).saturating_sub(1)
+            );
+            core_probe(&format!("{name}-{n}"), &source);
+        }
+    }
+}
+
+#[test]
+fn markdown_append_exhaustion() {
+    let suffix = "b".repeat(70000);
+    let source =
+        format!(r#"fn main() -> u32 {{ var out := "a"; out.push_str("{suffix}"); out.len() }}"#);
+    let project = make_fixture("allocator='fixed'\nfixed_heap_pages=1", &source);
+    let bytes = project.artifact("append.wasm");
+    assert!(!shape(&bytes).grows);
+    let failure = project.run(&["run", "append.wasm"]);
+    assert!(!failure.status.success());
+    assert!(super::stderr(&failure).contains("guest heap allocation failed"));
+}
+
+#[test]
+fn diff_lookahead() {
+    core_probe(
+        "lookahead",
+        r#"
+        fn next_change(ops: borrow List<string>, start: u32, end: u32) -> u32? {
+            loop i in start..end {
+                if ops[i].len() > 0 { return Some(i); }
+            }
+            None
+        }
+        fn main() -> i32 {
+            var ops: List<string> = [];
+            loop round in 0..256 {
+                let keep := "".concat("");
+                let edit := "+".concat("");
+                ops.push(keep);
+                ops.push(edit);
+                if !next_change(ops.borrow(), 0, 1).is_none() { return -1; }
+                if (next_change(ops.borrow(), 0, 2) ?? 0) != 1 { return -2; }
+                if (next_change(ops.borrow(), 1, 2) ?? 0) != 1 { return -3; }
+                ops.clear();
+            }
+            42
+        }
+    "#,
+    );
+}
+
+#[test]
+fn application_math_boundaries() {
+    let matrix = include_str!("../../../../examples/apps/matrix-lu/src/matrix.mb");
+    let arena = include_str!("../../../../examples/apps/neuro-arena/src/arena.mb");
+    let abs = app_function(matrix, "abs_f64");
+    let clamp = app_function(arena, "clamp_unit");
+    core_probe(
+        "math",
+        &format!(
+            r#"
+        {abs}
+        {clamp}
+        fn main() -> i32 {{
+            let nan: f64 = 0.0 / 0.0;
+            let inf: f64 = 1.0 / 0.0;
+            if clamp_unit(inf) != 1.0 || clamp_unit(-inf) != -1.0 {{ return -1; }}
+            if clamp_unit(1.0) != 1.0 || clamp_unit(-1.0) != -1.0 {{ return -2; }}
+            if clamp_unit(0.125) != 0.125 || abs_f64(-0.125) != 0.125 {{ return -3; }}
+            if abs_f64(-inf) != inf {{ return -4; }}
+            if 1.0 / abs_f64(-0.0) != -inf || 1.0 / clamp_unit(-0.0) != -inf {{ return -5; }}
+            if abs_f64(nan) == abs_f64(nan) || clamp_unit(nan) == clamp_unit(nan) {{ return -6; }}
+            42
+        }}
+    "#
+        ),
+    );
+}
+
+#[test]
+fn fixed_frame_cursor() {
+    core_probe("frame", include_str!("../fixtures/alloc_layer/frame.mb"));
+}
+
+#[test]
+fn diff_lookahead_rejects_invalidation() {
+    let project = make_fixture(
+        "",
+        r#"
+        fn main() -> i32 {
+            var ops: List<string> = [];
+            let edit := "+".concat("");
+            ops.push(edit);
+            let scan := ops.borrow();
+            ops.clear();
+            scan.len() as i32
+        }
+    "#,
+    );
+    super::fails_with(&project.run(&["check"]), "BE005");
+}

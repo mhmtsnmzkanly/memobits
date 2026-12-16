@@ -1,0 +1,40 @@
+// One fixed-width payload. Inspect the length before consuming either word.
+fn decode(input: borrow array<u8, 6>, reader: share ByteCursor<6>) -> u32? {
+    if reader.remaining() < 6 { return None; }
+    let at := 6u32 - reader.remaining();
+    if input[at] != 0 || input[at + 1] != 4 { return None; }
+    let length := reader.read_u16_be(input) ?? 0;
+    if length != 4 { return None; }
+    reader.read_u32_be(input)
+}
+
+fn main() -> i32 {
+    var packet: array<u8, 6> = [0; 6];
+    let view: ByteView<6> = ByteView::all();
+    var writer := view.cursor();
+    if !writer.write_u16_be(packet.share(), 4) { return -1; }
+    if !writer.write_u32_be(packet.share(), 0x81234567) { return -2; }
+    if packet[0] != 0 || packet[1] != 4 { return -12; }
+    if packet[3] != 0x23 || packet[4] != 0x45 { return -13; }
+    if packet[2] != 0x81 || packet[5] != 0x67 { return -3; }
+    loop n in 0u32..6u32 {
+        let prefix: ByteView<6>? = ByteView::new(0, n);
+        let short := try prefix else { return -4; };
+        var truncated := short.cursor();
+        if !decode(packet.borrow(), truncated.share()).is_none() { return -5; }
+        if truncated.remaining() != n { return -6; }
+    }
+    var reader := view.cursor();
+    packet[1] = 0;
+    if !decode(packet.borrow(), reader.share()).is_none() { return -7; }
+    if reader.remaining() != 6 { return -14; }
+    packet[0] = 255;
+    packet[1] = 255;
+    if !decode(packet.borrow(), reader.share()).is_none() { return -8; }
+    if reader.remaining() != 6 { return -9; }
+    packet[0] = 0;
+    packet[1] = 4;
+    if (decode(packet.borrow(), reader.share()) ?? 0) != 0x81234567 { return -10; }
+    if reader.remaining() != 0 { return -11; }
+    42
+}

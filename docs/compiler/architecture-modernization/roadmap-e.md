@@ -1,7 +1,8 @@
 # Roadmap E — Compiler maturity and architecture
 
-Planning baseline **b5cc3c3**, 2026-12-16. Start with **E1.1**. The five
-tracks below describe proposed work. The [language rules](../../language/rules.md),
+Planning baseline **b5cc3c3**, 2026-12-16. The [ledger](progress.md) records
+E1–E3 implementation and experiments, the closed E4 gate and the E5
+consumer decisions. The following acceptance criteria describe the plan. The [language rules](../../language/rules.md),
 [feature inventory](../../language/feature-inventory.md) and
 [modernization gates](README.md#4-sequence-and-gates) remain authoritative.
 Record decisions and measured results in the [progress ledger](progress.md).

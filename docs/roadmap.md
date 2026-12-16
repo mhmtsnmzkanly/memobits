@@ -24,7 +24,8 @@ checks IR boundaries. [E3.2](compiler/architecture-modernization/progress.md#e32
 measures syntax snapshots. [E3.3](compiler/architecture-modernization/progress.md#e33-transitive-effects)
 tests transitive effects. [E4](compiler/architecture-modernization/progress.md#e4-optimizer-decision)
 keeps DG-2 closed. [E5.1 and E5.2](compiler/architecture-modernization/progress.md#e51-queue-and-e52-hash-indexes)
-retain current collections. E5.3 evaluates text construction.
+retain current collections. [E5.3–6](compiler/architecture-modernization/progress.md#e53-through-e56-core-experiments)
+cover text construction, iteration, math and binary framing.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
@@ -113,10 +114,14 @@ Add executable guide coverage before marking it shipped.
 ### E. Compiler maturity and architecture
 
 The [five-track plan](compiler/architecture-modernization/roadmap-e.md)
-starts with E1.1, the remaining F04 receiver cases. It sequences correctness
-and performance, compiler extraction, IR and parser experiments, gated
-optimization and Rust Core improvements. Research and DG-2 decisions remain
-open.
+has completed its first review cycle. E1 addressed ownership and measured
+memory and collections. E2 extracted the compiler library. E3 added IR
+checks and isolated syntax and effect experiments. E4 requires evidence
+and DG-2 approval. E5 retained existing Core APIs after workload checks.
+
+The next recommended measurement is an editor edit replay on an idle
+runner. Separate queueing from parsing and semantic work, compare p95
+with the E2 baseline and check cancellation before enabling any cache.
 
 ## Research list
 

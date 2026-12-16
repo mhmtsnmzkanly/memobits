@@ -8,6 +8,8 @@ the [language rules](../../language/rules.md) for behavior and the
 Record the revision, exact commands, results and remaining gaps for
 each change. A local pass applies only to the tested revision.
 
+- **Roadmap E.** See the [plan](roadmap-e.md), the [optimizer gate](#e4-optimizer-decision)
+  and the [Core experiments](#e53-through-e56-core-experiments).
 - **Review.** The [WP-09 report](final-report.md) compares main
   `4db2049` and code revision `846965b`. [D3](#d3-optimization-gate) and
   [D4](#d4-physical-library-gate) remain deferred under DG-2.
@@ -27,6 +29,82 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### E5.3 through E5.6 Core experiments
+
+Baseline `6a71d2b` ([E5.1–2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49815878651)).
+The [release fixtures](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+run against the shipped Rust Core without adding public APIs.
+
+**E5.3 StringBuilder.** Compare the [Markdown join](../../../examples/apps/markdown/src/html.mb)
+with just its two appends changed to concatenation. Each line is é😀.
+Check the returned owner after moving it, both scalars per line, separators
+and total bytes. Empty input yields an empty string. A separate 70,000-byte
+append traps with guest heap exhaustion in one fixed heap page.
+Keep `string.push_str` and return the owner directly. A distinct builder
+with consuming finish would need a consumer for an additional capability
+such as recoverable reserve, including an explicit refusal contract.
+
+Each engine reused one instance for three warmups and ten timed calls,
+including input setup, verification and cleanup. Values are median / maximum
+microseconds on a shared Linux machine. Fuel is from a separate first call.
+All joins held two pages. Bytes describe stripped Wasm before exposing memory.
+
+| Lines | Method | Bytes | Wasmi µs | Wasmtime µs | Wasmi fuel | Wasmtime fuel |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | concat | 4793 | 0.25 / 0.31 | 0.11 / 0.13 | 28148 | 445 |
+| 0 | push_str | 4901 | 0.26 / 0.37 | 0.11 / 0.14 | 27042 | 445 |
+| 128 | concat | 4795 | 139.36 / 147.26 | 27.35 / 38.70 | 653828 | 418045 |
+| 128 | push_str | 4903 | 140.18 / 201.95 | 19.23 / 37.49 | 612759 | 369250 |
+| 512 | concat | 4795 | 509.32 / 527.73 | 114.84 / 564.03 | 2535846 | 1668759 |
+| 512 | push_str | 4903 | 482.47 / 712.34 | 85.68 / 173.83 | 2344141 | 1468918 |
+
+Appending used less fuel for nonempty inputs and added 108 bytes.
+An earlier 128-line run had Wasmtime medians of 27.07 µs for concat
+and 35.50 µs for push_str. Timing order is sensitive to host load.
+
+**E5.4 Iterators.** [Diff hunk grouping](../../../examples/apps/diff/src/unified.mb)
+needs lookahead from a saved index. The reduced scan reuses indices after
+early return and clears owned strings after each of 256 iterations.
+Mutating the List before the last use of the scan loan fails with BE005.
+The existing visit suite also covers invalidation and cleanup on break
+and return. Keep indices here. A future resumable next operation must
+hold a read loan on the collection, reject structural changes through
+the last live item and release it on early exit. Reopen for a caller
+that must retain traversal state beyond an index and a scoped visit.
+
+**E5.5 Math.** Extract [Matrix LU abs_f64](../../../examples/apps/matrix-lu/src/matrix.mb)
+and [Neuro Arena clamp_unit](../../../examples/apps/neuro-arena/src/arena.mb)
+directly. Both engines preserve negative zero and propagate NaN in these
+comparison-based f64 helpers. Test exact binary fractions, both endpoints,
+clamping infinities to ±1 and mapping negative infinity to positive
+infinity for magnitude. No NaN payload guarantee. Existing signed integer
+abs traps at MIN. The matrix helper preserves the sign of zero where
+a sign-clearing floating abs would change it. Keep these domain choices
+local pending a shared zero, NaN and invalid-bound contract.
+
+**E5.6 Serialization.** [RLE delta](../../../examples/apps/rle-delta/src/series.mb)
+uses variable counts and a big-endian checksum on dynamic Lists.
+The [fixed frame](../../../crates/memobits-cli/tests/fixtures/alloc_layer/frame.mb)
+models one word with a big-endian u16 byte length of four and a big-endian
+u32 payload. Check all bytes, every truncated prefix, zero and 65535
+lengths, unchanged cursor on failure and successful retry. The reader
+preflights the entire six-byte frame and borrows input while exclusively
+advancing the cursor. Keep framing in applications until multiple callers
+need the same format. This fixture changes neither RLE nor package or ABI
+encoding.
+
+All 52 allocation-layer tests passed. Run the six new cases separately
+for the table. The scalar math probe uses no memory, the frame uses one
+page and lookahead uses two. The latter two verified repeated calls on
+both engines with no growth. Clippy passed with warnings denied.
+
+```sh
+export CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32
+nice -n 10 cargo test --locked --release -p memobits-cli --test alloc_layer -- --test-threads=1
+MEMOBITS_REVIEW=1 nice -n 10 cargo test --locked --release -p memobits-cli --test alloc_layer -- measurement::markdown measurement::application_math measurement::diff measurement::fixed_frame --nocapture --test-threads=1
+nice -n 10 cargo clippy --locked --release -p memobits-cli --test alloc_layer --no-deps -- -D warnings
+```
 
 ### E5.1 Queue and E5.2 hash indexes
 
