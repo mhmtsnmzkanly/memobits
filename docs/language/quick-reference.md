@@ -52,6 +52,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Expression body | `fn twice(x: i32) -> i32 => x * 2;` also works for methods. The final semicolon is optional. |
 | Repeated array | `let bytes: array<u8, 16> = [0; 16];` or `[value; N]` with a const generic length. |
+| Grouped imports | `pub use geometry::{Point as Pixel, Rect};` re-exports both names. Omit `pub` to keep imports local. |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
 | CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, bind each [host import](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `extern fn` and run with `--allow console`. |
 | Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
