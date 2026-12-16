@@ -526,6 +526,7 @@ impl Parser {
             return self.match_expr();
         }
         self.expect("if")?;
+        let binding = self.conditional_pattern()?;
         let condition = Box::new(self.before_block()?);
         let then_branch = self.block()?;
         let else_branch = if self.eat("else") {
@@ -540,6 +541,25 @@ impl Parser {
         } else {
             None
         };
+        if let Some((pattern, mutable)) = binding {
+            let span = self.span(start);
+            let fallback = else_branch.map(|expr| *expr).unwrap_or_else(|| Node {
+                span,
+                kind: ExprKind::Block(Block {
+                    span,
+                    statements: Vec::new(),
+                    tail: None,
+                }),
+            });
+            return Ok(Self::conditional_match(
+                span,
+                pattern,
+                mutable,
+                condition,
+                then_branch,
+                fallback,
+            ));
+        }
         Ok(Node {
             span: self.span(start),
             kind: ExprKind::If {
@@ -549,6 +569,52 @@ impl Parser {
             },
         })
     }
+    fn conditional_pattern(&mut self) -> PResult<Option<(Pattern, bool)>> {
+        let mutable = self.eat("var");
+        if !mutable && !self.eat("let") {
+            return Ok(None);
+        }
+        let pattern = self.pattern()?;
+        self.expect(":=")?;
+        Ok(Some((pattern, mutable)))
+    }
+
+    fn conditional_match(
+        span: Span,
+        pattern: Pattern,
+        mutable: bool,
+        scrutinee: Box<Expr>,
+        success: Block,
+        fallback: Expr,
+    ) -> Expr {
+        let arms = vec![
+            MatchArm {
+                span: pattern.span,
+                pattern,
+                mutable,
+                guard: None,
+                body: Node {
+                    span: success.span,
+                    kind: ExprKind::Block(success),
+                },
+            },
+            MatchArm {
+                span: fallback.span,
+                mutable: false,
+                pattern: Pattern {
+                    span: fallback.span,
+                    kind: PatternKind::Wildcard,
+                },
+                guard: None,
+                body: fallback,
+            },
+        ];
+        Node {
+            span,
+            kind: ExprKind::Match { scrutinee, arms },
+        }
+    }
+
     /// `match scrutinee { pattern => body, ... }`, starting at `match`. An arm
     /// whose body is block-like (`{`, `if`, `match`) may omit its comma.
     pub(crate) fn match_expr(&mut self) -> PResult<Expr> {
@@ -572,6 +638,7 @@ impl Parser {
                     p.expr(0)?
                 };
                 arms.push(MatchArm {
+                    mutable: false,
                     span: p.span(arm_start),
                     pattern,
                     guard,
@@ -648,12 +715,14 @@ impl Parser {
         let (ok, err) = match arms {
             TryArms::Handler((name, handler)) => (
                 MatchArm {
+                    mutable: false,
                     span,
                     pattern: marker("$try_ok", vec![binding(VALUE)]),
                     guard: None,
                     body: value_path(),
                 },
                 MatchArm {
+                    mutable: false,
                     span: handler.span,
                     pattern: marker("$try_err", name.iter().map(|n| binding(n)).collect()),
                     guard: None,
@@ -665,12 +734,14 @@ impl Parser {
             ),
             TryArms::Coalesce(fallback) => (
                 MatchArm {
+                    mutable: false,
                     span,
                     pattern: marker("$coalesce", vec![binding(VALUE)]),
                     guard: None,
                     body: value_path(),
                 },
                 MatchArm {
+                    mutable: false,
                     span: fallback.span,
                     pattern: marker("$try_err", Vec::new()),
                     guard: None,
@@ -679,6 +750,7 @@ impl Parser {
             ),
             TryArms::Discard => (
                 MatchArm {
+                    mutable: false,
                     span,
                     // Bound (not `_`) so an owned success value is moved into
                     // the arm and released there.
@@ -687,6 +759,7 @@ impl Parser {
                     body: empty_block(),
                 },
                 MatchArm {
+                    mutable: false,
                     span,
                     pattern: marker("$try_err", Vec::new()),
                     guard: None,
@@ -704,6 +777,7 @@ impl Parser {
                 };
                 (
                     MatchArm {
+                        mutable: false,
                         span,
                         pattern: marker("$try_ok", vec![binding(VALUE)]),
                         guard: None,
@@ -717,6 +791,7 @@ impl Parser {
                         },
                     },
                     MatchArm {
+                        mutable: false,
                         span,
                         pattern: marker("$try_err", Vec::new()),
                         guard: None,

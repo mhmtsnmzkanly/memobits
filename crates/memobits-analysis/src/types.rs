@@ -6614,6 +6614,9 @@ impl Checker {
                     &mut Vec::new(),
                     &mut tainted,
                 );
+                if arm.mutable {
+                    probe.enable_pattern_mutation();
+                }
                 let expected = Ty::Primitive(candidate);
                 let actual = probe.expr(&arm.body, Some(&expected));
                 let clean = !tainted && probe.diagnostics.len() == before;
@@ -6832,6 +6835,9 @@ impl Checker {
                 &mut Vec::new(),
                 &mut arm_tainted,
             );
+            if arm.mutable {
+                self.enable_pattern_mutation();
+            }
             tainted |= arm_tainted;
             if let (Some(column), false) = (&column, arm_tainted) {
                 let row = vec![patterns::Pat::from_fact(&pattern)];
@@ -7228,6 +7234,20 @@ impl Checker {
             }
         }
     }
+    fn enable_pattern_mutation(&mut self) {
+        // Only the newly opened arm scope is affected. A borrowed aggregate
+        // stays a read-only loan even when a copied sibling can be modified.
+        for binding in self.scopes.last_mut().unwrap().values_mut() {
+            if matches!(binding.ty, Ty::Reference { .. }) {
+                continue;
+            }
+            binding.mutable = true;
+            if let (Some(facts), Some(id)) = (&mut self.facts, binding.id) {
+                facts.locals[id.0 as usize].mutable = true;
+            }
+        }
+    }
+
     /// Check one pattern against the type it matches and register its
     /// bindings in the current arm scope. Errors set `tainted` and yield `_`.
     fn check_pattern(

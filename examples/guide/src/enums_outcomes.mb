@@ -1299,3 +1299,20 @@ test fn expected_enum_selects_payload() {
     assert(area == 42);
     assert(shape_size(Circle(42)) == 42);
 }
+
+// A mutable binding changes the local copy, never the original optional.
+test fn conditional_payload_bindings() {
+    let value: i32? = Some(41);
+    let answer := if var Some(n) := value {
+        n++;
+        n
+    } else { 0 };
+    assert(answer == 42);
+    assert((value ?? 0) == 41);
+    let shape := Shape::Rect(6, 7);
+    if let Rect(w, h) := shape {
+        assert(w * h == 42);
+    } else {
+        assert(false);
+    }
+}

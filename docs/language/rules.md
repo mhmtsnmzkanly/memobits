@@ -317,6 +317,11 @@ and quoted strings to locals before interpolating them.
   Labels are separate from values and are visible only in the loop body.
   Duplicate active labels and unknown labels are SE002. A nested function
   cannot jump into its enclosing function. A later loop can reuse a label.
+- `if let pattern := value { ... } else { ... }` evaluates the value once
+  and matches it against the pattern and a wildcard fallback. The pattern
+  must be refutable. Omitting the fallback gives an empty block. Only the
+  successful branch sees the bindings. Use `if var` to mutate owned or
+  copied locals. Borrowed aggregates stay read-only.
 - `match` is exhaustive. Missing cases are errors with an example; duplicate
   and unreachable arms are errors. Patterns can nest and include
   literals, or-patterns (`A | B`, bindings must agree), `_`, bindings and

@@ -419,6 +419,8 @@ pub enum InterpolationRadix {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchArm {
+    /// A conditional `var` lends no extra access to borrowed payloads.
+    pub mutable: bool,
     pub span: Span,
     pub pattern: Pattern,
     /// `pattern if guard =>`: a `bool` expression that sees the pattern's
