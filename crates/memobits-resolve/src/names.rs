@@ -875,6 +875,7 @@ impl Checker<'_> {
                 }
                 StatementKind::ForEach {
                     binding,
+                    index,
                     items,
                     step,
                     body,
@@ -885,6 +886,9 @@ impl Checker<'_> {
                         self.expr(step);
                     }
                     self.scopes.push(BTreeSet::from([binding.clone()]));
+                    if let Some((name, _)) = index {
+                        self.scopes.last_mut().unwrap().insert(name.clone());
+                    }
                     self.block(body);
                     self.scopes.pop();
                 }

@@ -4569,6 +4569,15 @@ impl<'a> Builder<'a> {
             Some(span),
         );
         self.current = Some(entry);
+        if let StatementKind::ForEach {
+            index: Some((name, span)),
+            ..
+        } = &statement.kind
+        {
+            let index = self.local_at(name as *const String as usize);
+            let current = self.copy_of(position)?;
+            self.initialize_local(index, current, *span);
+        }
         let copy = match *inner {
             // The counter is a byte offset that always sits on a scalar start.
             Type::String => consume(self.emit(

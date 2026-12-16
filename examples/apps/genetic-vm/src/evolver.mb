@@ -57,8 +57,8 @@ pub fn random_genes(rng: share Xorshift32, length: u32) -> List<u8> {
 // target length.
 pub fn count_matches(genes: borrow List<u8>, target: borrow List<u8>) -> u32 {
     var score: u32 = 0;
-    loop i in 0..target.len() {
-        if genes[i] == target[i] {
+    loop i, expected in target {
+        if genes[i] == expected {
             score += 1;
         }
     }

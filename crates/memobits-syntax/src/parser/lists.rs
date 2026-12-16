@@ -61,6 +61,7 @@ fn spread(items: Expr) -> Statement {
             body,
         },
         _ => StatementKind::ForEach {
+            index: None,
             binding: ITEM.into(),
             items,
             step: None,

@@ -1461,11 +1461,21 @@ fn collect_block_locals(
             }
             StatementKind::ForEach {
                 binding,
+                index,
                 items,
                 step,
                 body,
                 ..
             } => {
+                if let Some((name, span)) = index {
+                    output.push(LocalSymbol {
+                        name: name.clone(),
+                        span: *span,
+                        visible_from: body.span.start,
+                        scope_start: body.span.start,
+                        scope_end: body.span.end,
+                    });
+                }
                 if let Some(span) = loop_binding_span(tokens, binding, statement.span) {
                     output.push(LocalSymbol {
                         name: binding.clone(),

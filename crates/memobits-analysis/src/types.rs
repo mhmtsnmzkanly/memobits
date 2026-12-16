@@ -972,6 +972,7 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                     expr_has(condition, name, shadowed) || block_has(body, name, shadowed)
                 }
                 StatementKind::ForEach {
+                    index,
                     binding,
                     items,
                     step,
@@ -982,7 +983,13 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                         || step
                             .as_deref()
                             .is_some_and(|step| expr_has(step, name, shadowed))
-                        || block_has(body, name, shadowed || binding == name)
+                        || block_has(
+                            body,
+                            name,
+                            shadowed
+                                || binding == name
+                                || index.as_ref().is_some_and(|(n, _)| n == name),
+                        )
                 }
                 StatementKind::RangeLoop {
                     binding,
@@ -2875,6 +2882,7 @@ impl Checker {
                     self.block(body, None);
                 }
                 StatementKind::ForEach {
+                    index,
                     binding,
                     items,
                     step,
@@ -2883,6 +2891,18 @@ impl Checker {
                 } => {
                     self.allow_array_value(items);
                     let iterable = read_type(self.expr(items, None));
+                    if index.is_some()
+                        && !matches!(
+                            iterable,
+                            Ty::Array(..) | Ty::List(_) | Ty::Error | Ty::Never
+                        )
+                    {
+                        self.error(
+                            17,
+                            items.span,
+                            "indexed iteration requires an array or List",
+                        );
+                    }
                     let range = match &iterable {
                         Ty::Struct(id, _) => self.table.range(*id),
                         _ => None,
@@ -2986,6 +3006,23 @@ impl Checker {
                             origin,
                         },
                     )]));
+                    if let Some((name, span)) = index {
+                        let origin = name as *const String as usize;
+                        let ty = Ty::Primitive("u32");
+                        let id =
+                            self.register_local(name, &ty, false, IrAccess::Owned, *span, origin);
+                        self.scopes.last_mut().unwrap().insert(
+                            name.clone(),
+                            Binding {
+                                closure: None,
+                                ty,
+                                mutable: false,
+                                access: IrAccess::Owned,
+                                id,
+                                origin,
+                            },
+                        );
+                    }
                     self.block(body, None);
                     self.scopes.pop();
                 }

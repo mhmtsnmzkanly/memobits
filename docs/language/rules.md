@@ -295,6 +295,11 @@ and quoted strings to locals before interpolating them.
   type or default to `i32`. Mismatches are TE002 and nonintegers TE017.
   Range operators bind below logical OR. Missing bounds and chains such
   as `0..3..5` are SE002. Pattern ranges keep their existing meaning.
+- `loop index, item in items` binds a distinct immutable zero-based `u32`
+  index for each array or List element. Both names are local to the body.
+  Element access follows ordinary iteration rules. In a comprehension
+  the index is the source position even after a `continue`. Ranges and
+  strings do not support indexed iteration (TE017).
 - Iterating a range value reads both bounds before the first iteration.
   The loop neither moves the value nor keeps a loan into the body.
   Later changes to its fields affect subsequent loops only.

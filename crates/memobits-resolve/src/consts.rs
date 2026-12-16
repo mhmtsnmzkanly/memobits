@@ -1725,6 +1725,7 @@ impl Rewriter<'_, '_> {
                 }
                 StatementKind::ForEach {
                     binding,
+                    index,
                     items,
                     step,
                     body,
@@ -1735,6 +1736,9 @@ impl Rewriter<'_, '_> {
                         self.expr(step);
                     }
                     self.scopes.push(HashSet::from([binding.clone()]));
+                    if let Some((name, _)) = index {
+                        self.scopes.last_mut().unwrap().insert(name.clone());
+                    }
                     self.block(body);
                     self.scopes.pop();
                 }

@@ -234,6 +234,7 @@ pub enum StatementKind {
         body: Block,
     },
     ForEach {
+        index: Option<(String, Span)>,
         binding: String,
         items: Expr,
         step: Option<Box<Expr>>,

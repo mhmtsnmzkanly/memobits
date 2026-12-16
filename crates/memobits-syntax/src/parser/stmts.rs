@@ -412,7 +412,17 @@ impl Parser {
                     body: self.loop_body(label)?,
                 }
             } else {
-                let binding = self.name()?;
+                let first_span = self.current().span;
+                let first = self.name()?;
+                let (index, binding) = if self.eat(",") {
+                    let value = self.name()?;
+                    if first == value {
+                        return self.fail("the loop index and element need distinct names");
+                    }
+                    (Some((first, first_span)), value)
+                } else {
+                    (None, first)
+                };
                 self.expect("in")?;
                 let items = self.before_block()?;
                 let step = if self.eat("step") {
@@ -430,7 +440,7 @@ impl Parser {
                                 right,
                             },
                         ..
-                    } if matches!(operator.as_str(), ".." | "..=") => {
+                    } if index.is_none() && matches!(operator.as_str(), ".." | "..=") => {
                         let inclusive = operator == "..=";
                         let start = *left;
                         let end = *right;
@@ -445,6 +455,7 @@ impl Parser {
                         }
                     }
                     items => StatementKind::ForEach {
+                        index,
                         binding,
                         items,
                         step,

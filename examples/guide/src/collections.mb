@@ -1320,3 +1320,19 @@ test fn take_record_and_scalar_entry() {
     }
     assert(counts.len() == 0);
 }
+
+// Filtering a comprehension does not renumber its source positions.
+test fn indexed_collection_iteration() {
+    let values: array<u32, 4> = [3, 5, 7, 9];
+    let selected: List<u32> = [loop i, value in values {
+        if value == 5 { continue; }
+        i * value
+    }];
+    assert(selected.len() == 3);
+    assert(selected[1] == 14);
+    var total := 0u32;
+    loop i, item in selected {
+        total += i + item;
+    }
+    assert(total == 44);
+}

@@ -4,7 +4,7 @@ An interactive genetic algorithm for the `[host.cli]` host. The
 player types a target string, and a population of random printable ASCII
 strings (bytes 32 through 126) evolves toward it. Each progress line shows the
 best individual of the generation and its fitness, the number of positions that
-match the target.
+match the target. `count_matches` uses `loop i, expected in target` to compare each byte at its original index.
 
 - [src/evolver.mb](src/evolver.mb): the `Individual` and `Population` types, a
   fixed-seed `Xorshift32` generator, `evaluate_fitness`, `mutate_genes`,
