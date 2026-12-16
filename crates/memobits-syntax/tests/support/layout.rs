@@ -12,6 +12,13 @@ pub fn significant_gaps(tokens: &[&memobits_syntax::Token]) -> Vec<bool> {
             && tokens[open - 1].span.end == tokens[open].span.start
         {
             gaps[open] = true;
+            // Separating the final token turns ??= into a different expression.
+            if tokens.get(open + 1).is_some_and(|next| {
+                tokens[open].span.end == next.span.start
+                    && matches!(&next.kind, memobits_syntax::TokenKind::Symbol(s) if s == "=")
+            }) {
+                gaps[open + 1] = true;
+            }
             if open >= 2 && tokens[open - 2].span.end == tokens[open - 1].span.start {
                 gaps[open - 1] = true;
             }

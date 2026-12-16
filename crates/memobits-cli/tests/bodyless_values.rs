@@ -67,5 +67,5 @@ fn self_construction_is_type_directed_while_plain_calls_are_lexical() {
     let f = app_fixture("memobits-self-marker", "self-marker");
     assert_eq!(f.result("type Token; extend { fn make() -> Self { let Token := fn() -> i32 { 0 }; Self() } } fn main() -> i32 { let t := Token::make(); let Token := fn() -> i32 { 42 }; Token() }"), "Result: i32(42)");
     f.rejects("type S {} extend { fn make() -> i32 { let S := fn() -> i32 { 42 }; Self() } } fn main() -> i32 { S::make() }", "TE023", "Self() requires");
-    f.rejects("type Token; fn make<Token>() -> i32 { let t := Token(); 42 } fn main() -> i32 { make<i32>() }", "TE005", "Token");
+    f.rejects("type Token; fn make<Token>() -> i32 { let t := Token(); 42 } fn main() -> i32 { make<i32>() }", "TE007", "Token()' requires a core::ops::Construct bound");
 }

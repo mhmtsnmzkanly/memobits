@@ -442,6 +442,8 @@ fn relayout_preserves_question_pairs_and_record_arm_commas() {
     let source = r#"
 type Row { n: i32 }
 fn pick(x: i32?, y: i32??) -> Row? {
+    var cached: i32? = None;
+    cached ??= 42;
     let n := x ?? -1;
     let value: Row = match n {
         0 => { n: y?? + 1 },
@@ -454,7 +456,8 @@ fn pick(x: i32?, y: i32??) -> Row? {
         relayout(source, "\n"),
         sprinkle(source, 1, " /* gap */ ", false),
     ] {
-        assert_eq!(variant.matches("??").count(), 3);
+        assert_eq!(variant.matches("??").count(), 4);
+        assert!(variant.contains("??="));
         assert!(variant.contains("y??"));
         let once = format_source(SourceId(0), &variant).unwrap();
         assert_eq!(format_source(SourceId(0), &once).unwrap(), once);
