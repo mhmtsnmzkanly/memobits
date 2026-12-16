@@ -39,8 +39,10 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F18b · Core Construct and bounded generic construction
 - [x] F19a · Core numeric constants
 - [x] F19b · Associated constants and structural patterns
-- [ ] F21 · Qualified interface methods, types and constants, including
-  inline extensions, generic interfaces and explicit call disambiguation
+- [x] F21a · Qualified interface methods and associated types, inline
+  extensions and explicit call disambiguation
+- [ ] F21b · Interface constants and qualified constant implementations
+- [ ] F21c · Generic interfaces and qualified specializations
 - [ ] F20 · Research const functions
 - [ ] F17 · Review examples and document idiomatic extensions for contributors
 

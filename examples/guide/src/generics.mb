@@ -611,3 +611,26 @@ test fn construct_through_a_bound() {
     let score := initial_value<StartingScore>();
     assert(score.value == 42);
 }
+
+interface Subtotal {
+    type Amount;
+    fn total(borrow self) -> Amount;
+}
+
+interface WithFee { fn total(borrow self) -> i32; }
+
+// Each qualified group implements one interface, just like "extend Cart of
+// Subtotal". The unqualified method remains an inherent method of Cart.
+type Cart { price: i32 } extend {
+    type Subtotal::Amount = i32;
+    fn Subtotal::total(borrow self) -> i32 { self.price }
+    fn WithFee::total(borrow self) -> i32 { self.price + self.fee() }
+    fn fee(borrow self) -> i32 { 2 }
+}
+
+test fn qualified_interface_members() {
+    let cart := Cart { price: 40 };
+    assert(cart.Subtotal::total() == 40);
+    assert(cart.WithFee::total() == 42);
+    assert(cart.total() of WithFee == 42);
+}

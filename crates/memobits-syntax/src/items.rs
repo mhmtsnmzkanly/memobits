@@ -5,6 +5,12 @@ use super::{
     UseMember, Variant, WhereBound,
 };
 
+#[derive(Default)]
+struct Members {
+    types: Vec<AssociatedTypeBinding>,
+    methods: Vec<InterfaceMethod>,
+}
+
 impl Parser {
     pub(super) fn item(&mut self) -> PResult<Item> {
         let start = self.current().span.start;
@@ -260,31 +266,29 @@ impl Parser {
                 }
                 let extension_start = self.current().span.start;
                 self.advance();
-                let (associated_types, methods) = self.interface_methods(true, true)?;
-                if !associated_types.is_empty() {
-                    return self.fail("associated type bindings require an interface extension");
-                }
+                let target = Type {
+                    span: declaration_span,
+                    path: vec![name.clone()],
+                    arguments: generic_parameters
+                        .iter()
+                        .map(|parameter| match &parameter.kind {
+                            GenericParameterKind::Type => TypeArgument::Type(Type {
+                                span: parameter.span,
+                                path: vec![parameter.name.clone()],
+                                arguments: Vec::new(),
+                            }),
+                            GenericParameterKind::Const(_) => {
+                                TypeArgument::Const(parameter.name.clone())
+                            }
+                        })
+                        .collect(),
+                };
+                let methods = self.inherent_members(&target, public)?;
                 self.pending.push(Node {
                     span: self.span(extension_start),
                     kind: ItemKind::InherentExtension {
                         public,
-                        target: Type {
-                            span: declaration_span,
-                            path: vec![name.clone()],
-                            arguments: generic_parameters
-                                .iter()
-                                .map(|parameter| match &parameter.kind {
-                                    GenericParameterKind::Type => TypeArgument::Type(Type {
-                                        span: parameter.span,
-                                        path: vec![parameter.name.clone()],
-                                        arguments: Vec::new(),
-                                    }),
-                                    GenericParameterKind::Const(_) => {
-                                        TypeArgument::Const(parameter.name.clone())
-                                    }
-                                })
-                                .collect(),
-                        },
+                        target,
                         generic_parameters: generic_parameters.clone(),
                         methods,
                     },
@@ -301,7 +305,7 @@ impl Parser {
             }
         } else if self.eat("interface") {
             let name = self.name()?;
-            let (associated_type_items, methods) = self.interface_methods(false, true)?;
+            let (associated_type_items, methods) = self.interface_methods(false, None)?;
             let associated_types = associated_type_items
                 .into_iter()
                 .map(|binding| binding.name)
@@ -316,7 +320,7 @@ impl Parser {
             let target = self.ty()?;
             if self.eat("of") {
                 let interface = self.ty()?;
-                let (associated_types, methods) = self.interface_methods(true, true)?;
+                let (associated_types, methods) = self.interface_methods(true, None)?;
                 ItemKind::Extension {
                     public,
                     target,
@@ -325,10 +329,7 @@ impl Parser {
                     methods,
                 }
             } else {
-                let (associated_types, methods) = self.interface_methods(true, true)?;
-                if !associated_types.is_empty() {
-                    return self.fail("associated type bindings require an interface extension");
-                }
+                let methods = self.inherent_members(&target, public)?;
                 ItemKind::InherentExtension {
                     public,
                     target,
@@ -426,18 +427,59 @@ impl Parser {
         Ok(bounds)
     }
 
+    fn inherent_members(&mut self, target: &Type, public: bool) -> PResult<Vec<InterfaceMethod>> {
+        let (types, methods) = self.interface_methods(true, Some((target, public)))?;
+        if !types.is_empty() {
+            return self.fail("associated type bindings require an interface extension");
+        }
+        Ok(methods)
+    }
+
     fn interface_methods(
         &mut self,
         implementation: bool,
-        generics: bool,
+        owner: Option<(&Type, bool)>,
     ) -> PResult<(Vec<AssociatedTypeBinding>, Vec<InterfaceMethod>)> {
         self.expect("{")?;
-        let mut associated_types = Vec::new();
-        let mut methods = Vec::new();
+        let mut plain = Members::default();
+        let mut groups: Vec<(Type, Members)> = Vec::new();
         while !self.at("}") && !self.eof() {
             let start = self.current().span.start;
-            if self.eat("type") {
-                let name = self.name()?;
+            let public = self.eat("pub");
+            let is_type = self.eat("type");
+            let constant = !is_type && implementation && self.eat("const");
+            if !is_type && !constant {
+                self.expect("fn")?;
+            }
+            let member_start = self.current().span.start;
+            let mut path = self.path()?;
+            let name = path.pop().unwrap();
+            let members = if path.is_empty() {
+                &mut plain
+            } else {
+                if owner.is_none() {
+                    return self.fail("qualified members belong in an inherent extension");
+                }
+                let index = groups
+                    .iter()
+                    .position(|(ty, _)| ty.path == path)
+                    .unwrap_or_else(|| {
+                        groups.push((
+                            Type {
+                                span: self.span(member_start),
+                                path,
+                                arguments: vec![],
+                            },
+                            Members::default(),
+                        ));
+                        groups.len() - 1
+                    });
+                &mut groups[index].1
+            };
+            if is_type {
+                if public {
+                    return self.fail("associated types inherit interface visibility");
+                }
                 let ty = if implementation {
                     self.expect("=")?;
                     let ty = self.ty()?;
@@ -447,16 +489,14 @@ impl Parser {
                     self.expect(";")?;
                     None
                 };
-                associated_types.push(AssociatedTypeBinding {
+                members.types.push(AssociatedTypeBinding {
                     span: self.span(start),
                     name,
                     ty,
                 });
                 continue;
             }
-            let public = self.eat("pub");
-            if implementation && self.eat("const") {
-                let name = self.name()?;
+            if constant {
                 let result = if self.eat(":=") {
                     None
                 } else {
@@ -467,7 +507,7 @@ impl Parser {
                 };
                 let value = self.expr(0)?;
                 self.expect(";")?;
-                methods.push(InterfaceMethod {
+                members.methods.push(InterfaceMethod {
                     span: self.span(start),
                     public,
                     name,
@@ -483,14 +523,8 @@ impl Parser {
                 });
                 continue;
             }
-            self.expect("fn")?;
-            let name = self.name()?;
             // Methods may declare their own type/const parameters and bounds.
-            let generic_parameters = if generics {
-                self.generic_parameters()?
-            } else {
-                Vec::new()
-            };
+            let generic_parameters = self.generic_parameters()?;
             self.expect("(")?;
             let associated = !(self.at("self") || self.at("borrow") || self.at("share"));
             let receiver = if associated {
@@ -547,11 +581,7 @@ impl Parser {
             } else {
                 None
             };
-            let bounds = if generics {
-                self.where_bounds()?
-            } else {
-                Vec::new()
-            };
+            let bounds = self.where_bounds()?;
             let body = if implementation && self.eat("=>") {
                 let body = self.expression_body()?;
                 self.eat(";");
@@ -562,7 +592,7 @@ impl Parser {
                 self.expect(";")?;
                 None
             };
-            methods.push(InterfaceMethod {
+            members.methods.push(InterfaceMethod {
                 span: self.span(start),
                 public,
                 name,
@@ -578,6 +608,22 @@ impl Parser {
             });
         }
         self.expect("}")?;
-        Ok((associated_types, methods))
+        // Every qualified group has the same representation and checks as
+        // one standalone extension, even when members are interleaved.
+        if let Some((target, public)) = owner {
+            for (interface, members) in groups {
+                self.pending.push(Node {
+                    span: interface.span,
+                    kind: ItemKind::Extension {
+                        public: public || members.methods.iter().any(|m| m.public),
+                        target: target.clone(),
+                        interface,
+                        associated_types: members.types,
+                        methods: members.methods,
+                    },
+                });
+            }
+        }
+        Ok((plain.types, plain.methods))
     }
 }

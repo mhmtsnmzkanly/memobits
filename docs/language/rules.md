@@ -507,7 +507,16 @@ Function values cannot be exported or returned by the entry function.
   extensions, public extensions of directly imported modules and the core;
   importing a single symbol or a prelude name does not activate extensions.
   Ambiguous candidates are an error; `value.method() of Interface` selects
-  one explicitly.
+  one explicitly. The equivalent `value.Interface::method()` also supports
+  module paths and method type arguments. Select an interface only once.
+- Inside `extend Cart { ... }` or a trailing `type Cart { ... } extend { ... }`,
+  qualify methods and associated types as `fn Price::total(borrow self) -> i32`
+  and `type Price::Amount = i32;`. All members with the same qualifier in
+  that block form one implementation of `extend Cart of Price`. It must
+  satisfy the whole interface. An unqualified method stays inherent.
+  A public extension or a public method makes its interface group public.
+  A trailing extension inherits the type's visibility. In `extend Cart of Price`
+  use plain member names.
 - Generic calls select evidence at the caller and forward it through nested
   generic calls.
 - Operators on nominal types select `core::ops` interfaces: `Add`, `Sub`,

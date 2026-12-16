@@ -561,6 +561,7 @@ impl Parser {
                 kind,
             }
         };
+        let mut selector = None;
         loop {
             // Each postfix or binary step wraps `left` in one more node; the
             // final pass, which wraps nothing, is taken back after the loop.
@@ -577,7 +578,7 @@ impl Parser {
                         arguments,
                         argument_names,
                         argument_order: Vec::new(),
-                        interface: None,
+                        interface: selector.take(),
                     },
                 };
                 continue;
@@ -636,7 +637,7 @@ impl Parser {
                         arguments,
                         argument_names,
                         argument_order: Vec::new(),
-                        interface: None,
+                        interface: selector.take(),
                     },
                 };
                 continue;
@@ -669,7 +670,20 @@ impl Parser {
                 continue;
             }
             if minimum <= 15 && self.eat(".") {
-                let name = self.member_name()?;
+                let head = self.current().span.start;
+                let mut name = self.member_name()?;
+                if self.at("::") {
+                    let mut path = Vec::new();
+                    while self.eat("::") {
+                        path.push(name);
+                        name = self.name()?;
+                    }
+                    selector = Some(crate::Type {
+                        span: self.span(head),
+                        path,
+                        arguments: vec![],
+                    });
+                }
                 left = Node {
                     span: self.span(start),
                     kind: ExprKind::Field {
@@ -677,6 +691,9 @@ impl Parser {
                         name,
                     },
                 };
+                if selector.is_some() && !self.at("(") && !self.generic_call_ahead(&left) {
+                    return self.fail("an interface-qualified method requires a call");
+                }
                 continue;
             }
             let shift_right = self.at(">")

@@ -352,3 +352,11 @@ fn optional_assignment_is_distinct_from_nested_optional_annotation() {
     assert!(formatted.contains("x: i32?? = None"), "{formatted}");
     assert!(formatted.contains("x ??= Some(42)"), "{formatted}");
 }
+
+#[test]
+fn qualified_members_stay_inside_their_extension() {
+    let once=fmt("type Cart{n:i32}extend{type Price::Amount=i32;fn Price::total(borrow self)->i32{self.n}} extend Cart{pub fn Fee::total(borrow self)->i32{self.Price::total()}}");
+    assert!(once.contains("type Price::Amount = i32;"));
+    assert!(once.contains("self.Price::total()"));
+    assert_eq!(fmt(&once), once);
+}

@@ -936,6 +936,12 @@ impl<'a> Formatter<'a> {
         let mut starts = Vec::new();
         for item in &module.items {
             if let Some(first) = self.token_at(item.span.start) {
+                // A qualified member group is represented as an extension
+                // whose span starts inside the containing block.
+                if matches!(&item.kind, crate::ItemKind::Extension { interface, .. } if item.span == interface.span)
+                {
+                    continue;
+                }
                 let trailing_extension = self.word(first) == Some("extend")
                     && self.sym(first + 1) == "{"
                     && !starts.is_empty();
