@@ -17,6 +17,37 @@ checks cleanup for temporary parents.
 
 ## Work list
 
+### Phase F · Language ergonomics
+
+Start from `147cd32`. Each item gets its own commit, guide coverage and
+verification. Unchecked items are design targets, not available syntax.
+
+- [ ] F1 · Named record field shorthand
+- [ ] F9 · Expression bodies for functions and methods
+- [ ] F6 · Verify existing repeat arrays including const generics
+- [ ] F14 · Grouped imports, aliases and re-exports
+- [ ] F2 · Contextual enum payloads in expressions and patterns
+- [ ] F3 · Conditional patterns with `if let` and `if var`
+- [ ] F4 · Repeated patterns with `loop let` and `loop var`
+- [ ] F5 · Diverging fallback for `let` and `var` patterns
+- [ ] F7 · Indexed array and List iteration including comprehensions
+- [ ] F12 · Range membership
+- [ ] F13 · Range patterns and coverage checks
+- [ ] F15 · Lazy optional assignment
+- [ ] F8 · Owned record updates from expressions including calls and propagation
+- [ ] F18 · Construction via associated functions and Core Construct
+- [ ] F19 · Associated constants, Core numeric constants and structural patterns
+- [ ] F21 · Qualified interface methods, types and constants, including
+  inline extensions, generic interfaces and explicit call disambiguation
+- [ ] F20 · Research const functions
+- [ ] F17 · Review examples and document idiomatic extensions for contributors
+
+Skip F10 and F16. Keep F11 and contextual constants on hold.
+Interface constants belong with F21. Preserve existing ownership and
+visibility checks, source diagnostics and the Wasm ABI.
+
+### Other work
+
 1. **Recommended measurement.** Replay the same editor edits on an idle runner.
    [E2](compiler/research.md#compiler-and-editor)
    improved median latency but p95 rose from 101.81 to 107.49 ms on a shared
