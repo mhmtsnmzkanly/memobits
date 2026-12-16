@@ -197,6 +197,7 @@ impl Builder {
             span,
             public: m.public,
             name: m.name.into(),
+            constant: false,
             associated: m.receiver.is_none(),
             receiver: m.receiver.map(access).unwrap_or(Access::Owned),
             generic_parameters,

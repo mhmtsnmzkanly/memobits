@@ -172,7 +172,11 @@ pub(crate) fn check(
             .items
             .iter()
             .filter_map(|item| match &item.kind {
-                ItemKind::Function { name, .. } if name.contains("::") => Some(name.clone()),
+                ItemKind::Function { name, .. } | ItemKind::Const { name, .. }
+                    if name.contains("::") =>
+                {
+                    Some(name.clone())
+                }
                 _ => None,
             })
             .collect(),

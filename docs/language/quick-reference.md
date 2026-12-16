@@ -27,6 +27,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Explicit type | `let n: u32 = 1;` (not `:=`) |
 | Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
 | Numeric constants | `u8::MAX`, `i64::MIN`, `f32::EPSILON`, `f64::PI`, `f64::TAU` retain the named type. |
+| Associated constant | `extend Color { const Cyan: Self = Self::Custom(0x00FFFF); }` or `const Cyan := Self::Custom(0x00FFFF);` inside the extension. Use `Color::Cyan` as a value or pattern. |
 | Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }`. In `fn f() -> i32 defaults 42 { return; }` the fallback runs on a valueless exit. |
 | Direct call | `fn add(a: i32, b: i32 = 1) -> i32 { a + b }`. Both `add(41)` and `add(b: 2, a: 40)` return `42`. Positional arguments come first. |
 | Branch | `if n > 0 { 1 } else { 0 }` |

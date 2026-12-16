@@ -107,6 +107,20 @@ See the [artifact header](artifact-header.md) for the execution metadata.
   finite values. `f32` and `f64` also expose `PI`, `TAU` and `EPSILON`
   (the gap from one to the next larger value). Each constant retains its
   owner type in expressions, checked initializers and legal constant patterns.
+- A non-generic record or enum can declare constants in an inherent
+  extension. `const Cyan := Self::Custom(0x00FFFF);` uses the owner type.
+  Use `const Mask: u32 = u32::MAX;` for a different type. Mark a member
+  `pub` to export it with its public owner. A variant and a constant cannot
+  share a name. Cycles and ordinary function calls are rejected.
+- Structural initializers use explicit record fields or enum variants of
+  non-generic types in the defining module. Their components can be scalars
+  or other structural values. Write all fields. Each use produces an
+  independent value without shared storage. A dependency chain is limited
+  to 64 declarations and a structural value to 4096 nodes including leaves.
+- In a pattern, `Color::Cyan` checks the variant and payload recursively
+  without calling equality methods. It adds no variant to the enum. Normal
+  pattern restrictions on private fields and floating-point literals apply.
+  A bare variant of the matched enum takes precedence over an imported constant.
 
 **Limits.** The built-in copy operation accepts non-Unit primitives only. There is no copy-on-write, global mutable
 storage or `static`.

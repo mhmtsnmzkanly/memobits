@@ -781,6 +781,23 @@ fn resolve_with_packages(
             let mut exposed = Vec::new();
             let mut exposed_generics = HashSet::new();
             match &item.kind {
+                ItemKind::Const {
+                    public: true,
+                    ty,
+                    name,
+                    ..
+                } => {
+                    exposed.push(ty);
+                    if let Some((owner, _)) = name.split_once("::") {
+                        if private_types.contains(owner) {
+                            result.diagnostics.push(error(
+                                10,
+                                format!("public constant exposes private type '{owner}'"),
+                                Some(item.span),
+                            ));
+                        }
+                    }
+                }
                 ItemKind::Function {
                     public: true,
                     parameters,
@@ -1067,7 +1084,7 @@ fn resolve_with_packages(
         // declares as a function called `Type::name`.
         let associated = name.contains("::")
             && source.syntax.items.iter().any(
-                |item| matches!(&item.kind, ItemKind::Function { name: n, test: false, .. } if *n == name),
+                |item| matches!(&item.kind, ItemKind::Function { name: n, test: false, .. } | ItemKind::Const { name:n,.. } if *n == name),
             );
         let (definition_name, variant) = if associated {
             (name.as_str(), None)

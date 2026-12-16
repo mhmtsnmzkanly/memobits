@@ -7,6 +7,7 @@
 //! with the same checked semantics (`LE001` overflow, `LE002` division by
 //! zero, `LE003` shift count). This pass runs after names and imports have
 //! been validated, over every loaded module.
+mod nominal;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_syntax::numeric::{self, IntKind};
 use memobits_syntax::{
@@ -40,6 +41,7 @@ enum CTy {
     Char,
     Str,
     Array(Box<CTy>, u32),
+    Nominal(Key),
 }
 
 impl CTy {
@@ -76,13 +78,14 @@ impl CTy {
             Self::Bool => "bool",
             Self::Char => "char",
             Self::Str => "string",
-            Self::Array(..) => return None,
+            Self::Array(..) | Self::Nominal(_) => return None,
         })
     }
     fn name(&self) -> String {
         match self.scalar_name() {
             Some(name) => name.to_owned(),
             None => match self {
+                Self::Nominal((_, name)) => name.clone(),
                 Self::Array(elem, len) => format!("array<{}, {len}>", elem.name()),
                 _ => unreachable!(),
             },
@@ -115,7 +118,7 @@ impl CTy {
             | Self::Bool
             | Self::Char => true,
             Self::Array(elem, _) => elem.is_array_element(),
-            Self::Str => false,
+            Self::Str | Self::Nominal(_) => false,
         }
     }
     fn array_depth(&self) -> usize {
@@ -164,6 +167,8 @@ enum CVal {
     Char(char),
     Str(String),
     Array(Vec<CVal>),
+    Variant(String, Vec<Const>),
+    Record(Vec<(String, Const)>),
 }
 
 fn same_const_value(left: &CVal, right: &CVal) -> bool {
@@ -208,6 +213,8 @@ fn error(category: Category, number: u16, span: Span, message: impl Into<String>
 struct Folder<'a> {
     split: &'a dyn Fn(&str) -> Option<(String, String)>,
     decls: HashMap<Key, Decl>,
+    shapes: HashMap<Key, TypeDefinition>,
+    imports: HashMap<Key, Key>,
     /// Per module: value names that resolve to a constant.
     bindings: HashMap<String, HashMap<String, Key>>,
     /// Per module: global names that are not constants (for the "not a
@@ -231,6 +238,8 @@ pub(crate) fn fold(
     let mut folder = Folder {
         split,
         decls: HashMap::new(),
+        shapes: HashMap::new(),
+        imports: HashMap::new(),
         bindings: HashMap::new(),
         known: HashMap::new(),
         values: HashMap::new(),
@@ -257,11 +266,48 @@ pub(crate) fn fold(
     }
     for (module, syntax) in modules.iter() {
         let mut bindings = HashMap::new();
+        if syntax
+            .items
+            .iter()
+            .any(|item| matches!(&item.kind,ItemKind::Const{name,..} if name.contains("::")))
+        {
+            for item in &syntax.items {
+                if let ItemKind::Type {
+                    name,
+                    definition,
+                    generic_parameters,
+                    ..
+                } = &item.kind
+                {
+                    if generic_parameters.is_empty()
+                        && matches!(
+                            definition,
+                            TypeDefinition::Struct(_) | TypeDefinition::Enum(_)
+                        )
+                    {
+                        folder
+                            .shapes
+                            .insert((module.clone(), name.clone()), definition.clone());
+                    }
+                }
+            }
+        }
         let mut known: HashSet<String> = prelude.iter().cloned().collect();
         for item in &syntax.items {
             match &item.kind {
                 ItemKind::Const { name, .. } => {
                     bindings.insert(name.clone(), (module.clone(), name.clone()));
+                }
+                ItemKind::Type {
+                    name,
+                    definition: TypeDefinition::Alias(target),
+                    ..
+                } if target.path.len() == 1 => {
+                    folder.imports.insert(
+                        (module.clone(), name.clone()),
+                        (module.clone(), target.path[0].clone()),
+                    );
+                    known.insert(name.clone());
                 }
                 ItemKind::Function { name, .. }
                 | ItemKind::Type { name, .. }
@@ -273,6 +319,11 @@ pub(crate) fn fold(
                         continue;
                     };
                     let target = (folder.split)(&path.join("::"));
+                    if let Some(key) = &target {
+                        folder
+                            .imports
+                            .insert((module.clone(), bound.clone()), key.clone());
+                    }
                     match target {
                         Some(key) if folder.decls.contains_key(&key) => {
                             bindings.insert(bound.clone(), key);
@@ -396,6 +447,14 @@ impl Folder<'_> {
             }
             return None;
         }
+        if self.stack.len() >= MAX_CONST_EXPR_DEPTH {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                use_span,
+                "constant dependency depth exceeds 64",
+            );
+        }
         let decl = self.decls.get(key)?;
         let (ty, initializer) = (decl.ty.clone(), decl.value.clone());
         self.stack.push(key.clone());
@@ -426,6 +485,16 @@ impl Folder<'_> {
     }
 
     fn resolve_const_type(&mut self, ty: &Type, module: &str, depth: usize) -> Option<CTy> {
+        if depth == 0
+            && self.stack.last().is_some_and(|k| k.1.contains("::"))
+            && ty.path.len() == 1
+            && ty.arguments.is_empty()
+        {
+            let key = (module.to_owned(), ty.path[0].clone());
+            if self.shapes.contains_key(&key) {
+                return Some(CTy::Nominal(key));
+            }
+        }
         if ty.path.as_slice() == ["array"] && ty.arguments.len() == 2 {
             let next_depth = depth + 1;
             if next_depth > MAX_CONST_ARRAY_DEPTH {
@@ -625,6 +694,11 @@ impl Folder<'_> {
             );
         }
         let next = depth + 1;
+        if let Some(CTy::Nominal(key)) = hint {
+            if let Some(result) = self.aggregate(expr, key, module, next) {
+                return result;
+            }
+        }
         match &expr.kind {
             ExprKind::Number(raw) => self.number(expr.span, raw, false, hint),
             ExprKind::TypedNumber { .. } | ExprKind::ConstArray(_) => None,
@@ -982,7 +1056,7 @@ impl Folder<'_> {
                 }
             }
         } else {
-            match (self.split)(&path.join("::")) {
+            match self.member_key(module, path) {
                 Some(key) if self.decls.contains_key(&key) => key,
                 _ => {
                     return self.fail(
@@ -1407,7 +1481,7 @@ impl Rewriter<'_, '_> {
         }
         match path {
             [name] => self.lookup(name),
-            _ => match (self.folder.split)(&path.join("::")) {
+            _ => match self.folder.member_key(self.module, path) {
                 Some(key) if self.folder.decls.contains_key(&key) => {
                     match self.folder.values.get(&key) {
                         Some(Some(value)) => Lookup::Value(value.clone()),
@@ -1876,6 +1950,7 @@ impl Rewriter<'_, '_> {
             CTy::Bool => ExprKind::Bool(false),
             CTy::Char => ExprKind::CharLiteral('\0'),
             CTy::Str => ExprKind::StringLiteral(String::new()),
+            CTy::Nominal(_) => unreachable!("constant arrays only contain scalars"),
             CTy::Array(elem_ty, len) => ExprKind::RepeatArray {
                 value: Box::new(self.default_value_expr(span, elem_ty)),
                 count: memobits_syntax::IntegerLiteral {
@@ -1889,6 +1964,7 @@ impl Rewriter<'_, '_> {
 
     fn inline_value(&self, span: Span, ty: &CTy, val: &CVal) -> Expr {
         let kind = match (ty, val) {
+            (CTy::Nominal(key), value) => self.aggregate_expr(span, key, value),
             (ty, CVal::Int(value)) => ExprKind::TypedNumber {
                 raw: value.to_string(),
                 ty: Type {

@@ -20,6 +20,8 @@ pub const LIST_BUILDER: &str = "\0list-builder";
 /// Unspellable field name for a final record update operand. Keeping it in
 /// source order lets ordinary expression walks visit it exactly once.
 pub const RECORD_BASE: &str = "\0record-base";
+/// Unspellable path prefix for a record constructed in a constant's defining module.
+pub const CONST_RECORD: &str = "\0const-record";
 mod interpolation;
 mod lexer;
 pub mod numeric;

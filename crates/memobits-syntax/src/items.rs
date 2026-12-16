@@ -455,6 +455,34 @@ impl Parser {
                 continue;
             }
             let public = self.eat("pub");
+            if implementation && self.eat("const") {
+                let name = self.name()?;
+                let result = if self.eat(":=") {
+                    None
+                } else {
+                    self.expect(":")?;
+                    let ty = self.ty()?;
+                    self.expect("=")?;
+                    Some(ty)
+                };
+                let value = self.expr(0)?;
+                self.expect(";")?;
+                methods.push(InterfaceMethod {
+                    span: self.span(start),
+                    public,
+                    name,
+                    receiver: Access::Owned,
+                    associated: true,
+                    constant: true,
+                    generic_parameters: vec![],
+                    bounds: vec![],
+                    parameters: vec![],
+                    result,
+                    default_result: Some(value),
+                    body: None,
+                });
+                continue;
+            }
             self.expect("fn")?;
             let name = self.name()?;
             // Methods may declare their own type/const parameters and bounds.
@@ -539,6 +567,7 @@ impl Parser {
                 public,
                 name,
                 receiver,
+                constant: false,
                 associated,
                 generic_parameters,
                 bounds,

@@ -1354,3 +1354,16 @@ test fn lazy_optional_assignment() {
     values[0] ??= 42;
     assert((values[0] ?? 0) == 42);
 }
+
+// Cyan is a named value of Custom. It does not add a variant to the enum.
+type GuideColor [Red, Green, Blue, Custom(u32)] extend {
+    const Cyan: Self = Self::Custom(0x00FFFF);
+    const White := Self::Custom(0xFFFFFF);
+}
+
+test fn associated_color_constants() {
+    let ink := GuideColor::Cyan;
+    assert(match ink { GuideColor::Custom(code) => code == 65535u32, _ => false });
+    assert(match GuideColor::Cyan { GuideColor::Cyan => true, _ => false });
+    assert(match GuideColor::White { GuideColor::Cyan => false, _ => true });
+}

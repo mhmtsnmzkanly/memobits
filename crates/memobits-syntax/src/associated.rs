@@ -50,12 +50,32 @@ fn same_type(a: &crate::Type, b: &crate::Type) -> bool {
 }
 
 pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
-    let declared: Vec<(String, Vec<WhereBound>)> = module
+    let declared: Vec<(String, Vec<WhereBound>, bool)> = module
         .items
         .iter()
         .filter_map(|item| match &item.kind {
-            ItemKind::Type { name, bounds, .. } => Some((name.clone(), bounds.clone())),
+            ItemKind::Type {
+                name,
+                bounds,
+                generic_parameters,
+                ..
+            } => Some((name.clone(), bounds.clone(), !generic_parameters.is_empty())),
             _ => None,
+        })
+        .collect();
+    let variants: std::collections::HashSet<_> = module
+        .items
+        .iter()
+        .flat_map(|item| match &item.kind {
+            ItemKind::Type {
+                name,
+                definition: crate::TypeDefinition::Enum(variants),
+                ..
+            } => variants
+                .iter()
+                .map(|v| format!("{name}::{}", v.name))
+                .collect(),
+            _ => Vec::new(),
         })
         .collect();
     let mut generated = Vec::new();
@@ -88,7 +108,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                 || constructors.contains(&interface.path)
             {
                 if !associated_types.is_empty()
-                    || !matches!(methods.as_slice(),[m] if m.associated && m.name=="construct" && m.parameters.is_empty() && m.generic_parameters.is_empty() && m.result.as_ref().is_some_and(|r|same_type(r,target)))
+                    || !matches!(methods.as_slice(),[m] if !m.constant && m.associated && m.name=="construct" && m.parameters.is_empty() && m.generic_parameters.is_empty() && m.result.as_ref().is_some_and(|r|same_type(r,target)))
                 {
                     diagnostics.push(error(
                         item.span,
@@ -127,7 +147,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                 }
                 let Some(name) = declared
                     .iter()
-                    .find(|(name, _)| target.path.as_slice() == [name.clone()])
+                    .find(|(name, _, _)| target.path.as_slice() == [name.clone()])
                 else {
                     for method in methods.iter().filter(|method| method.associated) {
                         diagnostics.push(error(
@@ -138,12 +158,42 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                     methods.retain(|method| !method.associated);
                     continue;
                 };
-                let (type_name, type_bounds) = name;
+                let (type_name, type_bounds, generic_owner) = name;
                 let (associated, kept): (Vec<_>, Vec<_>) = std::mem::take(methods)
                     .into_iter()
                     .partition(|method| method.associated);
                 *methods = kept;
                 for method in associated {
+                    if method.constant {
+                        let name = format!("{type_name}::{}", method.name);
+                        if variants.contains(&name) {
+                            diagnostics.push(error(
+                                method.span,
+                                format!("constant '{name}' conflicts with an enum variant"),
+                            ));
+                        }
+                        if *generic_owner
+                            || !target.arguments.is_empty()
+                            || !generic_parameters.is_empty()
+                        {
+                            diagnostics.push(error(
+                                method.span,
+                                "associated constants require a non-generic owner",
+                            ));
+                        }
+                        if let Some(value) = method.default_result {
+                            generated.push(Node {
+                                span: method.span,
+                                kind: ItemKind::Const {
+                                    public: method.public,
+                                    name,
+                                    ty: method.result.unwrap_or_else(|| target.clone()),
+                                    value,
+                                },
+                            });
+                        }
+                        continue;
+                    }
                     if method.name == "construct" {
                         let value = method.result.as_ref().and_then(|ty| {
                             if ty.path == ["!"] {

@@ -112,6 +112,8 @@ pub struct InterfaceMethod {
     /// Only inherent `extend` blocks accept it; the `associated` pass rewrites it
     /// into a module function named `Type::name` right after parsing.
     pub associated: bool,
+    /// A surface constant stores its annotation in result and initializer in default_result.
+    pub constant: bool,
     /// The method's own type and const parameters, for inherent and interface methods.
     pub generic_parameters: Vec<GenericParameter>,
     /// `where` bounds on the method's own type parameters.
@@ -474,7 +476,7 @@ pub enum PatternKind {
     /// A module `const` named in a pattern, replaced by the resolver. A lone
     /// name that is a variant of the matched enum is still that variant, so
     /// the checker decides between the two; `value` is the constant's value
-    /// as a literal expression.
+    /// as a literal or a checked structural expression.
     Constant { path: Vec<String>, value: Box<Expr> },
     /// An integer interval. Both bounds are integer literals; bounds are
     /// checked in the scrutinee type, and `inclusive` selects `..=` over `..`.

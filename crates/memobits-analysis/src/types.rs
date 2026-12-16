@@ -272,6 +272,46 @@ fn has_marker(arms: &[MatchArm], marker: &str) -> bool {
 /// Most uncovered example patterns a non-exhaustive `match` names.
 const MAX_MISSING_PATTERNS: usize = 4;
 
+/// Expand a checked constant after resolving bare variant names.
+fn structural_pattern(value: Expr) -> Pattern {
+    let span = value.span;
+    let kind = match value.kind {
+        ExprKind::Struct { path, fields, .. } => PatternKind::Struct {
+            ty: Type {
+                span,
+                path: path.into_iter().skip(1).collect(),
+                arguments: vec![],
+            },
+            rest: false,
+            fields: fields
+                .into_iter()
+                .map(|f| memobits_syntax::StructPatternField {
+                    span,
+                    field: f.name,
+                    pattern: structural_pattern(f.value),
+                })
+                .collect(),
+        },
+        ExprKind::Path(path) => PatternKind::Variant {
+            path,
+            slots: vec![],
+        },
+        ExprKind::Call {
+            callee, arguments, ..
+        } => {
+            let ExprKind::Path(path) = callee.kind else {
+                unreachable!("variant path")
+            };
+            PatternKind::Variant {
+                path,
+                slots: arguments.into_iter().map(structural_pattern).collect(),
+            }
+        }
+        _ => PatternKind::Literal(Box::new(value)),
+    };
+    Pattern { span, kind }
+}
+
 /// A pattern as written, for diagnostics.
 fn render_pattern(pattern: &Pattern) -> String {
     match &pattern.kind {
@@ -7732,6 +7772,20 @@ impl Checker {
                         );
                     }
                 }
+                if matches!(
+                    value.kind,
+                    ExprKind::Call { .. } | ExprKind::Struct { .. } | ExprKind::Path(_)
+                ) {
+                    let structural = structural_pattern((**value).clone());
+                    return self.check_pattern(
+                        &structural,
+                        expected,
+                        borrowed,
+                        top_level,
+                        names,
+                        tainted,
+                    );
+                }
                 self.check_literal_pattern(value, expected, pattern.span, tainted)
             }
             PatternKind::Or(alternatives) => {
@@ -10098,6 +10152,14 @@ impl Checker {
                 type_arguments,
                 fields,
             } => {
+                let from_constant = path
+                    .first()
+                    .is_some_and(|part| part == memobits_syntax::CONST_RECORD);
+                let path = if from_constant {
+                    &path[1..]
+                } else {
+                    path.as_slice()
+                };
                 let contextual = path.is_empty() && type_arguments.is_empty();
                 let update = fields
                     .last()
@@ -10125,7 +10187,7 @@ impl Checker {
                 } else {
                     self.type_path(&Type {
                         span: expr.span,
-                        path: path.clone(),
+                        path: path.to_vec(),
                         arguments: type_arguments.clone(),
                     })
                 };
@@ -10270,7 +10332,11 @@ impl Checker {
                             ),
                         );
                     }
-                    self.check_field_visibility(info, "construct", expr.span);
+                    // Constant fields were initialized in the defining module.
+                    // Visibility still applies to every field access at the use site.
+                    if !from_constant {
+                        self.check_field_visibility(info, "construct", expr.span);
+                    }
                 }
                 target
             }
