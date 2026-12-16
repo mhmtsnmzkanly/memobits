@@ -45,23 +45,7 @@ pub struct HostImport {
     pub result: HostValueType,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum HostValueType {
-    I32,
-    U32,
-    I64,
-    F32,
-    F64,
-    String,
-    /// An optional `string` (`string?`).
-    #[serde(rename = "string?")]
-    OptionString,
-    /// A `share array<u8, N>` buffer the host fills; `N` comes from the
-    /// guest declaration and is passed to the host as the byte length.
-    Bytes,
-    Unit,
-}
+pub use memobits_core::host::HostValueType;
 
 /// Memory settings selected for one host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

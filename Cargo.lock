@@ -540,6 +540,7 @@ dependencies = [
 name = "memobits-core"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "wasm-encoder 0.263.0",
 ]
 
@@ -549,6 +550,10 @@ version = "0.1.0"
 
 [[package]]
 name = "memobits-entry-abi"
+version = "0.1.0"
+
+[[package]]
+name = "memobits-host"
 version = "0.1.0"
 
 [[package]]
@@ -583,6 +588,7 @@ dependencies = [
 name = "memobits-project"
 version = "0.1.0"
 dependencies = [
+ "memobits-core",
  "memobits-diagnostics",
  "memobits-package-abi",
  "memobits-syntax",
@@ -606,6 +612,7 @@ dependencies = [
 name = "memobits-runner"
 version = "0.1.0"
 dependencies = [
+ "memobits-host",
  "memobits-package-abi",
  "memobits-runtime",
  "serde",
@@ -619,6 +626,7 @@ name = "memobits-runtime"
 version = "0.1.0"
 dependencies = [
  "memobits-entry-abi",
+ "memobits-host",
  "memobits-package-abi",
  "wasm-encoder 0.263.0",
  "wasmi",

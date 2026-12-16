@@ -1,7 +1,5 @@
 //! Parse the on-disk schema separately from the selected compiler view.
-use crate::manifest::{
-    invalid, Build, Dependency, Error, Host, HostImport, HostValueType, Manifest, Package,
-};
+use crate::manifest::{invalid, Build, Dependency, Error, Host, HostImport, Manifest, Package};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -74,25 +72,16 @@ fn merge<T: Clone>(
 // This is the admissible signature set. Only extern declarations in the
 // selected application can produce imports in the resulting module.
 fn console_signatures() -> Vec<HostImport> {
-    use HostValueType::*;
-    [
-        ("write_i32", vec![I32], Unit),
-        ("read_scalar", vec![], U32),
-        ("console_granted", vec![], U32),
-        ("write_scalar", vec![U32], Unit),
-        ("write_str", vec![String], Unit),
-        ("read_line", vec![], OptionString),
-        ("read_into", vec![Bytes], U32),
-        ("read_line_into", vec![Bytes], I32),
-    ]
-    .into_iter()
-    .map(|(name, params, result)| HostImport {
-        module: "memobits:console".into(),
-        name: name.into(),
-        params,
-        result,
-    })
-    .collect()
+    use memobits_core::host::{CONSOLE, CONSOLE_MODULE};
+    CONSOLE
+        .iter()
+        .map(|signature| HostImport {
+            module: CONSOLE_MODULE.into(),
+            name: signature.name.into(),
+            params: signature.params.to_vec(),
+            result: signature.result,
+        })
+        .collect()
 }
 
 impl Host {

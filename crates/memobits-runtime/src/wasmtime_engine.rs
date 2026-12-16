@@ -96,15 +96,13 @@ pub fn run_with_capabilities(
     );
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
         linker
-            .func_wrap("memobits:console", "write_i32", |value: i32| {
-                let _ = writeln!(std::io::stdout().lock(), "Host i32: {value}");
-            })
+            .func_wrap(console::MODULE, "write_i32", console::write_i32)
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
     }
     if capabilities.contains(&HostCapability::ConsoleReadScalar) {
         linker
-            .func_wrap("memobits:console", "read_scalar", || {
-                read_console_scalar()
+            .func_wrap(console::MODULE, "read_scalar", || {
+                console::read_scalar()
                     .map(|scalar| scalar as i32)
                     .map_err(|error| wasmtime::Error::msg(error.to_string()))
             })
@@ -112,8 +110,8 @@ pub fn run_with_capabilities(
     }
     if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
         linker
-            .func_wrap("memobits:console", "write_scalar", |value: i32| {
-                write_console_scalar(value as u32)
+            .func_wrap(console::MODULE, "write_scalar", |value: i32| {
+                console::write_scalar(value as u32)
                     .map_err(|error| wasmtime::Error::msg(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
@@ -121,7 +119,7 @@ pub fn run_with_capabilities(
     if capabilities.contains(&HostCapability::ConsoleWriteStr) {
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "write_str",
                 |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
                     let memory = caller
@@ -132,32 +130,27 @@ pub fn run_with_capabilities(
                                 "memobits:console.write_str requires an exported linear memory",
                             )
                         })?;
-                    let start = ptr as u32;
-                    let count = len as u32;
-                    let end = start.checked_add(count).ok_or_else(|| {
-                        wasmtime::Error::msg("memobits:console.write_str pointer overflow")
-                    })?;
-                    let data = memory.data(&caller);
-                    let slice = data.get(start as usize..end as usize).ok_or_else(|| {
-                        wasmtime::Error::msg("memobits:console.write_str range out of bounds")
-                    })?;
-                    write_console_str(slice)
+                    console::write_str(memory.data(&caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     if capabilities.contains(&HostCapability::ConsoleReadLine) {
+        let pending = std::sync::Arc::new(PendingLine::default());
+        let reader = pending.clone();
         linker
-            .func_wrap("memobits:console", "read_line_len", || {
-                console_line_len().map_err(|error| wasmtime::Error::msg(error.to_string()))
+            .func_wrap(console::MODULE, "read_line_len", move || {
+                reader
+                    .read()
+                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "read_line_copy",
-                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+                move |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
                     let memory = caller
                         .get_export(entry_abi::MEMORY_EXPORT)
                         .and_then(|export| export.into_memory())
@@ -166,7 +159,7 @@ pub fn run_with_capabilities(
                                 "memobits:console.read_line_copy requires an exported linear memory",
                             )
                         })?;
-                    console_line_copy(memory.data_mut(&mut caller), ptr, len)
+                    pending.copy(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )
@@ -175,7 +168,7 @@ pub fn run_with_capabilities(
     if capabilities.contains(&HostCapability::ConsoleReadInto) {
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "read_into",
                 |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
                     let memory = caller
@@ -186,7 +179,7 @@ pub fn run_with_capabilities(
                                 "memobits:console.read_into requires an exported linear memory",
                             )
                         })?;
-                    console_read_into(memory.data_mut(&mut caller), ptr, len)
+                    console::read_into(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )
@@ -195,7 +188,7 @@ pub fn run_with_capabilities(
     if capabilities.contains(&HostCapability::ConsoleReadLineInto) {
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "read_line_into",
                 |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
                     let memory = caller
@@ -206,7 +199,7 @@ pub fn run_with_capabilities(
                                 "memobits:console.read_line_into requires an exported linear memory",
                             )
                         })?;
-                    console_read_line_into(memory.data_mut(&mut caller), ptr, len)
+                    console::read_line_into(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )
@@ -314,7 +307,7 @@ fn instantiate_package_dependencies(
     while !pending.is_empty() {
         let ready = pending.iter().position(|(dependency, module)| {
             module.imports().all(|import| {
-                if import.module() == "memobits:console" {
+                if import.module() == console::MODULE {
                     return console_import_enabled(&import, capabilities);
                 }
                 known_exports
@@ -327,8 +320,7 @@ fn instantiate_package_dependencies(
         let Some(index) = ready else {
             let (dependency, module) = &pending[0];
             if let Some(import) = module.imports().find(|import| {
-                import.module() != "memobits:console"
-                    && !known_exports.contains_key(import.module())
+                import.module() != console::MODULE && !known_exports.contains_key(import.module())
             }) {
                 return Err(RunError::UnsupportedImport {
                     module: import.module().into(),
@@ -1750,52 +1742,18 @@ fn console_import_enabled(
     import: &wasmtime::ImportType<'_>,
     capabilities: &[HostCapability],
 ) -> bool {
-    let enabled = |capability| {
-        capabilities.contains(&capability) || capabilities.contains(&HostCapability::ConsoleDenied)
+    let ExternType::Func(ty) = import.ty() else {
+        return false;
     };
-    import.module() == "memobits:console"
-        && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
-            "write_i32" => enabled(HostCapability::ConsoleWriteI32)
-                && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
-                && ty.results().len() == 0,
-            "console_granted" => enabled(HostCapability::ConsoleGranted)
-                && ty.params().len() == 0
-                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "read_scalar" => enabled(HostCapability::ConsoleReadScalar)
-                && ty.params().len() == 0
-                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "write_scalar" => enabled(HostCapability::ConsoleWriteScalar)
-                && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
-                && ty.results().len() == 0,
-            "write_str" => enabled(HostCapability::ConsoleWriteStr)
-                && matches!(
-                    ty.params().collect::<Vec<_>>().as_slice(),
-                    [ValType::I32, ValType::I32]
-                )
-                && ty.results().len() == 0,
-            "read_line_len" => enabled(HostCapability::ConsoleReadLine)
-                && ty.params().len() == 0
-                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "read_line_copy" => enabled(HostCapability::ConsoleReadLine)
-                && matches!(
-                    ty.params().collect::<Vec<_>>().as_slice(),
-                    [ValType::I32, ValType::I32]
-                )
-                && ty.results().len() == 0,
-            "read_into" => enabled(HostCapability::ConsoleReadInto)
-                && matches!(
-                    ty.params().collect::<Vec<_>>().as_slice(),
-                    [ValType::I32, ValType::I32]
-                )
-                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "read_line_into" => enabled(HostCapability::ConsoleReadLineInto)
-                && matches!(
-                    ty.params().collect::<Vec<_>>().as_slice(),
-                    [ValType::I32, ValType::I32]
-                )
-                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            _ => false,
-        })
+    import.module() == console::MODULE
+        && console::accepts_import(
+            capabilities,
+            import.name(),
+            ty.params().len(),
+            ty.results().len(),
+        )
+        && ty.params().all(|ty| matches!(ty, ValType::I32))
+        && ty.results().all(|ty| matches!(ty, ValType::I32))
 }
 
 #[cfg(test)]

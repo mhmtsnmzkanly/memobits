@@ -85,7 +85,8 @@ and the tests that check their output.
 | `memobits-wasm` | Wasm emission |
 | `memobits-entry-abi` | Private metadata format for Wasm outcome entries |
 | `memobits-package-abi` | Private package interface metadata for Wasm dependencies |
-| `memobits-runtime` | Wasm execution host |
+| `memobits-host` | Native console provider and physical capability signatures for the runner |
+| `memobits-runtime` | Wasmi and Wasmtime execution, import validation and engine bindings |
 | `memobits-runner` | Shared artifact loader and standalone `mb-runtime run` and `exec` |
 | `memobits-cli` | The `mb` command |
 

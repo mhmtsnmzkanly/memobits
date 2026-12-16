@@ -1,6 +1,6 @@
 //! Artifact loading and startup policy shared by the compiler CLI and the standalone runner.
+use memobits_host::HostCapability;
 use memobits_package_abi::artifact::{digest, Header, Kind, MAX_LOCATOR_BYTES};
-use memobits_runtime::HostCapability;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -65,17 +65,7 @@ pub fn resolve(
     {
         return Ok(vec![]);
     }
-    use HostCapability::*;
-    Ok(vec![
-        ConsoleGranted,
-        ConsoleWriteI32,
-        ConsoleReadScalar,
-        ConsoleWriteScalar,
-        ConsoleWriteStr,
-        ConsoleReadLine,
-        ConsoleReadInto,
-        ConsoleReadLineInto,
-    ])
+    Ok(memobits_host::console::GRANTS.to_vec())
 }
 pub fn display_run_value(value: memobits_runtime::RunValue) -> String {
     use memobits_runtime::RunValue;

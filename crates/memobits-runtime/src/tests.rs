@@ -634,50 +634,6 @@ fn write_str_module(
 }
 
 #[test]
-fn read_line_copy_checks_pending_line_length_and_bounds() {
-    use super::{console_line_copy, PENDING_LINE};
-    // The pending slot is process-wide, so all cases share one test.
-    let mut memory = [0u8; 16];
-    *PENDING_LINE.lock().unwrap() = None;
-    let missing = console_line_copy(&mut memory, 0, 0).unwrap_err();
-    assert!(missing.to_string().contains("without a pending line"));
-
-    *PENDING_LINE.lock().unwrap() = Some(b"abc".to_vec());
-    let mismatch = console_line_copy(&mut memory, 0, 2).unwrap_err();
-    assert!(mismatch.to_string().contains("length mismatch"));
-    // A failed copy consumes the line; the guest must ask again.
-    assert!(PENDING_LINE.lock().unwrap().is_none());
-
-    *PENDING_LINE.lock().unwrap() = Some(b"abc".to_vec());
-    let oob = console_line_copy(&mut memory, 15, 3).unwrap_err();
-    assert!(oob.to_string().contains("out of bounds"));
-
-    *PENDING_LINE.lock().unwrap() = Some(b"abc".to_vec());
-    let overflow = console_line_copy(&mut memory, -1, 3).unwrap_err();
-    assert!(overflow.to_string().contains("out of bounds"));
-
-    *PENDING_LINE.lock().unwrap() = Some("é".as_bytes().to_vec());
-    console_line_copy(&mut memory, 4, 2).unwrap();
-    assert_eq!(&memory[4..6], "é".as_bytes());
-}
-
-#[test]
-fn guest_range_checks_bounds_and_overflow() {
-    use super::guest_range;
-    let mut memory = [0u8; 16];
-    assert_eq!(guest_range(&mut memory, 4, 8, "read_into").unwrap(), 4..12);
-    assert_eq!(
-        guest_range(&mut memory, 16, 0, "read_into").unwrap(),
-        16..16
-    );
-    let past = guest_range(&mut memory, 9, 8, "read_into").unwrap_err();
-    assert!(past.to_string().contains("out of bounds"));
-    // A negative pointer is the unsigned address 0xFFFF_FFFF, far outside memory.
-    let high = guest_range(&mut memory, -1, 8, "read_line_into").unwrap_err();
-    assert!(high.to_string().contains("out of bounds"));
-}
-
-#[test]
 fn write_str_traps_on_oob_overflow_invalid_utf8_and_missing_memory() {
     let capabilities = [super::HostCapability::ConsoleWriteStr];
     let options = RunOptions::default();

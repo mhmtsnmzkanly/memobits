@@ -5,6 +5,15 @@ dependency on syntax, typed IR, the runtime or a host. Only the backend
 requires the optional `wasm-encoder` feature. The guest receives ordinary
 Wasm instructions with no dynamic registry or separate Core binary.
 
+## Host declarations
+
+The [Rust signature table](src/host.rs) describes the console operations
+available to the compiler. Project selection uses their parameter and result
+types. The Wasm backend uses their operation identities. The optional
+`serde` feature keeps host value types deserializable for project clients.
+The [native provider](../memobits-host/README.md) handles I/O on the runner
+side. Core never reads host streams or decides which permissions to grant.
+
 ## Generic Core operations
 
 The Rust [catalog](src/library/mod.rs) supplies [collections](collections.md)

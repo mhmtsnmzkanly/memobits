@@ -772,7 +772,7 @@ fn compile_target(
                         && owned(0, Type::Primitive(Primitive::I32))
                         && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
                 }
-                Some(ConsoleImport::ReadScalar) => {
+                Some(ConsoleImport::ReadScalar | ConsoleImport::Granted) => {
                     parameters.is_empty()
                         && function.signature.result.as_ref() == &Type::Primitive(Primitive::U32)
                 }

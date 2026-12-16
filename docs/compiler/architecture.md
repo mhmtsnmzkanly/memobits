@@ -542,6 +542,27 @@ descriptor's data word. See `docs/compiler/features/box.md`.
 A `Box` is a one-pointer cell (`box_cell.rs`, 4 bytes): the address of a block
 holding one value at `CONTENT_OFFSET` (8), or 0 when empty.
 
+### Host calls
+
+Follow `read_line` from the [text I/O example](../../examples/apps/text-io/README.md)
+through these boundaries.
+
+1. [Core](../../crates/memobits-core/src/host.rs) describes a single source
+   operation returning `string?`. [Project selection](../../crates/memobits-project/src/hosts.rs)
+   makes it available to a CLI target that requests console access.
+2. The [backend](../../crates/memobits-wasm/src/host_imports.rs) recognizes
+   the operation and emits the length and copy imports. Guest code
+   reserves string storage between the calls.
+3. The [runner](../../crates/memobits-runner/src/lib.rs) resolves required
+   and optional access at startup. The engines validate physical imports
+   and link the authorized callbacks or denied stubs.
+4. The [host provider](../../crates/memobits-host/README.md) reads UTF-8
+   from stdin and checks the destination before copying the pending line.
+   Two executions cannot consume each other's pending bytes.
+
+The standalone runner does not link the compiler. The compiler does not
+embed Memobits source files for host operations.
+
 ### Artifact output
 
 The [artifact header](../language/artifact-header.md) encodes the selected
@@ -604,7 +625,7 @@ where the feature is visible. Change the stages that own those decisions.
 | Integer method names, signatures, folding and inline emission | [Core registry](../../crates/memobits-core/src/registry.rs) | Follow the [Core contracts](../../crates/memobits-core/README.md). Test scalar widths, diagnostic codes and emitted Wasm. |
 | Guest layout, backend-specific arithmetic or allocation | [memobits-wasm](../../crates/memobits-wasm/src/lib.rs) | Verify the Wasm representation, trap behavior, normal cleanup and repeated execution. Put allocator changes in the guest backend. |
 | External entry or export ABI | [Backend](../../crates/memobits-wasm/src/lib.rs), [entry metadata](../../crates/memobits-entry-abi/src/lib.rs) or [Component encoder](../../crates/memobits-cli/src/component.rs) | Update the relevant runtime decoder or Component adapter. Verify existing artifacts where compatibility is required and rejected signatures at the boundary. |
-| Host capability | [Host profile and manifest](../../crates/memobits-project/README.md) and [runtime](../../crates/memobits-runtime/src/lib.rs) | Carry the exact signature through declaration, resolving and linking. Check missing authorization, mismatched imports and supported engines. Coordinate CLI edits where the affected paths meet. |
+| Host capability | [Host calls](#host-calls) and [native provider](../../crates/memobits-host/README.md) | Carry the exact signature through declaration, resolving and linking. Check missing authorization, mismatched imports and supported engines. Coordinate CLI edits where the affected paths meet. |
 | Command behavior or diagnostics | [CLI](../../crates/memobits-cli/src/main.rs) or [memobits-diagnostics](../../crates/memobits-diagnostics/src/lib.rs) | Keep semantic checks in their owning stage. Verify diagnostic locations, output and exit behavior through the normal command. |
 
 ### Example of scoping text search and splitting

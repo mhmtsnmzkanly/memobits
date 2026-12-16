@@ -1,0 +1,83 @@
+//! Source-level host declarations. Engine bindings and I/O live outside Core.
+pub const CONSOLE_MODULE: &str = "memobits:console";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
+pub enum HostValueType {
+    I32,
+    U32,
+    I64,
+    F32,
+    F64,
+    String,
+    /// An optional `string` (`string?`).
+    #[cfg_attr(feature = "serde", serde(rename = "string?"))]
+    OptionString,
+    /// A `share array<u8, N>` buffer the host fills; `N` comes from the
+    /// guest declaration and is passed to the host as the byte length.
+    Bytes,
+    Unit,
+}
+
+/// A `memobits:console` capability the backend knows how to adapt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleImport {
+    WriteI32,
+    ReadScalar,
+    Granted,
+    WriteScalar,
+    WriteStr,
+    ReadInto,
+    ReadLineInto,
+    ReadLine,
+}
+
+impl ConsoleImport {
+    pub fn from_name(name: &str) -> Option<Self> {
+        CONSOLE.iter().find(|s| s.name == name).map(|s| s.operation)
+    }
+
+    pub fn is_sized_read(self) -> bool {
+        matches!(self, Self::ReadInto | Self::ReadLineInto)
+    }
+}
+
+pub struct Signature {
+    pub operation: ConsoleImport,
+    pub name: &'static str,
+    pub params: &'static [HostValueType],
+    pub result: HostValueType,
+}
+
+const fn signature(
+    operation: ConsoleImport,
+    name: &'static str,
+    params: &'static [HostValueType],
+    result: HostValueType,
+) -> Signature {
+    Signature {
+        operation,
+        name,
+        params,
+        result,
+    }
+}
+
+use ConsoleImport::*;
+use HostValueType::*;
+
+/// The two physical read_line imports are private to the Wasm adapter.
+pub const CONSOLE: &[Signature] = &[
+    signature(WriteI32, "write_i32", &[I32], Unit),
+    signature(ReadScalar, "read_scalar", &[], U32),
+    signature(Granted, "console_granted", &[], U32),
+    signature(WriteScalar, "write_scalar", &[U32], Unit),
+    signature(WriteStr, "write_str", &[String], Unit),
+    signature(ReadLine, "read_line", &[], OptionString),
+    signature(ReadInto, "read_into", &[Bytes], U32),
+    signature(ReadLineInto, "read_line_into", &[Bytes], I32),
+];

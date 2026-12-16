@@ -6,6 +6,12 @@ scalar result is `Unit`, `I32`, `I64`, `F32`, or `F64`, matching the Wasm
 representation. Standalone scalar results carry no source-level signedness
 or narrow integer type.
 
+For authorized imports, `run_with_capabilities` and the Wasmtime adapter
+check the module, slot types and [provider signatures](../memobits-host/src/console.rs).
+They link callbacks to the native provider and supply guest memory for
+the duration of each call. Each run owns its pending line. The public
+`HostCapability` and `CONSOLE_EOF_SCALAR` exports remain available here.
+
 For `main` with a `memobits.entry` custom section, the runner validates the
 private adapter and decodes its return cell as `RunValue::Option` (`Some` or
 `None`), `RunValue::NestedOption` (the recursively nested `Some`/`None` state

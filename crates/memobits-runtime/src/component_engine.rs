@@ -522,7 +522,7 @@ pub fn run(
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
         console
             .func_wrap("write-i32", |_, (value,): (i32,)| {
-                let _ = writeln!(std::io::stdout().lock(), "Host i32: {value}");
+                console::write_i32(value);
                 Ok(())
             })
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
@@ -530,7 +530,7 @@ pub fn run(
     if capabilities.contains(&HostCapability::ConsoleReadScalar) {
         console
             .func_wrap("read-scalar", |_, (): ()| {
-                read_console_scalar()
+                console::read_scalar()
                     .map(|scalar| (scalar,))
                     .map_err(|error| wasmtime::Error::msg(error.to_string()))
             })
@@ -539,7 +539,8 @@ pub fn run(
     if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
         console
             .func_wrap("write-scalar", |_, (value,): (u32,)| {
-                write_console_scalar(value).map_err(|error| wasmtime::Error::msg(error.to_string()))
+                console::write_scalar(value)
+                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }

@@ -12,6 +12,7 @@ default = ["wasmtime"]
 wasmtime = ["memobits-runtime/wasmtime"]
 
 [dependencies]
+memobits-host = { path = "../memobits-host" }
 memobits-runtime = { path = "../memobits-runtime" }
 memobits-package-abi = { path = "../memobits-package-abi" }
 serde = { version = "1", features = ["derive"] }

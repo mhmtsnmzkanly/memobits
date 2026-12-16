@@ -3,42 +3,9 @@
 
 use memobits_ir::Function;
 
-/// Host module that provides the CLI console capabilities.
-pub(crate) const CONSOLE_MODULE: &str = "memobits:console";
+pub(crate) use memobits_core::host::{ConsoleImport, CONSOLE_MODULE};
 /// Prefix of the host modules that stand for binary package dependencies.
 pub(crate) const PACKAGE_MODULE_PREFIX: &str = "memobits:package:";
-
-/// A `memobits:console` capability the backend knows how to adapt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ConsoleImport {
-    WriteI32,
-    ReadScalar,
-    WriteScalar,
-    WriteStr,
-    ReadInto,
-    ReadLineInto,
-    ReadLine,
-}
-
-impl ConsoleImport {
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "write_i32" => Self::WriteI32,
-            "read_scalar" | "console_granted" => Self::ReadScalar,
-            "write_scalar" => Self::WriteScalar,
-            "write_str" => Self::WriteStr,
-            "read_into" => Self::ReadInto,
-            "read_line_into" => Self::ReadLineInto,
-            "read_line" => Self::ReadLine,
-            _ => return None,
-        })
-    }
-
-    /// `read_into` and `read_line_into` fill a caller-owned byte array.
-    pub(crate) fn is_sized_read(self) -> bool {
-        matches!(self, Self::ReadInto | Self::ReadLineInto)
-    }
-}
 
 /// The `(module, name)` of a host import function.
 pub(crate) fn host_import(function: &Function) -> Option<(&str, &str)> {
@@ -84,7 +51,12 @@ mod tests {
             .unwrap()
             .is_sized_read());
         assert!(!ConsoleImport::WriteStr.is_sized_read());
+        assert_eq!(
+            ConsoleImport::from_name("console_granted"),
+            Some(ConsoleImport::Granted)
+        );
         assert_eq!(ConsoleImport::from_name("read_line_len"), None);
+        assert_eq!(ConsoleImport::from_name("read_line_copy"), None);
         assert!(is_package_module("memobits:package:codec"));
         assert!(!is_package_module(CONSOLE_MODULE));
     }

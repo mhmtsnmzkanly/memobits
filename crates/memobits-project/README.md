@@ -7,7 +7,9 @@ or absolute). Relative source paths resolve against the selected manifest.
 
 Use `Project::load_host` to override the default target. See the
 [language rules](../../docs/language/rules.md#1-programs-projects-and-builds)
-for shared and per-host settings.
+for shared and per-host settings. Host profiles select the permitted
+[Core signatures](../memobits-core/src/host.rs). Selecting a signature
+allows type checking. Execution still requires a runner grant.
 
 ```toml
 [package]

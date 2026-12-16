@@ -361,7 +361,7 @@ Declare the capability in `project.toml` and bind it in Memobits source with
 | `write_str` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[host.cli] allocator = "fixed"`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
 | `read_line` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[host.cli] allocator = "fixed"` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
 | `read_into` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[host.cli] allocator = "fixed"`) and no UTF-8 validation. `N` is the declared array length. |
-| `read_line_into` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No allocation and no UTF-8 validation; bytes after the count are unchanged. |
+| `read_line_into` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No guest allocation or UTF-8 validation. The host buffers at most N bytes plus the line ending and drains excess input. Bytes after the count stay unchanged. |
 
 Example `project.toml` snippet:
 
@@ -387,7 +387,7 @@ The two buffer imports declare a
 `share array<u8, N>` parameter in source; the generated wrapper passes the array
 address and `N` to the host as `(ptr, len)`.
 
-Example `extern fn read_line` usage (declare `read_line` with `params = []` and `result = "string?"`):
+With the console permission requested above, bind `read_line` in source.
 
 ```memobits
 extern fn read_line() -> string?;

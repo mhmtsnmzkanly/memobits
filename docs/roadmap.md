@@ -85,6 +85,12 @@ to each independently reviewable change.
 
 ### Host capabilities
 
+The [current console split](compiler/architecture.md#host-calls) keeps
+language signatures in Rust Core and native I/O in `memobits-host`.
+The existing `extern fn` syntax, startup grants and artifact ABI remain
+in effect. A future `host::` namespace and additional providers require
+separate language and host contracts.
+
 WP-08a needs a concrete application and least-privilege imports. Define
 startup grants, errors, EOF, encoding and resource limits. Test denied
 access, malformed input, allocation failure and parity across supported

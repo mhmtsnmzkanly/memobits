@@ -13,7 +13,7 @@ macro_rules! link_console_permission {
         let denied = $caps.contains(&HostCapability::ConsoleDenied);
         if denied || $caps.contains(&HostCapability::ConsoleGranted) {
             $linker
-                .func_wrap("memobits:console", "console_granted", move || {
+                .func_wrap(console::MODULE, "console_granted", move || {
                     i32::from(!denied)
                 })
                 .map_err(|e| RunError::Instantiate(e.to_string()))?;
@@ -21,34 +21,28 @@ macro_rules! link_console_permission {
         if denied {
             for name in ["write_i32", "write_scalar"] {
                 $linker
-                    .func_wrap("memobits:console", name, |_: i32| -> Result<(), _> {
+                    .func_wrap(console::MODULE, name, |_: i32| -> Result<(), _> {
                         Err($error)
                     })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
             for name in ["read_scalar", "read_line_len"] {
                 $linker
-                    .func_wrap("memobits:console", name, || -> Result<i32, _> {
-                        Err($error)
-                    })
+                    .func_wrap(console::MODULE, name, || -> Result<i32, _> { Err($error) })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
             for name in ["write_str", "read_line_copy"] {
                 $linker
-                    .func_wrap(
-                        "memobits:console",
-                        name,
-                        |_: i32, _: i32| -> Result<(), _> { Err($error) },
-                    )
+                    .func_wrap(console::MODULE, name, |_: i32, _: i32| -> Result<(), _> {
+                        Err($error)
+                    })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
             for name in ["read_into", "read_line_into"] {
                 $linker
-                    .func_wrap(
-                        "memobits:console",
-                        name,
-                        |_: i32, _: i32| -> Result<i32, _> { Err($error) },
-                    )
+                    .func_wrap(console::MODULE, name, |_: i32, _: i32| -> Result<i32, _> {
+                        Err($error)
+                    })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
         }
@@ -91,7 +85,6 @@ pub use traps::{
     TrapReason, TrapTable, TRAP_SECTION,
 };
 
-use std::io::{BufRead as IoBufRead, Read as IoRead, Write as IoWrite};
 use wasmi::{
     Caller, Config, Engine, Error as WasmiError, ExternType, Func, Linker, Memory, Module, Store,
     TrapCode, Val, ValType,
@@ -116,224 +109,8 @@ pub struct RunOptions {
     pub fuel: Option<u64>,
 }
 
-/// Typed host capabilities that a caller explicitly enables for one run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostCapability {
-    /// Link the console query as false and install only trapping I/O stubs.
-    ConsoleDenied,
-    /// Answer the immutable console grant query. I/O requires its own imports.
-    ConsoleGranted,
-    /// `memobits:console.write_i32(i32) -> unit` writes one signed integer to
-    /// the host's standard output.
-    ConsoleWriteI32,
-    /// `memobits:console.read_scalar() -> u32` reads one UTF-8 Unicode scalar
-    /// from standard input, returning `0x110000` at EOF.
-    ConsoleReadScalar,
-    /// `memobits:console.write_scalar(u32) -> unit` writes one Unicode scalar
-    /// to standard output without adding a line ending.
-    ConsoleWriteScalar,
-    /// `memobits:console.write_str(ptr: i32, len: i32) -> unit` writes a UTF-8
-    /// byte slice from exported linear memory to standard output without adding
-    /// a line ending.
-    ConsoleWriteStr,
-    /// `memobits:console.read_line_len() -> i32` reads one line from standard
-    /// input (without its `\n` or `\r\n`) and returns its UTF-8 byte length, or
-    /// -1 at EOF; `memobits:console.read_line_copy(ptr: i32, len: i32) -> unit`
-    /// then writes that pending line into exported linear memory. The guest
-    /// reserves the storage between the two calls, so the host never allocates.
-    ConsoleReadLine,
-    /// `memobits:console.read_into(ptr: i32, len: i32) -> i32` reads at most
-    /// `len` raw bytes from standard input into exported linear memory with one
-    /// read and returns the count (0 at EOF). It never allocates and does not
-    /// validate UTF-8.
-    ConsoleReadInto,
-    /// `memobits:console.read_line_into(ptr: i32, len: i32) -> i32` writes one
-    /// stdin line without its `\n` or `\r\n` into `[ptr, ptr + len)` and returns
-    /// its byte count, or -1 at EOF. A line longer than `len` is an error and
-    /// is consumed. Bytes are not validated as UTF-8.
-    ConsoleReadLineInto,
-}
-
-/// Sentinel outside Unicode's scalar-value range, used to report EOF.
-pub const CONSOLE_EOF_SCALAR: u32 = 0x11_0000;
-
-fn read_console_scalar() -> std::io::Result<u32> {
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
-    let mut first = [0; 1];
-    if input.read(&mut first)? == 0 {
-        return Ok(CONSOLE_EOF_SCALAR);
-    }
-    let width = match first[0] {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "invalid UTF-8 on standard input",
-            ));
-        }
-    };
-    let mut bytes = [0; 4];
-    bytes[0] = first[0];
-    if width > 1 {
-        input.read_exact(&mut bytes[1..width]).map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "truncated UTF-8 on standard input",
-            )
-        })?;
-    }
-    let text = std::str::from_utf8(&bytes[..width]).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid UTF-8 on standard input",
-        )
-    })?;
-    let mut scalars = text.chars();
-    let scalar = scalars.next().expect("a UTF-8 scalar has nonzero width");
-    debug_assert!(scalars.next().is_none());
-    Ok(scalar as u32)
-}
-
-fn write_console_scalar(value: u32) -> std::io::Result<()> {
-    let scalar = char::from_u32(value).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "invalid Unicode scalar value",
-        )
-    })?;
-    let mut bytes = [0; 4];
-    let encoded = scalar.encode_utf8(&mut bytes);
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(encoded.as_bytes())?;
-    stdout.flush()
-}
-
-fn write_console_str(bytes: &[u8]) -> std::io::Result<()> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "invalid UTF-8 string passed to memobits:console.write_str",
-        )
-    })?;
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(text.as_bytes())?;
-    stdout.flush()
-}
-
-/// Line read by `read_line_len` and not yet delivered by `read_line_copy`.
-static PENDING_LINE: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
-
-fn invalid_line(message: &str) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidData, message.to_owned())
-}
-
-/// Read one line from standard input and keep it pending. Returns its byte
-/// length without the line ending, or -1 at EOF. Shares stdin's buffer with
-/// `read_scalar`, so the two can be mixed.
-fn console_line_len() -> std::io::Result<i32> {
-    let mut line = Vec::new();
-    let read = {
-        let stdin = std::io::stdin();
-        let mut input = stdin.lock();
-        input.read_until(b'\n', &mut line)?
-    };
-    if read == 0 {
-        *PENDING_LINE.lock().expect("pending line lock") = None;
-        return Ok(-1);
-    }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-    }
-    if std::str::from_utf8(&line).is_err() {
-        return Err(invalid_line("invalid UTF-8 on standard input"));
-    }
-    let length =
-        i32::try_from(line.len()).map_err(|_| invalid_line("standard input line is too long"))?;
-    *PENDING_LINE.lock().expect("pending line lock") = Some(line);
-    Ok(length)
-}
-
-/// Copy the pending line into guest memory at `ptr`; `len` must equal the
-/// length reported by `console_line_len`.
-fn console_line_copy(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<()> {
-    let line = PENDING_LINE
-        .lock()
-        .expect("pending line lock")
-        .take()
-        .ok_or_else(|| invalid_line("memobits:console.read_line_copy without a pending line"))?;
-    if usize::try_from(len).ok() != Some(line.len()) {
-        return Err(invalid_line(
-            "memobits:console.read_line_copy length mismatch",
-        ));
-    }
-    let start = ptr as u32 as usize;
-    let end = start
-        .checked_add(line.len())
-        .ok_or_else(|| invalid_line("memobits:console.read_line_copy pointer overflow"))?;
-    let target = memory
-        .get_mut(start..end)
-        .ok_or_else(|| invalid_line("memobits:console.read_line_copy range out of bounds"))?;
-    target.copy_from_slice(&line);
-    Ok(())
-}
-
-fn guest_range(
-    memory: &mut [u8],
-    ptr: i32,
-    len: i32,
-    name: &str,
-) -> std::io::Result<std::ops::Range<usize>> {
-    let start = ptr as u32 as usize;
-    let count = len as u32 as usize;
-    let end = start
-        .checked_add(count)
-        .ok_or_else(|| invalid_line(&format!("memobits:console.{name} pointer overflow")))?;
-    if end > memory.len() {
-        return Err(invalid_line(&format!(
-            "memobits:console.{name} range out of bounds"
-        )));
-    }
-    Ok(start..end)
-}
-
-/// One raw `read` from stdin into guest memory. Returns the byte count; zero
-/// means EOF (or an empty buffer).
-fn console_read_into(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<i32> {
-    let range = guest_range(memory, ptr, len, "read_into")?;
-    let count = std::io::stdin().lock().read(&mut memory[range])?;
-    Ok(count as i32)
-}
-
-/// One stdin line, without its ending, into guest memory. Returns the byte
-/// count or -1 at EOF; a line that does not fit is an error.
-fn console_read_line_into(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<i32> {
-    let range = guest_range(memory, ptr, len, "read_line_into")?;
-    let mut line = Vec::new();
-    let read = std::io::stdin().lock().read_until(b'\n', &mut line)?;
-    if read == 0 {
-        return Ok(-1);
-    }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-    }
-    if line.len() > range.len() {
-        return Err(invalid_line(
-            "memobits:console.read_line_into line is longer than the buffer",
-        ));
-    }
-    memory[range.start..range.start + line.len()].copy_from_slice(&line);
-    Ok(line.len() as i32)
-}
+use memobits_host::console::{self, PendingLine};
+pub use memobits_host::{console::CONSOLE_EOF_SCALAR, HostCapability};
 
 impl Default for RunOptions {
     /// Metered execution with [`DEFAULT_FUEL`].
@@ -564,15 +341,13 @@ pub fn run_with_capabilities(
     );
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
         linker
-            .func_wrap("memobits:console", "write_i32", |value: i32| {
-                let _ = writeln!(std::io::stdout().lock(), "Host i32: {value}");
-            })
+            .func_wrap(console::MODULE, "write_i32", console::write_i32)
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     if capabilities.contains(&HostCapability::ConsoleReadScalar) {
         linker
-            .func_wrap("memobits:console", "read_scalar", || {
-                read_console_scalar()
+            .func_wrap(console::MODULE, "read_scalar", || {
+                console::read_scalar()
                     .map(|scalar| scalar as i32)
                     .map_err(|error| WasmiError::new(error.to_string()))
             })
@@ -580,8 +355,8 @@ pub fn run_with_capabilities(
     }
     if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
         linker
-            .func_wrap("memobits:console", "write_scalar", |value: i32| {
-                write_console_scalar(value as u32)
+            .func_wrap(console::MODULE, "write_scalar", |value: i32| {
+                console::write_scalar(value as u32)
                     .map_err(|error| WasmiError::new(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
@@ -589,7 +364,7 @@ pub fn run_with_capabilities(
     if capabilities.contains(&HostCapability::ConsoleWriteStr) {
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "write_str",
                 |caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
                     let memory = caller
@@ -600,31 +375,27 @@ pub fn run_with_capabilities(
                                 "memobits:console.write_str requires an exported linear memory",
                             )
                         })?;
-                    let start = ptr as u32;
-                    let count = len as u32;
-                    let end = start.checked_add(count).ok_or_else(|| {
-                        WasmiError::new("memobits:console.write_str pointer overflow")
-                    })?;
-                    let data = memory.data(&caller);
-                    let slice = data.get(start as usize..end as usize).ok_or_else(|| {
-                        WasmiError::new("memobits:console.write_str range out of bounds")
-                    })?;
-                    write_console_str(slice).map_err(|error| WasmiError::new(error.to_string()))
+                    console::write_str(memory.data(&caller), ptr, len)
+                        .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     if capabilities.contains(&HostCapability::ConsoleReadLine) {
+        let pending = std::sync::Arc::new(PendingLine::default());
+        let reader = pending.clone();
         linker
-            .func_wrap("memobits:console", "read_line_len", || {
-                console_line_len().map_err(|error| WasmiError::new(error.to_string()))
+            .func_wrap(console::MODULE, "read_line_len", move || {
+                reader
+                    .read()
+                    .map_err(|error| WasmiError::new(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "read_line_copy",
-                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
+                move |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
                     let memory = caller
                         .get_export(entry_abi::MEMORY_EXPORT)
                         .and_then(|export| export.into_memory())
@@ -633,7 +404,7 @@ pub fn run_with_capabilities(
                                 "memobits:console.read_line_copy requires an exported linear memory",
                             )
                         })?;
-                    console_line_copy(memory.data_mut(&mut caller), ptr, len)
+                    pending.copy(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )
@@ -642,7 +413,7 @@ pub fn run_with_capabilities(
     if capabilities.contains(&HostCapability::ConsoleReadInto) {
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "read_into",
                 |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<i32, WasmiError> {
                     let memory = caller
@@ -653,7 +424,7 @@ pub fn run_with_capabilities(
                                 "memobits:console.read_into requires an exported linear memory",
                             )
                         })?;
-                    console_read_into(memory.data_mut(&mut caller), ptr, len)
+                    console::read_into(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )
@@ -662,7 +433,7 @@ pub fn run_with_capabilities(
     if capabilities.contains(&HostCapability::ConsoleReadLineInto) {
         linker
             .func_wrap(
-                "memobits:console",
+                console::MODULE,
                 "read_line_into",
                 |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<i32, WasmiError> {
                     let memory = caller
@@ -673,7 +444,7 @@ pub fn run_with_capabilities(
                                 "memobits:console.read_line_into requires an exported linear memory",
                             )
                         })?;
-                    console_read_line_into(memory.data_mut(&mut caller), ptr, len)
+                    console::read_line_into(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )
@@ -764,7 +535,7 @@ fn instantiate_package_dependencies(
     while !pending.is_empty() {
         let ready = pending.iter().position(|(_, module)| {
             module.imports().all(|import| {
-                if import.module() == "memobits:console" {
+                if import.module() == console::MODULE {
                     return console_import_enabled(&import, capabilities);
                 }
                 known_exports
@@ -776,8 +547,7 @@ fn instantiate_package_dependencies(
         let Some(index) = ready else {
             let (_, module) = &pending[0];
             if let Some(import) = module.imports().find(|import| {
-                import.module() != "memobits:console"
-                    && !known_exports.contains_key(import.module())
+                import.module() != console::MODULE && !known_exports.contains_key(import.module())
             }) {
                 return Err(RunError::UnsupportedImport {
                     module: import.module().into(),
