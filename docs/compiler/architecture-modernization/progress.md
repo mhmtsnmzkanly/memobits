@@ -28,6 +28,32 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E3.3 Transitive effects
+
+Baseline `435e045` ([E3.2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49802921247)).
+The [M03 fixture](../../../crates/memobits-compiler/tests/effects.rs)
+joins possible moves, loans, drops, reads, writes, allocation, host effects,
+traps and divergence across all blocks, including unreachable ones.
+Operand modes include edge arguments and returns. Account for hidden
+descriptor reads, possible releases on growth and transfers on writes.
+Direct calls can exhaust the stack. Imports and unresolved calls get all
+nine flags, even when one observed caller passes a known function.
+
+For each function take its local flags union the summaries of its direct
+targets. Start divergence at true and the other propagated bits at false.
+A leaf clears divergence unless it has a possible loop or unknown effect.
+A recursive pair retains divergence and shares any allocation by the next
+round. A backward block edge conservatively counts as a possible loop.
+After scanning instructions, at most F + 1 rounds over F functions and
+C calls take O(F × (F + C)) time and O(F + C) space for nonempty graphs.
+
+Six tests passed with `cargo test -p memobits-compiler`, including four
+effect fixtures. `cargo clippy -p memobits-compiler --tests --no-deps -- -D warnings`
+passed. This test-only model tracks logical IR operations. It cannot
+certify backend frame accesses, implicit runtime helpers, aliasing, effect
+order or fuel equivalence. WP-05a still requires a complete instruction
+audit and proof against the reference path before using any negative fact.
+
 ### E3.2 Syntax snapshots and edit experiments
 
 2026-12-16, baseline `0725842` ([E3.1 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49795297212)).
