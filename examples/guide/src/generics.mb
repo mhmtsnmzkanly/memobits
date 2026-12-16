@@ -653,3 +653,29 @@ test fn interface_constants() {
     assert(score.points + GuideScore::Bounded::Step == 42);
     assert(match score { GuideScore::Bounded::Min => true, _ => false });
 }
+
+// The interface argument selects the implementation. A method may still
+// declare its own independent type parameters.
+interface Convert<T> {
+    const Zero: T;
+    fn convert(borrow self) -> T;
+}
+
+type HalfUnit { whole: i32 } extend {
+    const Convert<i32>::Zero: i32 = 0;
+    fn Convert<i32>::convert(borrow self) -> i32 { self.whole }
+    const Convert<f32>::Zero: f32 = 0.0f32;
+    fn Convert<f32>::convert(borrow self) -> f32 { (self.whole as f32) + 0.5f32 }
+}
+
+fn converted<S, T>(source: S) -> T where S: Convert<T> {
+    source.Convert<T>::convert()
+}
+
+test fn generic_interface_selection() {
+    let amount := HalfUnit { whole: 42 };
+    assert(amount.Convert<i32>::convert() == 42);
+    assert(amount.convert() of Convert<f32> == 42.5f32);
+    assert(HalfUnit::Convert<i32>::Zero == 0);
+    assert(converted<HalfUnit, f32>(amount) == 42.5f32);
+}

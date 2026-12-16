@@ -77,9 +77,6 @@ pub(super) fn validate_template(template: &GenericFunctionTemplate) -> Result<()
                 bound.parameter
             ));
         }
-        if !bound.interface.arguments.is_empty() {
-            return Err("interface bounds with type arguments are not supported".into());
-        }
     }
     for bound in &template.bounds {
         let parts: Vec<_> = bound.parameter.split("::").collect();
@@ -445,6 +442,31 @@ impl Checker {
     /// Selects the evidence of every bound whose parameter is bound and not yet
     /// selected: the evidence forwarded by the enclosing generic function, else
     /// the one visible implementation. Returns false after reporting an error.
+    fn bound_key(
+        &mut self,
+        template: &GenericFunctionTemplate,
+        index: usize,
+        bindings: &Bindings,
+        selected: &[GenericEvidence],
+    ) -> String {
+        let base = &template.bound_interfaces[index];
+        let args = &template.bounds[index].interface.arguments;
+        interfaces::applied_interface(
+            base,
+            args.iter().map(|arg| match arg {
+                TypeArgument::Type(ty)
+                    if ty.path.len() == 1
+                        && ty.arguments.is_empty()
+                        && bindings.types.contains_key(&ty.path[0]) =>
+                {
+                    bindings.types[&ty.path[0]].clone()
+                }
+                TypeArgument::Type(ty) => self.resolve_declared(template, ty, bindings, selected),
+                _ => Ty::Error,
+            }),
+        )
+    }
+
     fn select_evidence(
         &mut self,
         template: &GenericFunctionTemplate,
@@ -455,10 +477,22 @@ impl Checker {
         let mut order: Vec<_> = (0..template.bounds.len()).collect();
         // Resolve base-parameter evidence before bounds on its associated
         // types, independent of the order written in the where clause.
-        order.sort_by_key(|index| template.bounds[*index].parameter.matches("::").count());
+        let set = parameter_set(template);
+        order.sort_by_key(|index| {
+            let bound = &template.bounds[*index];
+            (
+                has_projection(&bound.interface, &set),
+                bound.parameter.matches("::").count(),
+            )
+        });
         for index in order {
             let bound = &template.bounds[index];
-            let interface = &template.bound_interfaces[index];
+            if !bound.interface.arguments.is_empty()
+                && has_unbound(&bound.interface, &set, bindings)
+            {
+                continue;
+            }
+            let interface = &self.bound_key(template, index, bindings, selected);
             if selected
                 .iter()
                 .any(|found| found.parameter == bound.parameter && found.interface == *interface)
@@ -688,10 +722,12 @@ impl Checker {
         }
         // Evidence in bound order, so the key does not depend on discovery
         // order. Evidence the receiver type of a method brought comes first.
+        let keys: Vec<_> = (0..template.bounds.len())
+            .map(|index| self.bound_key(template, index, bindings, &selected))
+            .collect();
         let own = |found: &GenericEvidence| {
             template.bounds.iter().enumerate().any(|(index, bound)| {
-                found.parameter == bound.parameter
-                    && found.interface == template.bound_interfaces[index]
+                found.parameter == bound.parameter && found.interface == keys[index]
             })
         };
         let mut ordered = selected
@@ -708,8 +744,7 @@ impl Checker {
                     selected
                         .iter()
                         .find(|found| {
-                            found.parameter == bound.parameter
-                                && found.interface == template.bound_interfaces[index]
+                            found.parameter == bound.parameter && found.interface == keys[index]
                         })
                         .cloned()
                 }),
@@ -1182,15 +1217,42 @@ impl Checker {
         let Some(origin) = self.table.generic_origin(*id) else {
             return Some(Vec::new());
         };
-        let Some((_, type_name, parameters, bounds)) = self.table.generic_bounds(&origin) else {
+        let Some((module, type_name, parameters, bounds)) = self.table.generic_bounds(&origin)
+        else {
             return Some(Vec::new());
         };
         let arguments = self.table.generic_arguments(*id)?;
         let mut selected: Vec<GenericEvidence> = Vec::new();
+        let mut types = HashMap::new();
+        let mut constants = HashMap::new();
+        for (parameter, arg) in parameters.iter().zip(&arguments) {
+            match arg {
+                ResolvedArgument::Type(ty) => {
+                    types.insert(parameter.name.clone(), ty.clone());
+                }
+                ResolvedArgument::Integer(n) => {
+                    constants.insert(parameter.name.clone(), *n);
+                }
+            }
+        }
         let mut order: Vec<_> = (0..bounds.len()).collect();
         order.sort_by_key(|index| bounds[*index].0.matches("::").count());
         for index in order {
-            let (parameter, interface) = &bounds[index];
+            let (parameter, base, written) = &bounds[index];
+            let interface = &interfaces::applied_interface(
+                base,
+                written.arguments.iter().map(|arg| match arg {
+                    TypeArgument::Type(ty) => {
+                        let concrete = self
+                            .table
+                            .substitute_generic_arguments(ty, &types, &constants);
+                        self.table
+                            .resolve_local(&module, &concrete)
+                            .unwrap_or(Ty::Error)
+                    }
+                    _ => Ty::Error,
+                }),
+            );
             let parts: Vec<_> = parameter.split("::").map(str::to_owned).collect();
             let target = if parts.len() == 1 {
                 parameters
@@ -1620,23 +1682,28 @@ impl Checker {
                 return Ty::Error;
             }
         };
+        let selector = interface.map(|name| self.projection_key(&[name.to_owned()], ty.span));
+        let selected = |key: &str| {
+            selector.as_ref().is_none_or(|expected| {
+                key == expected
+                    || (!expected.contains('<') && key.split('<').next() == Some(expected.as_str()))
+            })
+        };
         let matches = self
             .generic_evidence
             .iter()
             .filter(|evidence| {
                 &evidence.parameter == parameter
                     && evidence.candidate.associated_types.contains_key(associated)
-                    && interface.is_none_or(|interface| {
-                        evidence.interface.rsplit("::").next() == Some(interface)
-                    })
+                    && selected(&evidence.interface)
             })
             .cloned()
             .collect::<Vec<_>>();
         if let Some(interface) = interface {
-            let named = self.generic_evidence.iter().any(|evidence| {
-                &evidence.parameter == parameter
-                    && evidence.interface.rsplit("::").next() == Some(interface)
-            });
+            let named = self
+                .generic_evidence
+                .iter()
+                .any(|evidence| &evidence.parameter == parameter && selected(&evidence.interface));
             if !named {
                 self.error(
                     8,
@@ -1675,12 +1742,7 @@ impl Checker {
             let interface_name = &path[next];
             let associated_name = &path[next + 1];
             let abstract_parameter = path[..next].join("::");
-            let interface_type = Type {
-                span: ty.span,
-                path: vec![interface_name.clone()],
-                arguments: Vec::new(),
-            };
-            let interface_key = qualified_interface(&self.module, &self.imports, &interface_type);
+            let interface_key = self.projection_key(std::slice::from_ref(interface_name), ty.span);
             let abstract_evidence = self
                 .generic_evidence
                 .iter()

@@ -8,9 +8,57 @@ use memobits_syntax::{
 use crate::{error, split, Resolution};
 
 pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
+    let mut arities = BTreeMap::new();
+    for (module, source) in &resolution.modules {
+        for item in &source.syntax.items {
+            if let ItemKind::Interface {
+                name,
+                generic_parameters,
+                ..
+            } = &item.kind
+            {
+                arities.insert(
+                    format!("{module}::{name}"),
+                    (name.as_str(), generic_parameters.len()),
+                );
+            }
+        }
+    }
     for (module, source) in &resolution.modules {
         let imports = module_imports(resolution, module, project);
         for item in &source.syntax.items {
+            let bounds = match &item.kind {
+                ItemKind::Function { bounds, .. } | ItemKind::Type { bounds, .. } => {
+                    bounds.iter().collect::<Vec<_>>()
+                }
+                ItemKind::Extension { methods, .. }
+                | ItemKind::InherentExtension { methods, .. }
+                | ItemKind::Interface { methods, .. } => {
+                    methods.iter().flat_map(|m| &m.bounds).collect()
+                }
+                _ => vec![],
+            };
+            for bound in bounds {
+                let mut base = bound.interface.clone();
+                base.arguments.clear();
+                let key = canonical_type(project, resolution, module, &imports, &base);
+                let Some(&(name, arity)) = arities.get(&key) else {
+                    continue;
+                };
+                if bound.interface.arguments.len() != arity
+                    || bound
+                        .interface
+                        .arguments
+                        .iter()
+                        .any(|a| !matches!(a, TypeArgument::Type(_)))
+                {
+                    resolution.diagnostics.push(error(
+                        5,
+                        format!("interface '{name}' expects {arity} type argument(s)"),
+                        Some(bound.interface.span),
+                    ));
+                }
+            }
             let ItemKind::Extension {
                 target,
                 interface,
@@ -21,7 +69,9 @@ pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Re
             else {
                 continue;
             };
-            let canonical = canonical_type(project, resolution, module, &imports, interface);
+            let mut base = interface.clone();
+            base.arguments.clear();
+            let canonical = canonical_type(project, resolution, module, &imports, &base);
             let built_in_interface = interface.path.len() == 1
                 && (matches!(
                     interface.path[0].as_str(),
@@ -73,14 +123,15 @@ pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Re
                                 name,
                                 associated_types: required_associated,
                                 methods,
-                                public,
+                                generic_parameters,
+                                ..
                             } if name == &interface_name => {
-                                Some((required_associated, methods, *public))
+                                Some((required_associated, methods, generic_parameters))
                             }
                             _ => None,
                         })
                 });
-            let Some((required_associated, required_methods, _)) = declaration else {
+            let Some((required_associated, required_methods, parameters)) = declaration else {
                 let is_type = resolution
                     .modules
                     .get(&interface_module)
@@ -100,7 +151,31 @@ pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Re
                 ));
                 continue;
             };
-            let interface_imports = module_imports(resolution, &interface_module, project);
+            if parameters.len() != interface.arguments.len()
+                || interface
+                    .arguments
+                    .iter()
+                    .any(|arg| !matches!(arg, TypeArgument::Type(_)))
+            {
+                resolution.diagnostics.push(error(
+                    5,
+                    format!(
+                        "interface '{interface_name}' expects {} type argument(s)",
+                        parameters.len()
+                    ),
+                    Some(interface.span),
+                ));
+                continue;
+            }
+            let mut interface_imports = module_imports(resolution, &interface_module, project);
+            for (parameter, argument) in parameters.iter().zip(&interface.arguments) {
+                if let TypeArgument::Type(ty) = argument {
+                    interface_imports.insert(
+                        parameter.name.clone(),
+                        canonical_type(project, resolution, module, &imports, ty),
+                    );
+                }
+            }
             let mut associated_map = BTreeMap::new();
             for binding in associated_types {
                 if associated_map.contains_key(&binding.name) {

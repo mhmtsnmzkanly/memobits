@@ -217,7 +217,7 @@ impl Parser {
             }
             return Ok(ty);
         }
-        let path = self.path()?;
+        let path = self.projected_path()?;
         let mut arguments = Vec::new();
         if self.eat("<") {
             let template = templates::lookup_applied(&path);

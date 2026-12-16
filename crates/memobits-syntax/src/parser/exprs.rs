@@ -218,6 +218,42 @@ impl Parser {
         }
         false
     }
+    pub(crate) fn projected_path(&mut self) -> PResult<Vec<String>> {
+        let mut path = self.path()?;
+        if path.len() >= 2 && self.interface_arguments_ahead() {
+            let args = self.call_type_arguments()?;
+            if args.is_empty()
+                || !crate::associated::qualify_projection(path.last_mut().unwrap(), &args)
+            {
+                return self.fail("qualified projections require simple type names");
+            }
+            self.expect("::")?;
+            path.extend(self.path()?);
+        }
+        Ok(path)
+    }
+    pub(crate) fn interface_arguments_ahead(&self) -> bool {
+        if !self.at("<") {
+            return false;
+        }
+        let mut depth = 0usize;
+        for (index, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match &token.kind {
+                TokenKind::Symbol(s) if s == "<" => depth += 1,
+                TokenKind::Symbol(s) if s == ">" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.tokens.get(index + 1).is_some_and(
+                            |next| matches!(&next.kind,TokenKind::Symbol(s) if s=="::"),
+                        );
+                    }
+                }
+                TokenKind::Symbol(s) if matches!(s.as_str(), ";" | "{" | "}") => return false,
+                _ => {}
+            }
+        }
+        false
+    }
     pub(crate) fn call_type_arguments(&mut self) -> PResult<Vec<TypeArgument>> {
         self.expect("<")?;
         let mut arguments = Vec::new();
@@ -536,7 +572,7 @@ impl Parser {
                         let ty = self.ty()?;
                         (ty.path, ty.arguments)
                     } else {
-                        (self.path()?, Vec::new())
+                        (self.projected_path()?, Vec::new())
                     };
                     if self.at("{") && self.no_struct && self.looks_like_struct_fields() {
                         return self.fail(
@@ -672,16 +708,28 @@ impl Parser {
             if minimum <= 15 && self.eat(".") {
                 let head = self.current().span.start;
                 let mut name = self.member_name()?;
-                if self.at("::") {
+                if self.at("::") || self.interface_arguments_ahead() {
                     let mut path = Vec::new();
                     while self.eat("::") {
                         path.push(name);
                         name = self.name()?;
                     }
+                    let arguments = if self.interface_arguments_ahead() {
+                        path.push(name);
+                        let args = self.call_type_arguments()?;
+                        if args.is_empty() {
+                            return self.fail("expected an interface type argument");
+                        }
+                        self.expect("::")?;
+                        name = self.name()?;
+                        args
+                    } else {
+                        vec![]
+                    };
                     selector = Some(crate::Type {
                         span: self.span(head),
                         path,
-                        arguments: vec![],
+                        arguments,
                     });
                 }
                 left = Node {

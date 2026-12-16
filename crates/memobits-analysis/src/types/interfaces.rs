@@ -2,7 +2,85 @@
 //! extension candidate selection.
 use super::*;
 
+// Use semantic IDs for nominal and tuple types. Display names alone can
+// collide across modules, while tuple labels are scoped aliases.
+fn argument_key(ty: &Ty) -> String {
+    match ty {
+        Ty::Struct(id, n) | Ty::Enum(id, n) => format!("{n}#{id}"),
+        Ty::Tuple(id, ..) => format!("tuple#{id}"),
+        Ty::List(t) => format!("List<{}>", argument_key(t)),
+        Ty::Box(t) => format!("Box<{}>", argument_key(t)),
+        Ty::Array(t, n) => format!("array<{},{n}>", argument_key(t)),
+        Ty::Function(params, result, mutable, source) => {
+            let args = params
+                .iter()
+                .map(|p| format!("{:?} {}", p.access, argument_key(&p.ty)))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("fn({args})->{}:{mutable}:{source:?}", argument_key(result))
+        }
+        Ty::Reference { inner, access, .. } => format!("{access:?} {}", argument_key(inner)),
+        _ => name(ty),
+    }
+}
+
+pub(super) fn applied_interface(base: &str, arguments: impl IntoIterator<Item = Ty>) -> String {
+    let args = arguments
+        .into_iter()
+        .map(|ty| argument_key(&ty))
+        .collect::<Vec<_>>();
+    if args.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}<{}>", args.join(","))
+    }
+}
+
 impl Checker {
+    pub(super) fn projection_key(&mut self, path: &[String], span: Span) -> String {
+        let mut path = path.to_vec();
+        let mut arguments = vec![];
+        if let Some(last) = path.last_mut() {
+            if let Some((name, args)) = last.strip_suffix('>').and_then(|s| s.split_once('<')) {
+                arguments = args
+                    .split(',')
+                    .map(|name| {
+                        memobits_syntax::TypeArgument::Type(Type {
+                            span,
+                            path: vec![name.to_owned()],
+                            arguments: vec![],
+                        })
+                    })
+                    .collect();
+                *last = name.to_owned();
+            }
+        }
+        self.selected_interface_key(&Type {
+            span,
+            path,
+            arguments,
+        })
+    }
+    pub(super) fn selected_interface_key(&mut self, interface: &Type) -> String {
+        // A projection can appear in a generic signature written in a
+        // different module from the current call.
+        let imports = self
+            .table
+            .module_imports(&self.module)
+            .unwrap_or(&self.imports);
+        let base = qualified_interface(&self.module, imports, interface);
+        applied_interface(
+            &base,
+            interface.arguments.iter().map(|arg| match arg {
+                memobits_syntax::TypeArgument::Type(ty) => self.type_path(ty),
+                _ => {
+                    self.error(7, interface.span, "an interface requires type arguments");
+                    Ty::Error
+                }
+            }),
+        )
+    }
+
     pub(super) fn interface_selected_call(
         &mut self,
         expr: &Expr,
@@ -13,7 +91,7 @@ impl Checker {
         interface: &Type,
         expected: Option<&Ty>,
     ) -> Ty {
-        let interface_key = qualified_interface(&self.module, &self.imports, interface);
+        let interface_key = self.selected_interface_key(interface);
         let ExprKind::Field {
             base,
             name: method_name,

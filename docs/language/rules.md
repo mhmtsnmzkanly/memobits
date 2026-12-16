@@ -530,6 +530,18 @@ Function values cannot be exported or returned by the entry function.
   A generic expression `T::Bounded::Min` uses the implementation selected
   by `where T: Bounded`. The interface qualifier distinguishes constants
   with the same name. A method cannot fulfill a constant requirement.
+- An interface can declare type parameters. For example,
+  `interface Convert<T> { fn convert(borrow self) -> T; }` can be implemented
+  twice on the same owner with `fn Convert<i32>::convert` and
+  `fn Convert<f32>::convert` or in separate `extend ... of Convert<...>`
+  blocks. Each implementation must supply all members with the substituted
+  types. Method parameters such as `fn map<U>` are independent and cannot
+  shadow an interface parameter. Interface parameters must be types.
+- Select an implementation with `x.Convert<i32>::convert()` or
+  `x.convert() of Convert<i32>`. A bound such as `where S: Convert<T>`
+  selects the implementation for the concrete `T`. Qualify associated
+  types and constants as `S::Convert<i32>::Item` and `S::Convert<i32>::Zero`.
+  These projection paths take simple type names or type parameters.
 - Generic calls select evidence at the caller and forward it through nested
   generic calls.
 - Operators on nominal types select `core::ops` interfaces: `Add`, `Sub`,

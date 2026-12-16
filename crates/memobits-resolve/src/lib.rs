@@ -341,15 +341,16 @@ fn expand_member(
     let Some((interface, member)) = rest.rsplit_once("::") else {
         return name.to_owned();
     };
+    let (base, suffix) = interface.split_at(interface.find('<').unwrap_or(interface.len()));
     let expanded = imports
-        .and_then(|map| map.get(interface))
+        .and_then(|map| map.get(base))
         .map(String::as_str)
-        .unwrap_or(interface);
+        .unwrap_or(base);
     let canonical = expanded
         .strip_prefix(owner_module)
         .and_then(|s| s.strip_prefix("::"))
         .unwrap_or(expanded);
-    format!("{owner}::{canonical}::{member}")
+    format!("{owner}::{canonical}{suffix}::{member}")
 }
 
 pub(crate) fn is_core_module(name: &str) -> bool {
@@ -852,8 +853,10 @@ fn resolve_with_packages(
                 ItemKind::Interface {
                     public: true,
                     methods,
+                    generic_parameters,
                     ..
                 } => {
+                    exposed_generics.extend(generic_parameters.iter().map(|p| p.name.as_str()));
                     for method in methods {
                         exposed.extend(method.parameters.iter().map(|parameter| &parameter.ty));
                         exposed.extend(method.result.iter());

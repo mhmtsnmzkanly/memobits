@@ -305,13 +305,37 @@ impl Parser {
             }
         } else if self.eat("interface") {
             let name = self.name()?;
+            if self.at("<") && self.next_at(">") {
+                return self.fail("expected an interface type parameter");
+            }
+            let generic_parameters = self.generic_parameters()?;
+            let mut names = std::collections::HashSet::new();
+            for parameter in &generic_parameters {
+                if !matches!(parameter.kind, GenericParameterKind::Type) {
+                    return self.fail("interface parameters must be types");
+                }
+                if !names.insert(parameter.name.as_str()) {
+                    return self.fail("duplicate interface type parameter");
+                }
+            }
             let (associated_type_items, methods) = self.interface_methods(false, None)?;
+            if associated_type_items
+                .iter()
+                .any(|b| names.contains(b.name.as_str()))
+                || methods
+                    .iter()
+                    .flat_map(|m| &m.generic_parameters)
+                    .any(|p| names.contains(p.name.as_str()))
+            {
+                return self.fail("interface type parameter is shadowed by a member");
+            }
             let associated_types = associated_type_items
                 .into_iter()
                 .map(|binding| binding.name)
                 .collect();
             ItemKind::Interface {
                 public,
+                generic_parameters,
                 name,
                 associated_types,
                 methods,
@@ -453,25 +477,32 @@ impl Parser {
             }
             let member_start = self.current().span.start;
             let mut path = self.path()?;
-            let name = path.pop().unwrap();
+            let (arguments, name) = if self.interface_arguments_ahead() {
+                let args = self.call_type_arguments()?;
+                if args.is_empty() {
+                    return self.fail("expected an interface type argument");
+                }
+                self.expect("::")?;
+                (args, self.name()?)
+            } else {
+                (vec![], path.pop().unwrap())
+            };
             let members = if path.is_empty() {
                 &mut plain
             } else {
                 if owner.is_none() {
                     return self.fail("qualified members belong in an inherent extension");
                 }
+                let qualifier = Type {
+                    span: self.span(member_start),
+                    path,
+                    arguments,
+                };
                 let index = groups
                     .iter()
-                    .position(|(ty, _)| ty.path == path)
+                    .position(|(ty, _)| crate::associated::same_type(ty, &qualifier))
                     .unwrap_or_else(|| {
-                        groups.push((
-                            Type {
-                                span: self.span(member_start),
-                                path,
-                                arguments: vec![],
-                            },
-                            Members::default(),
-                        ));
+                        groups.push((qualifier, Members::default()));
                         groups.len() - 1
                     });
                 &mut groups[index].1

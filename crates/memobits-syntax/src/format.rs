@@ -992,7 +992,7 @@ impl<'a> Formatter<'a> {
                 ">" => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
-                        return self.sym(i + 1) == "(";
+                        return matches!(self.sym(i + 1), "(" | "::");
                     }
                 }
                 _ if matches!(self.tokens[i].kind, TokenKind::Eof) => return false,

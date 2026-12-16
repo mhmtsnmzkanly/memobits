@@ -509,8 +509,8 @@ fn type_declarations_check_where_bounds_at_each_instantiation() {
         ),
         (
             "type Y<T> where T: Weigh<u32> { v: T }\nfn main() -> u32 { 0 }",
-            "TE007",
-            "interface bounds with type arguments are not supported",
+            "ME005",
+            "interface 'Weigh' expects 0 type argument(s)",
         ),
         (
             "type Y where T: Weigh { v: u32 }\nfn main() -> u32 { 0 }",

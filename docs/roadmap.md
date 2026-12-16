@@ -42,7 +42,7 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F21a · Qualified interface methods and associated types, inline
   extensions and explicit call disambiguation
 - [x] F21b · Interface constants and qualified constant implementations
-- [ ] F21c · Generic interfaces and qualified specializations
+- [x] F21c · Generic interfaces and qualified specializations
 - [ ] F20 · Research const functions
 - [ ] F17 · Review examples and document idiomatic extensions for contributors
 

@@ -55,6 +55,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |
 | Qualified members | Inside `extend Cart`, use `type Price::Amount = i32;` and `fn Price::total(borrow self) -> i32 { self.price }`. Select it with `cart.Price::total()` or `cart.total() of Price`. |
 | Interface constant | `interface Bounded { const Min: Self; }` requires `const Bounded::Min := Self { points: 0 };` inside the extension. Read `Score::Bounded::Min` or `T::Bounded::Min` with `where T: Bounded`. |
+| Generic interface | `interface Convert<T> { fn convert(borrow self) -> T; }` accepts separate implementations of `Convert<i32>` and `Convert<f32>`. Select `x.Convert<i32>::convert()` or `x.convert() of Convert<i32>`. |
 | Generics & bounds | `fn f<T, const N: u32>(x: array<T, N>) where T: Draw`, `type Boxed<T> where T: Draw { ... } extend { ... }` |
 | Function & closure | `fn(i32) -> i32`, `var fn() -> u64`; `fn(x) => x + 1`; `fn(x: i32) -> i32 { ... }` |
 | Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |

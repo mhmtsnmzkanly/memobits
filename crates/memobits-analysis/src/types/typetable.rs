@@ -991,6 +991,7 @@ impl TypeTable {
                                     &imports,
                                     &bound.interface,
                                 ),
+                                bound.interface.clone(),
                             )
                         })
                         .collect(),
@@ -1033,6 +1034,10 @@ impl TypeTable {
         let instances = self.instances.borrow();
         let instance = instances.get(index.checked_sub(self.types.len())?)?;
         matches!(&instance.0, InstanceKey::Generic(_)).then(|| instance.1.clone())
+    }
+
+    pub(super) fn module_imports(&self, module: &str) -> Option<&HashMap<String, String>> {
+        self.imports.get(module)
     }
 
     /// Importing a different enum with the same variant names must not
@@ -1179,13 +1184,6 @@ impl TypeTable {
                                     "bound '{}' must name an associated type projection with explicit `Interface::Name` pairs",
                                     bound.parameter
                                 ),
-                            ));
-                        }
-                        if !bound.interface.arguments.is_empty() {
-                            diagnostics.push(diagnostic(
-                                7,
-                                bound.span,
-                                "interface bounds with type arguments are not supported",
                             ));
                         }
                     }
@@ -2417,7 +2415,12 @@ fn contained_types(ty: &Ty, out: &mut Vec<usize>) {
 }
 
 /// Module, name, parameters and `(parameter, interface)` bounds of a generic definition.
-pub type GenericBounds = (String, String, Vec<GenericParameter>, Vec<(String, String)>);
+pub type GenericBounds = (
+    String,
+    String,
+    Vec<GenericParameter>,
+    Vec<(String, String, Type)>,
+);
 
 #[cfg(test)]
 mod outcome_tests {

@@ -9696,15 +9696,7 @@ impl Checker {
                 if let ExprKind::Path(path) = &callee.kind {
                     if let [marker, parameter, interface @ .., member] = path.as_slice() {
                         if marker == memobits_syntax::BOUND_CONSTANT {
-                            let key = qualified_interface(
-                                &self.module,
-                                &self.imports,
-                                &Type {
-                                    span: expr.span,
-                                    path: interface.to_vec(),
-                                    arguments: vec![],
-                                },
-                            );
+                            let key = self.projection_key(interface, expr.span);
                             let function = self
                                 .generic_evidence
                                 .iter()
@@ -10609,7 +10601,7 @@ fn extension_candidates_for(
         };
         let interface = declaration_interface
             .as_ref()
-            .map(|ty| qualified_interface(&declaration_module, &imports, ty));
+            .map(|ty| checker.selected_interface_key(ty));
         let public_methods = if interface.is_some() {
             declaration_methods
                 .iter()
@@ -11692,11 +11684,17 @@ fn check_resolved_mode_once(
                 }
                 ItemKind::Extension {
                     target,
+                    interface,
                     associated_types,
                     methods,
                     ..
                 } => {
                     c.validate_declared_type(target);
+                    for arg in &interface.arguments {
+                        if let memobits_syntax::TypeArgument::Type(ty) = arg {
+                            c.type_path(ty);
+                        }
+                    }
                     let self_only = HashSet::from(["Self"]);
                     for binding in associated_types {
                         if let Some(ty) = &binding.ty {
@@ -11721,9 +11719,14 @@ fn check_resolved_mode_once(
                         }
                     }
                 }
-                ItemKind::Interface { methods, .. } => {
+                ItemKind::Interface {
+                    methods,
+                    generic_parameters,
+                    ..
+                } => {
                     for method in methods {
                         let mut method_params = HashSet::from(["Self"]);
+                        method_params.extend(generic_parameters.iter().map(|p| p.name.as_str()));
                         method_params.extend(
                             method
                                 .generic_parameters

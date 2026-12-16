@@ -20,7 +20,7 @@ fn error(span: Span, message: impl Into<String>) -> Diagnostic {
     d
 }
 
-fn same_type(a: &crate::Type, b: &crate::Type) -> bool {
+pub(crate) fn same_type(a: &crate::Type, b: &crate::Type) -> bool {
     use crate::TypeArgument::*;
     a.path == b.path
         && a.arguments.len() == b.arguments.len()
@@ -47,6 +47,26 @@ fn same_type(a: &crate::Type, b: &crate::Type) -> bool {
                 (Integer(x), Integer(y)) => x.raw == y.raw,
                 _ => a == b,
             })
+}
+
+// Projection paths carry a compact qualifier so the ordinary associated
+// name lookup can distinguish two specializations of the same interface.
+pub(crate) fn qualify_projection(name: &mut String, args: &[crate::TypeArgument]) -> bool {
+    if args.is_empty() {
+        return true;
+    }
+    let mut names = vec![];
+    for arg in args {
+        let crate::TypeArgument::Type(ty) = arg else {
+            return false;
+        };
+        if ty.path.len() != 1 || !ty.arguments.is_empty() {
+            return false;
+        }
+        names.push(ty.path[0].as_str());
+    }
+    name.push_str(&format!("<{}>", names.join(",")));
+    true
 }
 
 pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
@@ -277,6 +297,13 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                         path.extend(imports.get(name).unwrap_or(&interface.path).clone());
                     } else {
                         path.extend(interface.path.clone());
+                    }
+                    if !qualify_projection(path.last_mut().unwrap(), &interface.arguments) {
+                        diagnostics.push(error(
+                            constant.span,
+                            "interface constant arguments must be simple type names",
+                        ));
+                        continue;
                     }
                     path.push(constant.name.clone());
                     let span = constant.span;

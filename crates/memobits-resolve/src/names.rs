@@ -320,12 +320,18 @@ pub(crate) fn check(
             _ => continue,
         };
         if let ItemKind::Interface {
-            associated_types, ..
+            associated_types,
+            generic_parameters,
+            ..
         } = &item.kind
         {
-            checker
-                .generic_types
-                .push(associated_types.iter().cloned().collect());
+            checker.generic_types.push(
+                associated_types
+                    .iter()
+                    .cloned()
+                    .chain(generic_parameters.iter().map(|p| p.name.clone()))
+                    .collect(),
+            );
         }
         if let ItemKind::InherentExtension {
             generic_parameters, ..

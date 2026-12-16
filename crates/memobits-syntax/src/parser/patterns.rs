@@ -69,7 +69,7 @@ impl Parser {
             });
         }
         self.pos = type_start;
-        let path = self.path()?;
+        let path = self.projected_path()?;
         if self.eat("@") {
             if path.len() != 1 || path[0] == "_" {
                 return self.fail("the left side of `@` must be a binding name");

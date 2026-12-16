@@ -54,6 +54,7 @@ pub enum ItemKind {
     Interface {
         public: bool,
         name: String,
+        generic_parameters: Vec<GenericParameter>,
         associated_types: Vec<String>,
         methods: Vec<InterfaceMethod>,
     },

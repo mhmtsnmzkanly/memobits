@@ -85,6 +85,7 @@ impl Builder {
                     span,
                     kind: ItemKind::Interface {
                         public: true,
+                        generic_parameters: vec![],
                         name: name.into(),
                         associated_types: types.into_iter().map(String::from).collect(),
                         methods: vec![signature],
