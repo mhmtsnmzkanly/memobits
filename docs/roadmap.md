@@ -17,8 +17,7 @@ interfaces, not stable cross-language ABIs (see the
 
 The [architecture review](compiler/architecture-modernization/final-report.md)
 covers the changes through D5. Main passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49684485689)
-at `b5cc3c3`. The next compiler investigation is the
-[remaining temporary receiver cases](language/known-limits.md#temporary-owners-f04).
+at `b5cc3c3`. [E1.1](compiler/architecture-modernization/progress.md#e11-temporary-list-reads) covers temporary List reads and discarded block results. The next package is A4 record tuple transport.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
@@ -49,7 +48,7 @@ Add executable guide coverage before marking it shipped.
    same name no longer hide ownership errors.
 3. Completed the [A3 receiver review](compiler/architecture-modernization/progress.md#a3-temporary-receiver-review).
    The [remaining limits](language/known-limits.md#temporary-owners-f04)
-   include escaping loans and some indirect or block-wrapped List reads.
+   include escaping loans and writes to temporary places.
 4. Specified [A4 internal tuple transport](compiler/architecture-modernization/core-and-collections.md#record-only-tuple-transport)
    for record keys paired with scalar values. Implementation remains
    pending. The TE017 and LE900 limits still apply.

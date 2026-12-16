@@ -119,8 +119,8 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | --- | --- | --- | --- |
 | `[]` / `[a, b, c]` | — | `core` | Contextual construction when `List<T>` is expected; elements evaluate in written order and owners move in. |
 | `List::with_capacity(n)` | — | `core` | Constructs an empty List with capacity for at least `n` elements. The result needs an expected `List<T>` type (usually an annotated binding); allocation failure traps and leaves no partially initialized List. |
-| `len() -> u32` | `borrow self` | `core` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct call results. |
-| `capacity() -> u32` | `borrow self` | `core` | Current element capacity. Supported for a local List and places rooted in a local; does not consume or mutate the List. |
+| `len() -> u32` | `borrow self` | `core` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct, indirect or block-wrapped call results. |
+| `capacity() -> u32` | `borrow self` | `core` | Current element capacity. Supports local Lists, places rooted in a local, direct and indirect calls and block results. Reading capacity leaves a named List intact. |
 | `reserve(additional: u32) -> Unit` | `share self` | `core` | Ensures capacity for at least `len() + additional` elements; does not change length or shrink existing capacity. |
 | `try_reserve(additional: u32) -> bool` | `share self` | `core` | Returns `true` when capacity is available, including when no allocation is needed. Returns `false` if the allocator refuses; on failure the List's length, capacity, and elements are unchanged. |
 | `shrink() -> Unit` | `share self` | `core` | Releases unused capacity while retaining elements. An empty List releases its backing allocation and has capacity `0`. |

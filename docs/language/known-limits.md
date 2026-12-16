@@ -66,7 +66,7 @@ evaluation and is released on completion or early exit.
 | Call an owned method on nested Boxes | A by-value method consumes one Box level (TE017). For a `Box<Box<Point>>` result, use `unbox(make()).eat()` to remove the outer Box first. |
 | Lend a temporary owner, field or element | Use `.borrow()` or `.share()` as an immediate argument to a direct internal call. Primitive fields and elements allow only `.borrow()`. For a stored loan, an indirect call or a string view, bind the owner first (TE017). |
 | Assign to a temporary field or index | Bind the owner with `var` before assigning (TE006). |
-| Read a temporary List | `make().get(0)` works for a direct call returning a List of primitives. Bind the result first for `({ make() }).get(0)` or `indirect().get(0)` (TE017). |
+| Read a temporary List | Direct calls, indirect calls and block results support `len()`, `capacity()` and primitive `get(i)`. The List stays alive through index evaluation. Bind the result before lending it to an indirect call. |
 | Move a field | Reference-free temporary structs, tuples, nested Boxes and a temporary List index support moves such as `bag().items[i].name`. Named owners and fixed-array elements remain protected (TE022). Use whole-owner destructuring or `replace` on a mutable place. |
 
 See the [temporary owner tests](../../crates/memobits-cli/tests/f04_temporary_fields.rs),

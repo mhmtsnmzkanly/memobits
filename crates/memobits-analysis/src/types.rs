@@ -4502,11 +4502,11 @@ impl Checker {
         });
         self.concat_destination = previous;
         if matches!(receiver, Ty::List(_)) && op == StrOp::Len {
-            if !self.list_read_receiver(base) {
+            if !self.list_scalar_read_receiver(base) {
                 self.error(
                     17,
                     base.span,
-                    "List len() requires a local binding or a direct internal List call",
+                    "List len() requires a local binding or a List call or block result",
                 );
             }
             if !arguments.is_empty() {

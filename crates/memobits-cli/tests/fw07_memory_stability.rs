@@ -1030,3 +1030,43 @@ fn main() -> u32 {{
     );
     assert_bounded("empty-list-tail", &source, 42 * ITERATIONS);
 }
+
+#[test]
+fn temporary_list_block_discard_releases_owner() {
+    let source = format!(
+        r#"use alloc::List;
+fn make() -> List<u32> {{ [1, 2, 3, 4, 5, 6, 7, 8] }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        {{ make() }};
+        i += 1;
+    }}
+    i
+}}"#
+    );
+    assert_bounded("list-block-discard", &source, ITERATIONS);
+}
+
+#[test]
+fn temporary_list_reads_release_on_early_index_exit() {
+    let source = format!(
+        r#"use alloc::List;
+fn make() -> List<u32> {{ [1, 2, 3, 4, 5, 6, 7, 8] }}
+fn early() -> u32 {{
+    let indirect := make;
+    indirect().get({{ return 7; 0 }});
+    0
+}}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += ({{ make() }}).len() + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("list-read-early", &source, 15 * ITERATIONS);
+}

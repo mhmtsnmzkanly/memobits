@@ -28,6 +28,40 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E1.1 Temporary List reads
+
+2026-12-16, baseline `3e9b5e4`. The [E1 plan](roadmap-e.md) starts with
+the remaining A3 receiver cases. Before the fix, the extended source/Wasm
+fixture and early-return test failed with TE017. Discarding a block ending
+in a List call failed IR validation with TE018. Scalar reads now allow
+block and indirect call receivers without widening iteration, borrowing
+or owned argument rules. Lowering moves fresh block-tail calls into a
+temporary before block cleanup and registers it for release. Named tails
+keep their existing storage. The IR validator is unchanged.
+
+The [fixture](../../../crates/memobits-cli/tests/fixtures/cli/collections/temporary_reads.mb)
+checks call counts and reuse of a named List. Two [memory tests](../../../crates/memobits-cli/tests/fw07_memory_stability.rs)
+repeat discard and early index exit 2,048 times under a cap. Existing
+negative cases cover escaping loans, writes to temporary places and
+moves out of named owners. Review caught missing cleanup registration
+and a possible move of a named tail. Both paths have regression coverage.
+
+Local checks used two jobs and two test threads with incremental builds
+and debug info disabled. The CLI, F04 and memory suites passed 383, 25
+and 35 tests. The [guide](../../../examples/guide/README.md) passed 348
+tests from source and standalone Wasm. Source, Wasmi, Wasmtime and
+Component execution returned 42.
+The compiler suites passed 495 tests. All six documented example checks
+and eight formatter tests passed. Clippy and formatting checks passed.
+
+```sh
+cargo test --locked -p memobits-cli --test cli --test fw07_memory_stability --test f04_temporary_fields --no-fail-fast
+cargo test --locked -p memobits-cli --test cli --test f04_temporary_fields --test fw07_memory_stability --test examples_documented --test s5_fmt --no-fail-fast
+cargo test --locked -p memobits-analysis -p memobits-ir -p memobits-ownership --no-fail-fast
+cargo clippy --locked -p memobits-analysis --all-targets
+cargo fmt --all -- --check
+```
+
 ### Rust Core collections and byte operations
 
 2026-12-16, baseline `e53bc2a`. The previous package move still embedded

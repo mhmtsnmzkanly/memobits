@@ -2104,7 +2104,27 @@ impl<'a> Builder<'a> {
         self.unit(expr.span)
     }
 
+    // A named tail already has storage. In particular, discarding a block
+    // ending in an outer local must not move that local into a new owner.
+    fn block_returns_call(mut expr: &Expr) -> bool {
+        while let ExprKind::Block(block) = &expr.kind {
+            let Some(tail) = block.tail.as_deref() else {
+                return false;
+            };
+            expr = tail;
+        }
+        matches!(expr.kind, ExprKind::Call { .. })
+    }
+
     fn lower_expression_statement(&mut self, expr: &Expr) {
+        if matches!(expr.kind, ExprKind::Block(_)) && matches!(self.ty(expr), Some(Type::List(_))) {
+            let start = self.owned_locals.len();
+            if self.lower_with_temporary_owner(expr).is_some() {
+                self.end_owned_locals(start, expr.span);
+            }
+            self.owned_locals.truncate(start);
+            return;
+        }
         if matches!(expr.kind, ExprKind::Interpolation(_)) {
             // The staged owner is released with the enclosing scope.
             self.lower_expr(expr);
@@ -2186,6 +2206,15 @@ impl<'a> Builder<'a> {
                     self.lower_concat_initializer(owner, left, &arguments[0], base.span)?;
                     return Some(op(Source::Local(owner), base.span));
                 }
+            }
+        }
+        // Deliver the List before the block releases its own locals.
+        if matches!(base.kind, ExprKind::Block(_)) && Self::block_returns_call(base) {
+            if let Some(ty @ Type::List(_)) = self.ty(base) {
+                let owner = self.hidden_local("temporary List block", ty.clone(), base.span);
+                self.lower_branch_into(base, &(owner, ty))?;
+                self.owned_locals.push(owner);
+                return Some(op(Source::Local(owner), base.span));
             }
         }
         // A propagated String payload, like a call result, needs an owner

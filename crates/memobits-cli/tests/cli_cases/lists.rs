@@ -253,30 +253,12 @@ fn temporary_list_borrows_require_an_explicit_direct_argument() {
 #[test]
 fn list_returns_keep_temporary_gates_and_export_owned_list_results() {
     let f = Fixture::new("memobits-cli");
-    for (body, code, message) in [
-        (
-            "{ make() };",
-            "TE018",
-            "assigned directly to a whole List local",
-        ),
-        ("({ make() }).len();", "TE017", "direct internal List call"),
-        ("({ make() }).get(0);", "TE017", "direct internal List call"),
-        (
-            "let indirect := make; indirect().get(0);",
-            "TE017",
-            "direct internal List call",
-        ),
-        ("make().borrow();", "TE017", "named local owner"),
-    ] {
-        f.write(
-            "list.mb",
-            format!(
-                "use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }} fn main() {{ {body} }}"
-            ),
-        );
-        let diagnostic = err(f.run(&["ownership", "list.mb"]), code);
-        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
-    }
+    f.write(
+        "list.mb",
+        "use alloc::List; fn make() -> List<u8> { [] } fn main() { make().borrow(); }",
+    );
+    let diagnostic = err(f.run(&["ownership", "list.mb"]), "TE017");
+    assert!(diagnostic.contains("named local owner"), "{diagnostic}");
     // A List call result is an ordinary owner since F2: a tail call forwards it.
     f.write(
         "list.mb",

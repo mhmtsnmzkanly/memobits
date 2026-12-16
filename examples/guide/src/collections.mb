@@ -1294,3 +1294,13 @@ test fn list_comprehension_projects_borrowed_elements() {
     assert(squares[1] == 9);
     assert(squares[2] == 1);
 }
+
+// A scalar read keeps the returned List alive until the read completes.
+test fn read_temporary_list_results() {
+    let indirect := temporary_mutable_numbers;
+    let first := match indirect().get(0) { Some(n) => n, None => 0u32 };
+    assert(first == 20u32);
+    assert(({ temporary_mutable_numbers() }).len() == 2u32);
+    assert(indirect().capacity() >= 2u32);
+    { temporary_mutable_numbers() };
+}

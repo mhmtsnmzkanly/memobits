@@ -19,6 +19,12 @@ pub(super) fn temporary_root(expr: &Expr) -> bool {
 }
 
 impl Checker {
+    // Scalar reads cannot lend the temporary beyond the call.
+    pub(super) fn list_scalar_read_receiver(&self, base: &Expr) -> bool {
+        matches!(base.kind, ExprKind::Block(_) | ExprKind::Call { .. })
+            || self.list_read_receiver(base)
+    }
+
     pub(super) fn list_read_receiver(&self, base: &Expr) -> bool {
         match &base.kind {
             ExprKind::Path(path) => path.len() == 1,
@@ -40,15 +46,15 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "capacity() requires a whole List local or a direct internal List call",
+                "capacity() requires a whole List local or a List call or block result",
             );
             return Ty::Error;
         }
-        if !self.list_read_receiver(base) {
+        if !self.list_scalar_read_receiver(base) {
             self.error(
                 17,
                 base.span,
-                "List capacity() requires a local binding or a direct internal List call",
+                "List capacity() requires a local binding or a List call or block result",
             );
         }
         if !arguments.is_empty() {
@@ -65,15 +71,15 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "get() requires a whole List local or a direct internal List call",
+                "get() requires a whole List local or a List call or block result",
             );
             return Ty::Error;
         };
-        if !self.list_read_receiver(base) {
+        if !self.list_scalar_read_receiver(base) {
             self.error(
                 17,
                 base.span,
-                "get() requires a whole List local or a direct internal List call",
+                "get() requires a whole List local or a List call or block result",
             );
         }
         if !is_scalar(&element) {
