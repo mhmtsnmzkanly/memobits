@@ -1,6 +1,6 @@
 # Memobits roadmap and status
 
-Status updated: 2026-12-15. This page answers three questions: what is
+Status updated: 2026-12-16. This page answers three questions: what is
 happening now, what comes next, and what is deliberately later. Binding
 language rules live in [language/rules.md](language/rules.md); the
 feature catalog is [language/feature-inventory.md](language/feature-inventory.md).
@@ -16,8 +16,8 @@ interfaces, not stable cross-language ABIs (see the
 ## Now
 
 The [architecture review](compiler/architecture-modernization/final-report.md)
-covers the changes through D5. Main passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49649958148)
-at `a6b0400`. The next compiler investigation is the
+covers the changes through D5. Main passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49684485689)
+at `b5cc3c3`. The next compiler investigation is the
 [remaining temporary receiver cases](language/known-limits.md#temporary-owners-f04).
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
@@ -91,7 +91,7 @@ Add executable guide coverage before marking it shipped.
 1. Implemented [LSP workspace consistency, references, rename and semantic
    tokens](language/lsp.md) with formatting preserved (L26, WP-07c).
 
-### D. Architecture and optimization (last)
+### D. Architecture and optimization
 
 1. Reused [typed dispatch in analysis](compiler/architecture-modernization/progress.md#d1-typed-dispatch)
    for selected methods, outcomes, host results and operators.
@@ -104,6 +104,14 @@ Add executable guide coverage before marking it shipped.
    declarations (Phase 6) require DG-2, evidence of need and WP-05c
    inlining from Phase 5 before WP-06a can start.
 5. Completed the [WP-09 review](compiler/architecture-modernization/final-report.md) of the final code revision.
+
+### E. Compiler maturity and architecture
+
+The [five-track plan](compiler/architecture-modernization/roadmap-e.md)
+starts with E1.1, the remaining F04 receiver cases. It sequences correctness
+and performance, compiler extraction, IR and parser experiments, gated
+optimization and Rust Core improvements. Research and DG-2 decisions remain
+open.
 
 ## Research list
 

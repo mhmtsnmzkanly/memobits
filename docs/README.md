@@ -17,6 +17,7 @@ docs/
 | I want to ... | Read |
 | --- | --- |
 | resume Memobits development | [roadmap work list](roadmap.md#work-list), [Core and collections next steps](compiler/architecture-modernization/core-and-collections.md#next-steps) |
+| plan compiler and Core work | [Roadmap E](compiler/architecture-modernization/roadmap-e.md) |
 | learn the language and tools as an agent | [developer masterclass](agents/MEMOBITS_DEVELOPER_MASTERCLASS.md) |
 | learn the language by running code | the runnable [guide](../examples/guide/README.md) and the [examples catalog](../examples/README.md) |
 | look up common syntax and current restrictions | [quick reference](language/quick-reference.md), [known limits](language/known-limits.md) |
