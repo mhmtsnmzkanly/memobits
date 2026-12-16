@@ -711,7 +711,7 @@ fn library_collections_recover_rejected_values_in_one_page() {
     // Exercise the library implementations with a host-independent cap.
     // Fill the backing lists directly to avoid quadratic duplicate checks.
     let main = concat!(
-        include_str!("../../memobits-core/packages/collections/src/api.mb"),
+        include_str!("fixtures/legacy-core/collections/src/api.mb"),
         r#"
 fn main() -> i32 {
     map_rejection_keeps_the_value();
@@ -789,6 +789,14 @@ fn set_rejection_differs_from_duplicate() {
     }
 }
 
+fn native_collections(build: &str) -> Fixture {
+    project_fixture(
+        "memobits-native-collections",
+        &format!("[package]\nname='app'\n[host.cli]\nentry='main::run'\n{build}"),
+        &[],
+    )
+}
+
 fn collections_consumer(name: &str, imports: &str) -> Fixture {
     collections_with_build(name, imports, "allocator='fixed'\nfixed_heap_pages=1")
 }
@@ -797,11 +805,11 @@ fn collections_with_build(name: &str, imports: &str, build: &str) -> Fixture {
     let project = Fixture::new(name);
     project.write(
         "lib/project.toml",
-        include_str!("../../memobits-core/packages/collections/project.toml"),
+        include_str!("fixtures/legacy-core/collections/project.toml"),
     );
     project.write(
         "lib/src/api.mb",
-        include_str!("../../memobits-core/packages/collections/src/api.mb"),
+        include_str!("fixtures/legacy-core/collections/src/api.mb"),
     );
     project.write(
         "project.toml",
@@ -928,6 +936,19 @@ fn run() -> i32 {
     assert(users.len() == 8);
     let retry := users.try_insert_entry(rejected);
     assert(retry.is_none());
+    let empty: (User, string)? = None;
+    assert(users.try_insert_entry(empty).is_none());
+    let duplicate := User { id: 99, name: "incoming".concat("") };
+    let other := "other".concat("");
+    let pending: (User, string)? = Some((duplicate, other));
+    match users.try_insert_entry(pending) {
+        Some(pair) => {
+            assert(pair.0.name.starts_with("incoming"));
+            assert(pair.1.starts_with("other"));
+        },
+        None => assert(false),
+    }
+    assert(users.len() == 9);
 
     let query := User { id: 99, name: "query".concat("") };
     assert(users.contains(query.borrow()));
@@ -1281,11 +1302,7 @@ fn public_collections_recover_after_fixed_pool_refusal() {
         "memobits-source-collections",
         "'api::Queue','api::IntSet','api::IntMap'",
     );
-    project.write(
-        "src/main.mb",
-        r#"use containers;
-        use containers::{Queue, IntSet, IntMap};
-
+    let body = r#"
         fn under_pressure(q: share Queue<string>, s: share IntSet, m: share IntMap<string>) {
             // Six live blocks occupy 63 KiB. The three collections already
             // hold 256 bytes each, leaving less than one growth request.
@@ -1355,19 +1372,26 @@ fn public_collections_recover_after_fixed_pool_refusal() {
             assert(m.remove(mc));
             assert(s.contains(sc));
             42
-        }"#,
+        }"#;
+    let native = native_collections("allocator='fixed'\nfixed_heap_pages=1");
+    native.write("src/main.mb", body);
+    project.write(
+        "src/main.mb",
+        format!("use containers; use containers::{{Queue, IntSet, IntMap}};\n{body}"),
     );
-    let bytes = project.artifact("collections.wasm");
-    assert!(!shape(&bytes).grows);
-    for args in [
-        &["run"][..],
-        &["run", "collections.wasm"],
-        #[cfg(feature = "wasmtime")]
-        &["exec", "collections.wasm"],
-    ] {
-        let run = project.run(args);
-        succeeds(&run);
-        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    for project in [native, project] {
+        let bytes = project.artifact("collections.wasm");
+        assert!(!shape(&bytes).grows);
+        for args in [
+            &["run"][..],
+            &["run", "collections.wasm"],
+            #[cfg(feature = "wasmtime")]
+            &["exec", "collections.wasm"],
+        ] {
+            let run = project.run(args);
+            succeeds(&run);
+            assert_eq!(stdout(&run), "Result: i32(42)\n");
+        }
     }
 }
 
@@ -1378,11 +1402,7 @@ fn public_collections_handle_host_growth_limits() {
         "'api::Queue','api::IntSet','api::IntMap'",
         "allocator='growable'\nstack_size=10240",
     );
-    project.write(
-        "src/main.mb",
-        r#"use containers;
-        use containers::{Queue, IntSet, IntMap};
-
+    let body = r#"
         fn run() -> i32 {
             // Keep 40 KiB live beside the 10 KiB stack. After filling all
             // three collections, even the smallest growth needs another page.
@@ -1437,50 +1457,57 @@ fn public_collections_handle_host_growth_limits() {
                     2
                 },
             }
-        }"#,
+        }"#;
+    let native = native_collections("allocator='growable'\nstack_size=10240");
+    native.write("src/main.mb", body);
+    project.write(
+        "src/main.mb",
+        format!("use containers; use containers::{{Queue, IntSet, IntMap}};\n{body}"),
     );
-    let bytes = project.artifact("growable.wasm");
-    let layout = shape(&bytes);
-    assert!(layout.grows);
-    assert_eq!(layout.memory.unwrap().0, 1);
-    let engine = wasmtime::Engine::default();
-    let module = wasmtime::Module::new(&engine, &bytes).unwrap();
-    let interpreter = wasmi::Engine::default();
-    let interpreted = wasmi::Module::new(&interpreter, &bytes).unwrap();
-    for (pages, expected) in [(1, 1), (2, 2)] {
-        let limit = pages * 65_536;
-        let limits = wasmtime::StoreLimitsBuilder::new()
-            .memory_size(limit)
-            .build();
-        let mut store = wasmtime::Store::new(&engine, limits);
-        store.limiter(|limits| limits);
-        let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
-        let run = instance
-            .get_typed_func::<(), i32>(&mut store, "main")
-            .unwrap();
+    for project in [native, project] {
+        let bytes = project.artifact("growable.wasm");
+        let layout = shape(&bytes);
+        assert!(layout.grows);
+        assert_eq!(layout.memory.unwrap().0, 1);
+        let engine = wasmtime::Engine::default();
+        let module = wasmtime::Module::new(&engine, &bytes).unwrap();
+        let interpreter = wasmi::Engine::default();
+        let interpreted = wasmi::Module::new(&interpreter, &bytes).unwrap();
+        for (pages, expected) in [(1, 1), (2, 2)] {
+            let limit = pages * 65_536;
+            let limits = wasmtime::StoreLimitsBuilder::new()
+                .memory_size(limit)
+                .build();
+            let mut store = wasmtime::Store::new(&engine, limits);
+            store.limiter(|limits| limits);
+            let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+            let run = instance
+                .get_typed_func::<(), i32>(&mut store, "main")
+                .unwrap();
 
-        let limits = wasmi::StoreLimitsBuilder::new().memory_size(limit).build();
-        let mut interpreted_store = wasmi::Store::new(&interpreter, limits);
-        interpreted_store.limiter(|limits| limits);
-        let interpreted_instance = wasmi::Linker::new(&interpreter)
-            .instantiate_and_start(&mut interpreted_store, &interpreted)
-            .unwrap();
-        let interpret = interpreted_instance
-            .get_typed_func::<(), i32>(&interpreted_store, "main")
-            .unwrap();
+            let limits = wasmi::StoreLimitsBuilder::new().memory_size(limit).build();
+            let mut interpreted_store = wasmi::Store::new(&interpreter, limits);
+            interpreted_store.limiter(|limits| limits);
+            let interpreted_instance = wasmi::Linker::new(&interpreter)
+                .instantiate_and_start(&mut interpreted_store, &interpreted)
+                .unwrap();
+            let interpret = interpreted_instance
+                .get_typed_func::<(), i32>(&interpreted_store, "main")
+                .unwrap();
 
-        for i in 0..4 {
-            let native = run
-                .call(&mut store, ())
-                .unwrap_or_else(|error| panic!("Wasmtime, {pages} page(s), call {i}: {error:?}"));
-            let guest = interpret
-                .call(&mut interpreted_store, ())
-                .unwrap_or_else(|error| panic!("Wasmi, {pages} page(s), call {i}: {error:?}"));
-            assert_eq!(
-                (native, guest),
-                (expected, expected),
-                "(Wasmtime, Wasmi), {pages} page(s), call {i}"
-            );
+            for i in 0..4 {
+                let native = run.call(&mut store, ()).unwrap_or_else(|error| {
+                    panic!("Wasmtime, {pages} page(s), call {i}: {error:?}")
+                });
+                let guest = interpret
+                    .call(&mut interpreted_store, ())
+                    .unwrap_or_else(|error| panic!("Wasmi, {pages} page(s), call {i}: {error:?}"));
+                assert_eq!(
+                    (native, guest),
+                    (expected, expected),
+                    "(Wasmtime, Wasmi), {pages} page(s), call {i}"
+                );
+            }
         }
     }
 }
@@ -1491,9 +1518,18 @@ fn key_map_updates_are_exclusive_and_release_the_map_after_the_call() {
         "memobits-source-key-map-update",
         "'api::KeyIdentity','api::KeyMap'",
     );
-    let header = r#"use containers;
-use containers::{KeyIdentity, KeyMap};
-type User { id: u32, name: string }
+    check_key_updates(
+        project,
+        "use containers; use containers::{KeyIdentity, KeyMap};",
+    );
+    let native = native_collections("allocator='fixed'\nfixed_heap_pages=1");
+    check_key_updates(native, "");
+}
+
+fn check_key_updates(project: Fixture, imports: &str) {
+    let header = format!(
+        "{imports}\n{}",
+        r#"type User { id: u32, name: string }
 extend User of KeyIdentity {
     fn key_id(borrow self) -> u32 { self.id }
 }
@@ -1505,7 +1541,8 @@ fn append(value: share string) -> u32 {
     value.push_str("!");
     value.len()
 }
-"#;
+"#
+    );
     project.write(
         "src/main.mb",
         format!(

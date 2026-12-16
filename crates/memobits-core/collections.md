@@ -1,29 +1,29 @@
 # List-backed collections
 
-This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set`,
+Core provides `Queue<T>`, `IntSet`, `IntMap<V>`, `Set`,
 `Map`, `KeyIdentity`, `KeySet<T>`, `KeyMap<K, V>`, `KeyEquality`, `EqSet<T>` and `EqMap<K, V>`.
 It uses Core List storage in the consuming application's allocation mode.
-The [guide manifest](../../../../examples/guide/project.toml) and
-[collection tests](../../../../examples/guide/src/collections.mb) are a runnable
+The [guide manifest](../../examples/guide/project.toml) and
+[collection tests](../../examples/guide/src/collections.mb) are a runnable
 consumer. From the repository root, run
 
 ```sh
 mb test --project examples/guide/project.toml collections::
 ```
 
-## Using the embedded collections
+## Using Core collections
 
 All eleven public names above are available without a dependency or a `use`
 declaration. The compiler loads the basic collections and custom-key collections
-independently. Explicit package imports remain available for existing clients.
-See the [standalone declarations in the guide](../../../../examples/guide/src/core_collections.mb).
+independently.
+See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
 When a collection crosses a module boundary, use the same type source on
 both sides. For example, if a function returns a Queue from an explicit
-dependency, import that same Queue in the caller. To switch to the embedded
+dependency, import that same Queue in the caller. To switch to the Core
 type, remove the explicit Queue imports from both modules. The two types
-have distinct identities even when their source code is identical.
+have distinct identities even when their APIs match.
 
 Existing `alloc::List` and `alloc::Box` imports remain valid. The `alloc`
 module does not export the collection library. For unsigned `u32` keys use
@@ -68,9 +68,6 @@ assert(counts.get_or("a".borrow(), 0) == 2);
 
 Lookup and removal borrow the search key. Insertion consumes the incoming
 string. A duplicate keeps the stored string and releases the incoming one.
-For an explicit source dependency, list `"api::Map"` and `"api::Set"` in
-`import`, then write both `use containers;` for methods and
-`use containers::{Map, Set};` for the types.
 
 ## Identifying records by a stable number
 
@@ -81,19 +78,7 @@ distinct even when their display names match. The set scans the identifiers
 linearly. Never use a hash that can collide as the identifier, since the
 set does no further comparison.
 
-To use the optional source package in a project beside `crates`, add the following to its manifest.
-
-```toml
-[dependencies.containers]
-type = "source"
-path = "../crates/memobits-core/packages/collections"
-import = ["api::KeyIdentity", "api::KeySet"]
-```
-
 ```mb
-use containers;
-use containers::{KeyIdentity, KeySet};
-
 type User { id: u32, revision: u32 }
 extend User of KeyIdentity {
     fn key_id(borrow self) -> u32 { self.id }
@@ -116,13 +101,10 @@ first record when identities match and releases the duplicate. Use
 ## Mapping a record to a value
 
 Use `KeyMap<K, V>` when a record implementing `KeyIdentity` identifies a
-separate value. Add `"api::KeyMap"` to the import list above. In this
-example the revision changes, but the user ID stays the same.
+separate value. In this example the revision changes, but the user ID
+stays the same.
 
 ```mb
-use containers;
-use containers::{KeyIdentity, KeyMap};
-
 type User { id: u32, revision: u32 }
 extend User of KeyIdentity {
     fn key_id(borrow self) -> u32 { self.id }
@@ -163,7 +145,7 @@ fn main() -> i32 {
   without running the writer. The writer can change the stored value.
   It cannot keep the loan, mutate captures or access the map again during
   the call. The original key, length and capacity stay unchanged. Use
-  `put` to replace a value. See the [runnable example](../../../../examples/guide/src/collections.mb).
+  `put` to replace a value. See the [runnable example](../../examples/guide/src/collections.mb).
 - `try_put` returns `None` after insertion or replacement. An existing ID
   keeps its original key and needs no extra slot. If storage for a new
   entry is refused, the map stays unchanged and the caller gets
@@ -180,8 +162,7 @@ through `entry.0` and `entry.1` inside the `Some` branch instead.
 
 ## Comparing keys directly
 
-Only for an explicit dependency, import `"api::KeyEquality"`, `"api::EqSet"` and `"api::EqMap"` from the
-source package. The [ticket example](../../../../examples/guide/src/collections.mb)
+The [ticket example](../../examples/guide/src/collections.mb)
 compares every bit of a 64-bit number and ignores the display label.
 Implement `KeyEquality` with `type Other = Self;` and a `key_eq` method
 taking two borrowed keys of that type. Use a deterministic, reflexive,
@@ -212,38 +193,8 @@ moves and each live entry is visited once unless the callback stops.
 Queues visit oldest first. Sets and maps visit in insertion order.
 A duplicate or replacement keeps its position. Removing an entry leaves
 the rest in order. Inserting it again appends it. Reserve, growth and
-shrink preserve the order. See the [Core checks](../../../../examples/guide/src/core_collections.mb)
-and [ticket example](../../../../examples/guide/src/collections.mb).
-
-## Importing a queue from an explicit source dependency
-
-For a project beside the `crates` directory, add this dependency to
-its project.toml. Adjust the relative path for other locations.
-
-```toml
-[dependencies.containers]
-type = "source"
-path = "../crates/memobits-core/packages/collections"
-import = ["api::Queue"]
-```
-
-Import the package for its methods and the selected type for its name.
-
-```mb
-use containers;
-use containers::Queue;
-
-fn run() -> i32 {
-    var queue: Queue<i32> = Queue::with_capacity(1);
-    queue.enqueue(42);
-    match queue.dequeue() { Some(value) => value, None => 0 }
-}
-```
-
-Use the default bundled source mode. The current binary package format cannot
-represent these generic exports. Both external linking and a separate library
-build reject this manifest with PE006. A consuming application can still
-build standalone Wasm.
+shrink preserve the order. See the [Core checks](../../examples/guide/src/core_collections.mb)
+and [ticket example](../../examples/guide/src/collections.mb).
 
 ## Storage and failure
 
@@ -263,13 +214,3 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
   integer because `i32` values are copied.
 - `Set<string>.try_insert` returns `(true, None)` on insertion,
   `(false, None)` on a duplicate and `(false, Some(value))` on refusal.
-
-## Checking the source package
-
-```sh
-mb analyze-project --project crates/memobits-core/packages/collections/project.toml --lib
-```
-
-This checks the source exports. Run the guide tests above for execution and
-ownership coverage. `mb check --lib` also checks the binary Wasm ABI, which
-cannot represent this package's generic exports (PE006).

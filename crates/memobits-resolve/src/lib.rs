@@ -28,8 +28,8 @@ use memobits_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolReference, SymbolTable};
 
-use memobits_core::source;
-pub use memobits_core::source::COLLECTIONS as CORE_COLLECTIONS_MODULE;
+use memobits_core::library;
+pub use memobits_core::library::COLLECTIONS as CORE_COLLECTIONS_MODULE;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
@@ -193,7 +193,7 @@ impl Resolution {
     /// A Core receiver retains its public methods when its type is inferred.
     /// External packages still need a direct module import.
     pub fn inherent_scope(&self, caller: &str, owner: &str) -> bool {
-        source::lookup(owner).is_some()
+        library::lookup(owner).is_some()
             || self
                 .module_imports
                 .get(caller)
@@ -243,7 +243,7 @@ pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     if let Some(name) = path.strip_prefix("core::ops::") {
         return Some(("core::ops".into(), name.into()));
     }
-    if let Some((module, name)) = source::split(path) {
+    if let Some((module, name)) = library::split(path) {
         return Some((module.path.into(), name.into()));
     }
     // Prefer the longest known module prefix; remaining segments may name an
@@ -287,7 +287,7 @@ pub fn expand_package_path(
     let joined = path.join("::");
     if joined == "core::ops"
         || joined.starts_with("core::ops::")
-        || source::split(&joined).is_some()
+        || library::split(&joined).is_some()
         || joined == "alloc"
         || joined.starts_with("alloc::")
         || joined.starts_with("self::")
@@ -329,10 +329,12 @@ pub fn expand_package_path(
     }
 }
 pub(crate) fn is_core_module(name: &str) -> bool {
-    name == "core::ops" || source::lookup(name).is_some()
+    name == "core::ops" || library::lookup(name).is_some()
 }
 pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
-    virtual_source(name).is_some() || project.modules.iter().any(|item| item.name == name)
+    library::lookup(name).is_some()
+        || virtual_source(name).is_some()
+        || project.modules.iter().any(|item| item.name == name)
 }
 
 /// Follow a variant's type aliases in their defining modules. The references
@@ -706,7 +708,7 @@ fn resolve_with_packages(
                 }
             }
         }
-        let mut module_prelude = if source::lookup(&module).is_some() {
+        let mut module_prelude = if library::lookup(&module).is_some() {
             BTreeMap::new()
         } else {
             packages
@@ -717,7 +719,7 @@ fn resolve_with_packages(
         // Offer Core names to the checker without loading any library. Project
         // bindings, imports and manifest aliases always take precedence.
         let mut checker_prelude = module_prelude.clone();
-        for library in source::MODULES.iter() {
+        for library in library::MODULES.iter() {
             for &name in library.names {
                 if !names.contains(name) && !checker_prelude.contains_key(name) {
                     checker_prelude.insert(name.to_owned(), format!("{}::{name}", library.path));
@@ -948,7 +950,7 @@ fn resolve_with_packages(
         // name an existing project module or a source package export.
         let mut qualified_overrides = BTreeMap::new();
         qualified.retain_mut(|(path, site, _)| {
-            let Some((library, item)) = source::split(path) else {
+            let Some((library, item)) = library::split(path) else {
                 return true;
             };
             if site.shadowed {

@@ -5,18 +5,21 @@ dependency on syntax, typed IR, the runtime or a host. Only the backend
 requires the optional `wasm-encoder` feature. The guest receives ordinary
 Wasm instructions with no dynamic registry or separate Core binary.
 
-## Embedded Memobits source
+## Generic Core operations
 
-The [source catalog](src/source.rs) embeds all public types and interfaces
-from [collections](packages/collections/README.md) and
-[byte I/O](packages/byte_io/README.md). The resolver loads the basic
-collections, custom-key collections and byte helpers independently on demand.
-Each uses ordinary Memobits type checking, ownership checks and code generation.
-Rebuild the compiler after editing the package sources. Existing applications
-using only Core names need no manifest changes. For an explicit source
-dependency, update its path relative to the consuming manifest to point into
-`crates/memobits-core/packages/`. Keep the imports for that dependency on
-both sides of a module boundary to preserve nominal identity.
+The Rust [catalog](src/library/mod.rs) supplies [collections](collections.md)
+and [fixed-buffer byte I/O](byte-io.md). Basic collections, custom keys and
+byte operations load independently when selected. The [syntax adapter](../memobits-syntax/src/core_library.rs)
+constructs generic declarations directly. Its diagnostic labels are never
+parsed. Type inference, interface selection, loans, cleanup and Wasm emission
+use the same passes as user methods. No Memobits source or package manifest
+is embedded or read for these operations.
+
+Edit [collection policies](src/library/collections.rs) or [byte formats](src/library/bytes.rs)
+and rebuild the CLI. Core names need no imports. When migrating from an
+explicit dependency, remove its manifest entry and imports together across
+all modules. Independently supplied packages retain distinct type identities.
+The CLI tests keep frozen pre-migration packages for compatibility checks.
 
 ## Extension contract
 

@@ -28,7 +28,7 @@ reachable known List constructor requests, Box payloads and selected String
 operations. It is not a bound on dynamic allocation or loop counts.
 The [guide collections](../../../examples/guide/src/collections.mb) demonstrate
 fallible operations on List-backed queues, integer sets and integer-keyed maps.
-The compiler embeds the same source for direct use of `Queue<T>`, `IntSet`,
+Core directly supplies `Queue<T>`, `IntSet`,
 `IntMap<V>`, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
 `Map<i32, i32>` without a dependency declaration. See the
 [Core examples](../../../examples/guide/src/core_collections.mb).
@@ -53,7 +53,7 @@ local verification in the [ledger](progress.md) for scoped `KeyMap.read` and
 | 2. Mutable access | Implemented in [B13 step 2](progress.md#b13-step-2-scoped-mutation). The [guide](../../../examples/guide/src/collections.mb) and [fixed-pool tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover a writer receiving `share V`, missing keys, early return and later reuse. Primitive projection shares require an immediate argument. |
 | 4. General equality | Implemented in [B13 step 4](progress.md#b13-step-4-general-equality). `KeyEquality` uses an associated `Other = Self` because `Self` in an interface declaration produces SE002. The [rules](../../language/rules.md) require a stable equivalence relation. Existing ID collections retain their API. |
 | 5. Hashing | [Demand reviewed](#hashing-demand-decision). Deferred pending an application bottleneck. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
-| 6. Iteration | Implemented [scoped visits](../../../crates/memobits-core/packages/collections/README.md#visiting-entries-in-order). List and array loops copy copyable elements and lend other supported elements. The [exit tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover invalidation, early stop, break, return and cleanup. |
+| 6. Iteration | Implemented [scoped visits](../../../crates/memobits-core/collections.md#visiting-entries-in-order). List and array loops copy copyable elements and lend other supported elements. The [exit tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover invalidation, early stop, break, return and cleanup. |
 | 7. Ordering | Implemented [insertion order and FIFO](../../../examples/guide/src/core_collections.mb). Replacement preserves position, removal preserves relative order, reinsertion appends and capacity changes keep order. |
 | 8. Measurement | See [B13 step 8](progress.md#b13-step-8-collection-measurements) for repeated release builds and same-instance execution in Wasmi and Wasmtime. |
 | 9. MEM-01 acceptance | The [review](#mem-01-acceptance-review) covers source, bundled, external and component builds, including limits of automatic sizing. |
@@ -73,7 +73,7 @@ give the tested revisions and commands.
 | Allocation policy | [Language rules](../../language/rules.md#11-memory-and-platform-layers) distinguish growable memory from a bounded reusable pool. [Allocation tests](../../../crates/memobits-cli/tests/alloc_layer.rs) inspect the memory limits and instructions of Core programs and Components, including a program that needs no allocator. |
 | Bounded sizing | The [estimator](../../../crates/memobits-wasm/src/lib.rs) walks reachable calls and closures from exports. It accounts for constant List capacity requests, boxes, recognized String sizes, allocator headers and size classes. Count an integer literal or named constant at each direct call if the callee passes the immutable parameter straight to `List::with_capacity`. This includes Queue and IntSet constructors. Unknown sizes use the minimum pool or an explicit page count. The tests cover an unreachable capacity request, a block crossing a page boundary, a large Box and a closure environment. This is an estimate of recognized requests. It does not bound arbitrary recursion, dynamic capacities or the number of live instances in a loop. |
 | Refusal and reuse | The [allocation suite](../../../crates/memobits-cli/tests/alloc_layer.rs) checks trapping constructors, `try_reserve`, rejected queue elements, map pairs, duplicate sets and successful retries after pressure subsides. It repeats release of nested Lists, recursive boxes, heap text and callback temporaries in fixed pools. [Repeated calls](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs) exercise both engines under a host limit. |
-| Legacy access | The same suite checks unqualified List and Box, direct imports of both, qualified and grouped List imports, user names, embedded and explicit collection identities. |
+| Legacy access | The same suite checks unqualified List and Box, direct imports of both, qualified and grouped List imports, user names, Core and explicit collection identities. |
 | Source policy | [Fixed package tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs) check explicit conflicts for local and external source packages. An external source library inherits fixed memory from the root. Check page-count conflicts and agreement for both edge kinds. The scalar-only root has no memory section. Its List-using sidecar has fixed memory. The [package policy](../../language/package-dependencies.md) distinguishes auto-sized inline storage from an independently capped sidecar. |
 | Binary transfers | The package suite checks String and nested List refusal on either side, repeated UTF-8 transfers, chunk boundaries, aggregate result cleanup, argument exits and error propagation. Inspect memory bounds and the absence of `memory.grow` in the root, embedded library and external sidecar. The [link check](../../../crates/memobits-cli/src/artifacts.rs) walks nested bundled packages and rejects growth in a fixed build. |
 | Components and host limits | [Fixed List runs](../../../examples/topics/fixed-list/README.md) exercise source, standalone Wasm and Component execution. The allocation suite inspects nested Core code in the Component. With growth enabled it forces allocation refusal at one page and successful growth at two pages in a separate queue, set and map fixture on both engines. |
@@ -187,7 +187,7 @@ the separate user-defined `Add` path. Measure Wasm size and imports, and
 introduce shared helpers only where they have measurable value.
 
 - **MEM-01 — Allocation and growth policy.** The fixed reusable pool,
-  embedded List-backed collections, migration diagnostics and fallible
+  Core List-backed collections, migration diagnostics and fallible
   collection operations have regression coverage for static size estimates, rejected
   values, capacity guards, reuse, exhaustion and nested cleanup.
   With growth disabled require fixed memory and no memory.grow across source,
@@ -291,12 +291,11 @@ modules reserve a bounded reusable pool when needed. See the
 
 ### List-backed Core collections
 
-The resolver makes [embedded collection types](../../../examples/guide/src/core_collections.mb)
-available on demand. The [explicit source dependency](../../../crates/memobits-core/packages/collections/README.md)
-uses the same implementation. Both paths use ordinary type checking and
-method resolution. No extra host imports are required.
+The resolver loads [Core collections](../../../crates/memobits-core/collections.md)
+on demand. The Rust implementation shares storage operations across families
+and selects the comparison and refusal behavior for each key policy.
+No extra host imports are required.
 
-In the [source package](../../../crates/memobits-core/packages/collections/README.md),
 `Set<i32>` and `Map<i32, i32>` use `new_i32()` and `with_capacity_i32(n)`.
 Other variants use `new()` and `with_capacity(n)`. Separate names avoid
 ME005 and preserve type inference for existing text constructors. Capacity
@@ -361,14 +360,13 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
 
 ## Collection reference
 
-- The [Core catalog](../../../crates/memobits-core/src/source.rs) supplies
-  [collections](../../../crates/memobits-core/packages/collections/src/api.mb) and
-  [byte I/O](../../../crates/memobits-core/packages/byte_io/src/api.mb) to the
-  [resolver](../../../crates/memobits-resolve/src/lib.rs). Rebuild the CLI
-  after library edits. The `Core key collections.` marker separates two
-  independently loaded modules. The explicit package still uses the complete file.
+- The [Core catalog](../../../crates/memobits-core/src/library/mod.rs) groups
+  [collections](../../../crates/memobits-core/src/library/collections.rs) and
+  [byte I/O](../../../crates/memobits-core/src/library/bytes.rs) by use.
+  A [syntax adapter](../../../crates/memobits-syntax/src/core_library.rs)
+  emits declarations without lexing or parsing. Rebuild the CLI after edits.
 - Core includes both key interfaces, their maps and sets and the byte types.
-  Embedded and imported versions have distinct identities. Keep the same
+  Core and imported versions have distinct identities. Keep the same
   type source across module boundaries. See the
   [guide](../../../examples/guide/src/collections.mb) and the
   [explicit dependency tests](../../../crates/memobits-cli/tests/alloc_layer.rs).

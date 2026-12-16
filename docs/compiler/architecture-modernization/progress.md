@@ -28,15 +28,55 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### Rust Core collections and byte operations
+
+2026-12-16, baseline `e53bc2a`. The previous package move still embedded
+Memobits source. The [Rust catalog](../../../crates/memobits-core/src/library/mod.rs)
+now builds all thirteen public types and interfaces on demand. The
+[adapter](../../../crates/memobits-syntax/src/core_library.rs) supplies
+locations and generic declarations without parsing source. The existing
+type, ownership, specialization and Wasm passes handle the resulting calls.
+No guest import, allocator policy or language rule changed. Scans remain
+linear and queue removal still shifts subsequent elements.
+
+The old manifests and code are frozen CLI test inputs. The
+[API comparison](../../../crates/memobits-resolve/tests/core_api.rs)
+checks nominal layouts, parameters, bounds, receiver modes and return types
+against those fixtures. The [allocation tests](../../../crates/memobits-cli/tests/alloc_layer.rs)
+exercise both implementations under fixed and growable limits, including
+empty and duplicate retries and callback restrictions. The
+[guide](../../../examples/guide/src/core_collections.mb) passes an owned
+queue element to a cursor and checks a failed read before a successful read.
+
+Local Linux verification used two build jobs, two test threads, disabled
+incremental compilation and no debug info. Commands from the repository root
+
+```sh
+cargo test --locked -p memobits-core -p memobits-resolve -p memobits-analysis -p memobits-syntax --no-fail-fast
+cargo test --locked -p memobits-cli --test alloc_layer --test byte_io --no-fail-fast
+cargo test --locked -p memobits-cli --test examples_documented --test s5_fmt --no-fail-fast
+cargo clippy --locked -p memobits-core -p memobits-syntax -p memobits-resolve -p memobits-analysis -p memobits-cli --all-targets
+cargo package --offline --allow-dirty -p memobits-core
+cargo build --locked -p memobits-cli
+python3 -B docs/compiler/architecture-modernization/compare_maps.py target/debug/mb
+```
+
+All 595 compiler tests passed. The CLI suites passed 45 allocation tests,
+7 byte I/O tests, 6 documented example checks and 8 formatter tests. The
+[guide commands](../../../examples/guide/README.md) passed 347 tests both
+from source and standalone Wasm. Source, Wasmi, Wasmtime and Component
+runs returned `Ok(i32(42))`. All eight map comparisons returned the expected
+hit count. The packaged crate built independently with 25 files and no
+`.mb` sources. Clippy and `cargo fmt --all -- --check` passed.
+
 ### Core package location
 
 2026-12-15, baseline `6586635`. All 13 public names are available through
-Core. The [collections](../../../crates/memobits-core/packages/collections/README.md)
-and [byte helpers](../../../crates/memobits-core/packages/byte_io/README.md)
-now live inside the Core crate. The source and manifests are unchanged.
-The guide and formatter fixtures need no copy of either dependency.
-Explicit package consumers must update paths relative to their manifests.
-Commands below use the current paths for those packages.
+Core. The [collections](../../../crates/memobits-core/collections.md)
+and [byte helpers](../../../crates/memobits-core/byte-io.md)
+were moved into the Core crate at that revision. The Rust implementation
+above supersedes this step. The historical package commands below now refer
+to the compatibility fixtures.
 
 Local verification with the default CLI passed all 60 tests in
 `cargo test --locked -p memobits-cli --test alloc_layer --test byte_io --test s5_fmt --no-fail-fast`.
@@ -60,10 +100,10 @@ research list links the proposals for review.
 ### Embedded source libraries
 
 2026-12-15, baseline `d3bab4d` after the [examples CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49661557861).
-The owner requested promotion of mature library APIs. The [Core catalog](../../../crates/memobits-core/src/source.rs)
-supplies all eleven public collection names and both byte types from the same
+The owner requested promotion of mature library APIs. The previous catalog
+supplied all eleven public collection names and both byte types from the same
 tested sources. The five existing collection names, the custom-key group and
-byte ranges load independently. The [guide](../../../examples/guide/project.toml)
+byte ranges loaded independently. The [guide](../../../examples/guide/project.toml)
 now has no dependencies. Explicit imports retain their package identity.
 
 Astra's review identified inference across module boundaries, interface and
@@ -79,8 +119,8 @@ features, incremental compilation disabled and debug info disabled.
 ```sh
 cargo test --locked -p memobits-core -p memobits-resolve -p memobits-analysis --no-fail-fast
 cargo test --locked -p memobits-cli --test byte_io --test alloc_layer --test examples_documented --no-fail-fast
-mb analyze-project --project crates/memobits-core/packages/collections/project.toml --lib
-mb analyze-project --project crates/memobits-core/packages/byte_io/project.toml --lib
+mb analyze-project --project crates/memobits-cli/tests/fixtures/legacy-core/collections/project.toml --lib
+mb analyze-project --project crates/memobits-cli/tests/fixtures/legacy-core/byte_io/project.toml --lib
 mb test --project examples/guide/project.toml
 ```
 
@@ -311,7 +351,7 @@ cargo fmt --all -- --check && cargo test --locked -p memobits-package-abi && car
 
 ### B15 Byte views and endian cursors
 
-2026-12-15, baseline `c84e68d`. The [source package](../../../crates/memobits-core/packages/byte_io/README.md)
+2026-12-15, baseline `c84e68d`. The [source package](../../../crates/memobits-core/byte-io.md)
 uses private checked offsets and a fresh array loan per call. The
 [guide](../../../examples/guide/src/byte_io_examples.mb) covers empty
 and invalid ranges, ordered visits, unaligned access, byte order and
@@ -322,7 +362,7 @@ the view and cursor separately.
 ```sh
 cargo test --locked -p memobits-cli --test byte_io --test list_builders --test alloc_layer --test check_cli --no-fail-fast
 cargo build --locked -p memobits-cli
-target/debug/mb fmt --check --project crates/memobits-core/packages/byte_io/project.toml
+target/debug/mb fmt --check --project crates/memobits-cli/tests/fixtures/legacy-core/byte_io/project.toml
 target/debug/mb check --project examples/guide/project.toml
 target/debug/mb test --project examples/guide/project.toml byte_cursor
 cargo clippy --locked -p memobits-cli --tests -- -D warnings
@@ -412,7 +452,7 @@ including six corpus tests. The following checks also passed.
 - `cargo test --locked -p memobits-cli --test fixed_memory_packages --test alloc_layer --no-fail-fast`
   and `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast`
   (72 targeted default tests and 1,215 light CLI tests).
-- `mb fmt --check --project crates/memobits-core/packages/collections/project.toml` and the
+- `mb fmt --check --project crates/memobits-cli/tests/fixtures/legacy-core/collections/project.toml` and the
   [guide commands](../../../examples/guide/README.md). The guide passed
   all 338 tests from source and from emitted Wasm. Source, core Wasm
   on both engines and the Wasmtime Component returned `Ok(i32(42))`.
@@ -516,7 +556,7 @@ retained. Neither engine needed more pages after the first call.
 ### B13 steps 6 and 7 ordered visits
 
 2026-12-15, baseline `948000b`. Preserve array and List loops, including
-temporary owner cleanup on break and return. Add [visitors](../../../crates/memobits-core/packages/collections/README.md#visiting-entries-in-order)
+temporary owner cleanup on break and return. Add [visitors](../../../crates/memobits-core/collections.md#visiting-entries-in-order)
 for all eleven queue, set and map variants. A visitor may update independent
 captures. It borrows each item or key/value pair until callback return.
 A false result stops traversal. Reserve and shrink preserve insertion
@@ -546,7 +586,7 @@ cargo test --locked -p memobits-wasm
 cargo clippy --locked -p memobits-wasm --all-targets -- -D warnings
 cargo clippy --locked -p memobits-cli --test alloc_layer -- -D warnings
 cargo build --locked -j2 -p memobits-cli
-target/debug/mb fmt --check --project crates/memobits-core/packages/collections/project.toml
+target/debug/mb fmt --check --project crates/memobits-cli/tests/fixtures/legacy-core/collections/project.toml
 target/debug/mb test --project examples/guide/project.toml collections:: | tail -1
 target/debug/mb test --project examples/apps/lru-cache/project.toml | tail -1
 cargo test --locked -p memobits-cli --test alloc_layer collection_visits
@@ -615,7 +655,7 @@ not performance guarantees.
 ### B13 step 4 general equality
 
 2026-12-15, baseline `fcfb69d`. Add `KeyEquality`, `EqSet` and `EqMap` to
-the explicit [source package](../../../crates/memobits-core/packages/collections/README.md).
+the explicit [source package](../../../crates/memobits-core/collections.md).
 Use an associated type for the second borrowed operand. The implementer
 guarantees stable equivalence. Preserve the separate ID path. Check
 unequal high bits, equal representations, original key retention,
@@ -638,7 +678,7 @@ cargo fmt --all -- --check
 cargo test --locked -j2 -p memobits-cli --test alloc_layer
 cargo clippy --locked -p memobits-cli --test alloc_layer -- -D warnings
 cargo build --locked -j2 -p memobits-cli
-target/debug/mb fmt --check --project crates/memobits-core/packages/collections/project.toml
+target/debug/mb fmt --check --project crates/memobits-cli/tests/fixtures/legacy-core/collections/project.toml
 target/debug/mb test --project examples/guide/project.toml collections:: | tail -1
 cargo test --locked -p memobits-cli --test alloc_layer equality_keys
 ```
@@ -669,7 +709,7 @@ standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
 cargo fmt --all -- --check
 cargo build --locked -j2 -p memobits-cli
 target/debug/mb test --project examples/guide/project.toml key_map_
-target/debug/mb fmt --check --project crates/memobits-core/packages/collections/project.toml
+target/debug/mb fmt --check --project crates/memobits-cli/tests/fixtures/legacy-core/collections/project.toml
 cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_
 cargo test --locked -p memobits-cli --test scoped_share --test alloc_layer --test f04_temporary_fields --test multiple_assignment --test wp20_s_gaps --test h1_function_values --test h2_closures --test h5_owned_closures --test h5b_function_ownership --no-fail-fast
 cargo test --locked -p memobits-analysis --test array_results --test array_calls --test structs

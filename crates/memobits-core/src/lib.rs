@@ -6,6 +6,7 @@ mod bit_count;
 mod descriptor;
 pub mod integer;
 pub mod intrinsics;
+pub mod library;
 #[cfg(feature = "wasm-encoder")]
 pub mod list_descriptor;
 #[cfg(feature = "wasm-encoder")]
@@ -14,7 +15,6 @@ pub mod overflow;
 pub mod power;
 mod registry;
 mod rotate;
-pub mod source;
 pub mod string;
 #[cfg(feature = "wasm-encoder")]
 pub mod string_descriptor;

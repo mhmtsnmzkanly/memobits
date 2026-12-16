@@ -70,13 +70,13 @@ Add executable guide coverage before marking it shipped.
 12. Implemented [B12 contextual record literals](../examples/guide/src/aggregates.mb) using nonempty field lists (TYPE-06).
 13. Implemented the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)
     (L21, L22). Scoped mutation, general equality and ordered visits
-    are implemented. Both custom key families are available directly in Core.
+    are implemented. Rust Core implements both custom key families.
     Hashing remains conditional on measured demand.
     See [measurements and MEM-01 verification](compiler/architecture-modernization/core-and-collections.md#mem-01-acceptance-review).
 14. Implemented [List spread and comprehensions](../examples/guide/src/collections.mb)
     in an expected List position (L17, L18).
-15. Implemented [checked byte views and endian cursors](../crates/memobits-core/packages/byte_io/README.md)
-    in Core for fixed byte arrays (L23). General collection slices remain unscheduled.
+15. Implemented [checked byte views and endian cursors](../crates/memobits-core/byte-io.md)
+    in Rust Core for fixed byte arrays (L23). General collection slices remain unscheduled.
 16. Implemented per-host [manifests](language/package-dependencies.md),
     [postcard headers and JSON locators](language/artifact-header.md),
     startup grants and the [standalone runner](../crates/memobits-cli/README.md).

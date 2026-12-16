@@ -11,6 +11,8 @@ pub use memobits_core::intrinsics::BUILTIN_ASSOCIATED_FUNCTIONS;
 
 mod associated;
 mod ast;
+mod core_library;
+pub use core_library::core_module;
 /// Internal callee path prefix preserving type-directed Self() lookup.
 pub const SELF_CONSTRUCTOR: &str = "\0self-constructor";
 /// An unspellable binding for a contextual List construction block.

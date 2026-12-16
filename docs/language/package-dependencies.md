@@ -196,7 +196,7 @@ version ranges and publisher signatures remain later distribution work.
 1. Load source package graphs, validate identities and cycles, resolve local
    paths, and verify that every selected (or default-selected) export points to
    an existing public top-level function, type or interface. For example,
-   the [guide](../../examples/guide/src/collections.mb) implements a source
+   the [package test](../../crates/memobits-cli/tests/alloc_layer.rs) implements a source
    dependency's `KeyIdentity` interface on a type declared by the caller.
    This support does not extend the binary package format.
 2. Direct and transitive source modules are now exposed under dependency alias

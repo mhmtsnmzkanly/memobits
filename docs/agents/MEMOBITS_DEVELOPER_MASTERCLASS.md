@@ -12,7 +12,7 @@
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
 | Last targeted review | 2026-12-15, `feat/worklist-language` at `846965b` for hosts, artifacts and editor support |
-| Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
+| Scope | Current source language, compiler pipeline, CLI, Core operations, Core collections, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | The `core` target has no host services. General-purpose filesystem and network APIs and a stable cross-language package ABI remain outside the supported scope. Type, ownership and backend combinations have partial coverage. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
 ## Contents
@@ -75,7 +75,7 @@ At this revision, ordinary functions, modules, records, enums, arrays, outcomes,
 | CLI host profile / console | `Partial` | Only the typed `memobits:console` operations listed below are end-to-end supported; Component parity is narrower. |
 | LSP | `Partial` | Formatting, diagnostics, navigation, completion, references, conservative rename and full semantic tokens use [workspace snapshots](../language/lsp.md). |
 | Source dependency graph | `Stable` for local source use | Local source dependencies have a constrained manifest and package identity model. |
-| Embedded Core collections and `crates/memobits-core/packages/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; Core also supplies `KeyIdentity`, `KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap`. Similar API purpose does not make their type identities interchangeable. |
+| Core collections | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; Core also supplies `KeyIdentity`, `KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap`. Similar API purpose does not make their type identities interchangeable. |
 | Binary package ABI and Component Model exports | `Experimental` | Private/versioned adapters cover explicitly listed shapes; not a stable general external ABI. |
 | Web/browser, filesystem, network, arbitrary WASI, native execution | `Unsupported` | No end-to-end host/runtime integration is shipped in the inspected repository. |
 | `use alloc::List` / `use alloc::Box` spellings | `Deprecated` compatibility | List and Box are Core; prefer direct unqualified Core types. |
@@ -414,7 +414,7 @@ does not transfer its non-copy elements to the new List.
 | `items[i]` | bounds-checked place; primitives copy; owned elements remain in place; assignment releases replaced owner. |
 | `loop item in items` | primitive copy or read-only loan for non-copyable item. |
 
-Use `List` instead of hand-writing a dynamic array. It does not provide a general hash map or arbitrary iterator protocol. `get`/`contains`/`index_of` are intentionally primitive-only; key behavior belongs to the collections source package or an application-specific supported abstraction. `is_empty` is absent; compare `len()` with zero.
+Use `List` instead of hand-writing a dynamic array. It does not provide a general hash map or arbitrary iterator protocol. `get`/`contains`/`index_of` are intentionally primitive-only; key behavior belongs to Core collections or an application-specific supported abstraction. `is_empty` is absent; compare `len()` with zero.
 
 `array<T, N>` is fixed-size, homogeneous and inline; `N` is a `u32` literal/constant/const parameter. Use `[value; N]` only when `value` is copyable (repeat evaluates it N times); non-copyable elements require individually built/moved values. There is no `.len()`; N is part of the type. Indexing constant out of range is a type error, dynamic out of range traps. `contains`/`index_of` support numeric/bool element arrays. Arrays are appropriate for bounded buffers, tuples of uniform known length, and fixed protocol records; use List for runtime growth.
 
@@ -426,23 +426,20 @@ Outcome APIs: `.is_some()`, `.is_none()`, `.is_ok()`, `.is_err()` borrow and pre
 
 Numeric method inventory: bitwise helpers; checked/wrapping/saturating/overflowing arithmetic; checked shifts; rotations; bit counts; power; signed absolute value. Exact methods and behavior are in [Numeric operations and casts](#numeric-operations-and-casts). Prefer these built-ins to hand-written overflow logic.
 
-Core supplies [ByteView and ByteCursor](../../crates/memobits-core/packages/byte_io/README.md)
+Core supplies [ByteView and ByteCursor](../../crates/memobits-core/byte-io.md)
 without a package dependency or import.
 For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
 then `var cursor := view.cursor();`. A call such as
 `cursor.read_u16_be(data.borrow())` returns an optional value.
 A failed read or write leaves the position unchanged.
 
-### Embedded Core collections and external `containers`
+### Core collections
 
-Memobits has two collection mechanisms. The compiler embeds the Core collection
-module as `$core_collections`; `Queue`, `IntSet`, `IntMap`, `Map`, and `Set`
-are available without declaring a dependency or writing a `use` statement.
-They are convenient built-in source types, not names imported from the
-`containers` package. A minimal Core example is:
+Core provides `Queue`, `IntSet`, `IntMap`, `Map` and `Set` without a dependency
+or `use` statement.
 
 ```memobits
-test fn embedded_core_collections() {
+test fn core_collections() {
     var queue: Queue<i32> = Queue::new();
     queue.enqueue(7);
     let first := match queue.dequeue() {
@@ -458,23 +455,9 @@ test fn embedded_core_collections() {
 ```
 
 Use `KeyIdentity`, `KeySet<T>` and `KeyMap<K,V>` directly for records
-keyed by a stable `u32` identity. The following example illustrates the
-optional source package path. Its `import` list selects exports. `use containers;`
-also makes public extensions from the module available to method resolution.
-For an application beside the repository's `crates` directory, the manifest
-and source begin as follows:
-
-```toml
-[dependencies.containers]
-type = "source"
-path = "../crates/memobits-core/packages/collections"
-import = ["api::KeyIdentity", "api::KeySet", "api::KeyMap"]
-```
+keyed by a stable `u32` identity.
 
 ```memobits
-use containers;
-use containers::{KeyIdentity, KeySet, KeyMap};
-
 type User { id: u32, revision: u32 }
 extend User of KeyIdentity {
     fn key_id(borrow self) -> u32 { self.id }
@@ -496,8 +479,8 @@ fn main() -> i32 {
 ```
 
 Choose one source for a collection on both sides of a module boundary.
-A package-loaded `Queue` and an embedded `Queue` are distinct types, even
-when their source is identical. Maps and sets scan entries linearly.
+A package-loaded `Queue` and a Core `Queue` are distinct types, even
+when their APIs match. Maps and sets scan entries linearly.
 
 | Collection | Key operations and ownership |
 |---|---|
@@ -527,9 +510,9 @@ mutable owner can be passed directly to a share parameter, as in
 `borrow fn(borrow V) -> R` callback and returns `Some(result)`. A miss returns
 `None` without calling the reader. The loan ends when the callback returns.
 Copy a primitive with `value.copy()` inside the reader or use `take` to
-remove and own the stored `(K,V)` pair. See the [collection API](../../crates/memobits-core/packages/collections/README.md)
-and the [embedded](../../examples/guide/src/core_collections.mb) and
-[package](../../examples/guide/src/collections.mb) examples for capacity,
+remove and own the stored `(K,V)` pair. See the [collection API](../../crates/memobits-core/collections.md)
+and the [basic](../../examples/guide/src/core_collections.mb) and
+[custom-key](../../examples/guide/src/collections.mb) examples for capacity,
 duplicate and retry behavior.
 
 ### `core::ops` reference
@@ -564,7 +547,7 @@ package identity or version fields. A minimal source dependency is:
 ```toml
 [dependencies.containers]
 type = "source"
-path = "../crates/memobits-core/packages/collections"
+path = "../containers"
 import = ["api::KeyIdentity", "api::KeySet"]
 ```
 
@@ -664,7 +647,7 @@ Practical isolation: save a minimal project manifest and only the failing module
 * **TE017 argument temporary / inference:** bind an aggregate temporary if the current use-site does not admit it; annotate ambiguous numeric/generic values. Direct call-result borrow support is not proof that borrowed values may escape.
 * **BE001 / TE022:** moves invalidate the source, and projections do not implicitly move a field/index out. Use borrow for reads, List `pop`/`remove`, `replace`, or Box `unbox` for explicit take.
 * **BE005:** do not mutate owner during live loan or closure/loop borrow. Reduce scope and sequence uses.
-* **List operations are intentionally bounded:** `get` returns copy-only primitive; owned access is an in-place place. `contains`/`index_of` are primitive-only; use a loop over values or appropriate source collection.
+* **List operations are intentionally bounded:** `get` returns copy-only primitive; owned access is an in-place place. `contains`/`index_of` are primitive-only; use a loop over values or an appropriate Core collection.
 * **String API is byte-conscious:** byte offsets must be UTF-8 boundaries for views/slices; use `scalar_at`/scalar loop for Unicode semantics. No `String.contains` or `chars` shortcut.
 * **Type error vs host failure:** a valid extern signature may still lack a manifest capability. Declare and enable the exact CLI import, or remove host dependency.
 * **Component/package restrictions:** public visibility does not equal exportability. Change the API to supported boundary shapes or keep unsupported owner types internal. Do not claim a stable ABI.
@@ -965,13 +948,13 @@ remains illustrative because its bound is intentionally undefined.
 | Guide | Source and standalone tests passed. Source, Wasmi and Wasmtime runs returned `Result: Ok(i32(42))`. |
 | `small_patterns` | Three tests passed and the source run returned `Result: i32(42)`. |
 | `cli_interaction` | The source run printed `Hello from Memobits` and returned `Result: i32(0)`. |
-| Embedded collections | The Core `Queue` and `IntSet` test passed. A source dependency with `import = []` passed project checks. |
+| Core collections | The Core `Queue` and `IntSet` test passed. A source dependency with `import = []` passed project checks. |
 | Task-list application | Two tests passed. Source and standalone runs handled the documented input and displayed the completed task. |
 
 ### Known limits and unverified behavior
 
 * CLI crate version is `0.1.0`, but no independent language version is declared and `mb --version` is unsupported (`PE004`).
-* “Core” is not one conventional standard-library module: core intrinsics, `core::ops`, compiler-embedded collections, and the external source collection package have distinct availability and type identities.
+* Core supplies intrinsic methods, `core::ops` and generic collections. Explicit package types retain their own identities.
 * No general web/browser, filesystem, network, arbitrary WASI, or native execution host is shipped. WebAssembly generation alone does not provide these capabilities.
 * This revision did not run the entire Cargo workspace suite or every Component/package ABI shape. Compiler `check`, selected crate tests, and successful examples do not establish behavior for every higher-order, generic, ownership, host, or backend combination.
 
@@ -988,8 +971,7 @@ instructions take precedence over this overview.
 ### Repository orientation
 
 The Cargo workspace is declared in the root `Cargo.toml`; active Rust crates
-are under `crates/`, the embedded Memobits packages are under
-`crates/memobits-core/packages/`, runnable Memobits projects are under `examples/`,
+are under `crates/`, runnable Memobits projects are under `examples/`,
 and user-facing/architectural documentation is under `docs/`.
 
 | Responsibility | Main implementation location |
@@ -1006,7 +988,7 @@ and user-facing/architectural documentation is under `docs/`.
 | Entry and package boundary metadata | `crates/memobits-entry-abi/`, `crates/memobits-package-abi/` |
 | Wasmi/Wasmtime engines, host bridges, traps | `crates/memobits-runtime/` |
 | CLI orchestration, `mb` commands, LSP, Component adapter | `crates/memobits-cli/` |
-| Embedded collection source | `crates/memobits-core/src/source.rs` and `crates/memobits-core/packages/collections/` |
+| Core collections and byte I/O | `crates/memobits-core/src/library/` and `crates/memobits-syntax/src/core_library.rs` |
 
 ### Compiler architecture and behavior tracing
 
@@ -1019,7 +1001,7 @@ boundaries. The current source-to-execution path is:
    source modules, exports, and declared host capabilities.
 2. `memobits-syntax` tokenizes and parses each source file into a spanned AST.
 3. `memobits-resolve` creates the module graph and resolves names, imports,
-   visibility, package identity, and embedded modules such as `$core_collections`.
+   visibility, package identity, and compiler modules such as `$core_collections`.
 4. `memobits-analysis` checks types, control flow, generic/interface evidence,
    and constant expressions. It records selected semantic facts and lowers
    checked source to `memobits-ir::Program`.
@@ -1149,7 +1131,7 @@ The following references are for maintenance/traceability; an agent learning the
 | Typed IR and lowering | `crates/memobits-ir/`, `crates/memobits-analysis/src/lower.rs`; IR validation tests. |
 | Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/architecture.md` (backend reference), backend tests, artifact tests. |
 | Core String/List/Box/numeric APIs | `crates/memobits-core/` intrinsic registry and codegen helpers; `docs/language/builtins-and-stdlib.md`; guide `text`, `collections`, `numbers`, `core_collections`. |
-| Source collections | `crates/memobits-core/packages/collections/src/api.mb`, `crates/memobits-core/packages/collections/project.toml`, guide collection tests. |
+| Core collections | `crates/memobits-core/src/library/collections.rs` and guide collection tests. |
 | CLI, build/test/run/fmt/lock/LSP | `crates/memobits-cli/src/main.rs`, `project_commands.rs`, `execution.rs`, `testing.rs`, `formatting.rs`, `lsp.rs`; CLI integration tests and README. |
 | Wasmi/Wasmtime and traps | `crates/memobits-runtime/`, `crates/memobits-cli/src/execution.rs`; runtime integration tests. |
 | CLI host capabilities | `memobits-cli` host binding and `memobits-runtime` host modules; `examples/topics/host-capability/`, fixed-buffer example and host tests. |

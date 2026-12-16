@@ -1,6 +1,4 @@
-// Queue, IntSet and IntMap are available as Core source types without a
-// dependency declaration. Their implementation comes from the same library
-// source package used by explicit source dependencies.
+// Core supplies collections without imports or a manifest dependency.
 test fn core_collections_are_available_without_imports() {
     var queue: Queue<i32> = Queue::new();
     queue.enqueue(10);
@@ -197,4 +195,25 @@ test fn core_packet_keys_need_no_imports() {
     assert(seen.insert(PacketId { id: id as u32 }));
     assert(!seen.insert(PacketId { id: 42 }));
     assert(cursor.remaining() == 0);
+}
+
+test fn core_queue_hands_a_word_to_a_checked_cursor() {
+    var queue: Queue<u16> = Queue::new();
+    queue.enqueue(0x1234);
+    var data: array<u8, 2> = [0; 2];
+    let view: ByteView<2> = ByteView::all();
+    var writer := view.cursor();
+    match queue.dequeue() {
+        Some(word) => assert(writer.write_u16_be(data.share(), word)),
+        None => assert(false),
+    }
+    assert(!writer.write_u8(data.share(), 1));
+    var reader := view.cursor();
+    assert(reader.read_u32_le(data.borrow()).is_none());
+    assert(reader.remaining() == 2);
+    match reader.read_u16_le(data.borrow()) {
+        Some(word) => assert(word == 0x3412),
+        None => assert(false),
+    }
+    assert(reader.remaining() == 0);
 }

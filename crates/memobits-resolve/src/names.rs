@@ -536,7 +536,7 @@ impl Checker<'_> {
             if let Some(path) = self
                 .imports
                 .get(name)
-                .filter(|path| memobits_core::source::split(path).is_some())
+                .filter(|path| memobits_core::library::split(path).is_some())
             {
                 self.qualified
                     .push((path.clone(), self.imported_type_site(ty), Requires::Type));

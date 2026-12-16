@@ -61,10 +61,10 @@ and [permission wrappers](../../../crates/memobits-resolve/src/permissions.rs)
 each have a narrow phase-specific role. The former handles loop bounds and
 progression. The latter binds optional calls and the permission query before
 analysis. Keep these helpers private to their phases. The
-[byte package](../../../crates/memobits-core/packages/byte_io/README.md) uses ordinary source.
-The [collections](../../../crates/memobits-core/packages/collections/README.md) share definitions
-between the embedded subset and explicit imports. Moving these into a new
-trusted loader would need the evidence described in [D4](progress.md#d4-physical-library-gate).
+[byte operations](../../../crates/memobits-core/byte-io.md) and
+[collections](../../../crates/memobits-core/collections.md) now use Rust Core
+definitions and the existing analysis pipeline. A separate trusted loader
+remains subject to [D4](progress.md#d4-physical-library-gate).
 
 The independent review also checked narrow internal types. Assignment
 steps preserve target paths for overlap checks. Default expression

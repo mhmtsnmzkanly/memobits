@@ -35,7 +35,7 @@ def measure(root, size, chained):
         new = "var keys := hashmap::new_hash_map<hash::Key64, i32>(4u32, hash::key64_eq);"
         lookup = "contains_key"
     else:
-        imports = "use containers;\nuse containers::{EqMap, KeyEquality};"
+        imports = ""
         new = "var keys: EqMap<hash::Key64, i32> = EqMap::new();"
         lookup = "contains"
     source = (SOURCE.replace("IMPORTS", imports).replace("NEW_MAP", new)
@@ -58,15 +58,10 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     src = root / "src"
     src.mkdir()
-    package = ROOT / "crates/memobits-core/packages/collections"
-    shutil.copytree(package / "src", root / "lib/src")
-    shutil.copy(package / "project.toml", root / "lib")
     for module in ("hash", "buckets", "hashmap"):
         shutil.copy(ROOT / f"examples/apps/lru-cache/src/{module}.mb", src)
     key = src / "hash.mb"
-    key.write_text("""use containers;
-use containers::KeyEquality;
-""" + key.read_text() + """
+    key.write_text(key.read_text() + """
 pub extend Key64 of KeyEquality {
     type Other = Self;
     fn key_eq(borrow self, other: borrow Key64) -> bool { self.id == other.id }
@@ -78,10 +73,6 @@ name='compare'
 entry='main::main'
 allocator='fixed'
 fixed_heap_pages=1
-[dependencies.containers]
-type='source'
-path='lib'
-import=['api::KeyEquality','api::EqMap']
 """)
     for n in (5, 8, 64, 256):
         for table in (False, True):

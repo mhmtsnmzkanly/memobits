@@ -143,8 +143,8 @@ described below.
    is available through the parser API. The `mb syntax` command reports parse
    success or diagnostics.
 3. `memobits-resolve` builds the selected module graph and resolves names,
-   imports and visibility. It supplies `core::ops`, embedded collection
-   definitions and legacy `alloc::List` and `alloc::Box` names in both memory
+   imports and visibility. It supplies `core::ops`, Rust-defined collections
+   and byte operations and legacy `alloc::List` and `alloc::Box` names in both memory
    modes. Method selection also depends on type information, so resolution
    alone establishes only part of a method call's meaning.
 

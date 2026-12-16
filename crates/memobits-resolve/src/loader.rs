@@ -8,7 +8,7 @@ use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{templates, ItemKind, Module};
 
 use crate::{error, Target};
-use memobits_core::source;
+use memobits_core::library;
 
 const CORE_OPS_SOURCE: &str = "pub interface Add { type Rhs; type Output; fn add(self, rhs: Rhs) -> Output; }\npub interface Sub { type Rhs; type Output; fn sub(self, rhs: Rhs) -> Output; }\npub interface Mul { type Rhs; type Output; fn mul(self, rhs: Rhs) -> Output; }\npub interface Div { type Rhs; type Output; fn div(self, rhs: Rhs) -> Output; }\npub interface Rem { type Rhs; type Output; fn rem(self, rhs: Rhs) -> Output; }\npub interface BitAnd { type Rhs; type Output; fn bitand(self, rhs: Rhs) -> Output; }\npub interface BitOr { type Rhs; type Output; fn bitor(self, rhs: Rhs) -> Output; }\npub interface BitXor { type Rhs; type Output; fn bitxor(self, rhs: Rhs) -> Output; }\npub interface Shl { type Rhs; type Output; fn shl(self, rhs: Rhs) -> Output; }\npub interface Shr { type Rhs; type Output; fn shr(self, rhs: Rhs) -> Output; }\npub interface Neg { type Output; fn neg(self) -> Output; }\npub interface PartialEq { type Rhs; fn eq(borrow self, rhs: Rhs) -> bool; }\npub interface PartialOrd { type Rhs; fn lt(borrow self, rhs: Rhs) -> bool; fn le(borrow self, rhs: Rhs) -> bool; fn gt(borrow self, rhs: Rhs) -> bool; fn ge(borrow self, rhs: Rhs) -> bool; }\npub interface AddAssign { type Rhs; fn add_assign(share self, rhs: Rhs); }\npub interface SubAssign { type Rhs; fn sub_assign(share self, rhs: Rhs); }\npub interface MulAssign { type Rhs; fn mul_assign(share self, rhs: Rhs); }\npub interface DivAssign { type Rhs; fn div_assign(share self, rhs: Rhs); }\npub interface RemAssign { type Rhs; fn rem_assign(share self, rhs: Rhs); }\npub interface BitAndAssign { type Rhs; fn bitand_assign(share self, rhs: Rhs); }\npub interface BitOrAssign { type Rhs; fn bitor_assign(share self, rhs: Rhs); }\npub interface BitXorAssign { type Rhs; fn bitxor_assign(share self, rhs: Rhs); }\npub interface ShlAssign { type Rhs; fn shl_assign(share self, rhs: Rhs); }\npub interface ShrAssign { type Rhs; fn shr_assign(share self, rhs: Rhs); }";
 const ALLOC_SOURCE: &str = "pub type List;\npub type Box;";
@@ -19,7 +19,7 @@ pub(crate) fn virtual_source(name: &str) -> Option<&'static str> {
     match name {
         "core::ops" => Some(CORE_OPS_SOURCE),
         templates::ALLOC_MODULE => Some(ALLOC_SOURCE),
-        _ => source::lookup(name).map(|m| m.source),
+        _ => None,
     }
 }
 
@@ -56,28 +56,6 @@ impl<'a> SourceLoader<'a> {
 
     pub(crate) fn load(&self, module: &str) -> Result<LoadedModule, Diagnostic> {
         let candidate = self.project.modules.iter().find(|m| m.name == module);
-        let text = if let Some(source) = virtual_source(module) {
-            source.to_owned()
-        } else if let Some(source) = self
-            .packages
-            .and_then(|packages| packages.binary_module_sources.get(module))
-        {
-            source.clone()
-        } else if let Some(candidate) = candidate {
-            if let Some(text) = self.overrides.get(&candidate.path) {
-                text.clone()
-            } else {
-                std::fs::read_to_string(&candidate.path)
-                    .map_err(|e| error(4, format!("{}: {e}", candidate.path.display()), None))?
-            }
-        } else {
-            return Err(error(
-                3,
-                format!("module '{module}' is unavailable (external dependency loading is not implemented)"),
-                None,
-            ));
-        };
-
         let id = SourceId(
             if let Some(position) = self.project.modules.iter().position(|m| m.name == module) {
                 position as u32
@@ -87,16 +65,43 @@ impl<'a> SourceLoader<'a> {
                         "core::ops" => 0,
                         templates::ALLOC_MODULE => 1,
                         _ => {
-                            2 + source::MODULES
+                            2 + library::MODULES
                                 .iter()
                                 .position(|m| m.path == module)
-                                .unwrap_or(source::MODULES.len())
+                                .unwrap_or(library::MODULES.len())
                                 as u32
                         }
                     }
             },
         );
-        let mut parsed = memobits_syntax::parse(id, &text);
+        let (text, mut parsed) = if let Some(lib) = library::lookup(module) {
+            memobits_syntax::core_module(id, lib)
+        } else {
+            let text = if let Some(source) = virtual_source(module) {
+                source.to_owned()
+            } else if let Some(source) = self
+                .packages
+                .and_then(|packages| packages.binary_module_sources.get(module))
+            {
+                source.clone()
+            } else if let Some(candidate) = candidate {
+                if let Some(text) = self.overrides.get(&candidate.path) {
+                    text.clone()
+                } else {
+                    std::fs::read_to_string(&candidate.path)
+                        .map_err(|e| error(4, format!("{}: {e}", candidate.path.display()), None))?
+                }
+            } else {
+                return Err(error(
+                3,
+                format!("module '{module}' is unavailable (external dependency loading is not implemented)"),
+                None,
+            ));
+            };
+
+            let parsed = memobits_syntax::parse(id, &text);
+            (text, parsed)
+        };
         if !matches!(self.target, Target::Test) {
             // Tests never take part in normal builds or reachability.
             parsed
@@ -183,18 +188,34 @@ mod tests {
     }
 
     #[test]
-    fn embedded_names_have_a_unique_public_declaration() {
+    fn native_core_names_have_unique_public_declarations_without_source() {
         let mut names = std::collections::BTreeSet::new();
-        for module in source::MODULES.iter() {
-            let text = virtual_source(module.path).unwrap();
-            for name in module.names {
-                assert!(names.insert(name));
-                assert!(
-                    text.contains(&format!("pub type {name}"))
-                        || text.contains(&format!("pub interface {name}")),
-                    "{name}"
-                );
+        for module in &library::MODULES {
+            assert!(virtual_source(module.path).is_none());
+            let (labels, parsed) = memobits_syntax::core_module(SourceId(0), module);
+            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+            let mut actual = vec![];
+            let mut spans = std::collections::BTreeSet::new();
+            for item in &parsed.module.items {
+                assert!(item.span.end <= labels.len());
+                assert!(spans.insert(item.span.start));
+                match &item.kind {
+                    ItemKind::Type {
+                        public: true, name, ..
+                    }
+                    | ItemKind::Interface {
+                        public: true, name, ..
+                    } => {
+                        assert!(names.insert(name.clone()));
+                        actual.push(name.as_str());
+                    }
+                    _ => {}
+                }
             }
+            let mut expected = module.names.to_vec();
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected);
         }
     }
 }

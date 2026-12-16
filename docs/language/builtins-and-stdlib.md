@@ -152,7 +152,7 @@ of the type.
 | `arr[i]` / `arr[i] = v` | — | `core` | Constant out-of-bounds fails at compile time (`TE008`); dynamic out-of-bounds traps (`RE007`). Non-copyable elements are places with the same rules as `List<T>`. |
 | `loop x in arr` | `borrow` | `core` | Binds immutable copies for copyable elements and read-only `borrow T` loans for non-copyable elements (`array<string, N>`). |
 
-Core supplies [ByteView and ByteCursor](../../crates/memobits-core/packages/byte_io/README.md)
+Core supplies [ByteView and ByteCursor](../../crates/memobits-core/byte-io.md)
 without a package dependency or import.
 For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
 then `var cursor := view.cursor();`. A call such as

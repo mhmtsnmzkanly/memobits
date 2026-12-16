@@ -1988,8 +1988,8 @@ impl Checker {
                     {
                         diagnostic.help = Some("a declared type shadows the built-in range type. Range expressions construct the built-in type".into());
                     }
-                    let expected_core = memobits_core::source::lookup(&expected_module);
-                    let actual_core = memobits_core::source::lookup(&actual_module);
+                    let expected_core = memobits_core::library::lookup(&expected_module);
+                    let actual_core = memobits_core::library::lookup(&actual_module);
                     if expected_module != actual_module
                         && (expected_core.is_some() || actual_core.is_some())
                     {

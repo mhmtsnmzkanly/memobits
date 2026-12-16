@@ -1054,7 +1054,7 @@ fn shadowed_imports_keep_their_definition_checks_without_creating_type_dependenc
 }
 
 #[test]
-fn core_source_selection_respects_bindings_and_loads_only_referenced_modules() {
+fn core_selection_respects_bindings_and_loads_only_referenced_modules() {
     let f = Fixture::new("");
     let project = Project::load(&f.0, None).unwrap();
     for (source, expected) in [
@@ -1069,7 +1069,7 @@ fn core_source_selection_respects_bindings_and_loads_only_referenced_modules() {
         fs::write(f.0.join("src/main.mb"), source).unwrap();
         let app = resolve(&project, Target::Application);
         assert!(app.diagnostics.is_empty(), "{:?}", app.diagnostics);
-        let mut selected = app.modules.keys().filter_map(|path| memobits_core::source::lookup(path).map(|m| m.label)).collect::<Vec<_>>();
+        let mut selected = app.modules.keys().filter_map(|path| memobits_core::library::lookup(path).map(|m| m.label)).collect::<Vec<_>>();
         selected.sort_unstable();
         assert_eq!(selected, expected);
         let ids = app.modules.values().map(|module| module.id.0).collect::<std::collections::BTreeSet<_>>();
