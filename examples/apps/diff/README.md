@@ -4,7 +4,7 @@ Line-oriented Myers O((N + M) * D) and 2D DP Longest Common Subsequence (LCS)
 diff tool with unified hunk grouping (`@@ -old,len +new,len @@`), in-place
 edit-script patch application, and customizable line equality closures.
 
-Features exercised: `List<T>` dynamic 2D/flattened-trace indexing, `List::insert`
+Features exercised: `loop let` while reversing the edit script, `List<T>` dynamic 2D/flattened-trace indexing, `List::insert`
 and `List::remove`, `Box<DpTable>`, payload-free and optional fields (`u32?`),
 `is_some`/`is_none`/`is_ok`/`is_err`, `T ?! DiffError`, `const` char arrays,
 `char as u32`, numeric suffixes (`0u32`, `1u32`), `borrow fn(...)` closures, and

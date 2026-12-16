@@ -309,6 +309,10 @@ and quoted strings to locals before interpolating them.
   the endpoint, without overflow. Reversal visits the same elements in
   reverse order. For example, `1..9 step 3 reversed` visits 7, 4, 1.
   Descending bounds remain empty.
+- `loop let pattern := value { ... }` evaluates the expression at the start
+  of each iteration. Failure exits the loop. Success introduces fresh
+  bindings with the same rules as `if let`. Use `loop var` for mutable
+  bindings. A `continue` releases iteration locals before the next attempt.
 - Any loop accepts an identifier and colon after `loop`, for example
   `loop row: i in 0..5 { ... }`. Inside its body, `break row;` exits
   that loop and `continue row;` starts its next iteration, including the

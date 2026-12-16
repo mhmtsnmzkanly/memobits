@@ -1316,3 +1316,17 @@ test fn conditional_payload_bindings() {
         assert(false);
     }
 }
+
+test fn repeated_payload_bindings() {
+    var values: List<i32> = [19, 21];
+    var total := 0;
+    loop var Some(n) := values.pop() {
+        n++;
+        total += n;
+    }
+    assert(total == 42);
+    loop let Some(extra) := values.pop() {
+        total += extra;
+    }
+    assert(total == 42);
+}

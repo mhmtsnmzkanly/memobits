@@ -310,6 +310,33 @@ impl Parser {
             };
             if self.at("{") {
                 StatementKind::Loop(self.loop_body(label)?)
+            } else if let Some((pattern, mutable)) = self.conditional_pattern()? {
+                let scrutinee = Box::new(self.before_block()?);
+                let success = self.loop_body(label)?;
+                let span = self.span(start);
+                // Match inside the loop so continue evaluates the next value
+                // and a failed pattern breaks only this loop.
+                let fallback = Node {
+                    span,
+                    kind: ExprKind::Block(Block {
+                        span,
+                        statements: vec![Statement {
+                            span,
+                            kind: StatementKind::Break(0),
+                        }],
+                        tail: None,
+                    }),
+                };
+                let attempt =
+                    Self::conditional_match(span, pattern, mutable, scrutinee, success, fallback);
+                StatementKind::Loop(Block {
+                    span,
+                    statements: vec![Statement {
+                        span,
+                        kind: StatementKind::Expression(attempt),
+                    }],
+                    tail: None,
+                })
             } else if self.eat("if") {
                 let saved = std::mem::replace(&mut self.no_struct, true);
                 let condition = self.expr(0);

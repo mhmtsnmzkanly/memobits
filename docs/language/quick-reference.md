@@ -30,6 +30,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Direct call | `fn add(a: i32, b: i32 = 1) -> i32 { a + b }`. Both `add(41)` and `add(b: 2, a: 40)` return `42`. Positional arguments come first. |
 | Branch | `if n > 0 { 1 } else { 0 }` |
 | Conditional pattern | `if let Some(n) := item { use_number(n); }` or `if var Some(n) := item { n++; }` |
+| Repeated pattern | `loop let Some(item) := items.pop() { process(item); }` stops at `None`. Use `loop var` for mutable bindings. |
 | Loop | `loop { if done { break; } }`; `loop if cond { ... }`; `loop i in 0..5 { ... }` |
 | Range values | `let r: Range<i32> = 1..6;` or `let closed: RangeInclusive<u8> = 254..=255;` with fields `start` and `end`. |
 | Range modifiers | `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Both modifiers are optional. |

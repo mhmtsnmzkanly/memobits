@@ -137,11 +137,8 @@ pub fn myers_diff_with(
     }
 
     var ops: List<DiffOp> = [];
-    loop {
-        match rev_ops.pop() {
-            Some(op) => ops.push(op),
-            None => break,
-        }
+    loop let Some(op) := rev_ops.pop() {
+        ops.push(op);
     }
     ops
 }
