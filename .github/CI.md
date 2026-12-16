@@ -47,7 +47,7 @@ FORCE_COMPILER=true GITHUB_OUTPUT=/dev/null python -B .github/scripts/ci_scope.p
   Every scanned project must run at least one test. The nested binary-package
   example uses the compiler jobs instead. Fast and Full CI run its Rust fixture,
   which builds the codec, locks the app and verifies standalone execution.
-  Standalone analysis examples receive the existing format check. If projects
+  Standalone inputs run formatting, type analysis and ownership checks. If projects
   have dependencies or a project is removed, use the surviving full example
   corpus conservatively. Normal tests use EOF, not invented interactive input.
 - Compiler, runtime, Cargo, CI, Rust tests and fixtures (including .mb fixtures

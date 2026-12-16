@@ -13,7 +13,7 @@ Source layout:
 - [`src/dfa.mb`](src/dfa.mb): subset construction, Hopcroft minimization, matching, and the `compile` pipeline.
 - [`src/main.mb`](src/main.mb): the `pattern:` / `text:` REPL loop.
 
-## Language
+## Interactive DFA language
 
 - Alphabet: the letters `a` to `z` only.
 - Operators: `|` (alternation), `*` (Kleene star, repeatable as `a**`), `()`
@@ -47,6 +47,40 @@ and escapes. Text must consist of `a` to `z`.
   The minimized DFA is renumbered so that its start state is 0.
 - **Limits.** The reader retains at most 257 scalars, drains the line and rejects inputs over 256 scalars. The subset
   construction stops with an error when it would exceed 512 DFA states.
+
+## Bounded ASCII reference engine
+
+The [implementation](src/ascii.mb) parses a small regular expression into
+postfix tokens, compiles them into a Thompson NFA, then matches with deduplicated
+active-state sets. The compiler and matcher use fixed-capacity arrays. The input
+limit is 128 ASCII bytes. The NFA has at most 128 states and the compiled
+character classes have at most 128 ranges total. Epsilon closure marks states
+when enqueued, so nullable loops cannot add duplicate work. Search tries each
+possible start offset and advances at most 128 bytes per start.
+
+Supported syntax consists of ASCII literals, `.`, character classes with one or
+more literals or ascending ranges (for example `[a-cx-z]`), grouping with
+`(...)`, alternation with `|`, and `*`, `+`, and `?`. Concatenation is implicit.
+Dot matches any ASCII byte, including newline. A backslash escapes the next
+ASCII byte; `\n`, `\r`, and `\t` denote newline, carriage return, and tab.
+Escapes work inside and outside classes. Empty patterns match the empty input.
+Empty classes, groups, and alternatives are syntax errors. Negated classes,
+`^`, `$`, and braces are unsupported. Non-ASCII patterns and inputs are
+rejected.
+
+`search(pattern, input)` returns `(found, start, end)`, with a half-open byte
+range. It chooses the leftmost match, then the longest match at that start.
+Alternation order does not affect this rule. A nullable pattern can return
+an empty range. A miss returns `(false, -1, -1)`. Search reports offsets
+in bytes and validates the complete input as ASCII before searching.
+
+A regression test checks the full-match and substring-search APIs.
+
+`RegexError` code 1 reports invalid syntax with a zero-based pattern byte
+offset, or an input byte offset for non-ASCII input. Code 2 reports exhausted
+pattern, range table, NFA, or input capacity and has no offset.
+
+The two engines cross-check full matches for `(a|b)*abb` in the test suite.
 
 ## Interactive use
 
@@ -90,7 +124,7 @@ cargo run -p memobits-cli -- test --project examples/apps/regex-dfa/project.toml
 The report ends with:
 
 ```text
-test result: ok. 8 passed; 0 failed; 0 filtered out
+test result: ok. 19 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

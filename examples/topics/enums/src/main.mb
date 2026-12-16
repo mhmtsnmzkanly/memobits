@@ -102,3 +102,31 @@ test fn a_job_runs_to_completion() {
     }
     assert(total(job) == 300);
 }
+
+// Advance one job per turn. A finished job leaves the queue.
+fn run_batch(count: u32, budget: u32) -> (u32, u32) {
+    var jobs: Queue<Job> = Queue::new();
+    loop _ in 0..count { jobs.enqueue(Waiting); }
+    var completed := 0u32;
+    loop _ in 0..budget {
+        let job := try jobs.dequeue() else { break; };
+        match advance(job) {
+            Job::Finished(_) => { completed++; }
+            Job::Running(n) => jobs.enqueue(Job::Running(n)),
+            Job::Waiting => jobs.enqueue(Waiting),
+        }
+    }
+    (completed, jobs.len())
+}
+
+test fn round_robin_stops_on_budget_or_empty_queue() {
+    let (done, pending) := run_batch(2, 7);
+    assert(done == 1);
+    assert(pending == 1);
+    let (finished, left) := run_batch(2, 20);
+    assert(finished == 2);
+    assert(left == 0);
+    let (empty, waiting) := run_batch(0, 5);
+    assert(empty == 0);
+    assert(waiting == 0);
+}

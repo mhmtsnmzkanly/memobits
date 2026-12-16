@@ -1,6 +1,10 @@
 # Enums project
 
-A buildable project for the enum packages B1 to B3. `src/main.mb` declares a
+The round-robin test puts jobs into a Core Queue and grants one state
+transition per turn. Each job takes four turns. A seven-turn budget leaves
+one of two jobs unfinished. The result is a pair of counts.
+
+`src/main.mb` declares a
 `Shape` enum and a `Job` state-machine enum and inspects them with `match`.
 
 It demonstrates:
@@ -49,7 +53,7 @@ cargo run -p memobits-cli -- test --project examples/topics/enums/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 2 passed; 0 failed; 0 filtered out
+test result: ok. 3 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

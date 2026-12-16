@@ -27,3 +27,18 @@ test fn factorial_of_five() {
 test fn sum_to_ten() {
     assert(sum_to(10) == 55);
 }
+
+// Find the newest passing score before the end of each batch.
+fn latest_pass(scores: borrow array<i32, 5>, minimum: i32 = 60) -> u32? {
+    loop i in 0u32..5 reversed {
+        if scores[i] >= minimum { return Some(i); }
+    }
+    None
+}
+
+test fn newest_pass_handles_thresholds_and_absence() {
+    let scores := [70, 42, 60, 30, 50];
+    assert((latest_pass(scores.borrow()) ?? 99) == 2);
+    assert((latest_pass(scores.borrow(), minimum: 70) ?? 99) == 0);
+    assert(latest_pass(scores.borrow(), minimum: 71).is_none());
+}

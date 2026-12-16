@@ -4,6 +4,11 @@ Structured log parser and UNIX-style `grep | sort | uniq -c` pipeline over `List
 
 Features exercised: `List<string>` and `List<UniqCount>` (`insert`/`remove` insertion sort, `push`), recursive `Box<FilterExpr>` AST, `LogLevel` / `FilterExpr` / `SortOrder` enums, `LogEntry ?! ParseError` (`T ?! E`) with derived `Error`, `is_some`/`is_none`/`is_ok`/`is_err`, `const` severity weight array, `char as u32` smart-case check, closures (`borrow fn(...)`), numeric suffixes (`0u32`, `48u8`), and `write_str` CLI output with string interpolation.
 
+The response histogram uses Core `IntMap<i32>` for the five possible
+HTTP status families. Missing and invalid codes are skipped. Ordered
+visits print families in first-seen order, independently of the sorted
+signature report.
+
 Modules:
 - `src/text_ops.mb`: UTF-8 lexicographic comparison, ASCII case-insensitive substring search, `char as u32` uppercase detection, line splitting (`\n` / `\r\n`), checked `u32` parsing.
 - `src/log.mb`: `LogLevel` severity table, `ParseError`, `LogEntry ?! ParseError` parser (`status=` extraction, comment/blank skip), signature formatter.
@@ -29,7 +34,7 @@ cargo run -p memobits-cli -- test --project examples/apps/log-analyzer/project.t
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 15 passed; 0 failed; 0 filtered out
+test result: ok. 16 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output
@@ -39,6 +44,9 @@ Source and standalone Wasm runs print exactly the following on stdout, with empt
 ```text
 parse error line=12 code=2
 parsed=9 skipped=2 errors=1 max_weight=60
+2xx=3
+4xx=3
+5xx=3
 grep -S timeout (2):
   [ERROR] db: connection Timeout status=504
   [ERROR] db: connection timeout status=504

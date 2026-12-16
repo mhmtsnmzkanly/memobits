@@ -39,3 +39,20 @@ test fn unbox_moves_the_value_out() {
     let t := unbox(boxed);
     assert(tree::sum(t.borrow()) == 32);
 }
+
+test fn lower_bound_handles_gaps_and_extremes() {
+    let t := build();
+    assert((tree::lower_bound(t.borrow(), -1) ?? -1) == 2);
+    assert((tree::lower_bound(t.borrow(), 6) ?? -1) == 6);
+    assert((tree::lower_bound(t.borrow(), 7) ?? -1) == 8);
+    assert((tree::lower_bound(t.borrow(), 9) ?? -1) == 12);
+    assert(tree::lower_bound(t.borrow(), 13).is_none());
+}
+
+test fn half_open_ranges_count_duplicates_without_consuming_the_tree() {
+    let t := tree::insert(build(), 4);
+    assert(tree::count_range(t.borrow(), 4, 8) == 3);
+    assert(tree::count_range(t.borrow(), 4, 4) == 0);
+    assert(tree::count_range(t.borrow(), 8, 4) == 0);
+    assert(tree::sum(t.borrow()) == 36);
+}

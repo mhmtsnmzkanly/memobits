@@ -22,10 +22,34 @@ fn sample_corpus() -> string {
 `
 }
 
+// Count response families in order of first appearance.
+fn record_status(counts: share IntMap<i32>, code: u32) {
+    if code < 100 || code > 599 { return; }
+    let family := code / 100;
+    let previous := counts.get_or(family, 0);
+    counts.put(family, previous + 1);
+}
+
+test fn counts_valid_status_families() {
+    var counts: IntMap<i32> = IntMap::new();
+    record_status(counts.share(), 99);
+    record_status(counts.share(), 600);
+    assert(counts.len() == 0);
+    record_status(counts.share(), 599);
+    record_status(counts.share(), 100);
+    record_status(counts.share(), 503);
+    assert(counts.get_or(5, 0) == 2);
+    assert(counts.get_or(1, 0) == 1);
+    var order := 0u32;
+    assert(counts.visit(fn(key, value) => { order = order * 10 + key.copy(); true }));
+    assert(order == 51);
+}
+
 fn main() -> i32 ! Error {
     let raw := sample_corpus();
     let lines := text_ops::split_lines(raw.borrow());
 
+    var counts: IntMap<i32> = IntMap::new();
     var signatures: List<string> = [];
     var skipped := 0u32;
     var parse_errors := 0u32;
@@ -42,6 +66,7 @@ fn main() -> i32 ! Error {
         };
         match parsed {
             Some(entry) => {
+                record_status(counts.share(), entry.status ?? 0);
                 let w := log::level_weight(entry.level.borrow());
                 if w > max_weight { max_weight = w; }
                 signatures.push(log::format_signature(entry.borrow()));
@@ -54,6 +79,12 @@ fn main() -> i32 ! Error {
     write_str(
         "parsed={valid_count} skipped={skipped} errors={parse_errors} max_weight={max_weight}\n",
     );
+
+    assert(counts.visit(fn(key, value) => {
+        let family := key.copy(), count := value.copy();
+        write_str("{family}xx={count}\n");
+        true
+    }));
 
     let timeout_pat := "timeout";
     var timeout_hits := pipeline::grep_smart_case(signatures.borrow(), timeout_pat.borrow());

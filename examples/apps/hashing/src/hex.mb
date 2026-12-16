@@ -7,12 +7,16 @@ pub fn hex_digit(n: u32) -> u32 {
     if n < 10 { 48u32 + n } else { 87u32 + n }
 }
 
+// Position zero holds the most significant nibble.
+pub fn word_digit(word: u32, position: u32) -> u32 {
+    hex_digit((word >> ((7 - position) * 4)) & 15_u32)
+}
+
 // Renders a digest as 64 lowercase hex characters.
 pub fn to_hex(d: borrow sha::Digest, out: share HexBuf) {
     loop i in 0u32..8 {
         loop s in 0u32..8 {
-            let nibble := (d[i] >> ((7 - s) * 4)) & 15_u32;
-            out[i * 8 + s] = hex_digit(nibble) as u8;
+            out[i * 8 + s] = word_digit(d[i], s) as u8;
         }
     }
 }

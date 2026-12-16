@@ -1,5 +1,9 @@
 # Fixed arrays project
 
+The calibration test converts fixed sensor samples into a List. A
+comprehension skips negative sentinels before a borrowed closure applies
+its offset. The original array remains available.
+
 A buildable project that uses fixed arrays of primitive elements as local
 variables, through functions, and as a small nested array. `main::main` fills
 an 8-element `i32` array with squares in a loop, updates one element, sums the
@@ -35,7 +39,7 @@ cargo run -p memobits-cli -- test --project examples/topics/arrays/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 2 passed; 0 failed; 0 filtered out
+test result: ok. 3 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

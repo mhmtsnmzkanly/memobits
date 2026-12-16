@@ -81,3 +81,16 @@ test fn too_long_is_rejected() {
     assert(!sha::hash(text.borrow(), d.share()));
     assert(d[0] == 0u32);
 }
+
+test fn utf8_limit_counts_bytes_and_refusal_preserves_output() {
+    assert(
+        matches(
+            "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa",
+            "55f373d4f870f952001ac00dfbb8180af1dbd4e00f37759c619e6c09d7441245",
+        ),
+    );
+    var d: sha::Digest = [42u32; 8];
+    let oversized := "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééaa";
+    assert(!sha::hash(oversized.borrow(), d.share()));
+    loop word in d { assert(word == 42); }
+}

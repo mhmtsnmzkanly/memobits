@@ -34,11 +34,12 @@ fn majority(a: u32, b: u32, c: u32) -> u32 {
 // Processes the 64-byte block starting at `base` and folds it into `state`.
 fn compress(state: share Digest, buf: borrow Buf, base: u32) {
     var w: Schedule = [0u32; 64];
+    let range: ByteView<128>? = ByteView::new(base, base + 64);
+    let block := try range else { assert(false); return; };
+    var reader := block.cursor();
     loop t in 0u32..16 {
-        let i := base + t * 4;
-        w[t] = ((buf[i] as u32) << 24) | ((buf[i + 1] as u32) << 16) | (
-            (buf[i + 2] as u32) << 8
-        ) | (buf[i + 3] as u32);
+        let word := try reader.read_u32_be(buf) else { assert(false); return; };
+        w[t] = word;
     }
     loop t in 16u32..64 {
         w[t] = small_sigma1(w[t - 2])
@@ -95,9 +96,10 @@ pub fn hash(data: borrow string, out: share Digest) -> bool {
     let blocks := if n + 9 <= 64 { 1u32 } else { 2u32 };
     let end := blocks * 64;
     let bits := (n as u64) * 8u64;
-    loop k in 0u32..8 {
-        buf[end - 1 - k] = ((bits >> (k * 8)) & 0xFF_u64) as u8;
-    }
+    let range: ByteView<128>? = ByteView::new(end - 8, end);
+    let trailer := try range else { return false; };
+    var writer := trailer.cursor();
+    if !writer.write_u64_be(buf.share(), bits) { return false; }
     loop i in 0u32..8 {
         out[i] = tables::H0[i];
     }

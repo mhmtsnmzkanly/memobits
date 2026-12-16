@@ -5,19 +5,28 @@ links shipped behavior to tests. See [known limits](language/known-limits.md)
 for remaining restrictions and [measurements](compiler/research.md) for
 the evidence behind the next steps.
 
+[E6](../examples/README.md#catalog) consolidated the hashing, regex and
+cellular automata examples. The [A* oracle](../examples/apps/astar/README.md)
+and [status histogram](../examples/apps/log-analyzer/README.md) exercise
+Core collections on small inputs. Neither establishes a need for a new
+storage layout.
+
 ## Work list
 
-1. **Recommended measurement.** Replay the same editor edits on an idle runner.
+1. **E6 finding.** Fix [TE018 for optional record fields](language/known-limits.md#optional-fields-inside-records).
+   Test reading a projected optional once without moving or leaking its
+   parent. Keep IR validation intact.
+2. **Recommended measurement.** Replay the same editor edits on an idle runner.
    [E2](compiler/research.md#compiler-and-editor)
    improved median latency but p95 rose from 101.81 to 107.49 ms on a shared
    host. Measure queue time, parsing and semantic checks separately. Verify
    cancellation and stale results before considering a production cache.
-2. **Accepted language work.** Contextual payload variants remain open under
+3. **Accepted language work.** Contextual payload variants remain open under
    [section 15](language/rules.md#15-accepted-not-implemented). Start with
    [contextual unit variants](../examples/guide/src/enums_outcomes.mb).
    Specify inference, evaluation order, ownership and ambiguous cases before
    implementation. Cover both valid programs and diagnostics.
-3. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
+4. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
    or new Core APIs when an application demonstrates a need. Additional host
    services follow [WP-08a](#host-capabilities).
 

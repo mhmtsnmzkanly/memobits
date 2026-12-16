@@ -78,3 +78,27 @@ pub fn shortest_cost(
         }
     }
 }
+
+// Independent distance oracle for unit-cost grids. Mark on enqueue so
+// the same square cannot fill the queue twice.
+pub fn breadth_first(grid: borrow Grid, start: i32, goal: i32) -> i32? {
+    if start < 0 || start >= 25 || goal < 0 || goal >= 25 { return None; }
+    if grid[start / 5][start % 5] || grid[goal / 5][goal % 5] { return None; }
+    var queue: Queue<i32> = Queue::new();
+    var distance := [-1; 25];
+    queue.enqueue(start);
+    distance[start] = 0;
+    loop {
+        let cell := try queue.dequeue() else { return None; };
+        if cell == goal { return Some(distance[cell]); }
+        let x := cell % 5, y := cell / 5;
+        let adjacent := [cell - 5, cell + 5, cell - 1, cell + 1];
+        loop next in adjacent {
+            if next < 0 || next >= 25 { continue; }
+            if (next % 5 - x).abs() + (next / 5 - y).abs() != 1 { continue; }
+            if grid[next / 5][next % 5] || distance[next] >= 0 { continue; }
+            distance[next] = distance[cell] + 1;
+            queue.enqueue(next);
+        }
+    }
+}

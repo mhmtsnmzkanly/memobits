@@ -471,7 +471,7 @@ fn search(pattern: borrow string, input: borrow string) -> (bool, i32, i32) ! Re
     Ok((false, -1, -1))
 }
 
-fn match_is(pattern: string, input: string, wanted: bool) -> bool {
+pub fn match_is(pattern: string, input: string, wanted: bool) -> bool {
     match matches(pattern.borrow(), input.borrow()) {
         Ok(actual) => actual == wanted,
         Err(_) => false,
@@ -522,7 +522,7 @@ fn search_error_is(pattern: string, input: string, wanted_code: u32, wanted_offs
     }
 }
 
-fn main() -> i32 ! Error {
+fn smoke() -> i32 ! Error {
     let pattern := "(ab|c)+d?";
     let positive_input := "abcabd";
     let negative_input := "abcabx";
@@ -542,6 +542,13 @@ fn main() -> i32 ! Error {
     };
     if !positive || negative || !found || start != 1 || end != 3 { return Err(Error { code: 3 }); }
     Ok(0)
+}
+
+test fn full_match_and_search_demo() {
+    match smoke() {
+        Ok(result) => assert(result == 0),
+        Err(_) => assert(false),
+    }
 }
 
 test fn literals_dot_and_full_match() {

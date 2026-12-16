@@ -26,7 +26,11 @@ the values add up to 32, the tree is three levels deep and the holder counts
 - A pattern in an in-place `match` sees through a box: `leftmost_pair` matches
   `Node(Node(_, inner, _), item, _)` without binding the child boxes.
 
-Every box and everything it owns is released exactly once, on every path.
+Two read-only queries use the search order. `lower_bound` returns the
+least value at or above a target. When the left branch has no candidate,
+`??` selects the current node. `count_range` prunes subtrees outside
+`[low, high)` and counts duplicates separately. Both queries leave the
+tree available for another traversal.
 
 ## Tests
 
@@ -39,7 +43,7 @@ cargo run -p memobits-cli -- test --project examples/apps/tree/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 6 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

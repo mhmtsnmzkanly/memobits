@@ -104,3 +104,22 @@ test fn lend_a_field_for_one_call() {
     assert(size.width == 2);
     assert(make_size(1, 2).width == 1);
 }
+
+type Panel {
+    size: Size?,
+    padding: i32 = 2,
+}
+
+fn content_width(panel: Panel) -> i32 {
+    let Panel { size: size, padding: padding } := panel;
+    let width := size?.width ?? 0;
+    let inset := padding * 2;
+    if width > inset { width - inset } else { 0 }
+}
+
+test fn optional_size_and_independent_defaults() {
+    assert(content_width(Panel { size: None }) == 0);
+    assert(content_width(Panel { size: Some(make_size(12, 4)) }) == 8);
+    assert(content_width(Panel { size: Some(make_size(12, 4)), padding: 1 }) == 10);
+    assert(content_width(Panel { size: Some(make_size(3, 4)) }) == 0);
+}

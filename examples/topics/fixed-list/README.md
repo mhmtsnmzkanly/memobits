@@ -1,5 +1,9 @@
 # Lists in fixed memory
 
+The device batch test uses Core IntSet to remove duplicates while retaining
+first-seen order. It creates and drops 512 batches in one fixed pool,
+including a valid zero ID.
+
 This example reserves room for 100 numbers and simulates 120 available inputs.
 It stops before the next push would exceed either the logical limit or the
 reserved capacity. A shorter input produces a shorter list.
@@ -35,7 +39,7 @@ cargo run -p memobits-cli -- test --project examples/topics/fixed-list/project.t
 ```
 
 ```text
-test result: ok. 6 passed; 0 failed; 0 filtered out
+test result: ok. 7 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

@@ -45,3 +45,23 @@ test fn closed_gap_leaves_no_path() {
         None => assert(true),
     }
 }
+
+test fn compare_all_destinations_before_and_after_closing_the_gap() {
+    var board := walled_grid();
+    loop pass in 0..2 {
+        board[4][2] = pass == 1;
+        loop goal in 0..25 {
+            let cost := shortest_cost(board.borrow(), 0, 0, goal % 5, goal / 5) ?? -1;
+            let reference := grid::breadth_first(board.borrow(), 0, goal) ?? -1;
+            assert(cost == reference);
+        }
+    }
+}
+
+test fn invalid_endpoints_are_rejected_before_indexing() {
+    let board := walled_grid();
+    assert(shortest_cost(board.borrow(), -1, 0, 0, 0).is_none());
+    assert(shortest_cost(board.borrow(), 0, 0, 0, 5).is_none());
+    assert(shortest_cost(board.borrow(), 2, 0, 0, 0).is_none());
+    assert(grid::breadth_first(board.borrow(), 0, 25).is_none());
+}

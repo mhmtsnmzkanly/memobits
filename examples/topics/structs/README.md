@@ -1,6 +1,10 @@
 # Structs project
 
-A buildable project for the struct slices A1 to A4. `main::main` declares a
+The panel test combines a default padding field with optional access
+(`size?.width` after destructuring the panel) and a fallback. It covers
+missing, narrow and explicitly padded layouts. See the [current limit](../../../docs/language/known-limits.md#optional-fields-inside-records).
+
+`main::main` declares a
 `Size` struct with `i32`, `bool` and `u8` fields, and uses `Point` from
 `src/geom.mb`, whose fields are all `pub`, through `use geom::Point;`.
 
@@ -55,7 +59,7 @@ cargo run -p memobits-cli -- test --project examples/topics/structs/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 3 passed; 0 failed; 0 filtered out
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

@@ -1,0 +1,94 @@
+pub type Checksums {
+    pub fnv1a: u32 = 2166136261,
+    pub djb2: u32 = 5381,
+    pub adler32: u32 = 1,
+}
+
+// One pass over the logical prefix, independent of the buffer capacity.
+pub fn digest<const N: u32>(bytes: borrow array<u8, N>, length: u32) -> Checksums {
+    assert(length <= N);
+    var sums := Checksums {};
+    var a := 1u32, b := 0u32;
+    loop i in 0..length {
+        let byte := bytes[i] as u32;
+        sums.fnv1a = (sums.fnv1a ^ byte).wrapping_mul(16777619);
+        sums.djb2 = sums.djb2.wrapping_mul(33).wrapping_add(byte);
+        a = (a + byte) % 65521;
+        b = (b + a) % 65521;
+    }
+    sums.adler32 = (b << 16) | a;
+    sums
+}
+
+test fn bit_primitives() {
+    assert((5u32 ^ 3) == 6);
+    assert((6u32 & 3) == 2);
+    assert((4u32 | 2) == 6);
+    assert((1u32 << 4) == 16);
+    assert((16u32 >> 2) == 4);
+    assert(0xFFFF_FFFF_u32.wrapping_add(1) == 0);
+    assert(0xFFFF_FFFF_u32.wrapping_mul(2) == 4_294_967_294);
+}
+
+test fn fnv1a_known_values() {
+    let empty: array<u8, 8> = [0; 8];
+    let a: array<u8, 8> = [97, 0, 0, 0, 0, 0, 0, 0];
+    let abc_3: array<u8, 3> = [97, 98, 99];
+    let abc: array<u8, 8> = [97, 98, 99, 0, 0, 0, 0, 0];
+    let hello: array<u8, 8> = [104, 101, 108, 108, 111, 0, 0, 0];
+    let memobits: array<u8, 9> = [77, 101, 109, 111, 98, 105, 116, 115, 255];
+
+    let v_empty := digest(empty.borrow(), 0).fnv1a;
+    let v_a := digest(a.borrow(), 1).fnv1a;
+    let v_abc_slice := digest(abc.borrow(), 3).fnv1a;
+    let v_abc_fixed := digest(abc_3.borrow(), 3).fnv1a;
+    let v_hello := digest(hello.borrow(), 5).fnv1a;
+    let v_memo_slice := digest(memobits.borrow(), 8).fnv1a;
+
+    assert(v_empty == 2_166_136_261);
+    assert(v_a == 3_826_002_220);
+    assert(v_abc_slice == 440_920_331);
+    assert(v_abc_fixed == 440_920_331);
+    assert(v_hello == 1_335_831_723);
+    assert(v_memo_slice == 1_774_777_415);
+}
+
+test fn djb2_known_values() {
+    let empty: array<u8, 8> = [0; 8];
+    let a: array<u8, 8> = [97, 0, 0, 0, 0, 0, 0, 0];
+    let abc: array<u8, 8> = [97, 98, 99, 0, 0, 0, 0, 0];
+    let hello: array<u8, 8> = [104, 101, 108, 108, 111, 0, 0, 0];
+    let memobits: array<u8, 9> = [77, 101, 109, 111, 98, 105, 116, 115, 255];
+
+    let v_empty := digest(empty.borrow(), 0).djb2;
+    let v_a := digest(a.borrow(), 1).djb2;
+    let v_abc := digest(abc.borrow(), 3).djb2;
+    let v_hello := digest(hello.borrow(), 5).djb2;
+    let v_memo_slice := digest(memobits.borrow(), 8).djb2;
+
+    assert(v_empty == 5_381);
+    assert(v_a == 177_670);
+    assert(v_abc == 193_485_963);
+    assert(v_hello == 261_238_937);
+    assert(v_memo_slice == 4_035_756_421);
+}
+
+test fn adler32_known_values() {
+    let empty: array<u8, 8> = [0; 8];
+    let a: array<u8, 8> = [97, 0, 0, 0, 0, 0, 0, 0];
+    let abc: array<u8, 8> = [97, 98, 99, 0, 0, 0, 0, 0];
+    let hello: array<u8, 8> = [104, 101, 108, 108, 111, 0, 0, 0];
+    let memobits: array<u8, 9> = [77, 101, 109, 111, 98, 105, 116, 115, 255];
+
+    let v_empty := digest(empty.borrow(), 0).adler32;
+    let v_a := digest(a.borrow(), 1).adler32;
+    let v_abc := digest(abc.borrow(), 3).adler32;
+    let v_hello := digest(hello.borrow(), 5).adler32;
+    let v_memo_slice := digest(memobits.borrow(), 8).adler32;
+
+    assert(v_empty == 1);
+    assert(v_a == 6_422_626);
+    assert(v_abc == 38_600_999);
+    assert(v_hello == 103_547_413);
+    assert(v_memo_slice == 235_537_217);
+}

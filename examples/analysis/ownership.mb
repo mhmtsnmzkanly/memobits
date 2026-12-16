@@ -1,4 +1,4 @@
-// Run with `mb ownership examples/analysis/ownership.mb`.
+// Run `mb ownership examples/analysis/ownership.mb` to check the argument evaluation order.
 fn consume_pair(first: array<i32, 2>, second: i32) {}
 
 fn main() -> i32 {

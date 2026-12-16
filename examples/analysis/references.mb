@@ -1,4 +1,4 @@
-// Check with `mb ownership examples/analysis/references.mb`.
+// Run `mb ownership examples/analysis/references.mb` to check loan release after the last read.
 // Internal primitive references also execute through project build/run.
 fn increment(value: share i32) {
     value += 1;

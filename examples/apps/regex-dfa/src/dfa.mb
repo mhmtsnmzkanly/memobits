@@ -1,3 +1,4 @@
+use ascii;
 // Subset construction (NFA to DFA), Hopcroft minimization and matching.
 //
 // The DFA is total: transitions form one List<u32> indexed
@@ -442,4 +443,15 @@ test fn test_dfa_matching() {
     let abb := machine_for("(a|b)*abb");
     assert(run(abb.trans.borrow(), abb.accepting.borrow(), regex::codes("aabb").borrow()));
     assert(!run(abb.trans.borrow(), abb.accepting.borrow(), regex::codes("abab").borrow()));
+}
+
+// Compare independent engines only on their shared grammar and alphabet.
+test fn minimized_dfa_agrees_with_ascii_nfa() {
+    let machine := machine_for("(a|b)*abb");
+    let cases: List<string> = ["", "ab", "abb", "aabb", "ababb", "abbab", "cabb"];
+    loop text in cases {
+        let symbols := regex::codes(text.concat(""));
+        let actual := run(machine.trans.borrow(), machine.accepting.borrow(), symbols.borrow());
+        assert(ascii::match_is("(a|b)*abb", text.concat(""), actual));
+    }
 }

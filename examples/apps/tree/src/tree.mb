@@ -46,3 +46,38 @@ pub fn leftmost_pair(tree: borrow Tree) -> i32 {
         Leaf => 0,
     }
 }
+
+// Least stored value >= target. Descend only one branch. A miss on
+// the left still has a candidate at this node.
+pub fn lower_bound(tree: borrow Tree, target: i32) -> i32? {
+    match tree {
+        Leaf => None,
+        Node(left, item, right) => {
+            if item < target {
+                lower_bound(right.borrow(), target)
+            } else if item == target {
+                Some(target)
+            } else {
+                let candidate := lower_bound(left.borrow(), target);
+                Some(candidate ?? item)
+            }
+        }
+    }
+}
+
+// The half-open range excludes high. Equal keys go to the right.
+pub fn count_range(tree: borrow Tree, low: i32, high: i32) -> i32 {
+    if low >= high { return 0; }
+    match tree {
+        Leaf => 0,
+        Node(left, item, right) => {
+            if item < low {
+                count_range(right.borrow(), low, high)
+            } else if item >= high {
+                count_range(left.borrow(), low, high)
+            } else {
+                1 + count_range(left.borrow(), low, high) + count_range(right.borrow(), low, high)
+            }
+        }
+    }
+}

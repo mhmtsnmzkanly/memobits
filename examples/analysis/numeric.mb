@@ -1,4 +1,4 @@
-// This example is accepted by `mb analyze`; copied to `src/main.mb` of a project, `mb run` prints `Result: i64(16)`.
+// Run `mb analyze examples/analysis/numeric.mb` to check types without an entry manifest.
 fn clamp(value: i64, lower: i64, upper: i64) -> i64 {
     if value < lower {
         lower

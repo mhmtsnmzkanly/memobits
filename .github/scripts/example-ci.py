@@ -74,6 +74,9 @@ def main():
         files = sorted(Path("examples/analysis").glob("*.mb"))
         if files:
             run("fmt", "--check", *files)
+            for source in files:
+                run("analyze", source)
+                run("ownership", source)
 
 
 if __name__ == "__main__":

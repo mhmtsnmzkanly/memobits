@@ -1,5 +1,11 @@
 # Fixed-grid A* search
 
+The test suite compares every destination against a second implementation
+using breadth-first search with a Core Queue. It repeats all 25 checks
+after closing the gap. The FIFO search marks cells on enqueue, rejects
+row wraparound and treats blocked destinations as unreachable. Both
+algorithms assume unit edge costs. Only A* runs in the application.
+
 Run from the repository root.
 
 ```sh
@@ -31,7 +37,7 @@ cargo run -p memobits-cli -- test --project examples/apps/astar/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 2 passed; 0 failed; 0 filtered out
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

@@ -43,6 +43,8 @@ and [byte I/O](../../crates/memobits-core/byte-io.md) in Rust. The guide has no 
 dependencies. The [packet key example](src/core_collections.mb) combines a
 big-endian cursor and a custom key set. The `core_packet_keys_need_no_imports` test
 checks that path.
+For complete examples see [HTTP status counts](../apps/log-analyzer/src/main.mb),
+[big-endian hashing](../apps/hashing/src/sha.mb) and the [FIFO path oracle](../apps/astar/src/grid.mb).
 For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
 
 ## Source-level tests

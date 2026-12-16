@@ -69,3 +69,22 @@ test fn scale_writes_through_a_share() {
     assert(values[0] == 6);
     assert(values[2] == 12);
 }
+
+// Select readings in input order and apply a borrowed calibration callback.
+fn calibrated(data: borrow array<i32, 5>, adjust: borrow fn(i32) -> i32) -> List<i32> {
+    [loop sample in data {
+        if sample < 0 { continue; }
+        adjust(sample)
+    }]
+}
+
+test fn filter_before_calibration() {
+    let data := [-1, 0, 10, -1, 20];
+    let offset := 2;
+    let readings := calibrated(data.borrow(), fn(n) => n + offset);
+    assert(readings.len() == 3);
+    assert(readings[0] == 2);
+    assert(readings[1] == 12);
+    assert(readings[2] == 22);
+    assert(data[2] == 10);
+}

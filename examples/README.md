@@ -54,18 +54,18 @@ Interactive examples read standard input. The results below use empty input
 | Example | What it shows | Result line |
 |---|---|---|
 | [guide](guide/README.md) | Whole language, one module per topic | `Result: Ok(i32(42))` |
-| [basics](topics/basics/README.md) | Arithmetic, loops and `string` basics as modules of one project | `Result: Ok(i32(462))` |
-| [arrays](topics/arrays/README.md) | Fixed arrays: locals, calls, results, nested arrays | `Result: Ok(i32(493))` |
-| [fixed-list](topics/fixed-list/README.md) | 100 guarded pushes in fixed memory | `Result: i32(100)` |
+| [basics](topics/basics/README.md) | Arithmetic, reverse traversal, named thresholds and strings | `Result: Ok(i32(462))` |
+| [arrays](topics/arrays/README.md) | Fixed arrays, nested rows and calibration with a closure | `Result: Ok(i32(493))` |
+| [fixed-list](topics/fixed-list/README.md) | Guarded pushes and IntSet deduplication in a fixed pool | `Result: i32(100)` |
 | [core-only](topics/core-only/README.md) | `[host.cli] allocator = "fixed"`: a program with no allocator or heap (arrays, literals, `match`) | `Result: Ok(i32(57911))` |
 | [component](topics/component/README.md) | Import-free scalar WebAssembly Component | `Result: i32(42)` |
-| [enums](topics/enums/README.md) | Variants, `match`, exhaustiveness, aliases, state machine | `Result: Ok(i32(1094300))` |
+| [enums](topics/enums/README.md) | Variants, `match` and round-robin job scheduling with Queue | `Result: Ok(i32(1094300))` |
 | [generics-operators](topics/generics-operators/README.md) | `core::ops` Add/Sub/PartialEq on a `Vec2`, multi-bound and higher-order generic functions | `Result: Ok(i32(41))` |
 | [optional-console](topics/optional-console/README.md) | Report a count with an optional console grant | `Result: Ok(i32(1))` without a grant, `Result: Ok(i32(0))` with `--allow console` |
 | [host-capability](topics/host-capability/README.md) | Required console permission and an `extern fn` binding | `Host i32: 42` and `Result: i32(7)` |
 | [module-imports](topics/module-imports/README.md) | Direct module imports and extension activation | `Result: Ok(i32(42))` |
 | [numeric](topics/numeric/README.md) | Minimal project with a library `[exports]` | `Result: Ok(i32(42))` |
-| [structs](topics/structs/README.md) | Constructors, `share`/`borrow` parameters, nesting, disjoint loans | `Result: Ok(i32(63))` |
+| [structs](topics/structs/README.md) | Constructors, disjoint loans and optional panel sizes | `Result: Ok(i32(63))` |
 | [binary-package](apps/binary-package/README.md) | Binary Wasm library dependency (`codec` + `app`) with cross-memory string and record transfer | `Result: i32(42)` |
 
 ### Text, parsing and formats
@@ -80,8 +80,7 @@ Interactive examples read standard input. The results below use empty input
 | [ini-config](apps/ini-config/README.md) | INI configuration reader, layered resolver, editor, and schema validator (error tour) | `Result: Ok(i32(0))` |
 | [log-analyzer](apps/log-analyzer/README.md) | Structured log parser and UNIX-style `grep / sort / uniq -c` pipeline over `List<string>` | `Result: Ok(i32(0))` |
 | [markdown](apps/markdown/README.md) | Markdown to HTML converter with block and inline ASTs, HTML escaping, AST transforms, and strict error reporting | `Result: Ok(i32(0))` |
-| [regex](apps/regex/README.md) | Bounded ASCII regex compiler with whole-input matching and substring search | `Result: Ok(i32(0))` |
-| [regex-dfa](apps/regex-dfa/README.md) | Regex to Thompson NFA, subset-construction DFA and Hopcroft minimization over flat arenas (interactive) | `Result: i32(0)` |
+| [regex-dfa](apps/regex-dfa/README.md) | Interactive minimized DFA and bounded ASCII NFA with leftmost-longest search | `Result: i32(0)` |
 | [semver-resolver](apps/semver-resolver/README.md) | SemVer parser, constraint matcher and dependency resolver | `Result: Ok(i32(0))` |
 | [text-io](apps/text-io/README.md) | UTF-8 echo using the scalar console API (interactive) | `Result: i32(0)` |
 | [utf8-validator](apps/utf8-validator/README.md) | Unicode scalar validation with byte offsets | `Result: Ok(i32(0))` |
@@ -98,7 +97,7 @@ Interactive examples read standard input. The results below use empty input
 | [minisql](apps/minisql/README.md) | In-memory table REPL with `INSERT` and filtered `SELECT` (interactive) | `Result: i32(0)` |
 | [order-book](apps/order-book/README.md) | Price-time priority limit order book and matching engine using sorted `List<Order>` sides with `List::insert` / `List::remove` | `Result: Ok(i32(0))` |
 | [repl](apps/repl/README.md) | Mini LISP REPL over a recursive `Box<Expr>` tree (interactive) | `Result: i32(0)` |
-| [tree](apps/tree/README.md) | Binary search tree through `Box<T>`: `Box(..)`, `unbox`, `borrow` walks, patterns through boxes | `Result: i32(3235)` |
+| [tree](apps/tree/README.md) | Binary search tree with `Box<T>`, lower bounds and duplicate-aware range queries | `Result: i32(3235)` |
 
 ### Encoding, hashing and numbers
 
@@ -107,11 +106,10 @@ Interactive examples read standard input. The results below use empty input
 | [bigint](apps/bigint/README.md) | Arbitrary-precision integer calculator: factorial and fast-doubling Fibonacci | `Result: Ok(i32(0))` |
 | [crc-base64](apps/crc-base64/README.md) | Zero-allocation CRC-32 + Base64 + hex helpers | `Result: Ok(i32(0))` |
 | [cron](apps/cron/README.md) | Zero-allocation five-field cron expression parser and next-run calculator | `Result: Ok(i32(42))` |
-| [hashing](apps/hashing/README.md) | FNV-1a, DJB2 and Adler-32 over `array<u8, N>` | `Result: Ok(u32(1774777415))` |
+| [hashing](apps/hashing/README.md) | Const-generic FNV-1a, DJB2, Adler-32 and checked big-endian SHA-256 | `Result: Ok(i32(0))` |
 | [matrix-lu](apps/matrix-lu/README.md) | LU decomposition with pivoting: determinant, solve and inverse | `Result: Ok(i32(0))` |
 | [prng-harness](apps/prng-harness/README.md) | xorshift32, SplitMix64 and PCG32 checked against reference outputs | `Result: Ok(i32(42))` |
 | [rle-delta](apps/rle-delta/README.md) | Time-series encoder: delta, run-length and varint | `Result: Ok(i32(0))` |
-| [sha256](apps/sha256/README.md) | Heap-free SHA-256 with NIST vectors (`allocator = "fixed"`) | `Result: Ok(i32(0))` |
 
 ### Simulation and models
 
@@ -119,9 +117,8 @@ Interactive examples read standard input. The results below use empty input
 |---|---|---|
 | [boids](apps/boids/README.md) | Integer boids flocking over a `List<Boid>` with wrap-around bounds (interactive) | `Result: i32(0)` |
 | [cache-sim](apps/cache-sim/README.md) | Direct-mapped / set-associative LRU cache hit-rate simulator | `Result: Ok(i32(0))` |
-| [forest-fire](apps/forest-fire/README.md) | Forest fire spread model on an 8x8 grid with an LCG | `Result: Ok(i32(0))` |
 | [heat-wave](apps/heat-wave/README.md) | 1D and 2D finite-difference heat and wave solvers | `Result: Ok(i32(0))` |
-| [life](apps/life/README.md) | Game of Life (B3/S23) and HighLife (B36/S23) on an 8x8 torus, `[host.cli] allocator = "fixed"` | `Result: Ok(i32(0))` |
+| [life](apps/life/README.md) | Life, HighLife and forest fire with a shared closure-based renderer | `Result: Ok(i32(0))` |
 | [monte-carlo](apps/monte-carlo/README.md) | Monte Carlo estimation of pi plus histogram and running-statistics helpers | `Result: Ok(i32(0))` |
 | [nagel-schreckenberg](apps/nagel-schreckenberg/README.md) | Nagel-Schreckenberg highway traffic cellular automaton on a 30-cell ring | `Result: Ok(i32(0))` |
 | [nbody](apps/nbody/README.md) | Fixed-point (Q43.20) 3D N-body gravity simulation | `Result: Ok(i32(0))` |
@@ -135,7 +132,7 @@ Interactive examples read standard input. The results below use empty input
 | Example | What it shows | Result line |
 |---|---|---|
 | [ascii-flow](apps/ascii-flow/README.md) | Mermaid-like flowchart lines rendered as ASCII boxes; `T ! E` with an `Error`-derived struct (interactive) | `Result: i32(0)` |
-| [astar](apps/astar/README.md) | Fixed-grid A* search with an unreachable-goal case | `Result: Ok(i32(12))` |
+| [astar](apps/astar/README.md) | Fixed-grid A* checked against a Core Queue breadth-first search | `Result: Ok(i32(12))` |
 | [genetic-vm](apps/genetic-vm/README.md) | Genetic string evolver with a fixed-seed xorshift32, crossover and elitism (interactive) | `Result: i32(0)` |
 | [neuro-arena](apps/neuro-arena/README.md) | Neuro-evolution arena: a tiny `f64` MLP per agent, xorshift32 mutation (interactive) | `Result: i32(0)` |
 | [rl-tool-agent](apps/rl-tool-agent/README.md) | Tabular Q-learning agent in a key-door-bridge grid world (interactive) | `Result: i32(0)` |
@@ -160,6 +157,12 @@ cargo run -p memobits-cli -- build --project examples/apps/args/project.toml
 cargo run -p memobits-cli -- run examples/apps/args/target/cli/args.wasm --allow console
 ```
 
+The former SHA-256, forest-fire and bounded regex projects now live in
+[hashing](apps/hashing/README.md), [life](apps/life/README.md) and
+[regex-dfa](apps/regex-dfa/README.md) respectively. Run the regex tests
+to exercise both engines. The [log analyzer](apps/log-analyzer/src/main.mb)
+builds an ordered response histogram with Core IntMap.
+
 For examples of current collection and error handling idioms, see the
 [generic heap](apps/generic-scheduler/src/heap.mb) for indexed `swap`,
 [gene sequences](apps/genetic-vm/src/evolver.mb) for list spread and
@@ -182,7 +185,8 @@ expectations in fenced `text` blocks.
 A separate test builds the [binary package](apps/binary-package/README.md)
 in a clean directory, locks the dependency and runs the bundle after
 removing the library. The [analysis inputs](analysis/README.md) have their
-own single-file commands.
+own single-file commands. The example CI runner checks formatting, types
+and ownership on each input.
 
 When a supported language feature changes, update the guide in the same change
 (see [AGENTS.md](../AGENTS.md)).

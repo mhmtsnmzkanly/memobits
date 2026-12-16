@@ -87,3 +87,24 @@ test fn try_push_exhaustion_returns_the_owned_value_unchanged() {
     let followup: List<u8> = [17];
     assert(followup[0] == 17);
 }
+
+// Preserve the first occurrence of each device in arrival order.
+fn unique_devices(ids: borrow array<u32, 6>) -> List<u32> {
+    var seen := IntSet::new();
+    var devices: List<u32> = [];
+    loop id in ids {
+        if seen.insert(id) { devices.push(id); }
+    }
+    devices
+}
+
+test fn repeated_batches_release_the_set_and_result() {
+    let ids := [7u32, 2, 7, 0, 2, 7];
+    loop _ in 0..512 {
+        let devices := unique_devices(ids.borrow());
+        assert(devices.len() == 3);
+        assert(devices[0] == 7);
+        assert(devices[1] == 2);
+        assert(devices[2] == 0);
+    }
+}

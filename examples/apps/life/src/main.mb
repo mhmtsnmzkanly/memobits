@@ -1,16 +1,18 @@
+use forest;
+use fire;
+use rng;
 use grid;
 use rules;
 
 extern fn write_str(text: string);
 
-fn show(g: borrow grid::Grid) {
+extern fn write_scalar(value: u32);
+
+// Both layouts use the same renderer. The callbacks only read the board.
+fn render(glyph: borrow fn(u32, u32) -> u32) {
     loop r in 0u32..8 {
         loop c in 0u32..8 {
-            if grid::get(g, r, c) == 1 {
-                write_str("#");
-            } else {
-                write_str(".");
-            }
+            write_scalar(glyph(r, c));
         }
         write_str("\n");
     }
@@ -26,11 +28,56 @@ fn demo(label: string, rule: u32, gens: u32) {
     grid::run(g.share(), rule, gens);
     let population := grid::population(g.borrow());
     write_str("{label} after {gens} gens, population {population}:\n");
-    show(g.borrow());
+    render(fn(r, c) => if grid::get(g.borrow(), r, c) == 1 { 35u32 } else { 46u32 });
+}
+
+fn show_forest(g: borrow forest::Grid) {
+    render(fn(r, c) => forest::glyph(g[r * forest::SIDE + c]));
+}
+
+fn report(label: string, g: borrow forest::Grid) {
+    let trees := forest::count(g, forest::TREE);
+    let active := forest::count(g, forest::BURNING);
+    let ash := forest::count(g, forest::ASH);
+    write_str("{label}: trees={trees:02} fire={active:02} ash={ash:02}\n");
+}
+
+fn forest_demo() {
+    var r := rng::Rng::seeded(2024u32);
+    var g: forest::Grid = [0u8; 64];
+    forest::plant(g.share(), r.share(), 75u32);
+    g[27] = forest::BURNING;
+    show_forest(g.borrow());
+    write_str("--\n");
+    fire::step(g.share(), r.share(), 60u32);
+    fire::step(g.share(), r.share(), 60u32);
+    show_forest(g.borrow());
+    let steps := fire::burn_out(g.share(), r.share(), 60u32);
+    write_str("--\n");
+    show_forest(g.borrow());
+    report("final", g.borrow());
+    write_str("steps=");
+    write_str("{steps:02}\n");
+}
+
+test fn only_the_torus_wraps_at_the_corner() {
+    var cells: grid::Grid = [0u32; 8];
+    grid::set(cells.share(), 0, 7);
+    assert(grid::neighbours(cells.borrow(), 0, 0) == 1);
+    var trees: forest::Grid = [0u8; 64];
+    trees[7] = forest::BURNING;
+    trees[0] = forest::TREE;
+    trees[6] = forest::TREE;
+    var r := rng::Rng::seeded(42);
+    assert(fire::step(trees.share(), r.share(), 100) == 1);
+    assert(trees[0] == forest::TREE);
+    assert(trees[6] == forest::BURNING);
 }
 
 fn main() -> i32 ! Error {
     demo("life glider", rules::LIFE, 6);
     demo("highlife glider", rules::HIGHLIFE, 6);
+    write_str("forest fire\n");
+    forest_demo();
     Ok(0)
 }
