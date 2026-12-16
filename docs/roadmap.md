@@ -23,7 +23,7 @@ Start from `147cd32`. Each item gets its own commit, guide coverage and
 verification. Unchecked items are design targets, not available syntax.
 
 - [x] F1 · Named record field shorthand
-- [ ] F9 · Expression bodies for functions and methods
+- [x] F9 · Expression bodies for functions and methods
 - [ ] F6 · Verify existing repeat arrays including const generics
 - [ ] F14 · Grouped imports, aliases and re-exports
 - [ ] F2 · Contextual enum payloads in expressions and patterns
