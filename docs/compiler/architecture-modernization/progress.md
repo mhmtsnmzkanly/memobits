@@ -28,6 +28,29 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E4 Optimizer decision
+
+Reviewed at `96d9b51` ([E3.3 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49809148786)).
+DG-2 stays closed. The [WP-01c review](final-report.md) gives a size
+baseline for an older guide. Its test corpus changed. A size difference
+between these revisions cannot isolate redundant code. E1.3 and E3.2
+measure compiler work. E1.5 measures guest data structures, including the
+[512-element miss](#e15-collection-costs). The scan remains linear after removing
+call overhead. None establishes a specific pass bottleneck. No owner
+approval for Phase 5 has been recorded.
+
+| Deferred package | Evidence to bring back for the [Phase 5 review](work-packages.md#phase-5--verified-optimization-engine) |
+| --- | --- |
+| 05a | Identify an application, target and reference run. Audit implicit effects and verify identity, invalid IR rejection and source locations before enabling transformations. |
+| 05b | Attribute bytes to removable operations on identical inputs and compare lazy branches, overflow, NaNs, signed zero and trap order. |
+| 05c | Show hot direct scalar calls and a size budget. Check argument count and order, recursion, stack and fuel. |
+| 05d | Attribute cost to checks or aggregate traffic. Prove ranges, provenance and alias safety at boundaries and on failing inputs. |
+| 05e | Profile copies, failed allocations and stack pressure independently. Require separate decisions with capped memory, ownership, cleanup and ABI tests. |
+
+Reproduce with optimizations off and on using the same corpus and hosts,
+comparing output, diagnostics, traps, bytes, fuel and time. Proceed to
+E5 under its independent consumer gate.
+
 ### E3.3 Transitive effects
 
 Baseline `435e045` ([E3.2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49802921247)).

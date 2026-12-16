@@ -22,7 +22,8 @@ stability and collection costs. [E2](compiler/architecture-modernization/progres
 shares compiler phases between the CLI and editor. [E3.1](compiler/architecture-modernization/progress.md#e31-ir-verification)
 checks IR boundaries. [E3.2](compiler/architecture-modernization/progress.md#e32-syntax-snapshots-and-edit-experiments)
 measures syntax snapshots. [E3.3](compiler/architecture-modernization/progress.md#e33-transitive-effects)
-tests transitive effects. E4 reviews the optimizer gate.
+tests transitive effects. [E4](compiler/architecture-modernization/progress.md#e4-optimizer-decision)
+keeps DG-2 closed. E5 evaluates Rust Core candidates.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
