@@ -24,6 +24,13 @@ impl Parser {
     pub(crate) fn block_inner(&mut self) -> PResult<Block> {
         let start = self.current().span.start;
         self.expect("{")?;
+        let mut block = self.block_contents(start)?;
+        self.expect("}")?;
+        block.span = self.span(start);
+        Ok(block)
+    }
+
+    fn block_contents(&mut self, start: usize) -> PResult<Block> {
         let mut statements = Vec::new();
         let mut tail = None;
         while !self.at("}") && !self.eof() {
@@ -60,7 +67,6 @@ impl Parser {
                 }
             }
         }
-        self.expect("}")?;
         Ok(Block {
             span: self.span(start),
             statements,
@@ -140,7 +146,10 @@ impl Parser {
         while !self.at(")") && !self.eof() {
             let start = self.current().span.start;
             let (binding, nested) = if self.at("(") {
-                (String::new(), Some(self.tuple_bindings()?))
+                self.enter_nesting()?;
+                let nested = self.tuple_bindings();
+                self.depth -= 1;
+                (String::new(), Some(nested?))
             } else {
                 let binding = self.name()?;
                 if self.at("(") || self.at("{") || self.at("::") {
@@ -203,6 +212,39 @@ impl Parser {
         Ok(depth)
     }
 
+    // The successful arm owns the remainder of this lexical block. Parsing
+    // that continuation under the nesting limit also bounds the lowered AST.
+    fn binding_else(
+        &mut self,
+        start: usize,
+        mutable: bool,
+        pattern: Pattern,
+        value: Expr,
+    ) -> PResult<Expr> {
+        self.expect("else")?;
+        let failure = self.block()?;
+        self.expect(";")?;
+        self.enter_nesting()?;
+        let continuation = self.block_contents(self.current().span.start);
+        self.depth -= 1;
+        let fallback = Node {
+            span: failure.span,
+            kind: ExprKind::Block(failure),
+        };
+        let mut expr = Self::conditional_match(
+            self.span(start),
+            pattern,
+            mutable,
+            Box::new(value),
+            continuation?,
+            fallback,
+        );
+        if let ExprKind::Match { arms, .. } = &mut expr.kind {
+            arms[1].must_diverge = true;
+        }
+        Ok(expr)
+    }
+
     pub(super) fn statement(
         &mut self,
         statements: &mut Vec<Statement>,
@@ -212,6 +254,19 @@ impl Parser {
             let mutable = self.eat("var");
             if !mutable {
                 self.expect("let")?;
+            }
+            if (!self.at("(") && self.next_at("("))
+                || self.next_at("@")
+                || self.next_at("|")
+                || (self.next_at("::") && !self.at_destructure())
+            {
+                let pattern = self.pattern()?;
+                self.expect(":=")?;
+                let value = self.expr(0)?;
+                return Ok((
+                    None,
+                    Some(self.binding_else(start, mutable, pattern, value)?),
+                ));
             }
             if self.at("(") {
                 let elements = self.tuple_bindings()?;
@@ -253,6 +308,7 @@ impl Parser {
             // their spans disjoint for diagnostics and editor navigation.
             let mut binding_start = start;
             loop {
+                let name_span = self.current().span;
                 let name = self.name()?;
                 let annotation = if self.eat(":=") {
                     None
@@ -263,6 +319,16 @@ impl Parser {
                     Some(ty)
                 };
                 let value = self.expr(0)?;
+                if binding_start == start && annotation.is_none() && self.at("else") {
+                    let pattern = Pattern {
+                        span: name_span,
+                        kind: PatternKind::Binding(name),
+                    };
+                    return Ok((
+                        None,
+                        Some(self.binding_else(start, mutable, pattern, value)?),
+                    ));
+                }
                 let last = !self.at(",");
                 if last {
                     self.expect(";")?;
@@ -616,6 +682,7 @@ impl Parser {
     ) -> Expr {
         let arms = vec![
             MatchArm {
+                must_diverge: false,
                 span: pattern.span,
                 pattern,
                 mutable,
@@ -626,6 +693,7 @@ impl Parser {
                 },
             },
             MatchArm {
+                must_diverge: false,
                 span: fallback.span,
                 mutable: false,
                 pattern: Pattern {
@@ -665,6 +733,7 @@ impl Parser {
                     p.expr(0)?
                 };
                 arms.push(MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span: p.span(arm_start),
                     pattern,
@@ -742,6 +811,7 @@ impl Parser {
         let (ok, err) = match arms {
             TryArms::Handler((name, handler)) => (
                 MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span,
                     pattern: marker("$try_ok", vec![binding(VALUE)]),
@@ -749,6 +819,7 @@ impl Parser {
                     body: value_path(),
                 },
                 MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span: handler.span,
                     pattern: marker("$try_err", name.iter().map(|n| binding(n)).collect()),
@@ -761,6 +832,7 @@ impl Parser {
             ),
             TryArms::Coalesce(fallback) => (
                 MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span,
                     pattern: marker("$coalesce", vec![binding(VALUE)]),
@@ -768,6 +840,7 @@ impl Parser {
                     body: value_path(),
                 },
                 MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span: fallback.span,
                     pattern: marker("$try_err", Vec::new()),
@@ -777,6 +850,7 @@ impl Parser {
             ),
             TryArms::Discard => (
                 MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span,
                     // Bound (not `_`) so an owned success value is moved into
@@ -786,6 +860,7 @@ impl Parser {
                     body: empty_block(),
                 },
                 MatchArm {
+                    must_diverge: false,
                     mutable: false,
                     span,
                     pattern: marker("$try_err", Vec::new()),
@@ -804,6 +879,7 @@ impl Parser {
                 };
                 (
                     MatchArm {
+                        must_diverge: false,
                         mutable: false,
                         span,
                         pattern: marker("$try_ok", vec![binding(VALUE)]),
@@ -818,6 +894,7 @@ impl Parser {
                         },
                     },
                     MatchArm {
+                        must_diverge: false,
                         mutable: false,
                         span,
                         pattern: marker("$try_err", Vec::new()),

@@ -344,6 +344,13 @@ and quoted strings to locals before interpolating them.
   must produce the success type or exit. Without `else`, an error is
   discarded. Postfix `e?` is shorthand for `try e else { return ... }` with
   the same error. Neither catches traps.
+- `let Some(x) := value else { return 0; };` matches once. Enum
+  patterns use ordinary match lookup, so a module constant in a payload
+  pattern tests its value instead of creating a local. Enum
+  patterns can nest. A successful binding is visible for the remainder
+  of the block. Use `var` for mutable local values as in `if var`.
+  The failure block cannot see the new bindings and must exit the
+  current path (TE013), for example by returning or continuing a loop.
 - Whole-value destructuring: `let Type { field, field: alias } := value;`
   names every accessible field. Tuples destructure positionally, including
   nested patterns and wildcards, from named locals, calls, `try`/`?` results

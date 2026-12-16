@@ -126,3 +126,24 @@ fn nesting_below_the_limit_parses() {
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 }
+
+#[test]
+fn binding_fallback_continuations_obey_the_nesting_limit() {
+    assert_nesting_error(format!(
+        "fn read(x: i32?) -> i32 {{ {} 0 }}",
+        "let Some(n) := x else { return 0; };".repeat(MAX_NESTING * 2)
+    ));
+}
+
+#[test]
+fn nested_binding_patterns_cannot_exhaust_the_parser_stack() {
+    assert_nesting_error(format!(
+        "fn f() {{ let {}Some(x) := value else {{ return; }}; }}",
+        "a @ ".repeat(DEEP)
+    ));
+    assert_nesting_error(format!(
+        "fn f() {{ let {}x{} := value; }}",
+        "(".repeat(DEEP),
+        ",)".repeat(DEEP)
+    ));
+}

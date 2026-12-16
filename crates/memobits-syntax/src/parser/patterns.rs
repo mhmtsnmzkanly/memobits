@@ -74,7 +74,10 @@ impl Parser {
             if path.len() != 1 || path[0] == "_" {
                 return self.fail("the left side of `@` must be a binding name");
             }
-            let nested = self.pattern_alternative()?;
+            self.enter_nesting()?;
+            let nested = self.pattern_alternative();
+            self.depth -= 1;
+            let nested = nested?;
             return Ok(Pattern {
                 span: self.span(start),
                 kind: PatternKind::At {

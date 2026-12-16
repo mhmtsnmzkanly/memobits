@@ -633,9 +633,16 @@ fn flow_expr(expr: &Expr) -> Flow {
         }
         ExprKind::Call {
             callee, arguments, ..
-        } => arguments
-            .iter()
-            .fold(flow_expr(callee), |flow, arg| flow.then(flow_expr(arg))),
+        } => {
+            let mut args = arguments
+                .iter()
+                .fold(Flow::NEXT, |flow, arg| flow.then(flow_expr(arg)));
+            // A missing receiver skips even a diverging argument.
+            if matches!(callee.kind, ExprKind::OptionalField { .. }) {
+                args.falls = true;
+            }
+            flow_expr(callee).then(args)
+        }
         ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => flow_expr(base),
         ExprKind::Struct { fields, .. } => fields
             .iter()
@@ -6893,6 +6900,9 @@ impl Checker {
                 .or(result.as_ref().filter(|ty| **ty != Ty::Never))
                 .or(numeric_context.as_ref());
             let ty = self.expr(&arm.body, arm_expected);
+            if arm.must_diverge && !matches!(ty, Ty::Never | Ty::Error) {
+                self.error(13, arm.body.span, "a pattern binding `else` must exit the current scope (return, break or continue)");
+            }
             self.reject_extraction(&arm.body, &ty);
             self.scopes.pop();
             if matches!(ty, Ty::Reference { .. })

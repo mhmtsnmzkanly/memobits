@@ -88,3 +88,85 @@ fn main() -> i32 {
         "immutable",
     );
 }
+
+#[test]
+fn binding_fallback_must_exit_and_can_skip_an_iteration() {
+    let f = app_fixture("binding-fallback", "patterns");
+    assert_eq!(
+        f.result(
+            r#"
+type Event [Pair(i32, i32), Stop]
+fn unpack(item: Event?) -> i32 {
+    var Some(Event::Pair(a, b)) := item else { return 0; };
+    a++;
+    b++;
+    a + b
+}
+fn main() -> i32 {
+    var values: List<i32?> = [Some(1), None, Some(1)];
+    var count := 0;
+    loop i in 0..values.len() {
+        let Some(n) := values[i] else { continue; };
+        count += n;
+    }
+    assert(count == 2);
+    assert(unpack(None) == 0);
+    assert(unpack(Some(Event::Stop)) == 0);
+    unpack(Some(Event::Pair(10, 30)))
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
+    f.rejects(
+        "fn main() -> i32 { let v: i32? = None; let Some(x) := v else { 42 }; x }",
+        "TE013",
+        "must exit",
+    );
+    f.rejects(
+        "fn main() -> i32 { let v: i32? = None; let Some(x) := v else { return x; }; x }",
+        "NE001",
+        "unknown name 'x'",
+    );
+}
+
+#[test]
+fn fallback_cannot_depend_on_a_skipped_optional_argument() {
+    let f = app_fixture("binding-optional", "patterns");
+    f.rejects(
+        r#"
+type P { n: i32 }
+extend P { fn add(borrow self, x: i32) -> i32 { self.n + x } }
+fn main() -> i32 {
+    let p: P? = None;
+    let v: i32? = None;
+    let Some(n) := v else { p?.add({ return 1; }); };
+    n
+}
+"#,
+        "TE013",
+        "must exit",
+    );
+}
+
+#[test]
+fn binding_failure_keeps_outer_owner_visible() {
+    let f = app_fixture("binding-owner", "patterns");
+    assert_eq!(
+        f.result(
+            r#"
+fn size(v: string?) -> i32 {
+    let text := "old";
+    let Some(text) := v else { return text.len() as i32; };
+    text.len() as i32
+}
+fn main() -> i32 {
+    assert(size(None) == 3);
+    assert(size(Some("hello")) == 5);
+    42
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
+}

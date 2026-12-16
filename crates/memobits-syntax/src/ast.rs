@@ -419,6 +419,8 @@ pub enum InterpolationRadix {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchArm {
+    /// The failure arm of a binding with `else` must leave the scope.
+    pub must_diverge: bool,
     /// A conditional `var` lends no extra access to borrowed payloads.
     pub mutable: bool,
     pub span: Span,

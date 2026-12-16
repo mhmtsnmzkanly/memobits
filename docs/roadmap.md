@@ -29,7 +29,7 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F2 · Contextual enum payloads in expressions and patterns
 - [x] F3 · Conditional patterns with `if let` and `if var`
 - [x] F4 · Repeated patterns with `loop let` and `loop var`
-- [ ] F5 · Diverging fallback for `let` and `var` patterns
+- [x] F5 · Diverging fallback for `let` and `var` patterns
 - [ ] F7 · Indexed array and List iteration including comprehensions
 - [ ] F12 · Range membership
 - [x] F13 · Range patterns and coverage checks

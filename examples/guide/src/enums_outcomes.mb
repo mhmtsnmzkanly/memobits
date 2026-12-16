@@ -1330,3 +1330,16 @@ test fn repeated_payload_bindings() {
     }
     assert(total == 42);
 }
+
+fn rectangle_total(input: Shape?) -> i32 {
+    let Some(shape) := input else { return -1; };
+    var Rect(side, height) := shape else { return 0; };
+    side++;
+    side * height
+}
+
+test fn pattern_binding_fallback() {
+    assert(rectangle_total(None) == -1);
+    assert(rectangle_total(Some(Shape::Dot)) == 0);
+    assert(rectangle_total(Some(Shape::Rect(5, 7))) == 42);
+}
