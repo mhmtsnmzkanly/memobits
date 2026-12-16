@@ -78,6 +78,9 @@ give the tested revisions and commands.
 | Binary transfers | The package suite checks String and nested List refusal on either side, repeated UTF-8 transfers, chunk boundaries, aggregate result cleanup, argument exits and error propagation. Inspect memory bounds and the absence of `memory.grow` in the root, embedded library and external sidecar. The [link check](../../../crates/memobits-cli/src/artifacts.rs) walks nested bundled packages and rejects growth in a fixed build. |
 | Components and host limits | [Fixed List runs](../../../examples/topics/fixed-list/README.md) exercise source, standalone Wasm and Component execution. The allocation suite inspects nested Core code in the Component. With growth enabled it forces allocation refusal at one page and successful growth at two pages in a separate queue, set and map fixture on both engines. |
 
+The [E1.5 scaling results](progress.md#e15-collection-costs) cover FIFO
+churn, a bounded ring, lookup hits and misses, removal and reinsertion.
+
 ### Hashing demand decision
 
 B13 step 5 is conditional. A search of tracked Memobits sources at

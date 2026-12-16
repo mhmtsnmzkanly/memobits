@@ -218,3 +218,79 @@ fn repeated_map_replacements_survive_refusal_and_growth() {
         }
     }
 }
+
+// Keep the workload and its correctness oracle in the same guest. Setup
+// runs once per invocation so each engine starts with identical contents.
+fn collection_workload(case: &str, size: u32, rounds: u32) -> String {
+    let (setup, step) = match case {
+        "fifo" => (
+            "var q: Queue<u32> = Queue::with_capacity(n);
+             loop i in 0u32..n { q.enqueue(i); }",
+            "let value := try q.dequeue() else { return -1; };
+             if value != j { return -2; }
+             if !q.try_enqueue(n + j).is_none() { return -3; }",
+        ),
+        "shift" => (
+            "var slots: List<u32> = List::with_capacity(n);
+             loop i in 0u32..n { slots.push(i); }",
+            "if slots.remove(0) != j { return -2; }
+             slots.push(n + j);",
+        ),
+        "ring" => (
+            "var slots: List<u32> = List::with_capacity(n);
+             loop i in 0u32..n { slots.push(i); }
+             var head: u32 = 0;",
+            "if slots[head] != j { return -2; }
+             slots[head] = n + j;
+             head = (head + 1) % n;",
+        ),
+        operation => (
+            "var map: IntMap<i32> = IntMap::with_capacity(n);
+             loop i in 0u32..n { map.put(i, i as i32); }",
+            match operation {
+                "hit" => "let key := j % n; if map.get_or(key, -1) != (key as i32) { return -4; }",
+                "miss" => "if map.get_or(n + j, -1) != -1 { return -5; }",
+                "rotate" => {
+                    "let key := j % n; if !map.remove(key) { return -6; }
+                    if !map.try_put(key, key as i32).is_none() { return -7; }
+                    if map.len() != n { return -8; }"
+                }
+                _ => unreachable!(),
+            },
+        ),
+    };
+    format!(
+        "fn main() -> i32 {{
+        let n: u32 = {size};
+        {setup}
+        loop j in 0u32..{rounds}u32 {{ {step} }}
+        42
+    }}"
+    )
+}
+
+#[test]
+fn collection_scaling() {
+    let review = env::var_os("MEMOBITS_REVIEW").is_some();
+    let sizes: &[u32] = if review { &[1, 8, 32, 128, 512] } else { &[8] };
+    let rounds = if review { 2048 } else { 32 };
+    for &size in sizes {
+        for case in ["fifo", "shift", "ring", "hit", "miss", "rotate"] {
+            let source = collection_workload(case, size, rounds);
+            let project = make_fixture(
+                "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
+                &source,
+            );
+            let bytes = build(&project, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+            let layout = shape(&bytes);
+            assert!(!layout.grows);
+            let (initial, maximum) = layout.memory.unwrap();
+            assert_eq!(maximum, Some(initial));
+            println!(
+                "case {case} size {size} rounds {rounds} bytes {}",
+                bytes.len()
+            );
+            execute(&expose_memory(&bytes), initial, 42);
+        }
+    }
+}

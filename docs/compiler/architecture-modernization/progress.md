@@ -28,6 +28,62 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E1.5 Collection costs
+
+2026-12-16, baseline `ac3a167` ([E1.4 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49771719408)).
+The [scaling test](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+fills a collection and performs 2,048 operations on each invocation.
+Each engine reuses its own instance for three warmups and ten samples.
+Engine setup is excluded. Times include collection setup, result checks
+and cleanup. Each cell gives median / maximum microseconds on a shared
+Linux host. Bytes are stripped Wasm sizes before adding the test memory
+export. All 30 cases retained two pages including one fixed heap page,
+without growth or allocation failure. The adjacent repeated replacement
+test separately forces refusal under a host cap and success after growth.
+
+| Case | Engine | Bytes | 1 | 8 | 32 | 128 | 512 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fifo | wasmi | 3283 - 3284 | 530.1 / 656.6 | 546.1 / 1524.3 | 549.4 / 661.9 | 563.8 / 610.8 | 578.0 / 606.7 |
+| fifo | wasmtime | 3283 - 3284 | 97.1 / 3089.7 | 127.2 / 256.5 | 125.1 / 160.5 | 137.2 / 204.2 | 155.2 / 226.5 |
+| shift | wasmi | 2109 - 2110 | 145.2 / 4906.5 | 157.3 / 181.7 | 161.2 / 1963.7 | 167.7 / 185.0 | 197.5 / 207.3 |
+| shift | wasmtime | 2109 - 2110 | 12.4 / 12.5 | 25.9 / 37.1 | 25.5 / 44.9 | 30.9 / 40.2 | 52.2 / 70.1 |
+| ring | wasmi | 2138 - 2139 | 130.8 / 167.1 | 118.5 / 123.6 | 123.4 / 152.4 | 125.8 / 139.2 | 134.3 / 173.4 |
+| ring | wasmtime | 2138 - 2139 | 9.4 / 12.2 | 6.7 / 11.5 | 8.9 / 19.8 | 7.5 / 7.6 | 8.9 / 8.9 |
+| hit | wasmi | 3261 - 3262 | 175.9 / 191.3 | 433.7 / 452.7 | 1266.0 / 1307.6 | 4862.8 / 5126.2 | 22419.1 / 203491.2 |
+| hit | wasmtime | 3261 - 3262 | 12.1 / 25.5 | 24.5 / 37.5 | 88.4 / 184.9 | 332.3 / 458.3 | 1643.2 / 1890.7 |
+| miss | wasmi | 3269 - 3270 | 217.3 / 237.9 | 716.9 / 746.6 | 2379.9 / 3393.1 | 9850.8 / 64605.6 | 40510.6 / 277053.9 |
+| miss | wasmtime | 3269 - 3270 | 15.5 / 29.2 | 41.4 / 51.0 | 167.8 / 212.9 | 568.0 / 683.0 | 2894.4 / 3090.5 |
+| rotate | wasmi | 4472 - 4473 | 616.0 / 650.3 | 1157.0 / 1563.2 | 2829.0 / 2896.0 | 9797.3 / 10121.0 | 40606.8 / 214115.5 |
+| rotate | wasmtime | 4472 - 4473 | 117.9 / 165.9 | 171.4 / 209.0 | 348.6 / 1375.0 | 950.6 / 19344.9 | 3621.6 / 3973.8 |
+
+- FIFO checks each dequeued value before fallible insertion. Shift uses
+  a List directly and ring overwrites the oldest u32 in a prefilled List.
+  Ring won at the first sampled size on both engines, so no crossover
+  inside the measured range can be claimed. It omits generic ownership,
+  partial occupancy, resizing and fallible growth. Use the shift comparison
+  to isolate movement cost. A drop-in Queue needs a separate benchmark.
+- Integer map hits cycle through all keys. Misses use fresh keys and rotate
+  removes and reinserts the oldest key. At 512 keys, misses cost roughly
+  twice as much as hits on Wasmi. The [hash comparison](core-and-collections.md#hashing-demand-decision)
+  found an advantage at 256 keys but none at five. These measurements
+  do not establish an exact crossover for a generic hash table.
+- No application under `examples/apps` directly uses Core Queue, IntMap,
+  KeyMap or IntSet in this revision. The scheduler uses a bounded window,
+  traffic selects arbitrary indices and the LRU application already has a
+  custom table. Revisit E5 with a consumer that needs the same semantics.
+  No production collection layout changed.
+
+All 46 allocation tests passed. The review also passed in release mode.
+Clippy and formatting passed. Normal CI runs each case at size eight
+with 32 operations. Reproduce the larger sample with the last command.
+
+```sh
+cargo test --locked -p memobits-cli --test alloc_layer
+cargo clippy --locked -p memobits-cli --test alloc_layer
+cargo fmt --all -- --check
+MEMOBITS_REVIEW=1 CARGO_BUILD_JOBS=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32 cargo test --locked --release -p memobits-cli --test alloc_layer collection_scaling -- --nocapture
+```
+
 ### E1.4 Memory stability
 
 2026-12-16, baseline `76af9a6` ([E1.3 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49764902871)).

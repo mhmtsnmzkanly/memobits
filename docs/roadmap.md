@@ -19,7 +19,8 @@ The [architecture review](compiler/architecture-modernization/final-report.md)
 covers the changes through D5. E1.2 passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49756336239)
 at `17376ae`. [E1.1](compiler/architecture-modernization/progress.md#e11-temporary-list-reads) covers temporary List reads and discarded block results. E1.2 covers A4 record tuple transport. [E1.3](compiler/architecture-modernization/progress.md#e13-ownership-cost)
 reduces repeated ownership checks. [E1.4](compiler/architecture-modernization/progress.md#e14-memory-stability)
-checks FW-07 memory stability. E1.5 measures collection costs.
+checks FW-07 memory stability. [E1.5](compiler/architecture-modernization/progress.md#e15-collection-costs)
+measures collection costs. E2 starts with CLI and editor diagnostics.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
