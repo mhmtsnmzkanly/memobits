@@ -245,3 +245,51 @@ pub(super) fn owned_environments(
     }
     owned
 }
+
+// The erased representation uses an indirect-call side table, so it cannot
+// be passed back to the typed validator. Verify its contract against the
+// already validated input before encoding in verification builds.
+#[cfg(debug_assertions)]
+pub(super) fn verify_erasure(input: &Program, erased: &Erased) {
+    assert_eq!(input.functions.len(), erased.calls.len());
+    assert_eq!(input.functions.len(), erased.program.functions.len());
+    for ((before, after), calls) in input
+        .functions
+        .iter()
+        .zip(&erased.program.functions)
+        .zip(&erased.calls)
+    {
+        assert_eq!(before.blocks, after.blocks);
+        assert_eq!(before.entry, after.entry);
+        assert_eq!(before.span, after.span);
+        assert_eq!(before.parameter_locals, after.parameter_locals);
+        assert_eq!(erase_signature(&before.signature), after.signature);
+        assert_eq!(before.locals.len(), after.locals.len());
+        for (source, target) in before.locals.iter().zip(&after.locals) {
+            assert_eq!(erase_type(&source.ty), target.ty);
+            assert_eq!(source.span, target.span);
+            assert_eq!(source.kind, target.kind);
+        }
+        assert!(before
+            .values
+            .iter()
+            .map(erase_type)
+            .eq(after.values.iter().cloned()));
+        let mut count = 0;
+        for inst in before.blocks.iter().flat_map(|b| &b.instructions) {
+            let InstructionKind::Call { callee, .. } = &inst.kind else {
+                continue;
+            };
+            let ty = match callee.source {
+                Source::Function(_) => continue,
+                Source::Local(id) => &before.locals[id.0 as usize].ty,
+                Source::Value(id) => &before.values[id.0 as usize],
+            };
+            if let (Type::Function(sig), Some(id)) = (ty, inst.output) {
+                assert_eq!(calls.get(&id.0), Some(&erase_signature(sig)));
+                count += 1;
+            }
+        }
+        assert_eq!(count, calls.len());
+    }
+}

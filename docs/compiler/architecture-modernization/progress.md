@@ -28,6 +28,28 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E3.1 IR verification
+
+2026-12-16, baseline `26708c5` ([E2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49788177009)).
+The [phase map](../typed-ir.md#verification-boundaries) records the
+existing validation and ownership boundaries. The new malformed-input
+test reproduced acceptance of a reversed function span before the fix.
+It now exercises nine independent mutations across declaration and operand
+spans, entry blocks, signatures and cleanup. All fail structural validation
+and two attempts to emit each one return the same errors. Debug builds
+also verify the function-value erasure contract before Wasm encoding.
+No optimizer pass or source-language rule changed.
+
+Local Linux verification used two jobs and two test threads. A concurrent
+rebuild invalidated an IR dependency during the first doctest (E0460).
+The sequential rerun passed 713 tests, formatting and Clippy.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-ir -p memobits-compiler -p memobits-ownership -p memobits-wasm -p memobits-analysis --no-fail-fast
+cargo clippy --locked -p memobits-ir -p memobits-compiler -p memobits-wasm --all-targets
+```
+
 ### E2 Compiler library
 
 2026-12-16, baseline `d40abbb` ([E1.5 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49779949228)).

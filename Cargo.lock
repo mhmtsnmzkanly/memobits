@@ -532,6 +532,7 @@ dependencies = [
  "memobits-ownership",
  "memobits-project",
  "memobits-resolve",
+ "memobits-syntax",
  "memobits-wasm",
 ]
 

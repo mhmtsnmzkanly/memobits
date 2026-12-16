@@ -466,6 +466,8 @@ fn compile_target(
     // typed program; the erased copy only has plain scalars left.
     let heap_strings = program.heap_strings();
     let erased = function_values::erase(program);
+    #[cfg(debug_assertions)]
+    function_values::verify_erasure(program, &erased);
     let calls = erased.calls;
     let program = &erased.program;
     let structs = match struct_layouts(&program.types) {

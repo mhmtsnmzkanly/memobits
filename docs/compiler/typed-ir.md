@@ -8,6 +8,25 @@ type, and structural control-flow checking. Structural IR validation, source
 analysis, and ownership checking run as separate checks. See the
 [implementation plan](../roadmap.md) for the executable subset.
 
+### Verification boundaries
+
+| Boundary | Checks | Failure behavior |
+| --- | --- | --- |
+| [Lowering](../../crates/memobits-analysis/src/lower.rs) | Validate standalone and resolved programs, including each candidate recovery program | Reject invalid IR before handing it to consumers |
+| [Program validation](../../crates/memobits-ir/src/validate/mod.rs) | Type shapes, control-flow targets, local and value IDs, operand types, owner cleanup, escaping loans and ordered source ranges | Return structural errors in traversal order |
+| [Ownership](../../crates/memobits-ownership/README.md) | Validate once per combined request, then check availability and conflicting loans | Keep structural failures separate from move and loan diagnostics |
+| [Emission](../../crates/memobits-wasm/src/lib.rs) | Check raw input independently, including ownership and export rules | Reject invalid programs before encoding |
+| [Function erasure](../../crates/memobits-wasm/src/function_values.rs) | In debug builds compare blocks, entry, parameter slots, spans, erased signatures, local and value types and indirect-call records with validated input | Fail verification before encoding if the conversion breaks its contract |
+
+IR spans use half-open byte ranges. Zero-width spans and absent optional
+locations are valid. Reversed ranges are rejected. The IR has no source
+text, so file bounds and UTF-8 boundaries require the caller's source
+snapshot. The erased representation stores indirect signatures separately
+and no longer has typed function values. It requires a representation-specific
+check. Future typed transformations must validate their output before erasure.
+
+See the [corruption tests](../../crates/memobits-compiler/tests/verification.rs).
+
 Type inference must remain in one analysis traversal. The checker should retain
 typed expressions and resolved local/function identities, then lower them to
 control flow. Re-running a second, slightly different inference algorithm in the

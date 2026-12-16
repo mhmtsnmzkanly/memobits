@@ -29,6 +29,9 @@ impl Program {
         let heap_strings = self.heap_strings();
         for (index, function) in self.functions.iter().enumerate() {
             let id = FunctionId(index as u32);
+            if function.span.start > function.span.end {
+                push(&mut errors, id, None, "reversed function span");
+            }
             if !paths.insert(&function.path) {
                 push(&mut errors, id, None, "duplicate canonical function path");
             }
@@ -128,6 +131,9 @@ impl Program {
                 "function result",
             );
             for local in &function.locals {
+                if local.span.start > local.span.end {
+                    push(&mut errors, id, None, "reversed local span");
+                }
                 validate_type_shape(type_count, &local.ty, &mut errors, id, "local");
             }
             for value in &function.values {
@@ -171,6 +177,12 @@ impl Program {
             let mut borrow_option_initializers = HashSet::new();
             for (block_index, block) in function.blocks.iter().enumerate() {
                 let block_id = BlockId(block_index as u32);
+                let reversed = |span: memobits_diagnostics::Span| span.start > span.end;
+                let mut invalid_span = block.terminator.span.is_some_and(reversed);
+                block
+                    .terminator
+                    .kind
+                    .for_each_operand(|operand| invalid_span |= operand.span.is_some_and(reversed));
                 for value in &block.parameters {
                     if matches!(
                         function.values.get(value.0 as usize),
@@ -186,6 +198,10 @@ impl Program {
                     define_value(function, *value, &mut defined, &mut errors, id, block_id);
                 }
                 for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                    invalid_span |= instruction.span.is_some_and(reversed);
+                    instruction.kind.for_each_operand(|operand| {
+                        invalid_span |= operand.span.is_some_and(reversed)
+                    });
                     validate_instruction(self, function, instruction, &mut errors, id, block_id);
                     // Initialization is a declaration site. A loop may execute
                     // that site again, but a second site would permit reassignment.
@@ -228,6 +244,14 @@ impl Program {
                     if let Some(value) = instruction.output {
                         define_value(function, value, &mut defined, &mut errors, id, block_id);
                     }
+                }
+                if invalid_span {
+                    push(
+                        &mut errors,
+                        id,
+                        Some(block_id),
+                        "reversed instruction, terminator or operand span",
+                    );
                 }
                 validate_terminator(self, function, &block.terminator, &mut errors, id, block_id);
             }

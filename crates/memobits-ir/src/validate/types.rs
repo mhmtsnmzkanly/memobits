@@ -21,6 +21,9 @@ impl Program {
                     message,
                 });
             };
+            if definition.span.start > definition.span.end {
+                report("reversed type definition span".into());
+            }
             let path = &definition.path;
             if path.package.is_empty()
                 || path.name.is_empty()

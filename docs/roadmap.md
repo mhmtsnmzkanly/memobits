@@ -19,8 +19,8 @@ The [architecture review](compiler/architecture-modernization/final-report.md)
 covers the changes through D5. [E1](compiler/architecture-modernization/progress.md#e15-collection-costs)
 covers temporary List reads, record tuples, ownership analysis, memory
 stability and collection costs. [E2](compiler/architecture-modernization/progress.md#e2-compiler-library)
-shares compiler phases between the CLI and editor. E3 investigates IR
-verification and syntax snapshots.
+shares compiler phases between the CLI and editor. [E3.1](compiler/architecture-modernization/progress.md#e31-ir-verification)
+checks IR boundaries. E3.2 investigates syntax snapshots.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)

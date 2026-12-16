@@ -12,3 +12,6 @@ memobits-ownership = { path = "../memobits-ownership" }
 memobits-project = { path = "../memobits-project" }
 memobits-resolve = { path = "../memobits-resolve" }
 memobits-wasm = { path = "../memobits-wasm" }
+
+[dev-dependencies]
+memobits-syntax = { path = "../memobits-syntax" }
