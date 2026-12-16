@@ -240,7 +240,7 @@ pub(super) fn transfer_provenance(
     function: &Function,
     instruction: &Instruction,
     state: &mut [Provenance],
-    infos: &mut HashMap<LoanKey, LoanInfo>,
+    infos: Option<&mut HashMap<LoanKey, LoanInfo>>,
     consts: &[Option<u128>],
 ) -> bool {
     let Some(output) = instruction.output else {
@@ -264,14 +264,21 @@ pub(super) fn transfer_provenance(
                 address_provenance(function, state, instruction, consts)
                     .expect("address instruction");
             let key = LoanKey::Site(loan.0);
-            let info = LoanInfo {
-                roots: owner_provenance.roots.clone(),
-                parents: owner_provenance.loans.clone(),
-                access,
-                direct: false,
-                origin: instruction.span,
-            };
-            let info_changed = merge_info(infos, key, info);
+            // Only fixed-point propagation collects metadata. Replay reads
+            // the converged table and needs just the resulting state.
+            let info_changed = infos.is_some_and(|infos| {
+                merge_info(
+                    infos,
+                    key,
+                    LoanInfo {
+                        roots: owner_provenance.roots.clone(),
+                        parents: owner_provenance.loans.clone(),
+                        access,
+                        direct: false,
+                        origin: instruction.span,
+                    },
+                )
+            });
             // Borrowing a closure value (to pass it to a `borrow fn`/`share fn`
             // parameter) keeps the closure's own capture loans alive with it.
             // (An owned function value is a wrapper struct that holds the
@@ -434,7 +441,7 @@ pub(super) fn provenance(
                     function,
                     instruction,
                     &mut state,
-                    &mut infos,
+                    Some(&mut infos),
                     &consts,
                 );
             }

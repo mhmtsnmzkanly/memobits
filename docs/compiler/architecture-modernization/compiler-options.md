@@ -4,6 +4,9 @@ Research only. The baseline is `1c95e0b`. The [roadmap](../../roadmap.md)
 and [decision gates](README.md) still control scheduling. No new language
 syntax, public ABI, optimizer or external parser is proposed for adoption here.
 
+The [E1.3 measurements](progress.md#e13-ownership-cost) supersede the loan
+replay recommendation and the validation counts below for current builds.
+
 ## Recommendation
 
 The strongest measured candidate is loan replay. In the release build of

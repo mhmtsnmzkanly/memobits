@@ -81,7 +81,13 @@ reachable. When in doubt, places overlap.
 Run tests with `cargo test --offline -p memobits-ownership`.
 
 `check_ownership(&Program)` combines availability and loan analysis and is used
-by CLI and backend gates. Reference availability covers locals, temporary handles,
+by CLI and backend gates. It validates the input once, then gives both
+workers the same immutable checked program. The standalone entry points
+still validate independently. Only fixed-point propagation collects loan
+metadata. Diagnostic replay computes the next state once, checks conflicts
+against the converged table, and reuses that state for the next instruction.
+
+Reference availability covers locals, temporary handles,
 and block arguments; joins require availability on every incoming path. Edge
 arguments bind target parameters simultaneously without making an unavailable
 argument available. This IR support does not enable source or Wasm references.

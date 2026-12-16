@@ -16,8 +16,9 @@ interfaces, not stable cross-language ABIs (see the
 ## Now
 
 The [architecture review](compiler/architecture-modernization/final-report.md)
-covers the changes through D5. Main passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49684485689)
-at `b5cc3c3`. [E1.1](compiler/architecture-modernization/progress.md#e11-temporary-list-reads) covers temporary List reads and discarded block results. E1.2 covers A4 record tuple transport. E1.3 measures ownership analysis.
+covers the changes through D5. E1.2 passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49756336239)
+at `17376ae`. [E1.1](compiler/architecture-modernization/progress.md#e11-temporary-list-reads) covers temporary List reads and discarded block results. E1.2 covers A4 record tuple transport. [E1.3](compiler/architecture-modernization/progress.md#e13-ownership-cost)
+reduces repeated ownership checks. E1.4 revisits FW-07 memory stability.
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)

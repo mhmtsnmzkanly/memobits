@@ -4,7 +4,7 @@ use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Label, Severity
 use memobits_ir::{
     Access, Function, InstructionKind, Operand, Program, Source, Type, TypeDefKind, ValueId,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 pub(super) struct Conflict {
     pub(super) key: LoanKey,
@@ -243,7 +243,6 @@ impl Explain<'_> {
     /// derived from `key`. Positions past the last instruction mean the
     /// terminator was being checked.
     fn later_use(&self, block: usize, position: usize, key: LoanKey) -> Option<Span> {
-        let mut infos = HashMap::new();
         let mut state = self.inputs[block].clone();
         let instructions = &self.function.blocks[block].instructions;
         for instruction in instructions.iter().take(position + 1) {
@@ -252,7 +251,7 @@ impl Explain<'_> {
                 self.function,
                 instruction,
                 &mut state,
-                &mut infos,
+                None,
                 self.consts,
             );
         }
@@ -277,7 +276,7 @@ impl Explain<'_> {
                     self.function,
                     instruction,
                     &mut state,
-                    &mut infos,
+                    None,
                     self.consts,
                 );
             }

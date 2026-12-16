@@ -1,6 +1,16 @@
 use memobits_diagnostics::{SourceId, Span};
 use memobits_ir::*;
-use memobits_ownership::check_loans;
+// Exercise both public entry points on the same valid and malformed IR.
+// Diagnostic equality includes order, primary spans and secondary notes.
+fn check_loans(program: &Program) -> Vec<memobits_diagnostics::Diagnostic> {
+    let loans = memobits_ownership::check_loans(program);
+    let mut expected = memobits_ownership::check_moves(program);
+    if program.validate().is_ok() {
+        expected.extend(loans.iter().cloned());
+    }
+    assert_eq!(memobits_ownership::check_ownership(program), expected);
+    loans
+}
 
 fn span(at: usize) -> Span {
     Span {

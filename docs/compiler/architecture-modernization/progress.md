@@ -28,6 +28,64 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E1.3 Ownership cost
+
+2026-12-16, baseline `17376ae` ([E1.2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49756336239)).
+The combined gate now validates once. Both independent workers still run
+on valid IR, even after a move error. Standalone checks preserve their own
+malformed-input diagnostics. After convergence, replay retains the computed
+next state and skips all metadata writes. The fixed-point algorithm and
+the order of diagnostics are unchanged.
+
+The [probe](../../../crates/memobits-analysis/examples/ownership_cost.rs)
+alternates standalone loan checking and combined ownership on a lowered
+application. Three warmups precede twelve samples. Each column adds one
+change to the previous version. Values are median combined times in ms.
+The intermediate builds isolate state reuse and skipping discarded metadata
+writes before removing duplicate structural checks.
+
+| Application | Baseline | Reuse state | Read-only replay | Validate once |
+| --- | ---: | ---: | ---: | ---: |
+| basics | 0.300 | 0.279 | 0.251 | 0.208 |
+| guide | 4.181 | 3.946 | 3.740 | 3.201 |
+| mini-games | 383.711 | 433.622 | 391.719 | 346.845 |
+
+For end-to-end builds the release CLI used no default features. Alternate
+baseline and candidate order on each trial, time the entire build and
+capture peak RSS with GNU time. All paired Wasm artifacts were byte-identical.
+The table shows median and maximum of twelve runs after three warmups.
+The host was shared. Outliers and small differences should be remeasured
+on an idle host. Peak memory did not consistently improve.
+
+| Application | Baseline ms | Candidate ms | Baseline KiB | Candidate KiB |
+| --- | ---: | ---: | ---: | ---: |
+| basics | 3.74 / 4.55 | 3.78 / 4.90 | 10368 / 10496 | 10624 / 10752 |
+| guide | 20.99 / 197.80 | 19.15 / 151.66 | 13186 / 13440 | 13440 / 13572 |
+| mini-games | 753.93 / 1155.52 | 622.48 / 912.12 | 28152 / 28364 | 27568 / 28440 |
+
+A second mini-games trial rotated four release binaries through all four
+positions at nice level 10. Median child CPU seconds (user plus system)
+for the entire probe, including lowering, warmups and both checks, were
+11.839, 10.771, 9.767 and 9.646 in implementation order. The isolated
+reuse wall time above regressed on this shared host. CPU time supports
+retaining reuse in the combined change. All 65 ownership tests passed,
+as did formatting and Clippy.
+
+The loan suite compared the complete ordered diagnostics of the combined
+and standalone paths. A temporary print of the debug representations on
+baseline and candidate produced identical output for 24 invocations on
+the same fixtures, including invalid IR, overlaps and loop re-entry.
+
+```sh
+cargo run --locked --release -p memobits-analysis --example ownership_cost -- examples/topics/basics examples/guide examples/apps/mini-games
+cargo build --locked --release --no-default-features -p memobits-cli
+/usr/bin/time -f %M target/release/mb build --project examples/apps/mini-games/project.toml --output target/mini.wasm
+cargo test --locked --release -p memobits-ownership --test loans -- --nocapture --test-threads=1
+cargo test --locked -p memobits-ownership --no-fail-fast
+cargo fmt --all -- --check
+cargo clippy --locked -p memobits-ownership -p memobits-analysis --all-targets
+```
+
 ### E1.2 Record tuple transport
 
 2026-12-16, baseline `3d83aeb`. A4 now covers internal calls, returns

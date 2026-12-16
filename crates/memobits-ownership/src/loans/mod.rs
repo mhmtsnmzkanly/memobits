@@ -65,6 +65,10 @@ pub fn check_loans(program: &Program) -> Vec<Diagnostic> {
         return diagnostics;
     }
 
+    loans_in(super::Checked(program))
+}
+
+pub(super) fn loans_in(super::Checked(program): super::Checked<'_>) -> Vec<Diagnostic> {
     program
         .functions
         .iter()
@@ -104,7 +108,7 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
                 function,
                 instruction,
                 &mut after_state,
-                &mut infos.clone(),
+                None,
                 &consts,
             );
             let after = active_loans(
@@ -126,14 +130,8 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
                 &mut diagnostics,
             );
             explain.attach(&mut diagnostics[first..], block_index, instruction_index);
-            transfer_provenance(
-                program,
-                function,
-                instruction,
-                &mut state,
-                &mut infos.clone(),
-                &consts,
-            );
+            // Conflict diagnostics need the incoming state until this point.
+            state = after_state;
         }
         let first = diagnostics.len();
         check_terminator(

@@ -14,20 +14,32 @@ pub use loans::check_loans;
 /// Availability and loan conflicts are checked independently. Structural failures
 /// are reported only once. Source and backend reference support are separate gates.
 pub fn check_ownership(program: &Program) -> Vec<Diagnostic> {
-    let mut diagnostics = check_moves(program);
-    if program.validate().is_ok() {
-        diagnostics.extend(check_loans(program));
-    }
+    let checked = match validate(program) {
+        Ok(checked) => checked,
+        Err(errors) => return errors,
+    };
+    let mut diagnostics = moves_in(checked);
+    diagnostics.extend(loans::loans_in(checked));
     diagnostics
 }
+
+/// Both workers borrow the same immutable, structurally valid revision.
+#[derive(Clone, Copy)]
+struct Checked<'a>(&'a Program);
 
 /// Check local availability after moves. Primitive values are copied implicitly
 /// (lowering reads them), so only aggregates and handles are consumed.
 /// Borrow and share check availability without consuming their source.
 /// Structural IR failures are reported as BE003 before move analysis runs.
 pub fn check_moves(program: &Program) -> Vec<Diagnostic> {
-    if let Err(errors) = program.validate() {
-        return errors
+    validate(program)
+        .map(moves_in)
+        .unwrap_or_else(|errors| errors)
+}
+
+fn validate(program: &Program) -> Result<Checked<'_>, Vec<Diagnostic>> {
+    program.validate().map_err(|errors| {
+        errors
             .into_iter()
             .map(|error| {
                 let span = error
@@ -36,8 +48,12 @@ pub fn check_moves(program: &Program) -> Vec<Diagnostic> {
                     .map(|function| function.span);
                 diagnostic(3, span, format!("invalid typed IR: {}", error.message))
             })
-            .collect();
-    }
+            .collect::<Vec<_>>()
+    })?;
+    Ok(Checked(program))
+}
+
+fn moves_in(Checked(program): Checked<'_>) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for function in &program.functions {
         diagnostics.extend(check_function(function));
