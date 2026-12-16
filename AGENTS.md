@@ -16,9 +16,8 @@ the expected test count in `examples/guide/README.md`, and verify the
 documented source and standalone Wasm runs. Check any changed documentation
 links and commands.
 
-For compiler architecture modernization tasks, start with
-[the modernization execution plan](docs/compiler/architecture-modernization/README.md)
-and its progress ledger. Follow the [language rules](docs/language/rules.md)
+For compiler changes, start with the [roadmap](docs/roadmap.md#work-list)
+and [verification contract](docs/compiler/verification.md). Follow the [language rules](docs/language/rules.md)
 and the package-specific acceptance and CI gates; do not treat proposals as
 shipped. A change to a language rule needs an owner decision and is recorded
 by editing the relevant topic in the rules, not by appending a dated section.

@@ -1,8 +1,8 @@
 # Memobits Architecture and Developer Guide
 
-For the proposed incremental compiler refactoring program, see the
-[modernization execution plan](architecture-modernization/README.md).
-This guide describes the current implementation, not the target architecture.
+This guide follows the current implementation from source to execution.
+See [Core](core.md) for operation contracts, [research](research.md) for
+measured tradeoffs and [verification](verification.md) for regression checks.
 
 ## A first example
 

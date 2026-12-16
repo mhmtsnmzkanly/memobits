@@ -319,6 +319,6 @@ requires an owner decision. Add one assertion per fact to the matching
 [guide module](../../examples/guide/src/), keep the entry at `Ok(42)` and
 verify the [documented runs and count](../../examples/guide/README.md).
 Follow [AGENTS.md](../../AGENTS.md) and the
-[verification contract](../compiler/architecture-modernization/verification.md)
+[verification contract](../compiler/verification.md)
 for the change. The [roadmap](../roadmap.md#work-list) separates production
 work from experiments.

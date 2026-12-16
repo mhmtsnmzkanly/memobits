@@ -652,7 +652,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 - Contextual payload variants.
 - Collections continue from the
-  [collection next steps](../compiler/architecture-modernization/core-and-collections.md#next-steps).
+  [collection criteria](../compiler/core.md#follow-up-criteria).
 
 ## 16. Not adopted
 

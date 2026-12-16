@@ -41,5 +41,15 @@ tests under `crates/*/src`. The graph counts direct path entries in each
 crate's ordinary dependencies, including optional entries. Use Cargo's
 resolved tree to inspect active features and transitive dependencies.
 
-The [measurement contract](../architecture-modernization/verification.md#repeated-map-measurements)
+The [measurement contract](../verification.md#repeated-map-measurements)
 describes the separate execution benchmark.
+
+## Map comparison
+
+Run `python3 -B docs/compiler/tools/compare_maps.py target/debug/mb` from
+the repository root after building the CLI. The script creates a temporary
+project and compares EqMap with the LRU application's chained table for
+5, 8, 64 and 256 keys. It checks the hit count and prints stripped Wasm
+bytes, five wall times and their median in milliseconds after one warmup.
+Each sample includes starting the CLI. Use a release binary for performance
+decisions. See the [workload limits](../research.md#collections).

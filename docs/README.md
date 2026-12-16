@@ -22,7 +22,7 @@ Changing a rule requires an owner decision.
 
 | Task | Reference |
 | --- | --- |
-| Choose work | [Roadmap](roadmap.md#work-list) · [Progress](compiler/architecture-modernization/progress.md) |
+| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) |
 | Trace a program | [Architecture](compiler/architecture.md) · [Compiler API](../crates/memobits-compiler/README.md) · [Typed IR](compiler/typed-ir.md) · [Owned heap](compiler/owned-heap-foundation.md) |
-| Investigate a design | [Feature notes](compiler/features/) · [Architecture options](compiler/architecture-modernization/compiler-options.md) · [Probes](compiler/architecture-modernization/compiler-probes.md) |
-| Verify a change | [Repository instructions](../AGENTS.md) · [Modernization plan](compiler/architecture-modernization/README.md) · [Tools](compiler/tools/README.md) · [CI](../.github/CI.md) |
+| Investigate a design | [Feature notes](compiler/features/) · [Core](compiler/core.md) · [Measurements](compiler/research.md) |
+| Verify a change | [Repository instructions](../AGENTS.md) · [Verification](compiler/verification.md) · [Tools](compiler/tools/README.md) · [CI](../.github/CI.md) |

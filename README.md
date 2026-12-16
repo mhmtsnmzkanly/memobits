@@ -63,8 +63,8 @@ and the tests that check their output.
 
 - [Developer Masterclass](docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md)
 - [Documentation index](docs/README.md) and [language rules](docs/language/rules.md)
-- [Compiler architecture](docs/compiler/architecture.md) and [modernization plan](docs/compiler/architecture-modernization/README.md)
-- [Architecture review and measurements](docs/compiler/architecture-modernization/final-report.md)
+- [Compiler architecture](docs/compiler/architecture.md) and [Core](docs/compiler/core.md)
+- [Compiler research](docs/compiler/research.md) and [verification](docs/compiler/verification.md)
 - [Roadmap and priorities](docs/roadmap.md#work-list)
 
 ## Workspace

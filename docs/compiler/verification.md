@@ -1,16 +1,18 @@
 # Verification and measurement contract
 
-Apply this contract to every implementation WP. The plan is not permission
-to change public behavior or skip existing checks. See the repository's
-[Full CI workflow](../../../.github/workflows/full-ci.yml),
-[smoke script](../../../.github/scripts/cli-smoke.sh), and
-[repository guidance](../../../AGENTS.md).
+For each compiler change, start from the [roadmap](../roadmap.md#work-list).
+Identify the affected contract, baseline revision and acceptance tests.
+Keep each change independently buildable. Preserve the language rules,
+diagnostic order and supported ABI unless an explicit decision changes them.
+See the [Full CI workflow](../../.github/workflows/full-ci.yml),
+[smoke script](../../.github/scripts/cli-smoke.sh), and
+[repository guidance](../../AGENTS.md).
 
 ## Regression corpus
 
-The [documented examples test](../../../crates/memobits-cli/tests/examples_documented.rs)
+The [documented examples test](../../crates/memobits-cli/tests/examples_documented.rs)
 covers the guide and each project directly under `examples/topics` or
-`examples/apps`, including [mini-games](../../../examples/apps/mini-games/README.md).
+`examples/apps`, including [mini-games](../../examples/apps/mini-games/README.md).
 It compares the project's documented test summary with `mb test` and its
 expected output with both source and standalone Wasm runs. The test harness
 grants requested console access with `--allow console`. Document the reason
@@ -43,20 +45,19 @@ directory. The smoke script uses `mb` and `mb-runtime` under `target/<profile>`
 and appends `.exe` when `RUNNER_OS=Windows`. After the light checks,
 rebuild both with default features before using Wasmtime.
 
-The [Full CI workflow](../../../.github/workflows/full-ci.yml) selects checks
+The [Full CI workflow](../../.github/workflows/full-ci.yml) selects checks
 by change scope. Compiler changes run on Linux x86-64, Windows x86-64 and
 macOS ARM64. Record the actual checks run on the tested revision. Verify
 release CI when release packaging or artifacts change.
 
-If package dependency tests become flaky again, compare repeated parallel
-runs of `cargo test --locked -p memobits-analysis --test package_dependencies`
-with a diagnostic run using `-- --test-threads=1`. The [WP-00 archive](https://github.com/mhmtsnmzkanly/memobits/blob/3075746b784a9487d20a2a5f18ef4608f27e9f04/docs/compiler/architecture-modernization/progress-through-2026-12-14.md)
-records the original fixture isolation fix and its validation. Keep the
-parallel check for acceptance.
+For compiler packages, check the exact PR head, base, reviews and conflicts.
+A ready PR must pass Full CI on all three platforms before merge. Merge
+only with authorization. Never weaken tests or CI to clear a failure.
+For documentation-only changes use the [CI documentation checks](../../.github/CI.md).
 
 ## Behavioral equivalence
 
-Run the [equivalence script](../tools/equivalence.sh) with both binaries
+Run the [equivalence script](tools/equivalence.sh) with both binaries
 against the same example sources at the same path. Build the baseline in
 a separate worktree or target directory. Use absolute paths to the binaries
 and fresh output directories. Run sequentially because the script recreates
@@ -72,7 +73,7 @@ Inspect recorded exit codes even if the directory diff is empty. The script
 records normal and `--tests` hashes in `wasm.sha256` and reports the
 comparison of two test builds for each example in `*.comparetests.exit`.
 After each run, check that `test-build-failures.txt` exists and is empty.
-For any listed project inspect [both build statuses and the byte comparison](../tools/README.md).
+For any listed project inspect [both build statuses and the byte comparison](tools/README.md).
 Two snapshots can contain the same failure.
 
 Keep existing invalid examples and unsupported modes visible. Compare diagnostics (codes, ordering,
@@ -100,8 +101,8 @@ target/debug/mb test target/guide-a.wasm
 target/debug/mb test target/guide-b.wasm
 ```
 
-Check the actual count against the [guide README](../../../examples/guide/README.md).
-For language changes, follow [repository guidance](../../../AGENTS.md) and
+Check the actual count against the [guide README](../../examples/guide/README.md).
+For language changes, follow [repository guidance](../../AGENTS.md) and
 update the tests and documented count together. Verify that the source and
 standalone guide runs return `Ok(i32(42))`, including the documented
 Component run when Wasmtime is enabled. Preserve diagnostics and source
@@ -122,7 +123,7 @@ linear memory must be measured separately.
 
 ## Benchmarks and quantitative gates
 
-WP-01c establishes a benchmark baseline; no speed claims without measurements.
+Establish a baseline before making performance claims.
 Use release binaries for guest performance comparisons and matched debug
 profiles for compiler iteration cost. Pin toolchain, CPU/OS, Wasmi/Wasmtime
 versions, feature flags, fuel/stack/memory limits, input bytes and seeds.
@@ -183,7 +184,7 @@ Recheck main CI after merge; a green PR does not guarantee green main.
 
 ## Repeated map measurements
 
-Run the [measurement test](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+Run the [measurement test](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
 on a quiet CPU. Adjust the CPU index for the machine.
 
 ```sh

@@ -1,13 +1,14 @@
 # Memobits roadmap
 
 The first A–E cycle is complete. The [feature inventory](language/feature-inventory.md)
-links shipped behavior to tests. The [progress ledger](compiler/architecture-modernization/progress.md)
-records the evidence and remaining stress findings.
+links shipped behavior to tests. See [known limits](language/known-limits.md)
+for remaining restrictions and [measurements](compiler/research.md) for
+the evidence behind the next steps.
 
 ## Work list
 
 1. **Recommended measurement.** Replay the same editor edits on an idle runner.
-   [E2](compiler/architecture-modernization/progress.md#e2-compiler-library)
+   [E2](compiler/research.md#compiler-and-editor)
    improved median latency but p95 rose from 101.81 to 107.49 ms on a shared
    host. Measure queue time, parsing and semantic checks separately. Verify
    cancellation and stale results before considering a production cache.
@@ -16,34 +17,44 @@ records the evidence and remaining stress findings.
    [contextual unit variants](../examples/guide/src/enums_outcomes.mb).
    Specify inference, evaluation order, ownership and ambiguous cases before
    implementation. Cover both valid programs and diagnostics.
-3. **Conditional work.** Revisit [collection indexing](compiler/architecture-modernization/core-and-collections.md#next-steps)
+3. **Conditional work.** Revisit [collection indexing](compiler/core.md#hashing-demand-decision)
    or new Core APIs when an application demonstrates a need. Additional host
-   services follow [WP-08a](compiler/architecture-modernization/work-packages.md#wp-08a--application-driven-host-capabilities).
+   services follow [WP-08a](#host-capabilities).
 
-## Completed work and gates
+## Compiler decision gates
 
-| Track | Outcome |
+DG-1 covered the initial separation of compiler responsibilities. See
+[architecture](compiler/architecture.md), [typed IR](compiler/typed-ir.md)
+and [Core](compiler/core.md) for the current boundaries.
+
+**DG-2 remains closed.** Phases 5 and 6 require explicit owner approval
+backed by baseline measurements or a documented duplication problem.
+Keep a baseline path for comparison. Apply the [verification contract](compiler/verification.md)
+to each independently reviewable change.
+
+| Order | Prerequisite and acceptance |
 | --- | --- |
-| A · Correctness | [TE018 repairs](compiler/architecture-modernization/progress.md#a1-owner-transfers), diagnostic recovery, [temporary receiver limits](language/known-limits.md#temporary-owners-f04) and [record tuple transport](compiler/architecture-modernization/core-and-collections.md#record-only-tuple-transport). |
-| B · Language and Core | [Guide](../examples/guide/README.md), [Core collections](../crates/memobits-core/collections.md), [byte cursors](../crates/memobits-core/byte-io.md), [package exports](language/package-dependencies.md) and [startup permissions](language/artifact-header.md). |
-| C · Editor | [Workspace navigation, rename, semantic tokens and formatting](language/lsp.md). |
-| D · Architecture | [Typed dispatch](compiler/architecture-modernization/progress.md#d1-typed-dispatch), [Core inventory](compiler/architecture-modernization/core-api-inventory.md) and [WP-09 review](compiler/architecture-modernization/final-report.md). |
-| E · Compiler maturity | [E1–E5](compiler/architecture-modernization/roadmap-e.md) covered memory, compiler extraction, IR verification, syntax and effect experiments, and Core workloads. |
+| WP-05a · Pass pipeline | Identify a measured problem. Model effects conservatively, validate IR and ownership around passes and compare diagnostics, traps and output with optimization disabled. |
+| WP-05b · Constants and dead code | After 05a, preserve overflow, evaluation order, divergence, cleanup and host effects. Test reachable and unreachable traps. |
+| WP-05c · Inlining | After 05b, start with hot direct scalar calls. Bound code growth and recursion. Check argument evaluation, stack, fuel and source locations. |
+| WP-05d · Bounds and aggregates | After 05c, prove ranges, alias safety and provenance before removing checks. Compare failures at both boundaries. |
+| WP-05e · Copies, allocation and tail calls | After 05d, assess each change separately with failed allocations, capped heaps, cleanup and ABI parity. |
+| WP-06a · Physical library loader | Requires 05c. Define versioned compiler-controlled modules and trusted intrinsic identities. Reject spoofed declarations and preserve shadowing. |
+| WP-06b–d · Library migration | After 06a, prove allocation-free Core parity first. Then verify List and Box under fixed and growable policies. Publish dependencies and effects, compare artifacts and retain existing names and diagnostics. |
 
-[DG-2 remains closed](compiler/architecture-modernization/progress.md#e4-optimizer-decision).
-Production optimization needs a measured problem and owner approval.
-Physical library sources also depend on WP-05c inlining. The
-[work packages](compiler/architecture-modernization/work-packages.md)
-define the acceptance criteria.
+### Host capabilities
+
+WP-08a needs a concrete application and least-privilege imports. Define
+startup grants, errors, EOF, encoding and resource limits. Test denied
+access, malformed input, allocation failure and parity across supported
+hosts. WP-08b depends on that work and explicit WIT ownership and version
+contracts. Check old artifacts, rejected shapes and repeated-call cleanup
+before extending interoperability.
 
 ## Research list
 
-These topics need a decision before scheduling. The
-[compiler architecture study](compiler/architecture-modernization/compiler-options.md)
-compares isolated loan replay prototypes and outlines experiments for a
-compiler library, editor diagnostics, lossless syntax and IR validation.
-It includes [reproducible measurements](compiler/architecture-modernization/compiler-probes.md).
-Production changes remain separate from this research.
+These topics require a decision before scheduling. The
+[compiler experiments](compiler/research.md) record measured scope and limits.
 
 | Topic | Question |
 | --- | --- |
@@ -51,7 +62,7 @@ Production changes remain separate from this research.
 | `readonly` struct fields (from IDEA-05) | What does it add over private fields with accessor functions? |
 | `on_panic` host hook (IDEA-11) | Is there a real use case? A trapped instance must never resume. |
 | Allocation policies per module or scope (M02) | Precedence and inheritance; a nested scope must not loosen `allocator = "fixed"`. |
-| Transitive effect model (M03) | The [E3.3 experiment](compiler/architecture-modernization/progress.md#e33-transitive-effects) is test-only. What evidence would justify production use for M02 or optimization? |
+| Transitive effect model (M03) | The [E3.3 experiment](compiler/research.md#ownership-and-ir) is test-only. What evidence would justify production use for M02 or optimization? |
 
 ## On hold
 
