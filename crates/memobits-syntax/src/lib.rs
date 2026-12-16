@@ -20,6 +20,12 @@ pub const LIST_BUILDER: &str = "\0list-builder";
 /// Unspellable field name for a final record update operand. Keeping it in
 /// source order lets ordinary expression walks visit it exactly once.
 pub const RECORD_BASE: &str = "\0record-base";
+/// Private accessor used only when the implementation is selected by a generic bound.
+pub fn interface_constant_accessor(start: usize, member: &str) -> String {
+    format!("\0interface-constant-{start}-{member}")
+}
+/// A reference to an interface constant awaiting generic specialization.
+pub const BOUND_CONSTANT: &str = "\0bound-constant";
 /// Unspellable path prefix for a record constructed in a constant's defining module.
 pub const CONST_RECORD: &str = "\0const-record";
 mod interpolation;

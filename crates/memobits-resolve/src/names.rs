@@ -424,7 +424,9 @@ pub(crate) fn check(
                 }
             }
             if let Some(result) = &method.result {
-                checker.ty(result);
+                if !method.constant || result.path != ["Self"] {
+                    checker.ty(result);
+                }
             }
             if let Some(default) = &method.default_result {
                 checker.expr(default);
@@ -746,9 +748,15 @@ impl Checker<'_> {
         }
         let mut full = head;
         full.extend(path[1..].iter().cloned());
-        if full.len() == 2 && self.associated.contains(&full.join("::")) {
-            self.references.push((self.site(span), full.join("::")));
+        if full.len() >= 3 && self.type_parameter(&full[0]) {
             return;
+        }
+        if full.len() >= 2 {
+            let name = super::expand_member(&full.join("::"), "", Some(&self.imports));
+            if self.associated.contains(&name) {
+                self.references.push((self.site(span), name));
+                return;
+            }
         }
         if templates::is_list_with_capacity_path(&full)
             && !self.variants.contains_key(&full[0])

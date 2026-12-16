@@ -634,3 +634,22 @@ test fn qualified_interface_members() {
     assert(cart.WithFee::total() == 42);
     assert(cart.total() of WithFee == 42);
 }
+
+interface Bounded {
+    const Min: Self;
+    const Step: i32;
+}
+
+type GuideScore { points: i32 } extend {
+    const Bounded::Min := Self { points: 40 };
+    const Bounded::Step: i32 = 2;
+}
+
+fn minimum_score<T>() -> T where T: Bounded { T::Bounded::Min }
+
+test fn interface_constants() {
+    let score := minimum_score<GuideScore>();
+    assert(score.points == 40);
+    assert(score.points + GuideScore::Bounded::Step == 42);
+    assert(match score { GuideScore::Bounded::Min => true, _ => false });
+}

@@ -139,14 +139,20 @@ pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Re
                 }
             }
             for required in required_methods {
+                let kind = if required.constant {
+                    "constant"
+                } else {
+                    "method"
+                };
                 match methods.iter().find(|method| method.name == required.name) {
                     None => resolution.diagnostics.push(error(
                         5,
-                        format!("extension is missing interface method '{}'", required.name),
+                        format!("extension is missing interface {kind} '{}'", required.name),
                         Some(item.span),
                     )),
                     Some(actual)
-                        if actual.receiver != required.receiver
+                        if actual.constant != required.constant
+                            || actual.receiver != required.receiver
                             || !generic_method_parameters_match(
                                 project,
                                 resolution,
@@ -201,7 +207,7 @@ pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Re
                         resolution.diagnostics.push(error(
                             5,
                             format!(
-                                "extension method '{}' does not match interface '{}::{}' declared here",
+                                "extension {kind} '{}' does not match interface '{}::{}' declared here",
                                 required.name, interface_module, interface_name
                             ),
                             Some(actual.span),

@@ -13,8 +13,15 @@ fn nodes(value: &CVal) -> usize {
 
 impl Folder<'_> {
     pub(super) fn member_key(&self, module: &str, path: &[String]) -> Option<Key> {
-        if let [owner, name] = path {
-            let local = (module.to_owned(), format!("{owner}::{name}"));
+        let expand = |origin: &str, name: &str| {
+            crate::expand_member(name, origin, self.type_imports.get(module))
+        };
+        if let [owner, rest @ ..] = path {
+            let name = rest.join("::");
+            let local = (
+                module.to_owned(),
+                expand(module, &format!("{owner}::{name}")),
+            );
             if self.decls.contains_key(&local) {
                 return Some(local);
             }
@@ -23,14 +30,20 @@ impl Folder<'_> {
                 let Some(next) = self.imports.get(current) else {
                     break;
                 };
-                let key = (next.0.clone(), format!("{}::{name}", next.1));
+                let key = (
+                    next.0.clone(),
+                    expand(&next.0, &format!("{}::{name}", next.1)),
+                );
                 if self.decls.contains_key(&key) {
                     return Some(key);
                 }
                 current = next;
             }
         }
-        (self.split)(&path.join("::"))
+        (self.split)(&path.join("::")).map(|(module, name)| {
+            let name = expand(&module, &name);
+            (module, name)
+        })
     }
 
     fn component(&mut self, ty: &Type, expr: &Expr, module: &str, depth: usize) -> Option<Const> {

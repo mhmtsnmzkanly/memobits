@@ -514,9 +514,22 @@ Function values cannot be exported or returned by the entry function.
   and `type Price::Amount = i32;`. All members with the same qualifier in
   that block form one implementation of `extend Cart of Price`. It must
   satisfy the whole interface. An unqualified method stays inherent.
-  A public extension or a public method makes its interface group public.
+  A public extension, method or constant makes its qualified group public.
   A trailing extension inherits the type's visibility. In `extend Cart of Price`
   use plain member names.
+- Interfaces can require typed constants, including `const Min: Self;`.
+  Use `const Bounded::Min := Self { points: 0 };` in an inherent extension
+  or `const Min: Self = Self { points: 0 };` in `extend Score of Bounded`.
+  Each implementation must supply the declared type. Constant initializers
+  follow the associated constant rules, including the local non-generic
+  owner requirement. An interface declaration supplies no default value.
+  A `pub const` in an explicit `extend Score of Bounded` also publishes that
+  implementation. Import the implementation module directly to use its
+  evidence in a generic call.
+- Concrete reads and patterns use the full path `Score::Bounded::Min`.
+  A generic expression `T::Bounded::Min` uses the implementation selected
+  by `where T: Bounded`. The interface qualifier distinguishes constants
+  with the same name. A method cannot fulfill a constant requirement.
 - Generic calls select evidence at the caller and forward it through nested
   generic calls.
 - Operators on nominal types select `core::ops` interfaces: `Add`, `Sub`,
@@ -532,8 +545,9 @@ Function values cannot be exported or returned by the entry function.
 - On a named local of a user type, a user method named like a built-in
   (`get`, `push`, `len`, ...) wins over the built-in.
 
-**Limits.** Generic projected or indexed compound targets are gated. `Self`
-in interface declarations is rejected (SE002).
+**Limits.** Generic projected or indexed compound targets are gated. Interface
+methods cannot declare `Self` in their signatures (SE002). An interface
+constant may use `Self` as its entire annotation.
 
 ## 10. Collections and Box
 

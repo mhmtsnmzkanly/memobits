@@ -9694,6 +9694,40 @@ impl Checker {
                     );
                 }
                 if let ExprKind::Path(path) = &callee.kind {
+                    if let [marker, parameter, interface @ .., member] = path.as_slice() {
+                        if marker == memobits_syntax::BOUND_CONSTANT {
+                            let key = qualified_interface(
+                                &self.module,
+                                &self.imports,
+                                &Type {
+                                    span: expr.span,
+                                    path: interface.to_vec(),
+                                    arguments: vec![],
+                                },
+                            );
+                            let function = self
+                                .generic_evidence
+                                .iter()
+                                .find(|e| e.parameter == *parameter && e.interface == key)
+                                .and_then(|e| {
+                                    let name = memobits_syntax::interface_constant_accessor(
+                                        e.candidate.span.start,
+                                        member,
+                                    );
+                                    let path = format!("{}::{name}", e.candidate.module);
+                                    Some((
+                                        *self.qualified_function_ids.get(&path)?,
+                                        self.qualified_functions.get(&path)?.clone(),
+                                    ))
+                                });
+                            let Some(function) = function else {
+                                self.error(7,expr.span,format!("no bound supplies interface constant '{parameter}::{key}::{member}'"));
+                                return Ty::Error;
+                            };
+                            self.generic_path_targets
+                                .insert(&**callee as *const Expr as usize, function);
+                        }
+                    }
                     let self_type = path
                         .first()
                         .is_some_and(|part| part == memobits_syntax::SELF_CONSTRUCTOR);

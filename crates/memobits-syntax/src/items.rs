@@ -447,7 +447,7 @@ impl Parser {
             let start = self.current().span.start;
             let public = self.eat("pub");
             let is_type = self.eat("type");
-            let constant = !is_type && implementation && self.eat("const");
+            let constant = !is_type && self.eat("const");
             if !is_type && !constant {
                 self.expect("fn")?;
             }
@@ -497,15 +497,21 @@ impl Parser {
                 continue;
             }
             if constant {
-                let result = if self.eat(":=") {
+                let result = if implementation && self.eat(":=") {
                     None
                 } else {
                     self.expect(":")?;
                     let ty = self.ty()?;
-                    self.expect("=")?;
                     Some(ty)
                 };
-                let value = self.expr(0)?;
+                let value = if implementation {
+                    if result.is_some() {
+                        self.expect("=")?;
+                    }
+                    Some(self.expr(0)?)
+                } else {
+                    None
+                };
                 self.expect(";")?;
                 members.methods.push(InterfaceMethod {
                     span: self.span(start),
@@ -518,7 +524,7 @@ impl Parser {
                     bounds: vec![],
                     parameters: vec![],
                     result,
-                    default_result: Some(value),
+                    default_result: value,
                     body: None,
                 });
                 continue;

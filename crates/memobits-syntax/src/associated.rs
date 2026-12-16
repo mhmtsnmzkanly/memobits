@@ -78,6 +78,16 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
             _ => Vec::new(),
         })
         .collect();
+    let imports: std::collections::HashMap<_, _> = module
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Use { path, alias, .. } if path.len() > 1 => {
+                Some((alias.as_ref().or(path.last())?.clone(), path.clone()))
+            }
+            _ => None,
+        })
+        .collect();
     let mut generated = Vec::new();
     let constructors: Vec<_> = module
         .items
@@ -235,23 +245,101 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                     });
                 }
             }
-            ItemKind::Extension { methods, .. } => {
-                for method in methods.iter().filter(|method| method.associated) {
+            ItemKind::Extension {
+                public,
+                target,
+                interface,
+                methods,
+                ..
+            } => {
+                *public |= methods.iter().any(|m| m.constant && m.public);
+                for constant in methods.iter_mut().filter(|method| method.constant) {
+                    if !target.arguments.is_empty()
+                        || !declared
+                            .iter()
+                            .any(|(name, _, generic)| !generic && target.path == [name.as_str()])
+                    {
+                        diagnostics.push(error(
+                            constant.span,
+                            "interface constants require a local non-generic owner",
+                        ));
+                        continue;
+                    }
+                    let Some(value) = constant.default_result.take() else {
+                        continue;
+                    };
+                    let ty = constant
+                        .result
+                        .get_or_insert_with(|| target.clone())
+                        .clone();
+                    let mut path = target.path.clone();
+                    if let [name] = interface.path.as_slice() {
+                        path.extend(imports.get(name).unwrap_or(&interface.path).clone());
+                    } else {
+                        path.extend(interface.path.clone());
+                    }
+                    path.push(constant.name.clone());
+                    let span = constant.span;
+                    generated.push(Node {
+                        span,
+                        kind: ItemKind::Const {
+                            public: *public || constant.public,
+                            name: path.join("::"),
+                            ty: ty.clone(),
+                            value,
+                        },
+                    });
+                    // Concrete reads inline through the normal constant folder.
+                    // Generic reads use a private accessor selected by evidence.
+                    generated.push(Node {
+                        span,
+                        kind: ItemKind::Function {
+                            public: false,
+                            external: false,
+                            test: false,
+                            name: crate::interface_constant_accessor(
+                                item.span.start,
+                                &constant.name,
+                            ),
+                            generic_parameters: vec![],
+                            bounds: vec![],
+                            parameters: vec![],
+                            result: Some(ty),
+                            return_source: None,
+                            default_result: None,
+                            body: crate::Block {
+                                span,
+                                statements: vec![],
+                                tail: Some(Box::new(Node {
+                                    span,
+                                    kind: crate::ExprKind::Path(path),
+                                })),
+                            },
+                        },
+                    });
+                }
+                for method in methods
+                    .iter()
+                    .filter(|method| method.associated && !method.constant)
+                {
                     diagnostics.push(error(
                         method.span,
                         "interface methods need a receiver: write `self`, `borrow self` or `share self`",
                     ));
                 }
-                methods.retain(|method| !method.associated);
+                methods.retain(|method| !method.associated || method.constant);
             }
             ItemKind::Interface { methods, .. } => {
-                for method in methods.iter().filter(|method| method.associated) {
+                for method in methods
+                    .iter()
+                    .filter(|method| method.associated && !method.constant)
+                {
                     diagnostics.push(error(
                         method.span,
                         "interface methods need a receiver: write `self`, `borrow self` or `share self`",
                     ));
                 }
-                methods.retain(|method| !method.associated);
+                methods.retain(|method| !method.associated || method.constant);
             }
             _ => {}
         }

@@ -41,14 +41,14 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F19b · Associated constants and structural patterns
 - [x] F21a · Qualified interface methods and associated types, inline
   extensions and explicit call disambiguation
-- [ ] F21b · Interface constants and qualified constant implementations
+- [x] F21b · Interface constants and qualified constant implementations
 - [ ] F21c · Generic interfaces and qualified specializations
 - [ ] F20 · Research const functions
 - [ ] F17 · Review examples and document idiomatic extensions for contributors
 
 Skip F10 and F16. Keep F11 and contextual constants on hold.
-Interface constants belong with F21. Preserve existing ownership and
-visibility checks, source diagnostics and the Wasm ABI.
+Preserve existing ownership and visibility checks, source diagnostics and
+the Wasm ABI.
 
 ### Other work
 

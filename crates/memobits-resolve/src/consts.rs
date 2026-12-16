@@ -15,7 +15,7 @@ use memobits_syntax::{
     InterpolationPart, InterpolationRadix, ItemKind, Module, NumberLiteral, Pattern, PatternKind,
     StatementKind, TupleBinding, Type, TypeArgument, TypeDefinition,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Maximum total scalar elements in a module-level `const` array (including
 /// nested dimensions).
@@ -215,6 +215,7 @@ struct Folder<'a> {
     decls: HashMap<Key, Decl>,
     shapes: HashMap<Key, TypeDefinition>,
     imports: HashMap<Key, Key>,
+    type_imports: &'a BTreeMap<String, BTreeMap<String, String>>,
     /// Per module: value names that resolve to a constant.
     bindings: HashMap<String, HashMap<String, Key>>,
     /// Per module: global names that are not constants (for the "not a
@@ -234,12 +235,14 @@ pub(crate) fn fold(
     modules: &mut [(String, &mut Module)],
     split: &dyn Fn(&str) -> Option<(String, String)>,
     prelude: &BTreeSet<String>,
+    type_imports: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> Vec<Diagnostic> {
     let mut folder = Folder {
         split,
         decls: HashMap::new(),
         shapes: HashMap::new(),
         imports: HashMap::new(),
+        type_imports,
         bindings: HashMap::new(),
         known: HashMap::new(),
         values: HashMap::new(),
@@ -351,6 +354,7 @@ pub(crate) fn fold(
             module,
             scopes: Vec::new(),
             generics: Vec::new(),
+            type_parameters: Vec::new(),
             diagnostics: Vec::new(),
         };
         rewriter.module(syntax);
@@ -1453,6 +1457,7 @@ struct Rewriter<'a, 'b> {
     scopes: Vec<HashSet<String>>,
     /// Generic parameter names (type and const) of the enclosing items.
     generics: Vec<HashSet<String>>,
+    type_parameters: Vec<String>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -1498,8 +1503,27 @@ impl Rewriter<'_, '_> {
             .push(error(category, number, span, message));
     }
 
+    fn enter_types(&mut self, params: &[memobits_syntax::GenericParameter]) {
+        self.type_parameters.extend(
+            params
+                .iter()
+                .filter(|p| matches!(p.kind, memobits_syntax::GenericParameterKind::Type))
+                .map(|p| p.name.clone()),
+        );
+    }
+
     fn module(&mut self, module: &mut Module) {
         for item in &mut module.items {
+            self.type_parameters.clear();
+            if let ItemKind::Function {
+                generic_parameters, ..
+            }
+            | ItemKind::InherentExtension {
+                generic_parameters, ..
+            } = &item.kind
+            {
+                self.enter_types(generic_parameters);
+            }
             match &mut item.kind {
                 ItemKind::Function {
                     generic_parameters,
@@ -1605,6 +1629,8 @@ impl Rewriter<'_, '_> {
 
     fn methods(&mut self, methods: &mut [InterfaceMethod], generics: &HashSet<String>) {
         for method in methods {
+            let outer = self.type_parameters.len();
+            self.enter_types(&method.generic_parameters);
             let own: HashSet<String> = method
                 .generic_parameters
                 .iter()
@@ -1633,6 +1659,7 @@ impl Rewriter<'_, '_> {
                 self.scopes.pop();
             }
             self.generics.pop();
+            self.type_parameters.truncate(outer);
         }
     }
 
@@ -2041,7 +2068,21 @@ impl Rewriter<'_, '_> {
     fn expr(&mut self, expr: &mut Expr) {
         match &mut expr.kind {
             ExprKind::Path(path) => {
-                if let Lookup::Value(constant) = self.lookup_path(path) {
+                if path.len() >= 3 && self.type_parameters.contains(&path[0]) {
+                    let mut projection = vec![memobits_syntax::BOUND_CONSTANT.to_owned()];
+                    projection.append(path);
+                    expr.kind = ExprKind::Call {
+                        callee: Box::new(Expr {
+                            span: expr.span,
+                            kind: ExprKind::Path(projection),
+                        }),
+                        arguments: vec![],
+                        type_arguments: vec![],
+                        argument_names: vec![],
+                        argument_order: vec![],
+                        interface: None,
+                    };
+                } else if let Lookup::Value(constant) = self.lookup_path(path) {
                     self.inline(expr, constant);
                 }
             }

@@ -2,10 +2,8 @@
 //!
 //! Inside an `extend` block (inherent, trailing or `extend T of Interface`)
 //! `Self` names the extended type, including its generic arguments. It is
-//! replaced by the target type right after parsing, so later passes only ever
-//! see ordinary type names. Everywhere else `Self` is an error: outside an
-//! `extend` block there is nothing to name, and interface declarations do not
-//! support it yet.
+//! replaced by the target type right after parsing. An interface constant
+//! may keep a bare Self annotation until the conformance check.
 use crate::{
     Block, Expr, ExprKind, InterfaceMethod, ItemKind, Module, Parameter, Pattern, PatternKind,
     StatementKind, Type, TypeArgument, TypeDefinition,
@@ -13,7 +11,7 @@ use crate::{
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 
 const OUTSIDE: &str = "`Self` is only available inside an `extend` block, where it names the extended type; write the type's name here";
-const INTERFACE: &str = "`Self` in interface declarations is not supported yet; write the implementing type in the `extend` block instead";
+const INTERFACE: &str = "`Self` in an interface is only allowed as the entire type of a constant";
 
 enum Mode {
     Extend(Type),
@@ -142,7 +140,15 @@ impl Resolver {
     fn methods(&mut self, methods: &mut [InterfaceMethod]) {
         for method in methods {
             self.parameters(&mut method.parameters);
-            self.optional_type(&mut method.result);
+            if !(method.constant
+                && matches!(self.mode, Mode::Outside(_))
+                && method
+                    .result
+                    .as_ref()
+                    .is_some_and(|ty| ty.path == ["Self"] && ty.arguments.is_empty()))
+            {
+                self.optional_type(&mut method.result);
+            }
             if let Some(default) = &mut method.default_result {
                 self.expr(default);
             }

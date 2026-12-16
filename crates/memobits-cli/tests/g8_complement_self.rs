@@ -541,7 +541,7 @@ fn self_outside_extend_blocks_is_an_error() {
 }
 
 #[test]
-fn self_in_interface_declarations_is_not_supported_yet() {
+fn self_in_interface_method_signatures_is_rejected() {
     let source = "\
 type Cell { v: i32 }
 interface Dup { fn dup(borrow self) -> Self; }
@@ -550,13 +550,16 @@ fn main() -> i32 { 0 }
 ";
     let stderr = rejects(source, "SE002");
     assert!(
-        stderr.contains("`Self` in interface declarations is not supported yet"),
+        stderr.contains("`Self` in an interface is only allowed as the entire type of a constant"),
         "{stderr}"
     );
     let parameter =
         "interface Eq2 { fn same(borrow self, other: Self) -> bool; }\nfn main() -> i32 { 0 }\n";
     let stderr = rejects(parameter, "SE002");
-    assert!(stderr.contains("not supported yet"), "{stderr}");
+    assert!(
+        stderr.contains("only allowed as the entire type of a constant"),
+        "{stderr}"
+    );
 }
 
 #[test]

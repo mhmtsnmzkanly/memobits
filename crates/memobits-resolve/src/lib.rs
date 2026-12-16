@@ -328,6 +328,30 @@ pub fn expand_package_path(
         path.to_vec()
     }
 }
+// A concrete constant is named Owner::Interface::Member. Expand the
+// caller's interface alias independently of the owner type's import.
+fn expand_member(
+    name: &str,
+    owner_module: &str,
+    imports: Option<&BTreeMap<String, String>>,
+) -> String {
+    let Some((owner, rest)) = name.split_once("::") else {
+        return name.to_owned();
+    };
+    let Some((interface, member)) = rest.rsplit_once("::") else {
+        return name.to_owned();
+    };
+    let expanded = imports
+        .and_then(|map| map.get(interface))
+        .map(String::as_str)
+        .unwrap_or(interface);
+    let canonical = expanded
+        .strip_prefix(owner_module)
+        .and_then(|s| s.strip_prefix("::"))
+        .unwrap_or(expanded);
+    format!("{owner}::{canonical}::{member}")
+}
+
 pub(crate) fn is_core_module(name: &str) -> bool {
     name == "core::ops" || library::lookup(name).is_some()
 }
@@ -441,7 +465,7 @@ fn variant_exists(
 /// them, inline their uses and drop the const items.
 pub fn fold_standalone_constants(module: &mut Module) -> Vec<Diagnostic> {
     let mut modules = [("source".to_owned(), module)];
-    consts::fold(&mut modules, &|_| None, &BTreeSet::new())
+    consts::fold(&mut modules, &|_| None, &BTreeSet::new(), &BTreeMap::new())
 }
 
 /// Resolve explicit imports from one package's modules.
@@ -1080,6 +1104,11 @@ fn resolve_with_packages(
         let Some(source) = result.modules.get(&module) else {
             continue;
         };
+        let name = expand_member(
+            &name,
+            &module,
+            reference.from.as_ref().and_then(|from| imports.get(from)),
+        );
         // `Type::name` may name an associated function, which the module
         // declares as a function called `Type::name`.
         let associated = name.contains("::")
@@ -1198,12 +1227,27 @@ fn resolve_with_packages(
             .iter_mut()
             .map(|(name, source)| (name.clone(), &mut source.syntax))
             .collect();
-        let diagnostics = consts::fold(&mut modules, &|path| split(path, project), &prelude);
+        let diagnostics = consts::fold(
+            &mut modules,
+            &|path| split(path, project),
+            &prelude,
+            &imports,
+        );
         result.diagnostics.extend(diagnostics);
     }
     result.modules.remove(templates::ALLOC_MODULE);
     calls::desugar_named_and_default_calls(&mut result, &defaults);
     extensions::check_extension_conformance(project, &mut result);
+    // Constant signatures participate in conformance, never in receiver dispatch.
+    for source in result.modules.values_mut() {
+        for item in &mut source.syntax.items {
+            if let ItemKind::Extension { methods, .. } | ItemKind::Interface { methods, .. } =
+                &mut item.kind
+            {
+                methods.retain(|m| !m.constant);
+            }
+        }
+    }
     let mut symbols = SymbolTable::from_resolution(&result);
     for (site, (module, name)) in symbol_uses {
         symbols.record_use(&result, site, &module, &name);
