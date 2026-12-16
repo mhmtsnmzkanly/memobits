@@ -102,6 +102,11 @@ See the [artifact header](artifact-header.md) for the execution metadata.
   compile time with checked arithmetic and inlined at every use. Constant
   arrays of scalars and nested constant arrays are allowed up to 4096
   elements, depth 8 and expression depth 64.
+- Every integer and floating-point type exposes `MIN` and `MAX` without
+  an import. For floats these are the most negative and most positive
+  finite values. `f32` and `f64` also expose `PI`, `TAU` and `EPSILON`
+  (the gap from one to the next larger value). Each constant retains its
+  owner type in expressions, checked initializers and legal constant patterns.
 
 **Limits.** The built-in copy operation accepts non-Unit primitives only. There is no copy-on-write, global mutable
 storage or `static`.

@@ -209,6 +209,10 @@ through `Box`.
 
 ## Numeric types, casts, and integer methods
 
+All integer and float types expose `MIN` and `MAX` as typed constants.
+Float bounds are finite. Use `f32::PI`, `f32::TAU` or `f32::EPSILON`
+for single precision and `f64::` for double precision.
+
 ### Primitive types and literals
 
 - **Signed integers**: `i8`, `i16`, `i32`, `i64`.

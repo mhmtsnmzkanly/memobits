@@ -238,14 +238,12 @@ pub(crate) fn fold(
         cycles_reported: HashSet::new(),
         diagnostics: Vec::new(),
     };
-    let mut any_const = false;
     for (module, syntax) in modules.iter() {
         for item in &syntax.items {
             if let ItemKind::Const {
                 name, ty, value, ..
             } = &item.kind
             {
-                any_const = true;
                 folder.decls.insert(
                     (module.clone(), name.clone()),
                     Decl {
@@ -256,11 +254,6 @@ pub(crate) fn fold(
                 );
             }
         }
-    }
-    // Programs without consts and without a repeat count that names a const
-    // are untouched: nothing below runs for them.
-    if !any_const && !modules.iter().any(|(_, m)| module_names_repeat_count(m)) {
-        return Vec::new();
     }
     for (module, syntax) in modules.iter() {
         let mut bindings = HashMap::new();
@@ -333,87 +326,39 @@ pub(crate) fn fold(
     folder.diagnostics
 }
 
-fn module_names_repeat_count(module: &Module) -> bool {
-    // Cheap pre-check: only a repeat count spelled as a name needs this pass
-    // when no const exists, and then it is an error reported by the rewriter.
-    fn expr(e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::RepeatArray { value, count } => {
-                !count.raw.bytes().all(|b| b.is_ascii_digit() || b == b'_') || expr(value)
-            }
-            ExprKind::Interpolation(parts) => parts.iter().filter_map(|p| p.value()).any(expr),
-            ExprKind::Array(items) => items.iter().any(expr),
-            ExprKind::Tuple(items) => items.iter().any(|i| expr(&i.value)),
-            ExprKind::Index { base, index } => expr(base) || expr(index),
-            ExprKind::Unary { operand, .. } => expr(operand),
-            ExprKind::Cast { value, .. } | ExprKind::Propagate(value) => expr(value),
-            ExprKind::Binary { left, right, .. } => expr(left) || expr(right),
-            ExprKind::Call {
-                callee, arguments, ..
-            } => expr(callee) || arguments.iter().any(expr),
-            ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => expr(base),
-            ExprKind::Struct { fields, .. } => fields.iter().any(|f| expr(&f.value)),
-            ExprKind::Block(b) => block(b),
-            ExprKind::Function(function) => {
-                function.default_result.as_ref().is_some_and(expr) || block(&function.body)
-            }
-            ExprKind::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => expr(condition) || block(then_branch) || else_branch.as_deref().is_some_and(expr),
-            ExprKind::Match { scrutinee, arms } => {
-                expr(scrutinee)
-                    || arms
-                        .iter()
-                        .any(|a| a.guard.as_ref().is_some_and(expr) || expr(&a.body))
-            }
-            _ => false,
-        }
-    }
-    fn block(b: &Block) -> bool {
-        b.statements.iter().any(|s| match &s.kind {
-            StatementKind::Binding { value, .. }
-            | StatementKind::Destructure { value, .. }
-            | StatementKind::TupleDestructure { value, .. }
-            | StatementKind::Expression(value)
-            | StatementKind::Return(Some(value)) => expr(value),
-            StatementKind::Assign { target, value, .. } => expr(target) || expr(value),
-            StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => block(body),
-            StatementKind::LoopIf { condition, body } => expr(condition) || block(body),
-            StatementKind::ForEach {
-                items, step, body, ..
-            } => expr(items) || step.as_deref().is_some_and(expr) || block(body),
-            StatementKind::RangeLoop {
-                start,
-                end,
-                step,
-                body,
-                ..
-            } => expr(start) || expr(end) || step.as_deref().is_some_and(expr) || block(body),
-            _ => false,
-        }) || b.tail.as_deref().is_some_and(expr)
-    }
-    module.items.iter().any(|item| match &item.kind {
-        ItemKind::Function {
-            parameters,
-            body,
-            default_result,
-            ..
-        } => {
-            parameters
-                .iter()
-                .any(|p| p.default.as_ref().is_some_and(expr))
-                || default_result.as_ref().is_some_and(expr)
-                || block(body)
-        }
-        ItemKind::Extension { methods, .. } | ItemKind::InherentExtension { methods, .. } => {
-            methods.iter().any(|m| {
-                m.default_result.as_ref().is_some_and(expr) || m.body.as_ref().is_some_and(block)
-            })
-        }
-        _ => false,
-    })
+// Built-in constants can occur even when there are no const declarations.
+// Use the same traversal for paths in expressions, patterns and defaults.
+pub(super) fn is_numeric_constant(path: &[String]) -> bool {
+    numeric_constant(path).is_some()
+}
+
+fn numeric_constant(path: &[String]) -> Option<Const> {
+    let [owner, member] = path else { return None };
+    let ty = CTy::from_name(owner)?;
+    let value = if let Some((min, max)) = ty.range() {
+        CVal::Int(match member.as_str() {
+            "MIN" => min,
+            "MAX" => max,
+            _ => return None,
+        })
+    } else if ty.is_float() {
+        let (single, double) = match member.as_str() {
+            "MIN" => (f32::MIN, f64::MIN),
+            "MAX" => (f32::MAX, f64::MAX),
+            "EPSILON" => (f32::EPSILON, f64::EPSILON),
+            "PI" => (std::f32::consts::PI, std::f64::consts::PI),
+            "TAU" => (std::f32::consts::TAU, std::f64::consts::TAU),
+            _ => return None,
+        };
+        CVal::Float(if ty == CTy::F32 {
+            f64::from(single)
+        } else {
+            double
+        })
+    } else {
+        return None;
+    };
+    Some((ty, value))
 }
 
 impl Folder<'_> {
@@ -1013,6 +958,9 @@ impl Folder<'_> {
     }
 
     fn path(&mut self, span: Span, path: &[String], module: &str) -> Option<Const> {
+        if let Some(value) = numeric_constant(path) {
+            return Some(value);
+        }
         let key = if let [name] = path {
             match self.bindings.get(module).and_then(|b| b.get(name)) {
                 Some(key) => key.clone(),
@@ -1454,6 +1402,9 @@ impl Rewriter<'_, '_> {
     }
 
     fn lookup_path(&self, path: &[String]) -> Lookup {
+        if let Some(value) = numeric_constant(path) {
+            return Lookup::Value(value);
+        }
         match path {
             [name] => self.lookup(name),
             _ => match (self.folder.split)(&path.join("::")) {

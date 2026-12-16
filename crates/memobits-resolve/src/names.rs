@@ -706,6 +706,9 @@ impl Checker<'_> {
     /// A path of two or more segments: a local enum variant (possibly through
     /// local aliases) is checked here, anything else goes to the module loader.
     fn qualified_path(&mut self, path: &[String], span: Span) {
+        if crate::consts::is_numeric_constant(path) {
+            return;
+        }
         if self.aliases.contains_key(&path[0]) || self.variants.contains_key(&path[0]) {
             self.references.push((self.site(span), path[0].clone()));
         }

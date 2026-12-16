@@ -37,7 +37,8 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F8 · Owned record updates from expressions including calls and propagation
 - [x] F18a · Construction via explicit associated functions
 - [x] F18b · Core Construct and bounded generic construction
-- [ ] F19 · Associated constants, Core numeric constants and structural patterns
+- [x] F19a · Core numeric constants
+- [ ] F19b · Associated constants and structural patterns
 - [ ] F21 · Qualified interface methods, types and constants, including
   inline extensions, generic interfaces and explicit call disambiguation
 - [ ] F20 · Research const functions

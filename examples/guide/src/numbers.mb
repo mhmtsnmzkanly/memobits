@@ -605,3 +605,14 @@ test fn range_membership() {
     assert(!(-1 in 0..10));
     assert(!(5 in 6..=4));
 }
+
+const LAST_PORT: u16 = u16::MAX;
+
+test fn numeric_type_constants() {
+    assert(LAST_PORT == 65535u16);
+    assert(i8::MIN == -128i8);
+    assert(f32::PI * 2.0f32 == f32::TAU);
+    assert(1.0f64 + f64::EPSILON > 1.0f64);
+    let full := match 255u8 { u8::MAX => true, _ => false };
+    assert(full);
+}
