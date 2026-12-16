@@ -43,7 +43,7 @@ verification. Unchecked items are design targets, not available syntax.
   extensions and explicit call disambiguation
 - [x] F21b · Interface constants and qualified constant implementations
 - [x] F21c · Generic interfaces and qualified specializations
-- [ ] F20 · Research const functions
+- [x] F20 · [Research constant functions](compiler/research.md#constant-functions) · proposal only
 - [ ] F17 · Review examples and document idiomatic extensions for contributors
 
 Skip F10 and F16. Keep F11 and contextual constants on hold.
