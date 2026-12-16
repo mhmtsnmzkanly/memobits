@@ -1148,6 +1148,24 @@ pub(super) fn encode_frames_traced(
             globals.global(heap_global, &ConstExpr::i32_const(0));
         }
     }
+    #[cfg(test)]
+    if observe && use_heap {
+        export_section.export(
+            "__test_cursor",
+            ExportKind::Global,
+            string_heap::CURSOR_GLOBAL,
+        );
+        export_section.export("__test_large", ExportKind::Global, string_heap::FREE_GLOBAL);
+        export_section.export("__test_classes", ExportKind::Global, globals.len());
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: false,
+                shared: false,
+            },
+            &ConstExpr::i32_const(heap_table as i32),
+        );
+    }
     let mut module = Module::new();
     module.section(&types);
     if !selected

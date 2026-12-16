@@ -357,6 +357,120 @@ mod activation_tests {
             .unwrap()
     }
 
+    // Count actual blocks, including reusable capacity retained by the
+    // allocator. Duplicate links or links into payloads are corruption.
+    fn heap_counts(
+        store: &Store<()>,
+        instance: wasmi::Instance,
+        start: usize,
+    ) -> (usize, usize, usize) {
+        let global = |name| {
+            instance
+                .get_global(store, name)
+                .unwrap()
+                .get(store)
+                .i32()
+                .unwrap() as usize
+        };
+        let memory = instance.get_memory(store, "__test_memory").unwrap();
+        let data = memory.data(store);
+        let word = |at| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let mut blocks = std::collections::BTreeSet::new();
+        let end = global("__test_cursor");
+        let mut cursor = start;
+        while cursor < end {
+            blocks.insert(cursor);
+            cursor += string_heap::HEADER_BYTES as usize + word(cursor);
+        }
+        assert_eq!(cursor, end);
+        let retained = blocks.len();
+        let table = global("__test_classes");
+        let heads = (8..string_heap::TABLE_BYTES as usize)
+            .step_by(4)
+            .map(|offset| word(table + offset));
+        for mut head in heads.chain([global("__test_large")]) {
+            while head != 0 {
+                assert!(blocks.remove(&head), "invalid free block {head}");
+                head = word(head + string_heap::NEXT_OFFSET as usize);
+            }
+        }
+        (blocks.len(), retained, data.len() / 65536)
+    }
+
+    #[test]
+    fn repeated_calls_release_all_blocks_after_success_refusal_and_early_return() {
+        let program = lower(
+            r#"use alloc::List;
+            fn main(mode: i32) -> i32 {
+                var words: List<string> = [];
+                let word := "hello".concat("!");
+                words.push(word);
+                if mode == 0 { return 7; }
+                var scratch: List<u32> = [];
+                scratch.push(42);
+                if mode == 1 {
+                    if scratch.try_reserve(4294967295) { return 0; }
+                    return scratch[0] as i32;
+                }
+                if scratch.try_reserve(32768) { return 9; }
+                words.clear();
+                11
+            }"#,
+        );
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        let layouts = struct_layouts(&program.types).unwrap();
+        let size = FrameLayout::for_function_in(
+            &program.types,
+            &layouts,
+            &program.functions[0],
+            DEFAULT_STACK_SIZE,
+        )
+        .unwrap()
+        .size;
+        for fixed in [Some(1), None] {
+            let (wasm, _) = module_encode::encode_frames_traced(
+                &program,
+                &exports,
+                &[size],
+                true,
+                false,
+                DEFAULT_STACK_SIZE,
+                None,
+                Vec::new(),
+                &[],
+                &program.heap_strings(),
+                false,
+                fixed,
+            )
+            .unwrap();
+            let (mut store, instance) = instance(&wasm);
+            let start = instance
+                .get_global(&store, "__test_cursor")
+                .unwrap()
+                .get(&store)
+                .i32()
+                .unwrap() as usize;
+            let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
+            let initial = heap_counts(&store, instance, start);
+            let mut warm = None;
+            for round in 0..259 {
+                for (mode, expected) in [(0, 7), (1, 42), (2, if fixed.is_some() { 11 } else { 9 })]
+                {
+                    assert_eq!(main.call(&mut store, mode).unwrap(), expected);
+                    let counts = heap_counts(&store, instance, start);
+                    assert_eq!(counts.0, 0);
+                    assert!(counts.1 > 0);
+                    if round >= 3 {
+                        assert_eq!(counts, *warm.get_or_insert(counts));
+                    }
+                }
+            }
+            let counts = warm.unwrap();
+            assert_eq!(counts.2 > initial.2, fixed.is_none());
+            println!("fixed={fixed:?} initial={initial:?} warm={counts:?}");
+        }
+    }
+
     #[test]
     fn nested_recursive_and_early_returns_restore_each_activation() {
         let program = lower(

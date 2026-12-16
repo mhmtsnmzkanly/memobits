@@ -28,6 +28,49 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E1.4 Memory stability
+
+2026-12-16, baseline `76af9a6` ([E1.3 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49764902871)).
+The [FW-07 archive](progress-through-2026-12-14.md#fw-07--stress-test-findings-batch-2026-12-08)
+lists no outstanding LE900 or TE018 memory reproducer. The five original
+ownership families (owned String fields, derived errors, optional Box
+chains, forwarded shared Lists and destructured records) still pass the
+[capped suite](../../../crates/memobits-cli/tests/fw07_memory_stability.rs).
+Its retained-allocation control still traps. FW-04b subsequently addressed
+dynamic-index swaps and F08, verified again in the swap suite. The archive's
+callback and root import design questions are separate from heap stability.
+Scoped callbacks are now exercised by KeyMap and root imports remain a
+[documented restriction](../../language/known-limits.md).
+
+The [same-instance test](../../../crates/memobits-wasm/src/tests.rs)
+walks each allocated block header and removes blocks reachable from the
+size classes and large-block free list. Inspection globals exist only in
+observed unit-test modules. The test checks an early return with a heap
+String in a List, refused overflow with a preserved element, and a large
+reservation that succeeds only with growth. Each of three warmup rounds
+and 256 measured rounds calls all three paths on the same Wasmi instance.
+
+| Heap policy | Initial pages | Warm pages | Retained free blocks | Live blocks after each return |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed, one heap page | 18 | 18 | 3 | 0 |
+| Growable | 17 | 19 | 4 | 0 |
+
+Page counts include stack and static data. No leak reproduced in these
+cases. The block inspection covers this workload and allocator layout.
+It does not establish a bound for arbitrary user programs.
+
+Linux verification with two jobs and test threads passed 35 memory,
+6 allocator, 7 swap and 214 Wasm tests, plus formatting and Clippy.
+
+```sh
+cargo test --locked -p memobits-cli --test fw07_memory_stability --test bk1_allocator
+cargo test --locked -p memobits-cli --test r1_replace_swap
+cargo test --locked -p memobits-wasm --lib repeated_calls_release -- --nocapture
+cargo test --locked -p memobits-wasm --no-fail-fast
+cargo fmt --all -- --check
+cargo clippy --locked -p memobits-wasm --all-targets
+```
+
 ### E1.3 Ownership cost
 
 2026-12-16, baseline `17376ae` ([E1.2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49756336239)).
