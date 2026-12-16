@@ -28,6 +28,67 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### E3.2 Syntax snapshots and edit experiments
+
+2026-12-16, baseline `0725842` ([E3.1 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49795297212)).
+The [parser](../../../crates/memobits-syntax/src/parser/mod.rs) reports
+declarations and recovery ranges before import expansion and associated
+function rewriting. Production parsing discards the events. The
+[test prototype](../../../crates/memobits-syntax/src/parser/snapshots.rs)
+keeps original token spans, intervening bytes, errors and the ordinary AST.
+A grouped import has one declaration event and two semantic bindings.
+Tests cover comments, CRLF, Unicode, subtraction and statement updates,
+malformed declarations, nested interpolation limits and the nesting limit.
+The initial deep-input run exhausted the default test thread stack. The
+test now uses the same 256 MiB stack reservation as the existing nesting
+suite and CLI. It still requires an actual nesting diagnostic.
+
+Only a same-width decimal edit in a clean ordinary function is tried
+locally. The prototype pads its prefix to preserve original offsets and
+falls back on delimiter, lexical, label or diagnostic uncertainty. It
+compares ASTs including spans, labels, warnings and diagnostics against
+a fresh parse. The isolated cache keys one revision by file identity,
+source ID and exact text in one parser mode. It holds at most eight files
+of up to 64 KiB each, excludes cancelled updates, evicts old entries and
+drops deleted files. The source limit excludes AST and allocator overhead.
+Target changes operate on a cloned module before test filtering.
+
+Release Linux results for one generated file of 300 functions, five
+warmups and 100 samples per fresh process. The last column is process
+peak RSS, including the test harness. Cache timing includes cloning the
+module for resolution. These samples exclude semantic analysis and LSP.
+
+| Path | p50 ns | p95 ns | KiB |
+| --- | ---: | ---: | ---: |
+| Full parse | 236268 | 388336 | 3856 |
+| Full parse with events and retained text | 319225 | 362987 | 4164 |
+| Local numeric edit | 60815 | 67869 | 3840 |
+| Unchanged file cache hit | 57680 | 85272 | 3924 |
+
+Keep the cache and local parser experimental. The complete snapshot costs
+more at the median and the narrow edit sample cannot establish a p95
+improvement for a real workspace. The [earlier phase timings](compiler-options.md#measurements)
+also show semantic work dominates on mini-games. Do not cache semantic
+results until the compiler records dependency edges for exports, imports,
+visible extensions, generic evidence, Core revision and host settings.
+Until then deletion and configuration changes always rebuild semantics.
+Completion and rename retain the current parser and UTF-16 span mapping.
+
+The syntax suite passed 175 tests before the final target-selection
+fixture. All five snapshot tests then passed, as did Clippy and formatting.
+Use the test executable printed by the release build as `probe`.
+
+```sh
+cargo test --locked -p memobits-syntax --no-fail-fast
+cargo test --locked -p memobits-syntax --lib snapshots
+cargo clippy --locked -p memobits-syntax --all-targets
+cargo fmt --all -- --check
+cargo test --locked --release -p memobits-syntax --lib --no-run
+for mode in cold events local cached; do
+  MEMOBITS_SYNTAX_PROBE=$mode /usr/bin/time -f 'RSS %M' "$probe" measure_snapshot_paths --nocapture
+done
+```
+
 ### E3.1 IR verification
 
 2026-12-16, baseline `26708c5` ([E2 CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49788177009)).

@@ -1,6 +1,8 @@
 mod exprs;
 mod lists;
 mod patterns;
+#[cfg(test)]
+mod snapshots;
 mod stmts;
 mod types;
 
@@ -22,7 +24,16 @@ pub(crate) fn parse_surface(source: SourceId, text: &str) -> (ParseResult, Vec<u
 }
 
 fn parse_with(source: SourceId, text: &str, rewrite: bool) -> (ParseResult, Vec<usize>) {
-    let lexed = lex(source, text);
+    parse_tokens(lex(source, text), rewrite, |_, _| {})
+}
+
+// Report source declarations before grouped imports and associated functions
+// are rewritten. Recovery ranges include the tokens skipped by the parser.
+fn parse_tokens(
+    lexed: crate::LexResult,
+    rewrite: bool,
+    mut event: impl FnMut(Span, Option<&Item>),
+) -> (ParseResult, Vec<usize>) {
     let mut p = Parser {
         tokens: lexed.tokens,
         pos: 0,
@@ -40,30 +51,34 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> (ParseResult, Vec<
     let mut items = Vec::new();
     while !p.eof() {
         let before = p.pos;
+        let start = p.current().span;
         match p.item() {
-            Ok(item) => match &item.kind {
-                ItemKind::Use {
-                    public,
-                    path,
-                    group,
-                    ..
-                } if !group.is_empty() => {
-                    for member in group {
-                        let mut qualified = path.clone();
-                        qualified.push(member.name.clone());
-                        items.push(Node {
-                            span: item.span,
-                            kind: ItemKind::Use {
-                                public: *public,
-                                path: qualified,
-                                alias: member.alias.clone(),
-                                group: Vec::new(),
-                            },
-                        });
+            Ok(item) => {
+                event(item.span, Some(&item));
+                match &item.kind {
+                    ItemKind::Use {
+                        public,
+                        path,
+                        group,
+                        ..
+                    } if !group.is_empty() => {
+                        for member in group {
+                            let mut qualified = path.clone();
+                            qualified.push(member.name.clone());
+                            items.push(Node {
+                                span: item.span,
+                                kind: ItemKind::Use {
+                                    public: *public,
+                                    path: qualified,
+                                    alias: member.alias.clone(),
+                                    group: Vec::new(),
+                                },
+                            });
+                        }
                     }
+                    _ => items.push(item),
                 }
-                _ => items.push(item),
-            },
+            }
             Err(()) => {
                 if p.pos == before {
                     p.bump();
@@ -76,6 +91,13 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> (ParseResult, Vec<
                 {
                     p.bump();
                 }
+                event(
+                    Span {
+                        end: p.current().span.start,
+                        ..start
+                    },
+                    None,
+                );
             }
         }
         items.append(&mut p.pending);
