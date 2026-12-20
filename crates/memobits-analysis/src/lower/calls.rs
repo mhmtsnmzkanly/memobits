@@ -124,6 +124,17 @@ impl Builder<'_> {
         direct: bool,
         has_later_argument: bool,
     ) -> Option<Operand> {
+        // Lend the wrapper in place. Loading it would copy the closure owner.
+        if parameter.access == Access::Borrow
+            && self.closure_wrapper(&parameter.ty).is_some()
+            && matches!(
+                argument.kind,
+                ExprKind::Index { .. } | ExprKind::Field { .. }
+            )
+        {
+            let (root, projections) = self.lower_place(argument)?;
+            return self.place_reference(root, &projections, Access::Borrow, argument.span);
+        }
         let direct_string = direct && parameter.ty == Type::String;
         let direct_list = direct && matches!(parameter.ty, Type::List(_) | Type::Box(_));
         let direct_aggregate_lend = direct

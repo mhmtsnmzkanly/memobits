@@ -498,7 +498,9 @@ for field moves through `Box` and List indices.
   A `borrow fn` parameter accepts read-only callbacks, including closures
   that borrow captures. A `share fn` parameter also accepts closures that
   mutate captures. Captures are inferred from use. A borrowed callback
-  cannot be stored or returned.
+  cannot be stored or returned. An indexed callback can be called or
+  lent in place without moving its environment. A scoped callback may
+  update a heap field through a captured shared parameter.
 - `var fn(...)` is an owned function value whose environment may change when
   called; it is called through a mutable place. A `fn` value is accepted where
   `var fn` is expected, not the reverse. `fn` values lend to `borrow fn` and

@@ -388,10 +388,12 @@ impl<'a> HeapStringCollector<'a> {
                     .len()
                     - captures.len();
                 for (offset, capture) in captures.iter().enumerate() {
-                    if let Some(owner) = direct_share_owner(function, shares, capture) {
+                    if let Some((owner, parameter)) = direct_share_owner(function, shares, capture)
+                    {
                         self.add_move(
                             Slot::ShareWrite(closure.0 as usize, declared + offset),
-                            Slot::Local(index, owner),
+                            parameter
+                                .map_or(Slot::Local(index, owner), |p| Slot::ShareWrite(index, p)),
                         );
                     }
                 }

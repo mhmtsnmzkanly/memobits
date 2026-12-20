@@ -575,3 +575,33 @@ test fn named_arguments_evaluate_in_source_order() {
     assert(snapshot == 323);
     assert(n == 3);
 }
+
+type HookState { text: string, hits: u32 }
+type StateHook = fn(share HookState);
+
+extend HookState {
+    fn change(share self) {
+        self.hits++;
+        self.text = "up".concat("dated");
+    }
+
+    fn via_capture(share self) {
+        invoke_state_change(fn() { self.change(); });
+    }
+}
+
+fn invoke_state_change(action: share fn()) { action(); }
+fn change_state(state: share HookState) { state.change(); }
+fn apply_state_hook(hook: borrow StateHook, state: share HookState) { hook(state); }
+
+test fn indexed_hooks_and_forwarded_captures() {
+    let hooks: List<StateHook> = [change_state];
+    var state := HookState { text: "old", hits: 0 };
+    hooks[0](state.share());
+    assert(state.hits == 1);
+    apply_state_hook(hooks[0], state.share());
+    assert(state.hits == 2);
+    state.via_capture();
+    assert(state.hits == 3);
+    assert(state.text.len() == 7);
+}

@@ -193,8 +193,7 @@ fn validate_call_and_capture_shapes(
                 captures,
             } = &instruction.kind
             {
-                // The closure's String writes go through shares of whole
-                // mutable locals of its creator, like a direct call's.
+                // A closure can write through a local or a forwarded share.
                 let declared = program.functions[closure.0 as usize]
                     .signature
                     .parameters
@@ -215,7 +214,7 @@ fn validate_call_and_capture_shapes(
                             errors,
                             id,
                             block_id,
-                            "heap String replacement requires a direct share of a whole mutable caller local",
+                            "heap String replacement requires a shared mutable local or forwarded share parameter",
                         );
                     }
                 }
@@ -281,7 +280,7 @@ fn validate_call_and_capture_shapes(
                                 errors,
                                 id,
                                 block_id,
-                                "heap String replacement requires a direct share of a whole mutable caller local",
+                                "heap String replacement requires a shared mutable local or forwarded share parameter",
                             );
                         }
                     }

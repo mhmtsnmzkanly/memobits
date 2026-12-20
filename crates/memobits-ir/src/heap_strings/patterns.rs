@@ -168,20 +168,21 @@ pub(crate) fn share_borrows(function: &Function) -> HashMap<ValueId, Source> {
         .collect()
 }
 
-/// Find the owned caller slot behind an explicit whole-local share. Lowering
+/// Resolve a whole capture to an owned local or forwarded share parameter. Lowering
 /// emits the explicit share and a reborrow for the parameter.
 pub(crate) fn direct_share_owner(
     function: &Function,
     shares: &HashMap<ValueId, Source>,
     argument: &Operand,
-) -> Option<LocalId> {
-    let Source::Value(value) = argument.source else {
-        return None;
-    };
+) -> Option<(LocalId, Option<usize>)> {
     if argument.mode != UseMode::Share {
         return None;
     }
-    let source = shares.get(&value)?;
+    let source = match &argument.source {
+        Source::Value(value) => shares.get(value)?,
+        Source::Local(_) => &argument.source,
+        _ => return None,
+    };
     let owner = match source {
         Source::Value(base) => shares.get(base)?,
         source => source,
@@ -189,6 +190,14 @@ pub(crate) fn direct_share_owner(
     let Source::Local(local) = owner else {
         return None;
     };
+    if let Some(index) = function.parameter_locals.iter().position(|id| id == local) {
+        if function.signature.parameters[index].access == Access::Share {
+            return Some((*local, Some(index)));
+        }
+    }
+    if matches!(argument.source, Source::Local(_)) {
+        return None;
+    }
     function
         .locals
         .get(local.0 as usize)
@@ -203,7 +212,7 @@ pub(crate) fn direct_share_owner(
                     | Type::Enum(_)
             ) && local.mutable
         })
-        .then_some(*local)
+        .then_some((*local, None))
 }
 
 /// Resolve a writable call argument to its owning local or forwarded share.

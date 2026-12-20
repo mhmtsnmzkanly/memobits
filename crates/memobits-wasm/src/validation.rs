@@ -470,9 +470,22 @@ pub(super) fn validate_string_struct_borrows(
         let Source::Value(field) = reference.source else {
             return false;
         };
-        let Some((_, Source::Local(local))) = single_use_chain(field, 1) else {
+        let Some((chain, Source::Local(local))) = single_use_chain(field, 1) else {
             return false;
         };
+        // An indexed callback also loads the callable word from a wrapper.
+        // Require a single-use projection rooted in a named local.
+        if uses.get(id.0 as usize) == Some(&1)
+            && matches!(producers.get(&field).map(|i| &i.kind),
+                Some(InstructionKind::FieldAddr { field: 0, access: Access::Borrow, .. }))
+            && chain.get(1).is_some_and(|element| {
+            matches!(producers.get(element).map(|i| &i.kind),
+                Some(InstructionKind::ElementAddr { access: Access::Borrow, .. }))
+            && matches!(&function.values[element.0 as usize],
+                Type::Reference { inner, .. } if matches!(inner.as_ref(), Type::Struct(id) if is_function_wrapper(id)))
+        }) {
+            return true;
+        }
         function
             .parameter_locals
             .iter()
