@@ -201,3 +201,92 @@ fn loop_comparisons_inline_without_duplicating_operands_or_changing_exports() {
         assert!(!passes::has_inline_candidate(&lower(source)));
     }
 }
+
+#[test]
+fn fixed_indices_require_a_live_local_proof_even_at_the_backend_boundary() {
+    use memobits_ir::{Constant, InstructionKind};
+    let mut p = lower("fn main() -> i32 { let a := [20,22]; a[0] + a[1] }");
+    assert!(passes::has_fixed_index(&p));
+    let baseline = emit(&p, &[]).unwrap();
+    let result = emit(&p, &[passes::fixed_indices]).unwrap();
+    assert!(result.bytes.len() < baseline.bytes.len());
+    assert_eq!(result.trap_sites.len() + 2, baseline.trap_sites.len());
+    passes::fixed_indices(&mut p);
+    let block = &mut p.functions[0].blocks[0];
+    let at = block
+        .instructions
+        .iter()
+        .position(|inst| {
+            matches!(
+                inst.kind,
+                InstructionKind::ElementAddr {
+                    bounds_proven: true,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    for n in ["-1", "2", "4294967296"] {
+        let mut stale = p.clone();
+        stale.functions[0].blocks[0].instructions[at - 1].kind =
+            InstructionKind::Constant(Constant::Integer(n.into()));
+        let errors = emit(&stale, &[]).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|d| d.message.contains("invalid fixed array bounds proof")));
+    }
+    for source in [
+        "fn main() -> i32 { let a := [20,22]; let n := 1; a[n] }",
+        "fn main() -> i32 { let a := [20,22]; let n := 2; a[n] }",
+        "fn main() -> i32 { let a := [20,22]; let n := -1; a[n] }",
+    ] {
+        let dynamic = lower(source);
+        assert!(!passes::has_fixed_index(&dynamic));
+        assert_eq!(
+            emit(&dynamic, &[]).unwrap().bytes,
+            emit(&dynamic, &[passes::fixed_indices]).unwrap().bytes
+        );
+    }
+}
+
+#[test]
+fn raw_array_proof_rejects_stale_or_unrepresentable_definitions() {
+    use memobits_ir::{Constant, InstructionKind, Primitive, Type};
+    let mut p = lower("fn main() -> i32 { let a := [42; 256]; a[1] }");
+    passes::fixed_indices(&mut p);
+    let f = &mut p.functions[0];
+    let (b, at) = f
+        .blocks
+        .iter()
+        .enumerate()
+        .find_map(|(b, block)| {
+            block
+                .instructions
+                .iter()
+                .position(|inst| {
+                    matches!(
+                        inst.kind,
+                        InstructionKind::ElementAddr {
+                            bounds_proven: true,
+                            ..
+                        }
+                    )
+                })
+                .map(|at| (b, at))
+        })
+        .unwrap();
+    let block = &mut f.blocks[b];
+    let index = block.instructions[at - 1].output.unwrap();
+    block.instructions[at - 1].kind = InstructionKind::Constant(Constant::Integer("200".into()));
+    f.values[index.0 as usize] = Type::Primitive(Primitive::I8);
+    assert!(!passes::has_fixed_index(&p));
+    assert!(p
+        .validate()
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("bounds proof")));
+    p.functions[0].values[index.0 as usize] = Type::Primitive(Primitive::I32);
+    assert!(passes::has_fixed_index(&p));
+    p.functions[0].blocks[b].instructions[at - 1].output = None;
+    assert!(!passes::has_fixed_index(&p));
+}

@@ -3284,6 +3284,7 @@ impl<'a> Builder<'a> {
         let mut reference = self.emit(
             span,
             InstructionKind::ElementAddr {
+                bounds_proven: false,
                 loan,
                 base: array,
                 index: read(position),

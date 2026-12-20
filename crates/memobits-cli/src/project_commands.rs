@@ -41,6 +41,7 @@ pub(super) fn project_command(
     let mut tests = false;
     let mut component_output = false;
     let mut strip = false;
+    let mut fixed_indices = false;
     let mut inline = false;
     let mut fold = false;
     let mut prune = false;
@@ -78,6 +79,10 @@ pub(super) fn project_command(
             set_flag(&mut locked, "--locked")?;
             continue;
         }
+        if arg == "--fixed-indices" && command == "build" {
+            set_flag(&mut fixed_indices, "--fixed-indices")?;
+            continue;
+        }
         if arg == "--inline-comparisons" && command == "build" {
             set_flag(&mut inline, "--inline-comparisons")?;
             continue;
@@ -112,7 +117,7 @@ pub(super) fn project_command(
         }
         take_project(&mut selected, &mut args)?;
     }
-    if tests && (fold || prune || inline) {
+    if tests && (fold || prune || inline || fixed_indices) {
         return Err(CliError::usage(
             "compiler passes cannot be combined with --tests",
         ));
@@ -246,6 +251,11 @@ pub(super) fn project_command(
             let mut passes = memobits_compiler::passes::select_scalar(&program, fold, prune);
             if inline && memobits_compiler::passes::has_inline_candidate(&program) {
                 passes.push(memobits_compiler::passes::inline_comparisons);
+            }
+            if fixed_indices
+                && (!passes.is_empty() || memobits_compiler::passes::has_fixed_index(&program))
+            {
+                passes.push(memobits_compiler::passes::fixed_indices);
             }
             let bytes = compile_with_locations(
                 &program,

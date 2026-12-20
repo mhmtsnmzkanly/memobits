@@ -535,3 +535,44 @@ fn comparison_pass_cost() {
         measure_fuel(&bytes, 0, 42, env::var_os("MEMOBITS_REVIEW").is_some());
     }
 }
+
+#[test]
+fn fixed_index_pass_cost() {
+    let project = make_fixture(
+        "stack_size=4096\nallocator='fixed'\nfixed_heap_pages=1",
+        "fn main() -> i32 {
+        var a := [0, 2];
+        loop i in 0..1000 { a[0] += a[1]; }
+        a[0]
+    }",
+    );
+    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let mut baseline = None;
+    for flags in [&[][..], &["--fixed-indices"]] {
+        let bytes = build_with_flags(&project, cli, false, flags);
+        let component = build_with_flags(&project, cli, true, flags);
+        let layout = shape(&bytes);
+        let (pages, maximum) = layout.memory.unwrap();
+        assert_eq!(maximum, Some(pages));
+        assert!(!layout.grows);
+        if let Some((count, memory)) = baseline {
+            assert!(layout.instructions < count);
+            assert_eq!(memory, layout.memory);
+        } else {
+            baseline = Some((layout.instructions, layout.memory));
+        }
+        println!(
+            "{flags:?} bytes={} component={} instructions={} functions={} pages={pages}",
+            bytes.len(),
+            component.len(),
+            layout.instructions,
+            layout.functions
+        );
+        measure_fuel(
+            &bytes,
+            pages as usize * 65536,
+            2000,
+            env::var_os("MEMOBITS_REVIEW").is_some(),
+        );
+    }
+}

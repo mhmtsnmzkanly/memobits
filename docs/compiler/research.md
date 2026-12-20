@@ -371,6 +371,14 @@ basics and variable compiler cost do not justify a default change.
 Use the [quiet runner](../../.github/workflows/compiler-probes.yml) for
 raw compiler samples and warmed release execution measurements.
 
+The [quiet run on 2ffad7c](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50620068156)
+measured CSV at 90.24 ms both with and without the passes. The basics
+median rose from 11.04 to 17.14 ms for a 12-byte saving. In the release
+loop above, warm Wasmi calls took 62.02 µs (61.89–63.92) disabled and
+48.68 µs (48.67–48.70) with both. Wasmtime medians were 8.45 and 7.47 µs,
+with overlapping ranges of 7.43–10.68 and 6.31–23.43 µs. The latter
+outlier and small sample preclude a general native speed claim.
+
 ## Direct loop comparisons
 
 `mb build --inline-comparisons` targets direct calls inside a small
@@ -403,3 +411,21 @@ one Linux CPU, median time rose from 6.86 ms (6.30–7.59) to 8.51 ms
 27,408 and 27,468 KiB respectively. Keep this narrow pass opt-in. The
 cost of validating the entire program for a single replacement still
 matters for larger applications.
+
+## Fixed array indices
+
+The [fixed_index_pass_cost probe](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+adds the second element of an array to the first 1,000 times. Both engines
+return 2,000 with one fixed page, one function and no memory growth. The
+4 KiB stack and heap policy are identical.
+
+| Selection | Core / Component bytes | Instructions | Wasmi fuel | Wasmtime fuel |
+| --- | ---: | ---: | ---: | ---: |
+| Disabled | 663 / 719 | 239 | 151742 | 131103 |
+| `--fixed-indices` | 621 / 677 | 215 | 143444 | 123099 |
+
+In ten [debug compiler trials](tools/compiler_baseline.py) on one Linux
+CPU after three warmups, the median rose from 7.18 ms (6.18–8.03) to
+8.59 ms (7.64–10.72). Median peak RSS rose from 27,328 to 27,520 KiB.
+The proof and repeated validation cost outweigh a default change on
+this small sample. Retain explicit selection.

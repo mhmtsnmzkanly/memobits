@@ -221,8 +221,10 @@ pub enum InstructionKind {
     },
     /// Array twin of `Borrow`: a reference to one element of an array owner or
     /// array reference. The bounds check against the array length is part of
-    /// this instruction and traps at run time.
+    /// this instruction unless a verified fixed-array proof discharges it.
     ElementAddr {
+        /// Rechecked on every IR validation, including raw backend input.
+        bounds_proven: bool,
         loan: LoanId,
         base: Operand,
         index: Operand,

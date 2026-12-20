@@ -745,6 +745,7 @@ fn element_load_chain(values: &mut Vec<Type>) -> Vec<Instruction> {
         ins(
             Some(1),
             InstructionKind::ElementAddr {
+                bounds_proven: false,
                 loan: LoanId(0),
                 base: loc(0, UseMode::Borrow),
                 index: val(0, UseMode::Read),

@@ -184,3 +184,22 @@ nonprimitive locals or SSA values skip pruning. Shared operand visitors
 cover instruction operands, switch defaults and edge arguments.
 See [execution comparisons](../../crates/memobits-cli/tests/optimization.rs)
 and [measurements](research.md#scalar-pass-comparison).
+
+### Fixed array proofs
+
+Lowering sets `ElementAddr.bounds_proven` to false. The
+[fixed-index pass](../../crates/memobits-compiler/src/passes/bounds.rs)
+can set it for a fixed array or a reference to one. The array type
+determines the length even through a mutable alias. The immediately
+preceding instruction in the same block must define the index SSA value
+as an integer constant. Its value must fit the declared width and lie
+in the half-open interval from zero to the array length.
+
+[IR validation](../../crates/memobits-ir/src/validate/mod.rs) repeats the
+proof before emission. A forged or stale flag is an error. The flag
+discharges only the unsigned comparison and its trap. Address calculation,
+the original loan, access mode, owner, stride and element layout remain
+unchanged. Each nested array dimension needs its own proof. Dynamic
+indices, lists and boxes never receive this proof. See the
+[negative cases](../../crates/memobits-compiler/tests/pipeline.rs) and
+[boundary and alias tests](../../crates/memobits-cli/tests/optimization.rs).

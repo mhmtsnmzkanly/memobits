@@ -480,6 +480,7 @@ fn array_function(name: &str, len: u32, zeroed: bool, index: i32) -> Function {
     instructions.push(instruction(
         Some(reference),
         InstructionKind::ElementAddr {
+            bounds_proven: false,
             loan: LoanId(0),
             base: operand(Source::Local(LocalId(0)), UseMode::Borrow),
             index: operand(Source::Value(ValueId(index_value)), UseMode::Read),

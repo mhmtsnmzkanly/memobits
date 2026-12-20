@@ -69,6 +69,7 @@ fn array_function(index_ty: Type) -> Function {
         instruction(
             Some(3),
             InstructionKind::ElementAddr {
+                bounds_proven: false,
                 loan: LoanId(0),
                 base: operand(Source::Local(LocalId(0)), UseMode::Borrow),
                 index: value(1, UseMode::Read),
@@ -350,6 +351,7 @@ fn array_reference_function(access: Access) -> Function {
         instruction(
             Some(1),
             InstructionKind::ElementAddr {
+                bounds_proven: false,
                 loan: LoanId(0),
                 base: operand(Source::Local(LocalId(0)), UseMode::Borrow),
                 index: value(0, UseMode::Read),

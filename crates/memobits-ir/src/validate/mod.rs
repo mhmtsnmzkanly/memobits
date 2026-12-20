@@ -203,6 +203,21 @@ impl Program {
                         invalid_span |= operand.span.is_some_and(reversed)
                     });
                     validate_instruction(self, function, instruction, &mut errors, id, block_id);
+                    if matches!(
+                        instruction.kind,
+                        InstructionKind::ElementAddr {
+                            bounds_proven: true,
+                            ..
+                        }
+                    ) && !function.fixed_index_in_bounds(block, instruction_index)
+                    {
+                        push(
+                            &mut errors,
+                            id,
+                            Some(block_id),
+                            "invalid fixed array bounds proof",
+                        );
+                    }
                     // Initialization is a declaration site. A loop may execute
                     // that site again, but a second site would permit reassignment.
                     if let InstructionKind::Assign {

@@ -63,3 +63,49 @@ pub struct ValidationError {
     pub block: Option<BlockId>,
     pub message: String,
 }
+
+impl Function {
+    /// The immediately preceding definition must supply the exact SSA
+    /// index. A fixed array's length cannot change through an alias.
+    pub fn fixed_index_in_bounds(&self, block: &Block, at: usize) -> bool {
+        use crate::{Constant, InstructionKind, Source};
+        let Some((previous, current)) = at
+            .checked_sub(1)
+            .and_then(|i| block.instructions.get(i).zip(block.instructions.get(at)))
+        else {
+            return false;
+        };
+        let InstructionKind::ElementAddr { base, index, .. } = current.kind else {
+            return false;
+        };
+        let Source::Value(id) = index.source else {
+            return false;
+        };
+        if previous.output != Some(id) {
+            return false;
+        }
+        let InstructionKind::Constant(Constant::Integer(text)) = &previous.kind else {
+            return false;
+        };
+        let Some(Type::Primitive(primitive)) = self.values.get(id.0 as usize) else {
+            return false;
+        };
+        let (Some(kind), Ok(n)) = (primitive.integer_kind(), text.parse::<u32>()) else {
+            return false;
+        };
+        if i128::from(n) > kind.max() {
+            return false;
+        }
+        let ty = match base.source {
+            Source::Local(local) => self.locals.get(local.0 as usize).map(|l| &l.ty),
+            Source::Value(value) => self.values.get(value.0 as usize),
+            Source::Function(_) => None,
+        };
+        let array = match ty {
+            Some(Type::Reference { inner, .. }) => inner.as_ref(),
+            Some(ty) => ty,
+            None => return false,
+        };
+        matches!(array, Type::Array { len, .. } if n < *len)
+    }
+}

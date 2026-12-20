@@ -112,6 +112,7 @@ pub(super) fn address_provenance(
             base,
             index,
             access,
+            ..
         } => {
             let step = match index.source {
                 Source::Value(value) => consts

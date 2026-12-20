@@ -6,6 +6,13 @@ fn opt_in_passes_preserve_results_effects_and_trap_locations() {
     let f = Fixture::new("passes");
     f.write("project.toml", "[package]\nname='passes'\n[host.cli]\nentry='app::main'\npermissions.required=['console']\n");
     for (source, success) in [
+        ("fn touch(a: share array<i32, 2>) { a[1] += a[0]; } fn main() -> i32 { var a := [20,22]; touch(a.share()); a[1] }",true),
+        ("use alloc::List; fn main() -> i32 { var a: List<i32> = [42]; a.clear(); a[0] }",false),
+        ("fn main() -> i32 { var a := [19,22]; a[0] += 1; a[0] + a[1] }",true),
+        ("fn main() -> i32 { let a := [19,22]; let n := -1; a[0] + a[n] }",false),
+        ("fn main() -> i32 { let a := [19,22]; let n := 2; a[1] + a[n] }",false),
+        ("fn main() -> i32 { let a := [19,22]; let n := 4294967296u64; a[0] + a[n] }",false),
+        ("fn main() -> i32 { let a := [[10,20],[22,30]]; a[0][1] + a[1][0] }",true),
         ("fn main() { if true { loop {} } }",false),
         ("fn main() -> i32 { (1 - 7) * (0 - 7) }",true),
         ("extern fn write_i32(n: i32); fn main() -> i32 { if true { write_i32(6 * 7); } else { write_i32(0); } 42 }",true),
@@ -44,6 +51,8 @@ fn main() -> i32 { show("a".concat("b")) + show("c") }"#,
                 &["build"][..],
                 &["build", "--fold-constants"],
                 &["build", "--dead-code"],
+                &["build", "--fixed-indices"],
+                &["build", "--fold-constants","--dead-code","--inline-comparisons","--fixed-indices"],
                 &["build", "--dead-code", "--fold-constants"],
             ] {
                 let build = f.run(flags);
@@ -67,7 +76,12 @@ fn main() -> i32 { show("a".concat("b")) + show("c") }"#,
 #[test]
 fn pass_selection_rejects_duplicates_and_test_builds() {
     let f = Fixture::new("pass-options");
-    for flag in ["--fold-constants", "--dead-code", "--inline-comparisons"] {
+    for flag in [
+        "--fold-constants",
+        "--dead-code",
+        "--inline-comparisons",
+        "--fixed-indices",
+    ] {
         for other in [flag, "--tests"] {
             let result = f.run(&["build", flag, other]);
             assert!(!result.status.success());

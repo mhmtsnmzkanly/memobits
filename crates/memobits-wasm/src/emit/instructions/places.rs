@@ -436,7 +436,12 @@ pub(super) fn compile(
             body.instruction(&WasmInstruction::I32Add);
             body.instruction(&WasmInstruction::LocalSet(output));
         }
-        InstructionKind::ElementAddr { base, index, .. } => {
+        InstructionKind::ElementAddr {
+            base,
+            index,
+            bounds_proven,
+            ..
+        } => {
             let output = output.ok_or("element address lacks an output")?;
             // The base is an array owner (its operand is the cell address) or a
             // reference to an array (its operand is the owner's address). A List
@@ -467,31 +472,33 @@ pub(super) fn compile(
                 value_type(function, index)?,
                 Type::Primitive(Primitive::I64 | Primitive::U64)
             );
-            let site = traps.site(instruction.span);
-            // The unsigned comparison also rejects negative indices. The index
-            // operand is read-only, so it is re-read for the address computation.
-            emit_operand(body, function, param_count, index, layout, frame)?;
-            match len {
-                Some(len) if wide => {
-                    body.instruction(&WasmInstruction::I64Const(i64::from(len)));
-                    body.instruction(&WasmInstruction::I64GeU);
-                }
-                Some(len) => {
-                    body.instruction(&WasmInstruction::I32Const(len as i32));
-                    body.instruction(&WasmInstruction::I32GeU);
-                }
-                None => {
-                    emit_operand(body, function, param_count, base, layout, frame)?;
-                    list_descriptor::load_length(body);
-                    if wide {
-                        body.instruction(&WasmInstruction::I64ExtendI32U);
+            if !bounds_proven {
+                let site = traps.site(instruction.span);
+                // The unsigned comparison also rejects negative indices. The index
+                // operand is read-only, so it is re-read for the address computation.
+                emit_operand(body, function, param_count, index, layout, frame)?;
+                match len {
+                    Some(len) if wide => {
+                        body.instruction(&WasmInstruction::I64Const(i64::from(len)));
                         body.instruction(&WasmInstruction::I64GeU);
-                    } else {
+                    }
+                    Some(len) => {
+                        body.instruction(&WasmInstruction::I32Const(len as i32));
                         body.instruction(&WasmInstruction::I32GeU);
                     }
+                    None => {
+                        emit_operand(body, function, param_count, base, layout, frame)?;
+                        list_descriptor::load_length(body);
+                        if wide {
+                            body.instruction(&WasmInstruction::I64ExtendI32U);
+                            body.instruction(&WasmInstruction::I64GeU);
+                        } else {
+                            body.instruction(&WasmInstruction::I32GeU);
+                        }
+                    }
                 }
+                trap_if(body, site, TrapReason::IndexOutOfBounds);
             }
-            trap_if(body, site, TrapReason::IndexOutOfBounds);
             emit_operand(body, function, param_count, base, layout, frame)?;
             if len.is_none() {
                 list_descriptor::load_address(body);

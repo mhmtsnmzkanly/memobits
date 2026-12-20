@@ -1,4 +1,6 @@
 //! Ordered, opt-in passes. A failed revision never replaces the checked input.
+mod bounds;
+pub use bounds::{fixed_indices, has_fixed_index};
 mod inline;
 pub use inline::{has_inline_candidate, inline_comparisons};
 mod scalar;

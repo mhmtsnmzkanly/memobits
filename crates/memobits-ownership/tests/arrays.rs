@@ -81,6 +81,7 @@ fn element_addr(output: u32, loan: u32, base: u32, index: u32, access: Access) -
     ins(
         Some(output),
         InstructionKind::ElementAddr {
+            bounds_proven: false,
             loan: LoanId(loan),
             base: local(base, mode),
             index: value(index, UseMode::Read),

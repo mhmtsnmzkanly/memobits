@@ -76,6 +76,19 @@ fn main() -> i32 {
                  "--output", str(artifact)], directory, artifact)
 
 
+    (source / "app.mb").write_text("""
+fn main() -> i32 {
+    var a := [0, 2];
+    loop i in 0..1000 { a[0] += a[1]; }
+    a[0]
+}
+""")
+    manifest.write_text(manifest.read_text() + "allocator='fixed'\nfixed_heap_pages=1\n")
+    for flags in ([], ["--fixed-indices"]):
+        measure([binary, "build", "--project", str(manifest), "--strip", *flags,
+                 "--output", str(artifact)], directory, artifact)
+
+
 def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
