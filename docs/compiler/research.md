@@ -12,6 +12,21 @@ queue time, parsing, semantic checks and publication. Measure
 median and p95 latency on an idle runner. A lower median with worse tail
 latency is insufficient evidence for a production cache.
 
+The [quiet-runner replay](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50612210811)
+used revision `6777ed7`, Linux x86-64, EPYC 7763 and Rust 1.100.1 in the
+development profile without debug info. Each cell gives median / p95
+milliseconds over 100 measured edits. Both modes parsed twice per edit
+and agreed on diagnostics, stale-version rejection and cancellation.
+
+| Edits sent together | Queue | Parse | Semantic | Publish | Handler |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.029 / 0.048 | 2.928 / 2.983 | 9.054 / 9.176 | 0.102 / 0.127 | 12.160 / 12.294 |
+| 10 | 54.614 / 109.390 | 2.920 / 2.982 | 9.030 / 9.154 | 0.089 / 0.129 | 12.119 / 12.285 |
+
+Queueing dominates bursts. Evaluate skipping obsolete checks only after
+applying every incremental text change and preserving request order.
+A parser cache alone would leave most of the handler cost in place.
+
 ## Syntax snapshots
 
 The [snapshot experiment](../../crates/memobits-syntax/src/parser/snapshots.rs)
@@ -21,6 +36,15 @@ measures full parsing, fallback, retained memory and cloning for resolution.
 Equivalence tests cover malformed input, absolute ranges, grouped constants,
 membership, cancellation and formatting. No production client reuses a
 snapshot.
+
+In the same run, median / p95 milliseconds for 300 functions were
+2.874 / 2.922 for full parsing, 2.703 / 2.752 for a fresh snapshot,
+0.514 / 0.532 for the same-width local edit and 0.177 / 0.198 for a cache
+hit including the module clone. A wider edit fell back to full parsing
+at 2.866 / 2.909 versus 2.880 / 2.906 for a fresh parse of that edit.
+Across 32 retained modules, process peak RSS was 15,496 KiB with snapshots
+and 12,168 KiB with just text and parsed trees. Keep full parsing until a
+broader edit corpus demonstrates a net benefit with bounded memory.
 
 ## Ownership and IR
 

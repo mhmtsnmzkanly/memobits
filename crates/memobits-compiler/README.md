@@ -24,6 +24,11 @@ engine. See the [in-memory client](tests/snapshot.rs) for a complete example.
    caller maps trap spans, builds the final Component or package, writes
    artifacts and decides whether to execute them.
 
+Keep emitted trap sites with their original resolution. A newer revision
+may reuse the same source IDs for different bytes. The [IR contract](../../docs/compiler/typed-ir.md#effects-and-changes-to-ir)
+defines what callers must recheck after a change. In particular, a raw
+`Program` carries no evidence that ownership checks succeeded.
+
 The API is synchronous. Keep a result attached to the snapshot that produced
 it. A concurrent client must discard results whose revision is obsolete.
 The [CLI](../memobits-cli/README.md) retains single-file commands, host

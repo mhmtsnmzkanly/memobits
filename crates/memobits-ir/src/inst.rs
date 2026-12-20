@@ -5,7 +5,8 @@ use crate::ops::{
 use crate::types::{Access, Primitive};
 use memobits_diagnostics::Span;
 
-/// Conservative effect summary for one IR instruction.
+/// Selected runtime effects of an instruction. Operand modes, changes to
+/// local state, loans, cleanup and control flow require separate checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InstructionEffects {
     pub may_trap: bool,
@@ -32,6 +33,8 @@ impl InstructionEffects {
         has_host_effect: true,
     };
 
+    /// No flags in this summary. A local assignment can satisfy this
+    /// predicate and still be required by a later read.
     pub const fn is_pure(&self) -> bool {
         !self.may_trap
             && !self.allocates
@@ -479,7 +482,7 @@ impl TerminatorKind {
 }
 
 impl InstructionKind {
-    /// Conservative effect summary used by analysis and future optimization passes.
+    /// Classify runtime effects without following operands or callees.
     pub fn effects(&self) -> InstructionEffects {
         match self {
             Self::Constant(_)

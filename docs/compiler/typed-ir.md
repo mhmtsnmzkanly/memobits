@@ -49,6 +49,36 @@ also receive function-local IDs. Instructions retain the original source spans
 of operations and operand uses. Compiler-generated edges may have no source
 span; they must not invent positions in user source.
 
+Resolve each span against the source table owned by the same checked
+revision. The IR validator checks range order. Only a client with the
+source text can check the file identity, byte length and UTF-8 boundaries.
+The [revision test](../../crates/memobits-compiler/tests/snapshot.rs)
+moves a division across Unicode comments and different line endings.
+Both core and component trap tables must still identify `84 / n`.
+
+## Effects and changes to IR
+
+`InstructionKind::effects()` reports traps, allocation, memory reads and
+writes, and host effects. Its `is_pure()` predicate only tests those flags.
+For example, an assignment can change a local and a capture can consume an
+owner even with all five flags clear. Check operand modes, local definitions
+and uses, loan provenance, owner cleanup, control dependencies and possible
+divergence independently. Treat an unknown call as potentially performing
+all effects. A recursive cycle can diverge even without a host call. The
+[transitive summary](../../crates/memobits-compiler/tests/effects.rs)
+remains an experiment.
+
+Before any [approved transform](../roadmap.md#compiler-decision-gates),
+establish structural validity and ownership on the input. After a rewrite,
+discard stale analysis results, check definitions dominate all uses and
+check edge arguments and cleanup on every exit. Repeat structural and
+ownership validation before emission. Compare trap locations, host calls,
+observable evaluation order and output with the unchanged program.
+`Program::validate` alone cannot prove dominance or exclusive access.
+[Negative emission tests](../../crates/memobits-compiler/tests/verification.rs)
+exercise malformed IR and a structurally valid use after move across
+application, library and component output.
+
 ## Control flow
 
 Blocks contain ordered instructions and one terminator. Conditions branch to

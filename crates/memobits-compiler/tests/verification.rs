@@ -72,3 +72,31 @@ fn malformed_revisions_fail_deterministically_before_emission() {
         .iter()
         .any(|i| matches!(i.kind, InstructionKind::EndStringLocal { .. })));
 }
+
+#[test]
+fn a_valid_shape_does_not_authorize_a_second_move_at_emission() {
+    let parsed = memobits_syntax::parse(
+        memobits_diagnostics::SourceId(1),
+        r#"fn main() -> i32 { let s := "a".concat("b"); let moved := s; s.len() as i32 }"#,
+    );
+    let program =
+        memobits_analysis::lower_module(&parsed.module, "fixture", &["main".into()]).unwrap();
+    program.validate().unwrap();
+    let diagnostics = memobits_ownership::check_ownership(&program);
+    assert!(
+        diagnostics.iter().any(|d| d.code.to_string() == "BE001"),
+        "{diagnostics:?}"
+    );
+    let exports = std::collections::BTreeMap::from([("main".to_string(), FunctionId(0))]);
+    for component in [false, true] {
+        for output in [
+            Output::Application(FunctionId(0)),
+            Output::Library(&exports),
+        ] {
+            let Err(errors) = emit(&program, output, &Default::default(), component) else {
+                panic!("emission must refuse invalid ownership");
+            };
+            assert_eq!(errors, diagnostics);
+        }
+    }
+}

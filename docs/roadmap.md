@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with H1. A planned feature needs an
+Work in order from G through L. Start with H4. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -35,13 +35,13 @@ ships. Check the [inventory](language/feature-inventory.md) and
 
 ### H · Compiler, parser and IR architecture
 
-- [ ] H1 · Replay editor edits on an idle runner. Measure queueing, parsing
-  and semantic work separately, including cancellation and stale results.
-- [ ] H2 · Evaluate lossless syntax, error recovery and local reparse
-  against full parsing. Check source ranges, formatting and memory cost.
-- [ ] H3 · Review the [compiler API](../crates/memobits-compiler/README.md)
-  and [typed IR](compiler/typed-ir.md). Define validation boundaries, source
-  provenance, effects and ownership invariants before adding transforms.
+- [x] H1 · [Editor replay](compiler/research.md#compiler-and-editor) separates queue,
+  parse, semantic and publication work and checks stale updates and cancellation.
+- [x] H2 · [Syntax comparison](compiler/research.md#syntax-snapshots) covers local
+  edits, recovery, ranges, formatting and retained memory. Keep full parsing.
+- [x] H3 · The [compiler API](../crates/memobits-compiler/README.md) and
+  [IR boundaries](compiler/typed-ir.md#effects-and-changes-to-ir) cover source
+  provenance, effects, structural validation and ownership at emission.
 - [ ] H4 · Compare the CLI and editor on valid and invalid inputs. Establish
   reproducible speed, memory and artifact baselines for I.
 - [ ] H5 · Replay minimized G2 fixtures in the CLI and editor. Include
