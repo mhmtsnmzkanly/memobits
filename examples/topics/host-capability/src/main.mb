@@ -1,14 +1,14 @@
-use host::console;
+use host::cli::io;
 
-extern fn write_i32(value: i32);
+use host::cli::io::write_i32;
 
 fn main() -> i32 {
     write_i32(42);
-    console::flush(1);
+    io::flush(1);
     7
 }
 
 test fn console_is_granted_at_startup() {
-    assert(Permission::console());
+    assert(io::Permission::console());
     assert(main() == 7);
 }

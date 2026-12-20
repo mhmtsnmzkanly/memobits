@@ -669,6 +669,20 @@ fn resolve_with_packages(
     let loader = SourceLoader::new(project, packages, source_overrides, target);
     let mut missing_services = BTreeSet::new();
     while let Some(reference) = pending.pop() {
+        if let Some((provider, _)) = provider_path(&reference.path) {
+            if !reference
+                .from
+                .as_deref()
+                .is_some_and(|m| memobits_core::host::CLI_MODULES.contains(&m))
+            {
+                result.diagnostics.push(error(
+                    4,
+                    format!("obsolete host import, use {}", provider.cli_module()),
+                    reference.span,
+                ));
+                continue;
+            }
+        }
         if let Some(path) = reference.path.strip_prefix("host::").filter(|path| {
             PROVIDERS
                 .iter()
@@ -698,6 +712,12 @@ fn resolve_with_packages(
                     continue;
                 }
                 let reason = if known && target == "cli" {
+                    let service = PROVIDERS
+                        .iter()
+                        .filter(|p| matches(p))
+                        .map(|p| p.capability)
+                        .collect::<Vec<_>>()
+                        .join(" or ");
                     format!("request {service} in permissions.required or permissions.optional")
                 } else {
                     "this target has no provider for the service".into()

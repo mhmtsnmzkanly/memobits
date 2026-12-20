@@ -280,6 +280,7 @@ impl Provider {
 pub fn cli_io_helpers(optional: bool) -> &'static str {
     if optional {
         r#"
+pub fn write_owned(value: string) -> () ! Permission { write_str(value.borrow()) }
 pub fn writeln(value: borrow string) -> () ! Permission {
     try write_str(value) else err { return Err(err); };
     write_str("\n")
@@ -288,6 +289,7 @@ pub fn println(value: borrow string) -> () ! Permission { writeln(value) }
 "#
     } else {
         r#"
+pub fn write_owned(value: string) { write_str(value.borrow()); }
 pub fn writeln(value: borrow string) { write_str(value); write_str("\n"); }
 pub fn println(value: borrow string) { writeln(value); }
 "#

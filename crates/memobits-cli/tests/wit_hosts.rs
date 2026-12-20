@@ -49,18 +49,18 @@ fn checked_wit_contract_matches_every_operation() {
 fn component_host_interfaces_are_versioned_and_keep_independent_grants() {
     let f = Fixture::new("wit-hosts");
     f.write("project.toml","[package]\nname='wit-hosts'\n[host.cli]\nentry='main::main'\npermissions.required=['args','monotonic','wall','random']\npermissions.optional=['console','env','fs_read','fs_write','http']\n");
-    f.write("src/main.mb",r#"use host::{args, monotonic, wall, random, console, env, fs_read, fs_write, http};
+    f.write("src/main.mb",r#"use host::cli::{args, time, random, io, env, fs, http};
 fn main() -> i32 {
     if !args::Permission::args() || args::count() != 2 {return 1;}
-    if env::Permission::env() || fs_read::Permission::fs_read() || fs_write::Permission::fs_write() || http::Permission::http() {return 2;}
-    let start := monotonic::elapsed_ns();
-    let now := wall::unix_ms();
+    if env::Permission::env() || fs::ReadPermission::fs_read() || fs::WritePermission::fs_write() || http::Permission::http() {return 2;}
+    let start := time::elapsed_ns();
+    let now := time::unix_ms();
     let sample := random::next_u32();
-    if monotonic::elapsed_ns() < start {return 3;}
-    if console::Permission::console() {
-        try console::write_byte(65) else err {return 4;};
-        try console::flush(1) else err {return 5;};
-        let terminal := try console::is_terminal(1) else err {return 6;};
+    if time::elapsed_ns() < start {return 3;}
+    if io::Permission::console() {
+        try io::write_byte(65) else err {return 4;};
+        try io::flush(1) else err {return 5;};
+        let terminal := try io::is_terminal(1) else err {return 6;};
     }
     42
 }"#);

@@ -78,7 +78,7 @@ fn source_extern_declaration_calls_typed_import_in_run_build_and_artifact_run() 
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
     fixture.write(
         "src/main.mb",
-        b"extern fn write_i32(value: i32); fn main() -> i32 { write_i32(42); 7 }",
+        b"use host::cli::io::write_i32; fn main() -> i32 { write_i32(42); 7 }",
     );
 
     let source = fixture.run(&["run", "--allow", "console"]);
@@ -108,12 +108,12 @@ fn source_extern_must_match_manifest_profile_and_signature() {
     );
     fixture.write(
         "src/main.mb",
-        b"extern fn write_i32(value: i32); fn main() { write_i32(42); }",
+        b"use host::cli::io::write_i32; fn main() { write_i32(42); }",
     );
     let missing = fixture.run(&["run", "--allow", "console"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(missing.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("request the console capability"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("request console"));
 
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
     fixture.write(
@@ -124,8 +124,7 @@ fn source_extern_must_match_manifest_profile_and_signature() {
     assert!(!wrong_signature.status.success(), "{wrong_signature:?}");
     assert!(wrong_signature.stdout.is_empty());
     assert!(
-        String::from_utf8_lossy(&wrong_signature.stderr)
-            .contains("supported CLI console signature"),
+        String::from_utf8_lossy(&wrong_signature.stderr).contains("host::cli"),
         "{wrong_signature:?}"
     );
 }
@@ -213,7 +212,7 @@ fn write_str_owned_supports_utf8_empty_heap_interpolation_and_fn_value_across_en
     fixture.write("project.toml", WRITE_STR_MANIFEST.as_bytes());
     fixture.write(
         "src/main.mb",
-        r#"extern fn write_str(text: string);
+        r#"use host::cli::io::write_owned as write_str;
 
 fn call_it(f: fn(string), s: string) {
     f(s);
@@ -291,7 +290,7 @@ fn write_str_borrow_supports_reuse_slices_and_no_alloc() {
     fixture.write("project.toml", WRITE_STR_NO_ALLOC_MANIFEST.as_bytes());
     fixture.write(
         "src/main.mb",
-        r#"extern fn write_str(text: borrow string);
+        r#"use host::cli::io::write_str;
 
 fn emit_twice(msg: borrow string) {
     write_str(msg);
@@ -359,7 +358,7 @@ fn write_str_owned_static_literal_works_with_alloc_false() {
     fixture.write("project.toml", WRITE_STR_NO_ALLOC_MANIFEST.as_bytes());
     fixture.write(
         "src/main.mb",
-        b"extern fn write_str(text: string);\nfn main() -> i32 { write_str(\"static-only\\n\"); 3 }\n",
+        b"use host::cli::io::write_owned as write_str;\nfn main() -> i32 { write_str(\"static-only\\n\"); 3 }\n",
     );
 
     let expected = "static-only\nResult: i32(3)\n";
@@ -473,7 +472,7 @@ fn write_str_repeated_heap_calls_do_not_leak() {
     // arguments were not released after write_str returns.
     fixture.write(
         "src/main.mb",
-        r#"extern fn write_str(text: string);
+        r#"use host::cli::io::write_owned as write_str;
 
 fn main() -> i32 {
     let chunk := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -526,11 +525,11 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
     );
     fixture.write(
         "src/main.mb",
-        b"extern fn write_str(text: string); fn main() { write_str(\"hi\"); }",
+        b"use host::cli::io::write_owned as write_str; fn main() { write_str(\"hi\"); }",
     );
     let missing = fixture.run(&["check"]);
     assert!(!missing.status.success(), "{missing:?}");
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("request the console capability"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("request console"));
 
     fixture.write("project.toml", WRITE_STR_MANIFEST.as_bytes());
     for bad_decl in [
@@ -543,7 +542,7 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
         let check = fixture.run(&["check"]);
         assert!(!check.status.success(), "{bad_decl}: {check:?}");
         assert!(
-            String::from_utf8_lossy(&check.stderr).contains("supported CLI console signature"),
+            String::from_utf8_lossy(&check.stderr).contains("host::cli"),
             "{bad_decl}: {check:?}"
         );
     }
@@ -551,8 +550,8 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
 
 const READ_LINE_MANIFEST: &str = "[package]\nname='read-line-guest'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n";
 
-const READ_LINE_ECHO: &str = r#"extern fn read_line() -> string?;
-extern fn write_str(text: borrow string);
+const READ_LINE_ECHO: &str = r#"use host::cli::io::read_line;
+use host::cli::io::write_str;
 
 fn main() -> u32 {
     var bytes := 0u32;
@@ -651,11 +650,11 @@ fn read_line_rejects_invalid_utf8_and_requires_the_alloc_layer() {
     fixture.write("project.toml", no_alloc.as_bytes());
     fixture.write(
         "src/main.mb",
-        b"extern fn read_line() -> string?;\nfn main() -> u32 {\n    match read_line() { Some(line) => line.len(), None => 0 }\n}\n",
+        b"use host::cli::io::read_line;\nfn main() -> u32 {\n    match read_line() { Some(line) => line.len(), None => 0 }\n}\n",
     );
     let rejected = fixture.run(&["build", "--output", "no-alloc.wasm"]);
     assert!(!rejected.status.success(), "{rejected:?}");
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("allocator='fixed'"));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("read_line"));
 }
 
 #[test]
@@ -667,7 +666,7 @@ fn read_line_handles_a_long_loop_of_large_lines() {
     // 10 and 1,000,000 lines (see the progress ledger).
     fixture.write(
         "src/main.mb",
-        b"extern fn read_line() -> string?;\nfn main() -> u32 {\n    var n := 0u32;\n    loop {\n        match read_line() {\n            Some(line) => { n += line.len() % 2; },\n            None => { return n; },\n        }\n    }\n}\n",
+        b"use host::cli::io::read_line;\nfn main() -> u32 {\n    var n := 0u32;\n    loop {\n        match read_line() {\n            Some(line) => { n += line.len() % 2; },\n            None => { return n; },\n        }\n    }\n}\n",
     );
     let line = format!("{}\n", "x".repeat(4095));
     let input = line.repeat(40_000);
@@ -681,8 +680,8 @@ fn read_line_handles_a_long_loop_of_large_lines() {
 
 const SIZED_READ_MANIFEST: &str = "[package]\nname='sized-read'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n";
 
-const SIZED_READ_SOURCE: &str = r#"extern fn read_line_into(buffer: share array<u8, 16>) -> i32;
-extern fn read_into(buffer: share array<u8, 8>) -> u32;
+const SIZED_READ_SOURCE: &str = r#"use host::cli::io::read_line_into;
+use host::cli::io::read_into;
 
 fn main() -> u32 {
     var line: array<u8, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -784,7 +783,7 @@ fn sized_reads_reject_wrong_declarations() {
         let check = fixture.run(&["check"]);
         assert!(!check.status.success(), "{source}: {check:?}");
         assert!(
-            String::from_utf8_lossy(&check.stderr).contains("supported CLI console signature"),
+            String::from_utf8_lossy(&check.stderr).contains("host::cli"),
             "{source}"
         );
     }
@@ -792,7 +791,7 @@ fn sized_reads_reject_wrong_declarations() {
 
 const VIEW_STR_MANIFEST: &str = "[package]\nname='view-str'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n";
 
-const VIEW_STR_SOURCE: &str = r#"extern fn read_line_into(buffer: share array<u8, 32>) -> i32;
+const VIEW_STR_SOURCE: &str = r#"use host::cli::io::read_line_into;
 
 fn main() -> u32 {
     var line: array<u8, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -921,18 +920,18 @@ fn redirected_streams_preserve_raw_bytes_and_return_the_guest_status() {
     f.write(
         "src/main.mb",
         r#"
-use host::console;
-extern fn write_bytes(data: borrow array<u8, 3>) -> u32;
+use host::cli::io;
+use host::cli::io::write_bytes;
 fn main() -> i32 {
-    assert(console::is_terminal(1) == 0);
-    assert(console::is_terminal(2) == 0);
+    assert(io::is_terminal(1) == 0);
+    assert(io::is_terminal(2) == 0);
     let data: array<u8, 3> = [0, 255, 65];
-    console::write_str("out");
+    io::write_str("out");
     assert(write_bytes(data.borrow()) == 3);
-    console::write_byte(data[1] as u32);
-    console::flush(1);
-    console::write_error("é");
-    console::flush(2);
+    io::write_byte(data[1] as u32);
+    io::flush(1);
+    io::write_error("é");
+    io::flush(2);
     17
 }
 "#,
@@ -960,15 +959,15 @@ fn optional_stream_denials_precede_io_and_argument_validation() {
     f.write(
         "src/main.mb",
         r#"
-use host::console;
-extern fn write_bytes(data: borrow array<u8, 1>) -> u32 ! Permission;
+use host::cli::io;
+use host::cli::io::write_bytes;
 fn main() -> i32 {
     let data: array<u8, 1> = [65];
     assert(write_bytes(data.borrow()).is_err());
-    assert(console::write_error("denied").is_err());
-    assert(console::write_byte(256).is_err());
-    assert(console::flush(0).is_err());
-    assert(console::is_terminal(99).is_err());
+    assert(io::write_error("denied").is_err());
+    assert(io::write_byte(256).is_err());
+    assert(io::flush(0).is_err());
+    assert(io::is_terminal(99).is_err());
     42
 }
 "#,

@@ -5,6 +5,7 @@ use host::cli::{io, args, env, fs, time, random, custom, http};
 
 test fn console_writes_follow_the_startup_grant() {
     let granted := io::Permission::console();
+    assert(io::write_owned("").is_ok() == granted);
     try io::write_str("") else err {
         assert(!granted);
         assert(err.code == 1);

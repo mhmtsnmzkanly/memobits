@@ -37,9 +37,9 @@ a code can have several causes.
 | User-defined collection keys | Core provides `KeyIdentity.key_id(borrow self) -> u32`, `KeySet<T>` and `KeyMap<K,V>`. Equal IDs define identity. For stable pairwise equality use `KeyEquality` with `Other = Self`, `EqSet` and `EqMap`. Lookup is linear. `KeyMap.take` removes and returns the stored pair. `KeyMap.read` lends the stored value to a `borrow fn(borrow V) -> R` reader for the duration of the call. `KeyMap.update` gives a `borrow fn(share V) -> R` writer exclusive access for one call. Neither operation returns a loan. Use `visit` to inspect entries. Mutating the collection during a visit is BE005. See the [collection implementation](../compiler/core.md#list-backed-core-collections). |
 | HTTP | An [embedding adapter](../../crates/memobits-runner/README.md#http-adapters) must grant each GET destination. No standalone transport, inbound listener, redirect following or guest-supplied URL. |
 | Custom host callbacks | Use numeric scalars or a unit return. Strings, memory handles, asynchronous results and component imports are outside the [embedding SDK](../../crates/memobits-runner/README.md). |
-| File access | Give the runner an explicit mapping per file. There is no directory listing, overwrite or append. `fs_read::get` requires growable memory. |
+| File access | Give the runner an explicit mapping per file. There is no directory listing, overwrite or append. `fs::read` requires growable memory. |
 | Fixed allocation and process inputs | Use `args::count()` and permission queries. Both text getters require growable allocation. |
-| Console imports in modules | `extern fn` declarations must live in the root module. Other modules can use `use host::console;` and `console::write_scalar(v);`. For sized reads and writes, keep a root wrapper with a concrete array length. |
+| Console imports in modules | Import `use host::cli::io;` in each module that needs console access. |
 | Reassigning `Box<T>?` and `try` results | `head = f(head)` on a mutable `Box<T>?` and destructuring a heap-owning struct returned by `try ... else` are supported. The FW-07 bounded-memory regressions cover both forms. |
 
 ## Engine and tooling boundaries

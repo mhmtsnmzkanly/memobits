@@ -152,19 +152,20 @@ impl<'a> SourceLoader<'a> {
                 .items
                 .retain(|item| !matches!(item.kind, ItemKind::Function { test: true, .. }));
         }
-        if self.project.manifest.entry_module() == Some(module) {
-            if let Some(host) = &self.project.manifest.host {
-                if host.requests("console") && parsed.diagnostics.is_empty() {
-                    if let Err(error) = crate::permissions::install(
-                        id,
-                        &mut parsed.module,
-                        host.permissions.optional.iter().any(|s| s == "console"),
-                        None,
-                    ) {
-                        parsed.diagnostics.push(error);
-                    }
+        if candidate.is_some()
+            && !self
+                .packages
+                .is_some_and(|p| p.binary_module_sources.contains_key(module))
+        {
+            for item in &parsed.module.items {
+                if matches!(item.kind, ItemKind::Function { external: true, .. }) {
+                    parsed.diagnostics.push(error(4, "obsolete host extern fn declaration, import the operation from host::cli::io".into(), Some(item.span)));
                 }
             }
+            parsed
+                .module
+                .items
+                .retain(|i| !matches!(i.kind, ItemKind::Function { external: true, .. }));
         }
         Ok(LoadedModule {
             id,

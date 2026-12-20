@@ -4,7 +4,7 @@ use pipeline;
 use pipeline::{FilterExpr, SortOrder};
 use text_ops;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn sample_corpus() -> string {
     `# Edge gateway log sample

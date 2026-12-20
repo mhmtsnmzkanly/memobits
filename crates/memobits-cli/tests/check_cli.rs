@@ -67,13 +67,9 @@ fn check_reports_type_errors_like_build() {
 }
 
 #[test]
-fn check_reports_wasm_layout_gates_without_an_artifact() {
+fn check_accepts_owned_text_without_an_artifact() {
     let f = fixture(r#"pub fn main() -> string { "é" }"#);
-    failure(
-        f.run(&["check"]),
-        "LE900",
-        "exported signatures cannot use String",
-    );
+    assert!(f.run(&["check"]).status.success());
     assert!(!f.0.join("target").exists());
 }
 

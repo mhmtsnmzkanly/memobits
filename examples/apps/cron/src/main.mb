@@ -1,8 +1,8 @@
 use next;
 use parse;
 
-extern fn write_str(text: string);
-extern fn write_scalar(value: u32);
+use host::cli::io::write_owned as write_str;
+use host::cli::io::write_scalar;
 
 fn write_digits(value: u32, width: u32) {
     var div: u32 = 1;

@@ -30,7 +30,7 @@ use solver2d::{
     step_wave_2d,
 };
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
     write_str("== 1D Heat Diffusion (Neumann insulated rod, N=21, r=0.40) ==\n");

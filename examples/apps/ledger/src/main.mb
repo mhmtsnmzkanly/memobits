@@ -26,7 +26,7 @@ use report::{
     sum_accounts_where,
 };
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn build_demo_ledger() -> Ledger ! LedgerError {
     var book := new_ledger();

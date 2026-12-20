@@ -148,7 +148,7 @@ fn exec_parity_for_typed_host_import() {
     f.write("project.toml", "[package]\nname='exec-host'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
     f.write(
         "src/main.mb",
-        "extern fn write_i32(value: i32); fn main() -> i32 { write_i32(42); 7 }",
+        "use host::cli::io::write_i32; fn main() -> i32 { write_i32(42); 7 }",
     );
     let build = f.run(&["build", "--output", "host.wasm"]);
     assert!(build.status.success(), "{build:?}");

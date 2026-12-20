@@ -4,7 +4,7 @@ use types;
 use world;
 use self::types::{Agent, HistoryChain};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 const TOTAL_TICKS: u32 = 24u32;
 

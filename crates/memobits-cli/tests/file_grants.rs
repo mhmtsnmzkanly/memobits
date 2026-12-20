@@ -7,7 +7,7 @@ fn project(mode: &str, body: &str) -> Fixture {
     f.write("project.toml",format!("[package]\nname='files'\n[host.cli]\nentry='main::main'\npermissions.{mode}=['fs_read','fs_write']\n"));
     f.write(
         "src/main.mb",
-        format!("use host::{{fs_read,fs_write}}; fn main() -> i32 {{ {body} }}"),
+        format!("use host::cli::{{fs}}; fn main() -> i32 {{ {body} }}"),
     );
     f.write("input.txt", "héllo");
     f
@@ -18,14 +18,14 @@ fn reads_and_creations_use_only_named_targets() {
     let f = project(
         "required",
         r#"
- if fs_read::get("../input.txt").is_some() {return 1;}
- if fs_read::get("input.txt").is_some() {return 2;}
- if fs_write::create("../output", "bad") != 0 {return 3;}
- if fs_write::create("source", "bad") != 0 {return 4;}
- let value := fs_read::get("source") ?? "missing";
- if fs_write::create("report", value.borrow()) != 1 {return 5;}
- if fs_write::create("report", "again") != 0 {return 6;}
- if fs_read::get("report").is_some() {return 7;}
+ if fs::read("../input.txt").is_some() {return 1;}
+ if fs::read("input.txt").is_some() {return 2;}
+ if fs::create("../output", "bad") != 0 {return 3;}
+ if fs::create("source", "bad") != 0 {return 4;}
+ let value := fs::read("source") ?? "missing";
+ if fs::create("report", value.borrow()) != 1 {return 5;}
+ if fs::create("report", "again") != 0 {return 6;}
+ if fs::read("report").is_some() {return 7;}
  42"#,
     );
     let built = f.run(&["build"]);
@@ -70,8 +70,8 @@ fn optional_grants_are_independent_and_never_overwrite() {
     let f = project(
         "optional",
         r#"
- let created := try fs_write::create("out","demo") else err {return 1;};
- let file := try fs_read::get("in") else err {return 2;};
+ let created := try fs::create("out","demo") else err {return 1;};
+ let file := try fs::read("in") else err {return 2;};
  if created == 0 && file.is_some() {42} else {0}"#,
     );
     for (flags, result) in [
@@ -130,7 +130,7 @@ fn malformed_grants_invalid_text_and_aggregate_overflow_stop_startup() {
 #[cfg(unix)]
 #[test]
 fn symlinks_are_neither_read_nor_overwritten() {
-    let f = project("required", r#"fs_write::create("out","bad") as i32"#);
+    let f = project("required", r#"fs::create("out","bad") as i32"#);
     std::os::unix::fs::symlink("input.txt", f.0.join("link")).unwrap();
     let out = f.run(&[
         "run",

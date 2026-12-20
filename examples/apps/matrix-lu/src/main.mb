@@ -21,7 +21,7 @@ use self::lu::{
 use format;
 use self::format::{format_matrix, format_vec};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 const TOL: f64 = 1e-12;
 

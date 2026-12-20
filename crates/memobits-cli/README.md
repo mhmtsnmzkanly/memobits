@@ -438,7 +438,7 @@ mb test --project crates/memobits-cli/tests/fixtures/http_router/project.toml
 
 ### Embedded applications
 
-Use the [Rust SDK](../memobits-runner/README.md) to register `host::custom`
+Use the [Rust SDK](../memobits-runner/README.md) to register `host::cli::custom`
 callbacks. The CLI can build these modules. Standalone execution always
 denies the optional custom service and rejects required custom access.
 
@@ -501,9 +501,9 @@ with `mb test --project examples/guide/project.toml --allow args --allow-env MB_
 
 ### Native console
 
-Use `console::write_error` for UTF-8 diagnostics and `console::write_str`
+Use `io::write_error` for UTF-8 diagnostics and `io::write_str`
 for stdout. To write binary data, redirect stdout, use `write_byte` or
-the sized `write_bytes` declaration, and call `console::flush(1)`.
+the sized `write_bytes` declaration, and call `io::flush(1)`.
 See [all operations](../../docs/language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole).
 
 The CLI host profile supports the typed console imports `write_i32`,
@@ -534,15 +534,11 @@ a Wasm path. The latter requires a Wasmtime-enabled build. Source and
 artifact commands require an explicit runner grant such as
 `--allow console` for console access. Request it under `[host.cli]` with
 `permissions.required = ["console"]`. The artifact cannot grant itself
-permission. Use `use host::{console};` to call `console::write_i32(42);`
-in any module. The entry module still supports
-`write_i32(i32) -> unit`, `read_scalar() -> u32`, `write_scalar(u32) -> unit`,
-`write_str(string) -> unit`, and `read_line() -> string?`. In project source, declare them with
-`extern fn` (for example `extern fn write_i32(value: i32);`,
-`extern fn write_str(text: string);`, or `extern fn write_str(text: borrow string);`).
+permission. Use `use host::cli::io;` to call `io::write_i32(42);`
+in any module. Use `io::write_owned` to consume a string.
 `write_str` writes UTF-8 bytes directly from guest linear memory without guest
 allocation (works with `[host.cli] allocator = "fixed"`) and traps on out-of-bounds
-ranges or invalid UTF-8. `read_line` (`extern fn read_line() -> string?;`) returns one stdin line as an owned string without
+ranges or invalid UTF-8. `read_line` (`read_line() -> string?;`) returns one stdin line as an owned string without
 its line ending, or `None` at EOF, and requires the alloc layer. `read_into` and
 `read_line_into` (`share array<u8, N>`) fill
 a caller-provided buffer with raw bytes, work with `[host.cli] allocator = "fixed"`, and

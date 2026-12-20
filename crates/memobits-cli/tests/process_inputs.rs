@@ -7,7 +7,7 @@ fn project(mode: &str, body: &str) -> Fixture {
     f.write("project.toml",format!("[package]\nname='inputs'\n[host.cli]\nentry='main::main'\npermissions.{mode}=['args','env']\n"));
     f.write(
         "src/main.mb",
-        format!("use host::{{args,env}}; fn main() -> i32 {{ {body} }}"),
+        format!("use host::cli::{{args, env}}; fn main() -> i32 {{ {body} }}"),
     );
     f
 }
@@ -135,12 +135,12 @@ fn fixed_memory_allows_counts_but_excludes_owned_text() {
     f.write("project.toml","[package]\nname='inputs'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['args']\n");
     f.write(
         "src/main.mb",
-        "use host::args; fn main() -> i32 {args::count() as i32}",
+        "use host::cli::args; fn main() -> i32 {args::count() as i32}",
     );
     check(f.run(&["run", "--allow", "args", "--", "hello"]), "1");
     f.write(
         "src/main.mb",
-        "use host::args; fn main() -> i32 {if args::get(0).is_some() {1} else {0}}",
+        "use host::cli::args; fn main() -> i32 {if args::get(0).is_some() {1} else {0}}",
     );
     let output = f.run(&["build"]);
     assert!(!output.status.success());

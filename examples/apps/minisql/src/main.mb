@@ -10,8 +10,8 @@ use self::table::{Row, Table, new_table, insert_row, select_all, select_where};
 use parser;
 use self::parser::{Statement, tokenize, parse_statement};
 
-extern fn read_line() -> string?;
-extern fn write_str(text: string);
+use host::cli::io::read_line;
+use host::cli::io::write_owned as write_str;
 
 // Reads one line from the host into `line` as scalars, without its ending.
 // Returns false when the input ended before any line was read.

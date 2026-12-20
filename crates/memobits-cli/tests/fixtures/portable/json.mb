@@ -38,7 +38,7 @@ extend Field {
     }
 }
 
-extern fn write_str(text: borrow string);
+use host::cli::io::write_str;
 
 fn main() -> i32 {
     var field := Field { bytes: [0u8; 256] };

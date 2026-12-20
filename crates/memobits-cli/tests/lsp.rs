@@ -55,7 +55,7 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
     );
     fixture.write("geometry/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let module_only_source =
-        "use geometry; use host::console as io; use host::args as argv; use host::custom as app;\nfn call() -> i32 { geometry::answer() }\n";
+        "use geometry; use host::cli::io; use host::cli::args as argv; use host::cli::custom as app;\nfn call() -> i32 { geometry::answer() }\n";
     fixture.write("src/module_only.mb", module_only_source);
     fixture.write("src/lib.mb", "pub fn answer() -> i32 { true }\n");
     fixture.write("src/other.mb", "pub fn answer() -> i32 { 7 }\n");

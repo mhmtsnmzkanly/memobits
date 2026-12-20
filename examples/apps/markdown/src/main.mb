@@ -2,7 +2,7 @@ use block::{count_blocks_where, insert_title_if_missing, parse_blocks, remove_th
 use html::{collect_stats, convert_markdown, render_blocks};
 use types::{Block, RenderOptions, default_options, error_label};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn put(s: string) {
     write_str(s);

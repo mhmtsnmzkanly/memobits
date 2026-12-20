@@ -9,7 +9,7 @@ use self::algo::{count_where, fold, map, sort_by_rank};
 use self::heap::{Heap, Ranked, empty_heap};
 use self::ring::{Ring, mean, ring};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 const WORKERS: u32 = 2;
 

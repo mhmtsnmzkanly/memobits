@@ -2,7 +2,7 @@ use analytics;
 use book;
 use types::{OrderAck, OrderType, PriceLevel, Side, status_label};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn format_price(ticks: u64) -> string {
     let whole := ticks / 100;

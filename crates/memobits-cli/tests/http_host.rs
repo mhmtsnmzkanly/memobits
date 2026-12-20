@@ -35,7 +35,7 @@ fn requests_are_scoped_and_streams_complete_on_both_engines() {
     f.write("project.toml","[package]\nname='reports'\n[host.cli]\nentry='main::main'\npermissions.required=['http']\n");
     f.write(
         "src/main.mb",
-        r#"use host::http;
+        r#"use host::cli::http;
 fn main() -> i32 {
     if http::start(99) != 0 {return 1;}
     let id := http::start(7);
@@ -109,7 +109,7 @@ fn optional_http_without_transport_fails_before_host_io() {
     f.write("project.toml","[package]\nname='offline'\n[host.cli]\nentry='main::main'\npermissions.optional=['http']\n");
     f.write(
         "src/main.mb",
-        r#"use host::http;
+        r#"use host::cli::http;
  fn main() -> i32 {
  if http::Permission::http() {return 0;}
  if http::poll(1).is_ok() {return 2;}
@@ -136,7 +136,7 @@ fn components_can_poll_and_release_a_granted_http_handle() {
     f.write("project.toml","[package]\nname='http-component'\n[host.cli]\nentry='main::main'\npermissions.required=['http']\n");
     f.write(
         "src/main.mb",
-        r#"use host::http; fn main() -> i32 {
+        r#"use host::cli::http; fn main() -> i32 {
     let handle := http::start(7);
     if http::poll(handle) != 0 {return 1;}
     if http::close(handle) != 1 {return 2;}

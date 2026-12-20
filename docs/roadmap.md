@@ -71,7 +71,7 @@ for commands that work today.
 - [x] O2 · Complete Component adapters for console text, argument and
   environment values, file contents, HTTP bodies and registered callbacks.
   Check required, optional and denied calls before exposing resources.
-- [ ] O3 · Migrate examples, guide, Masterclass, templates and fixtures to
+- [x] O3 · Migrate examples, guide, Masterclass, templates and fixtures to
   `host::cli` submodule imports. Remove host `extern fn` declarations once every existing
   operation has an equivalent. Keep a diagnostic for obsolete syntax.
 
@@ -154,7 +154,7 @@ Compare compilation cost as well as execution before changing defaults.
 Core describes callable operations in Rust. The runner fixes grants at
 startup, `memobits-host` provides native services and the runtime links
 engine callbacks. Do not embed guest source to implement a host API.
-`cli` selects a target. `console` is a capability. The CLI supports `use host::{console};`.
+`cli` selects a target. `console` is a capability. The CLI supports `use host::cli::io;`.
 Request `wall` and `monotonic` independently for timestamps and elapsed time.
 
 | Work | Scope and acceptance |

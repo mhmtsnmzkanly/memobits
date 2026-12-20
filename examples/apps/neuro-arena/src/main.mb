@@ -2,9 +2,9 @@
 // Commands: step N, watch, inspect ID, reset, quit. End of input exits cleanly.
 use self::arena::{Arena, new_arena, tick_arena, best_fitness};
 
-extern fn read_scalar() -> u32;
-extern fn write_scalar(value: u32);
-extern fn write_str(text: string);
+use host::cli::io::read_scalar;
+use host::cli::io::write_scalar;
+use host::cli::io::write_owned as write_str;
 
 const SEED: u32 = 42;
 const LINE_MAX: i32 = 64;

@@ -1,7 +1,7 @@
 use series;
 use varint;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn build_heartbeat(count: u32) -> List<series::Sample> {
     var out: List<series::Sample> = [];

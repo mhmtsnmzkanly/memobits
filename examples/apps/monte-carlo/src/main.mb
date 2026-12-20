@@ -2,7 +2,7 @@ use pi;
 use rng;
 use stats;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn line(text: string) {
     write_str(text);

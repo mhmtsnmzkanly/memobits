@@ -21,7 +21,7 @@ fn opt_in_passes_preserve_results_effects_and_trap_locations() {
         ("fn main() -> i32 { let a := [[10,20],[22,30]]; a[0][1] + a[1][0] }",true),
         ("fn main() { if true { loop {} } }",false),
         ("fn main() -> i32 { (1 - 7) * (0 - 7) }",true),
-        ("extern fn write_i32(n: i32); fn main() -> i32 { if true { write_i32(6 * 7); } else { write_i32(0); } 42 }",true),
+        ("use host::cli::io::write_i32; fn main() -> i32 { if true { write_i32(6 * 7); } else { write_i32(0); } 42 }",true),
         (
             "fn main() -> i32 { if 6 * 7 == 42 { 42 } else { 41 } }",
             true,
@@ -40,7 +40,7 @@ fn opt_in_passes_preserve_results_effects_and_trap_locations() {
             true,
         ),
         (
-            r#"extern fn write_str(text: borrow string);
+            r#"use host::cli::io::write_str;
 fn show(s: string) -> i32 { write_str(s.borrow()); 3 * 7 }
 fn main() -> i32 { show("a".concat("b")) + show("c") }"#,
             true,
@@ -103,7 +103,7 @@ fn inlining_keeps_argument_order_and_failing_argument_location() {
             "src/app.mb",
             format!(
                 r#"
-extern fn write_i32(n:i32);
+use host::cli::io::write_i32;
 fn record(n:i32) -> i32 {{ write_i32(n); n }}
 fn below(n:i32,limit:i32) -> bool {{ n < limit }}
 fn main() -> i32 {{

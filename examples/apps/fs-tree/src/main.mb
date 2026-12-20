@@ -7,7 +7,7 @@ use self::du::{DuEntry, DuOptions};
 use self::find::{CmpOp, Expr, FindOptions};
 use self::types::{FsError, FsTree, Node, NodeKind};
 
-extern fn write_str(text: borrow string);
+use host::cli::io::write_str;
 
 fn println(text: borrow string) {
     write_str(text);

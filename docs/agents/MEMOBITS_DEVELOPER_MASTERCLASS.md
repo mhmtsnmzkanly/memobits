@@ -202,11 +202,11 @@ permissions.required = ["console"]
 ### `src/main.mb`
 
 ```memobits
-use host::{console};
-pub fn input_line() -> string? { console::read_line() }
+use host::cli::io;
+pub fn input_line() -> string? { io::read_line() }
 
 pub fn say(text: borrow string) {
-    console::write_str(text);
+    io::write_str(text);
 }
 
 use todo;
@@ -424,17 +424,16 @@ Run the [Rust SDK example](../../crates/memobits-runner/README.md) to
 exercise the registered path. Create a registry for each trust boundary.
 Eligible linked libraries share its callbacks.
 
-Use `wall::unix_ms()` to timestamp a report. Measure work by subtracting
-two `monotonic::elapsed_ns()` samples from the same execution. Avoid
+Use `time::unix_ms()` to timestamp a report. Measure work by subtracting
+two `time::elapsed_ns()` samples from the same execution. Avoid
 assertions that require time to advance or random samples to differ.
 For exact expected values, inject [scripted samples](../../crates/memobits-host/README.md#scripted-samples).
 The [guide](../../examples/guide/src/host_services.mb) checks each grant separately.
 
-For a file conversion tool, use `host::fs_read` for input and
-`host::fs_write` for output. Bind `source` and `report` separately with
+For file conversion, import `use host::cli::fs;`. Bind `source` and `report` separately with
 [runner grants](../../crates/memobits-cli/README.md#file-grants).
-Handle a missing `fs_read::get("source")` before processing the text.
-If `fs_write::create("report", text.borrow())` returns 0, report the
+Handle a missing `fs::read("source")` before processing the text.
+If `fs::create("report", text.borrow())` returns 0, report the
 failure. A second run needs a fresh output path. Never assume the file
 is complete after a failed write.
 
@@ -448,8 +447,8 @@ missing value. See the [executable checks](../../examples/guide/src/host_service
 
 For a script, run `mb run task-list.wasm --allow console --exit-code < session.txt`.
 The last prompt remains, the result line disappears and `Ok(0)` gives
-status 0. Keep diagnostics on `console::write_error` so stdout can feed
-another program. Check `console::is_terminal(1) == 1` before showing an
+status 0. Keep diagnostics on `io::write_error` so stdout can feed
+another program. Check `io::is_terminal(1) == 1` before showing an
 interactive prompt. The tutorial always prints prompts for replay.
 
 **Negative check.** Run `mb run task-list.wasm` without the grant.

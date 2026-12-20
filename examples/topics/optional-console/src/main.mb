@@ -1,11 +1,11 @@
 // A batch job can finish without printing the count of completed records.
-use host::{console, custom};
+use host::cli::{io, custom};
 
 fn report(count: i32) -> i32 {
     if custom::record(count).is_ok() {
         return 0;
     }
-    try console::write_i32(count) else err {
+    try io::write_i32(count) else err {
         return err.code as i32;
     };
     0
@@ -16,8 +16,8 @@ fn main() -> i32 ! Error {
 }
 
 test fn report_matches_startup_grant() {
-    let granted := custom::Permission::custom() || console::Permission::console();
+    let granted := custom::Permission::custom() || io::Permission::console();
     let status := report(42);
     assert(status == (if granted { 0 } else { 1 }));
-    assert((custom::Permission::custom() || console::Permission::console()) == granted);
+    assert((custom::Permission::custom() || io::Permission::console()) == granted);
 }

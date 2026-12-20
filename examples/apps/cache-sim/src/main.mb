@@ -1,7 +1,7 @@
 use cache;
 use trace;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn report(label: string, percent: u32) {
     write_str("{label}: {percent}%\n");

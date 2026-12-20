@@ -7,21 +7,21 @@ fn time_and_randomness_are_independent_and_support_fixed_memory() {
         f.write("project.toml",format!("[package]\nname='sample'\n[host.cli]\nallocator='fixed'\nentry='main::main'\npermissions.{mode}=['wall','monotonic','random']\n"));
         let body = if mode == "required" {
             r#"
-    let start := monotonic::elapsed_ns();
-    let now := wall::unix_ms();
+    let start := time::elapsed_ns();
+    let now := time::unix_ms();
     let bits := random::next_u32();
-    if monotonic::elapsed_ns() < start { return 0; }
+    if time::elapsed_ns() < start { return 0; }
     42"#
         } else {
             r#"
-    let start := try monotonic::elapsed_ns() else err {return 1;};
-    let now := try wall::unix_ms() else err {return 2;};
+    let start := try time::elapsed_ns() else err {return 1;};
+    let now := try time::unix_ms() else err {return 2;};
     let bits := try random::next_u32() else err {return 3;};
     42"#
         };
         f.write(
             "src/main.mb",
-            format!("use host::{{wall,monotonic,random}}; fn main() -> i32 {{ {body} }}"),
+            format!("use host::cli::{{time, random}}; fn main() -> i32 {{ {body} }}"),
         );
         let build = f.run(&["build"]);
         assert!(build.status.success(), "{build:?}");

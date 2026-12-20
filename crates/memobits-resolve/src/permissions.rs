@@ -19,9 +19,8 @@ pub(crate) fn install(
     id: SourceId,
     module: &mut Module,
     optional: bool,
-    service: Option<&str>,
+    service: &str,
 ) -> Result<(), Diagnostic> {
-    let provider = service.is_some();
     let original = module.items.len();
     let span = memobits_diagnostics::Span {
         source: id,
@@ -36,7 +35,7 @@ pub(crate) fn install(
     let function = |name: &str, result: &str, external: bool, body: Block| Item {
         span,
         kind: ItemKind::Function {
-            public: provider && !external,
+            public: !external,
             external,
             name: name.into(),
             body,
@@ -53,29 +52,11 @@ pub(crate) fn install(
     module
         .items
         .push(function(QUERY, "u32", true, core_body(span, vec![])));
-    if !provider {
-        let imported = module.items.iter().any(|item| {
-            matches!(&item.kind, ItemKind::Use { path, alias, .. }
-                if path == &["host", "console", "Permission"]
-                    && alias.as_deref().is_none_or(|name| name == "Permission"))
-        });
-        if !imported {
-            // Legacy declarations and provider calls must return the same nominal error.
-            module.items.push(Item {
-                span,
-                kind: ItemKind::Use {
-                    public: false,
-                    path: vec!["host".into(), "console".into(), "Permission".into()],
-                    alias: None,
-                    group: vec![],
-                },
-            });
-        }
-    } else {
+    {
         module.items.push(Item {
             span,
             kind: ItemKind::Type {
-                public: provider,
+                public: true,
                 name: "Permission".into(),
                 generic_parameters: vec![],
                 bounds: vec![],
@@ -84,7 +65,7 @@ pub(crate) fn install(
             },
         });
         module.items.push(function(
-            &format!("Permission::{}", service.unwrap_or("console")),
+            &format!("Permission::{}", service),
             "bool",
             false,
             core_body(span, query()),
@@ -137,10 +118,7 @@ pub(crate) fn install(
             else {
                 return Err(invalid());
             };
-            if error.path != ["Permission"]
-                || !error.arguments.is_empty()
-                || (service.is_none() && parameters.len() > 1)
-            {
+            if error.path != ["Permission"] || !error.arguments.is_empty() {
                 return Err(invalid());
             }
             let unit = value.path == ["\0tuple"] && value.arguments.is_empty();
@@ -309,7 +287,7 @@ pub(crate) fn provider_module(
     }
     let mut module = Module { items };
     let mut diagnostics = vec![];
-    if let Err(d) = install(id, &mut module, optional, Some(service.capability)) {
+    if let Err(d) = install(id, &mut module, optional, service.capability) {
         diagnostics.push(d);
     }
     (

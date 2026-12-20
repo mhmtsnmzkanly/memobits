@@ -1,7 +1,7 @@
 # CLI host capability
 
-This project requests console access in `[host.cli]` and declares
-`extern fn write_i32(value: i32);` in its entry module. The compiler checks
+This project requests console access in `[host.cli]` and imports
+`use host::cli::io::write_i32;` in its entry module. The compiler checks
 the signature before lowering. Compare the [optional grant](../optional-console/README.md)
 when a missing console should allow execution to continue.
 

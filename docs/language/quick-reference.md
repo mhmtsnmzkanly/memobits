@@ -76,14 +76,14 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
 | Component hosts | Check the [scalar operations](component-model-contract.md#host-imports-v1) before building with `--component`. |
 | HTTP | With an [embedded transport](builtins-and-stdlib.md#scoped-http), call `http::start(7)`, poll the handle, read the completed body and close the handle. |
-| App callbacks | Declare [custom functions](builtins-and-stdlib.md#custom-host-functions) in `[host.cli.custom]`, request `custom` and call `custom::record(42)` after `use host::custom;`. |
-| CLI samples | For [clocks and randomness](builtins-and-stdlib.md#clocks-and-randomness), use `wall::unix_ms()`, `monotonic::elapsed_ns()` or `random::next_u32()` with separate grants. |
-| CLI files | Grant [named files](builtins-and-stdlib.md#named-files) with `--allow-read source=input.txt --allow-write report=output.txt`. Use `fs_read::get("source")` and `fs_write::create("report", "hello")`. |
+| App callbacks | Declare [custom functions](builtins-and-stdlib.md#custom-host-functions) in `[host.cli.custom]`, request `custom` and call `custom::record(42)` after `use host::cli::custom;`. |
+| CLI samples | For [clocks and randomness](builtins-and-stdlib.md#clocks-and-randomness), use `time::unix_ms()`, `time::elapsed_ns()` or `random::next_u32()` with separate grants. |
+| CLI files | Grant [named files](builtins-and-stdlib.md#named-files) with `--allow-read source=input.txt --allow-write report=output.txt`. Use `fs::read("source")` and `fs::create("report", "hello")`. |
 | CLI inputs | Request [args and env](builtins-and-stdlib.md#process-inputs) under `[host.cli]`. Use `args::get(0)` and `env::get("MODE")` with `--allow args --allow-env MODE -- hello`. |
-| CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, import [console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `use host::{console};`, call `console::write_i32(42);` and run with `--allow console`. |
+| CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, import [console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `use host::cli::io;`, call `io::write_i32(42);` and run with `--allow console`. |
 | Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
-| CLI streams | `console::write_error("message");` writes stderr. `console::write_byte(255); console::flush(1);` writes raw stdout. Use `--exit-code` to omit the development result. |
-| Line input | `extern fn read_line() -> string?;` needs `allocator = "growable"`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
+| CLI streams | `io::write_error("message");` writes stderr. `io::write_byte(255); io::flush(1);` writes raw stdout. Use `--exit-code` to omit the development result. |
+| Line input | `read_line() -> string?;` needs `allocator = "growable"`. `read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
 
 ## Ownership, collections and outcomes
 

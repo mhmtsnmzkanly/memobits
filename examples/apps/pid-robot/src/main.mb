@@ -7,8 +7,8 @@ use self::math::abs_f64;
 use self::sim::{build_chicane_track, count_samples, run_simulation, track_length};
 use self::types::{PidGains, RunSummary, TelemetrySample, TrackSegment};
 
-extern fn write_str(text: string);
-extern fn write_scalar(value: u32);
+use host::cli::io::write_owned as write_str;
+use host::cli::io::write_scalar;
 
 fn write_char(ch: char) {
     write_scalar(ch as u32);

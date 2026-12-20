@@ -568,7 +568,7 @@ holding one value at `CONTENT_OFFSET` (8), or 0 when empty.
 
 ### Host calls
 
-The same allocator serves `host::args::get` and `host::env::get`. The
+The same allocator serves `host::cli::args::get` and `host::cli::env::get`. The
 [input bridge](../../crates/memobits-runtime/src/inputs.rs) repeats each
 lookup against an immutable snapshot when copying. An intervening call
 from a dependency cannot replace a pending result.
@@ -580,13 +580,13 @@ through these boundaries.
    operation returning `string?`. [Project selection](../../crates/memobits-project/src/hosts.rs)
    makes it available to a CLI target that requests console access.
    The [resolver](../../crates/memobits-resolve/src/permissions.rs)
-   constructs the virtual `host::console` module and applies the same
+   constructs the virtual `host::cli::io` module and applies the same
    [Core permission checks](../../crates/memobits-core/src/library/permissions.rs)
-   to optional namespace calls and legacy declarations.
+   to optional calls through module and function imports.
 2. The [backend](../../crates/memobits-wasm/src/host_imports.rs) recognizes
    the operation and emits the length and copy imports. Guest code
-   reserves string storage between the calls. Legacy and namespaced
-   declarations share one physical import for each operation. Their
+   reserves string storage between the calls. Direct and qualified
+   calls share one physical import for each operation. Their
    adapters retain the caller's ownership mode.
 3. The [runner](../../crates/memobits-runner/src/lib.rs) resolves required
    and optional access at startup. The engines validate physical imports
@@ -629,7 +629,7 @@ emission so that the wrapper has the hooks it needs. The two paths may
 therefore produce different embedded Core bytes for the same source.
 
 Host profiles select available services. The `cli` profile supplies the
-console service via `host::console`. The freestanding `core` profile
+console service via `host::cli::io`. The freestanding `core` profile
 disallows host calls. Selecting a Core Wasm file format does not remove
 a CLI application's permissions. The [migration plan](../roadmap.md#core-and-component-delivery)
 describes the planned CLI service tree under `host::cli` and command changes.

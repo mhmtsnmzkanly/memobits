@@ -13,9 +13,9 @@ use self::evolver::{
     new_population,
 };
 
-extern fn read_scalar() -> u32;
-extern fn write_scalar(value: u32);
-extern fn write_str(text: string);
+use host::cli::io::read_scalar;
+use host::cli::io::write_scalar;
+use host::cli::io::write_owned as write_str;
 
 const POPULATION_SIZE: u32 = 64;
 const MAX_GENERATIONS: u32 = 500;

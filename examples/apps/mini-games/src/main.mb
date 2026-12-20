@@ -1,8 +1,8 @@
 // Memobits Mini Games: unified CLI console application hosting all 13 games.
 use menu;
 
-extern fn read_scalar() -> u32;
-extern fn write_scalar(value: u32);
+use host::cli::io::read_scalar;
+use host::cli::io::write_scalar;
 
 pub fn host_read_scalar() -> u32 {
     read_scalar()

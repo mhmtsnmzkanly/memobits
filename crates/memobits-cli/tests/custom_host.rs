@@ -24,7 +24,7 @@ observe={{params=['i32'],result='unit'}}
     );
     f.write(
         "src/main.mb",
-        format!("use host::custom as app; fn main() -> i32 {{ {body} }}"),
+        format!("use host::cli::custom as app; fn main() -> i32 {{ {body} }}"),
     );
     let out = f.run(&["build"]);
     assert!(out.status.success(), "{out:?}");

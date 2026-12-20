@@ -3,8 +3,8 @@ use hex;
 use sha;
 use vectors;
 
-extern fn write_str(text: string);
-extern fn write_scalar(value: u32);
+use host::cli::io::write_owned as write_str;
+use host::cli::io::write_scalar;
 
 fn demo(label: string, text: string) {
     var d: sha::Digest = [0u32; 8];

@@ -246,13 +246,12 @@ fn whole_enum_loans_conflict_with_any_access() {
 }
 
 #[test]
-fn local_enum_entries_stay_gated_and_package_enums_are_exportable() {
+fn local_enum_parameters_stay_gated_and_package_enums_are_exportable() {
     let f = make_fixture();
     for source in [
         "type E [ A, B ] fn main(e: E) -> i32 { 0 }",
         "type E [ A, B ] fn main(e: borrow E) -> i32 { 0 }",
         "type E [ A, B ] fn main(e: share E) -> i32 { 0 }",
-        "type E [ A, B ] fn main() -> E { E::A }",
     ] {
         let message = f.error(source, "LE900");
         assert!(message.contains("enums"), "{source}: {message}");

@@ -784,8 +784,7 @@ setting, including operations that allocate. The alloc layer requires
   module of the selected target. A fully qualified call, a module alias
   or a direct function import resolves to the same operation. The
   `host::` namespace resolves against the selected provider. Importing a
-  service cannot grant access. The entry module can still use `extern fn`
-  declarations, including concrete buffer sizes for reads and writes.
+  service cannot grant access. Source-level host Required signatures are obsolete and produce ME004.
   The namespaced API borrows text, infers byte buffer sizes and exposes
   `read_line` only with growable memory. Set
   `permissions.required = ["console"]` to request console access. The
@@ -834,17 +833,13 @@ setting, including operations that allocate. The alloc layer requires
   `is_terminal(stream)` returns 1 for a terminal and 0 otherwise.
   Stream IDs are stdin 0, stdout 1 and stderr 2. An invalid descriptor,
   out-of-range byte or failed write through these operations traps.
-- With `permissions.optional = ["console"]`, each console declaration
-  in the entry module returns its usual value followed by `! Permission`.
-  Namespaced operations acquire that same result automatically. Other
-  modules can refer to the error as `console::Permission`.
-  For example, use `extern fn write_i32(n: i32) -> () ! Permission;`.
+- With `permissions.optional = ["console"]`, each console operation returns its usual value followed by `! Permission`. Import the error type with `use host::cli::io::Permission;`.
   Without the grant the call returns `Err(Permission { code: 1 })`
   without reading input, writing output or modifying a buffer. Arguments
   are still evaluated. Granted calls return `Ok(value)`. EOF, malformed
   input and host failures retain the existing operation-specific behavior.
-  A console target can query `Permission::console() -> bool` in its entry
-  module. See the [report example](../../examples/topics/optional-console/README.md).
+  Any module importing `io` can query `io::Permission::console() -> bool`.
+  See the [report example](../../examples/topics/optional-console/README.md).
 - `mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` use the
   same artifact loader and grant checks. This runtime-only distribution
   requires a versioned header. It accepts no project or source inputs.

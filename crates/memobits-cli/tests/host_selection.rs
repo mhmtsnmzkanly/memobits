@@ -75,7 +75,7 @@ permissions.required = ["console"]
     );
     f.write(
         "src/main.mb",
-        "extern fn write_i32(n: i32); fn start() -> i32 { write_i32(1); 42 }",
+        "use host::cli::io::write_i32; fn start() -> i32 { write_i32(1); 42 }",
     );
     let out = f.run(&["build"]);
     assert!(out.status.success(), "{out:?}");
@@ -253,15 +253,15 @@ fn optional_console_grants_are_fixed_and_missing_calls_return_permission_errors(
     f.write(
         "src/main.mb",
         r#"
-extern fn write_i32(n: i32) -> () ! Permission;
+use host::cli::io::write_i32;
 fn main() -> i32 {
-    let granted := Permission::console();
+    let granted := host::cli::io::Permission::console();
     try write_i32(9) else err {
         if granted { return -1; }
         if err.code == 1 { return 42; }
         return -2;
     };
-    if Permission::console() { 10 } else { -3 }
+    if host::cli::io::Permission::console() { 10 } else { -3 }
 }
 "#,
     );
@@ -299,12 +299,12 @@ fn main() -> i32 {
     }
     f.write(
         "src/main.mb",
-        "extern fn write_i32(n: i32); fn main() -> i32 { write_i32(1); 1 }",
+        "use host::console::write_i32; fn main() -> i32 { write_i32(1); 1 }",
     );
     let invalid = f.run(&["check"]);
     assert!(!invalid.status.success());
     assert!(
-        String::from_utf8_lossy(&invalid.stderr).contains("! Permission"),
+        String::from_utf8_lossy(&invalid.stderr).contains("host::cli::io"),
         "{invalid:?}"
     );
 }
@@ -316,12 +316,12 @@ fn missing_optional_grants_never_touch_console_buffers() {
     f.write(
         "src/main.mb",
         r#"
-extern fn read_into(buffer: share array<u8, 4>) -> u32 ! Permission;
-extern fn read_line_into(buffer: share array<u8, 4>) -> i32 ! Permission;
-extern fn read_scalar() -> u32 ! Permission;
-extern fn read_line() -> string ?! Permission;
-extern fn write_str(text: borrow string) -> () ! Permission;
-extern fn write_scalar(n: u32) -> () ! Permission;
+use host::cli::io::read_into;
+use host::cli::io::read_line_into;
+use host::cli::io::read_scalar;
+use host::cli::io::read_line;
+use host::cli::io::write_str;
+use host::cli::io::write_scalar;
 fn main() -> i32 { 42 }
 test fn denied() {
     var data: array<u8, 4> = [1, 2, 3, 4];
@@ -461,11 +461,11 @@ fn generated_permission_calls_do_not_bind_user_names_in_nested_entries() {
             "src/nested/local.mb",
             format!(
                 r#"
-extern fn write_i32({name}: i32) -> () ! Permission;
+use host::cli::io::write_i32;
 fn console_granted() -> u32 {{ 0 }}
 fn main() -> i32 {{
-    try write_i32({name}: 7) else err {{ return 1; }};
-    if Permission::console() {{ 42 }} else {{ 2 }}
+    let {name}: i32 = 7; try write_i32({name}) else err {{ return 1; }};
+    if host::cli::io::Permission::console() {{ 42 }} else {{ 2 }}
 }}
 "#
             ),
@@ -491,7 +491,7 @@ fn optional_success_and_error_constructors_ignore_module_bindings() {
         "fn Err(v: Permission) -> () ! Permission { Ok(()) }",
         "fn Ok(v: ()) -> () ! Permission { Err(Permission { code: 9 }) }",
     ] {
-        f.write("src/main.mb",format!("{shadow}\nextern fn write_i32(n: i32) -> () ! Permission;\nfn main() -> u32 {{ try write_i32(10) else e {{ return e.code; }}; 42 }}"));
+        f.write("src/main.mb",format!("{shadow}\nuse host::cli::io::{{Permission, write_i32}};\nfn main() -> u32 {{ try write_i32(10) else e {{ return e.code; }}; 42 }}"));
         assert_eq!(f.run(&["run"]).stdout, b"Result: u32(1)\n");
         assert_eq!(
             f.run(&["run", "--allow", "console"]).stdout,
@@ -722,19 +722,20 @@ fn external_wrapper_cannot_hide_conflicting_source_placement() {
 }
 
 #[test]
-fn namespaced_and_legacy_console_share_permissions_and_component_bindings() {
+fn namespaced_and_direct_console_share_permissions_and_component_bindings() {
     let f = Fixture::new("mb-console-namespace");
     f.write("project.toml","[package]\nname='mixed'\n[host.cli]\nentry='main::main'\npermissions.optional=['console']\n");
     f.write(
         "src/main.mb",
         r#"
-use host::{console};
-extern fn write_i32(n: i32) -> () ! Permission;
-fn report() -> () ! Permission { console::write_i32(7) }
+use host::cli::{io};
+use host::cli::io::write_i32;
+use host::cli::io::Permission;
+fn report() -> () ! Permission { io::write_i32(7) }
 fn main() -> i32 {
     try report() else err { return err.code as i32; };
     try write_i32(8) else err { return -1; };
-    if Permission::console() { 42 } else { -2 }
+    if host::cli::io::Permission::console() { 42 } else { -2 }
 }
 "#,
     );
@@ -777,9 +778,9 @@ fn console_paths_work_outside_entry_and_follow_selected_host() {
     );
     f.write(
         "src/log.mb",
-        r#"use host::console as io;
-use host::console::write_i32;
-pub fn emit() { io::write_str("ok"); write_i32(7); host::console::write_scalar(65); }"#,
+        r#"use host::cli::io;
+use host::cli::io::write_i32;
+pub fn emit() { io::write_str("ok"); write_i32(7); host::cli::io::write_scalar(65); }"#,
     );
     let out = f.run(&["run", "--host", "cli", "--allow", "console"]);
     assert_eq!(out.stdout, b"okHost i32: 7\nAResult: i32(42)\n", "{out:?}");
@@ -791,7 +792,7 @@ pub fn emit() { io::write_str("ok"); write_i32(7); host::console::write_scalar(6
     );
     f.write(
         "src/log.mb",
-        "use host::console; pub fn emit() { console::read_line(); }",
+        "use host::cli::io; pub fn emit() { io::read_line(); }",
     );
     let fixed = f.run(&["check", "--host", "cli"]);
     assert!(!fixed.status.success());
@@ -812,17 +813,17 @@ fn console_shares_raw_imports_but_keeps_ownership_adapters() {
     f.write(
         "src/main.mb",
         r#"
-use host::console;
-use host::console::Permission;
-extern fn read_line() -> string?;
-extern fn write_str(text: string);
+use host::cli::io;
+use host::cli::io::Permission;
+use host::cli::io::read_line;
+use host::cli::io::write_owned as write_str;
 fn main() -> i32 {
-    if !Permission::console() { return 1; }
+    if !host::cli::io::Permission::console() { return 1; }
     let first := read_line() ?? "empty";
-    let second := console::read_line() ?? "empty";
+    let second := io::read_line() ?? "empty";
     write_str(first);
-    console::write_str(second.borrow());
-    console::write_str(second.borrow());
+    io::write_str(second.borrow());
+    io::write_str(second.borrow());
     42
 }"#,
     );

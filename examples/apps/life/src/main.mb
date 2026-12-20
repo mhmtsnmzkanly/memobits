@@ -4,9 +4,9 @@ use rng;
 use grid;
 use rules;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
-extern fn write_scalar(value: u32);
+use host::cli::io::write_scalar;
 
 // Both layouts use the same renderer. The callbacks only read the board.
 fn render(glyph: borrow fn(u32, u32) -> u32) {

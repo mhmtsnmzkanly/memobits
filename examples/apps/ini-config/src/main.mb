@@ -14,7 +14,7 @@ use validator::{
     visit_entries,
 };
 
-extern fn write_str(text: borrow string);
+use host::cli::io::write_str;
 
 fn put(s: string) {
     write_str(s.borrow());

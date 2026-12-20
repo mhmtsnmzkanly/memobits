@@ -3,7 +3,7 @@ use hash;
 use hashmap;
 use lru;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 const PAGE_TRACE: array<u64, 14> = [
     101u64,

@@ -6,7 +6,7 @@ use model;
 use model::{CHECKPOINT_DAYS, Policy, SimError, seir_params, sir_params};
 use solver;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn build_scenarios() -> List<(string, Box<Scenario>)> {
     var list: List<(string, Box<Scenario>)> = [];

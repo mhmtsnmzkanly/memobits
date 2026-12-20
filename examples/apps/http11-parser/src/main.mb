@@ -3,9 +3,9 @@
 use parser::{parse_request};
 use types::{Method, HttpErrorKind, HttpRequest, RequestBytes};
 
-extern fn read_scalar() -> u32;
-extern fn write_scalar(value: u32);
-extern fn write_str(text: string);
+use host::cli::io::read_scalar;
+use host::cli::io::write_scalar;
+use host::cli::io::write_owned as write_str;
 
 const EOF_SCALAR: u32 = 0x11_0000;
 

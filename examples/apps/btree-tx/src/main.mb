@@ -13,8 +13,8 @@ use tx;
 use self::btree::new_tree;
 use self::tx::{new_manager, tx_begin, tx_put, tx_remove, tx_commit, tx_rollback};
 
-extern fn read_scalar() -> u32;
-extern fn write_str(text: string);
+use host::cli::io::read_scalar;
+use host::cli::io::write_owned as write_str;
 
 const CMD_UNKNOWN: u32 = 0;
 const CMD_BEGIN: u32 = 1;

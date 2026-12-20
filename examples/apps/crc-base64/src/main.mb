@@ -2,8 +2,8 @@ use base64;
 use crc;
 use hex;
 
-extern fn write_str(text: string);
-extern fn write_scalar(value: u32);
+use host::cli::io::write_owned as write_str;
+use host::cli::io::write_scalar;
 
 fn write_hex32(value: u32) {
     write_str("0x");

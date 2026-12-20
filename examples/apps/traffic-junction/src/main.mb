@@ -5,7 +5,7 @@ use render;
 use types;
 use types::{ControllerMode, PhaseLog, SimConfig, Vehicle};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn run_simulation(
     cfg: borrow SimConfig,

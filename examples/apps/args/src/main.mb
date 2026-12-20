@@ -5,7 +5,7 @@ use text;
 use types;
 use types::{ArgRequirement, OptionSpec, ParseMode, ParseResult};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn build_cli_specs() -> List<OptionSpec> {
     var specs: List<OptionSpec> = [];

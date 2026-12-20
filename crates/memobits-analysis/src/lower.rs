@@ -388,7 +388,6 @@ fn lower_checked_project(
             {
                 continue;
             }
-            let root_module = project.manifest.entry_module().unwrap_or("");
             let name = memobits_resolve::operation_name(module_name, name);
             let declared = project
                 .manifest
@@ -480,15 +479,13 @@ fn lower_checked_project(
                     format!("{name} returns an owned string and is unavailable: the project sets `allocator='fixed'`"),
                 )]);
             }
-            if (module_name != root_module && memobits_core::host::provider(module_name).is_none())
+            if memobits_core::host::provider(module_name).is_none()
                 || !signature_matches
                 || declared.is_none()
             {
                 return Err(vec![error(
                     item.span,
-                    format!(
-                        "external function '{name}' must use a supported CLI console signature, be declared in the application root, and request the console capability"
-                    ),
+                    format!("external function '{name}' does not match the selected host provider"),
                 )]);
             }
         }
@@ -750,13 +747,10 @@ fn lower_checked_project(
                     format!("external function '{ir_name}' requires a matching host capability"),
                 )]);
             };
-            if module_name != project.manifest.entry_module().unwrap_or("")
-                && memobits_core::host::provider(module_name).is_none()
-            {
-                // User-written declarations still belong to the entry module.
+            if memobits_core::host::provider(module_name).is_none() {
                 return Err(vec![error(
                     fact.span,
-                    "host imports must be declared in the application entry module",
+                    "host imports must originate in a host provider",
                 )]);
             }
             (

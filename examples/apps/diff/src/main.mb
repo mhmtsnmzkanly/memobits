@@ -4,7 +4,7 @@ use model;
 use myers;
 use unified;
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn docs_match(a: borrow List<string>, b: borrow List<string>) -> bool {
     if a.len() != b.len() { return false; }

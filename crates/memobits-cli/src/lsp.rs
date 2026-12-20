@@ -1232,10 +1232,34 @@ impl Server {
                             .as_ref()
                             .is_some_and(|h| h.requests(p.capability))
                     }) {
-                        let namespace = aliases.get(&("host".into(), provider.capability.into()));
-                        for (name, _, _) in provider
+                        let namespace = aliases.get(&(
+                            "host::cli".into(),
+                            provider.cli_module().rsplit("::").next().unwrap().into(),
+                        ));
+                        for name in provider
                             .api(manifest.alloc())
                             .chain(manifest.host.iter().flat_map(|h| h.custom_api(provider)))
+                            .map(|(name, _, _)| {
+                                if provider.capability == "fs_read" && name == "get" {
+                                    "read"
+                                } else {
+                                    name
+                                }
+                            })
+                            .chain(
+                                [
+                                    "read_into",
+                                    "read_line_into",
+                                    "write_bytes",
+                                    "write",
+                                    "print",
+                                    "println",
+                                    "writeln",
+                                    "write_owned",
+                                ]
+                                .into_iter()
+                                .filter(|_| provider.capability == "console"),
+                            )
                         {
                             if let Some(labels) = namespace {
                                 for label in labels {
@@ -1244,7 +1268,8 @@ impl Server {
                                     );
                                 }
                             }
-                            if let Some(labels) = aliases.get(&(provider.path.into(), name.into()))
+                            if let Some(labels) =
+                                aliases.get(&(provider.cli_module().into(), name.into()))
                             {
                                 for label in labels {
                                     items.push(json!({"label":label,"kind":3}));

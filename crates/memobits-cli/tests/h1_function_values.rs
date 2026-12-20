@@ -208,7 +208,7 @@ fn test_functions_are_never_values_and_externs_are() {
     let f = fixture_using(
         &[(
             "main",
-            r#"extern fn write_i32(value: i32);
+            r#"use host::cli::io::write_i32;
 fn emit(f: fn(i32), v: i32) { f(v); }
 fn main() -> i32 {
     emit(write_i32, 41);

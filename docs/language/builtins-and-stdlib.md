@@ -355,7 +355,7 @@ The page count is per module, not a process-wide host limit.
 
 ### Scoped HTTP
 
-Request `http` under `[host.cli]` and use `use host::http;`. The
+Request `http` under `[host.cli]` and use `use host::cli::http;`. The
 [embedding SDK](../../crates/memobits-runner/README.md#http-adapters)
 binds nonzero destination IDs to exact HTTPS URLs. No standalone runner
 supplies a transport, including with `--allow all`. Optional calls add
@@ -396,7 +396,7 @@ permissions.optional = ["custom"]
 record = { params = ["i32"], result = "unit" }
 ```
 
-Import `use host::custom;` and call `custom::record(42)`. Optional
+Import `use host::cli::custom;` and call `custom::record(42)`. Optional
 calls return a permission error when no registry was supplied. Check
 `custom::Permission::custom()` for the service grant. See the
 [reporter](../../examples/topics/optional-console/README.md) and the
@@ -406,12 +406,12 @@ calls return a permission error when no registry was supplied. Check
 
 Request the services you use under `[host.cli]`. For example, set
 `permissions.required = ["wall", "monotonic", "random"]`, then import
-`use host::{wall, monotonic, random};`. Each operation takes no arguments.
+`use host::cli::{time, random};`. Each operation takes no arguments.
 
 | Required call | Type | Interpretation |
 | --- | --- | --- |
-| `wall::unix_ms()` | `i64` | Milliseconds since the Unix epoch, rounded down. Clock corrections can move time backwards. [Clock precision](https://doc.rust-lang.org/std/time/struct.SystemTime.html) depends on the operating system. |
-| `monotonic::elapsed_ns()` | `i64` | Nanoseconds from the native launch snapshot. Two samples can be equal. |
+| `time::unix_ms()` | `i64` | Milliseconds since the Unix epoch, rounded down. Clock corrections can move time backwards. [Clock precision](https://doc.rust-lang.org/std/time/struct.SystemTime.html) depends on the operating system. |
+| `time::elapsed_ns()` | `i64` | Nanoseconds from the native launch snapshot. Two samples can be equal. |
 | `random::next_u32()` | `u32` | One OS random sample. Repetition is possible. |
 
 Optional calls add `! Permission`. Denial returns code 1 without sampling.
@@ -456,7 +456,7 @@ An individual name can still be absent. See the
 ### Process inputs
 
 Under `[host.cli]` set `permissions.required = ["args", "env"]` and import
-`use host::{args, env};`. Use `permissions.optional` for recoverable denial.
+`use host::cli::{args, env};`. Use `permissions.optional` for recoverable denial.
 The [guide](../../examples/guide/src/host_services.mb) shows both outcomes.
 
 | Required call | Result | Meaning |
@@ -472,32 +472,26 @@ to inspect the startup grant. Input services support native Core and Component a
 
 ### Supported CLI console capabilities (`memobits:console`)
 
-Request console in `project.toml`. Use `use host::{console};` to call
-`console::write_i32(42);` or `use host::console as io;` to call
-`io::write_i32(42);`. This works outside the entry module too. The module
-includes both scalar operations, `write_i32`, borrowing `write_str` and,
-with growable memory, `read_line`. Optional calls return a permission
-outcome. See the [runnable example](../../examples/topics/optional-console/src/main.mb).
-The entry module can also declare the following signatures explicitly.
-Use this form to supply the array length for sized reads and writes.
-The other stream operations below work through `console::` as well.
+Request `console` in `project.toml`. Import `use host::cli::io;` in any module.
+Call `io::write_i32(42);` or pass a buffer whose length determines N.
+Optional calls return a permission outcome. See the [runnable example](../../examples/topics/optional-console/src/main.mb).
 The native CLI provider supports Core and Component streams.
 See the [Component import limits](component-model-contract.md).
 
-| Import name | `extern fn` declaration | Behavior |
+| Import name | Required signature | Behavior |
 | --- | --- | --- |
-| `write_i32` | `extern fn write_i32(value: i32);` | Prints `Host i32: <value>` to stdout. |
-| `read_scalar` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
-| `write_scalar` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
-| `write_str` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[host.cli] allocator = "fixed"`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
-| `read_line` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[host.cli] allocator = "fixed"` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
-| `write_error` | `extern fn write_error(text: borrow string);` | Writes UTF-8 to stderr and flushes. |
-| `write_byte` | `extern fn write_byte(value: u32);` | Writes one raw byte to stdout. Values above 255 trap. |
-| `write_bytes` | `extern fn write_bytes(data: borrow array<u8, N>) -> u32;` | Writes the whole buffer to stdout and returns N. No UTF-8 conversion or guest allocation. |
-| `flush` | `extern fn flush(stream: u32);` | Flush stdout (1) or stderr (2). Flush raw output before waiting for input. |
-| `is_terminal` | `extern fn is_terminal(stream: u32) -> u32;` | Returns 1 for a terminal and 0 otherwise. Accepts stdin (0), stdout (1) and stderr (2). |
-| `read_into` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[host.cli] allocator = "fixed"`) and no UTF-8 validation. `N` is the declared array length. |
-| `read_line_into` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No guest allocation or UTF-8 validation. The host buffers at most N bytes plus the line ending and drains excess input. Bytes after the count stay unchanged. |
+| `write_i32` | `write_i32(value: i32);` | Prints `Host i32: <value>` to stdout. |
+| `read_scalar` | `read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
+| `write_scalar` | `write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
+| `write_str` | `write_owned(value: string);` or `write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[host.cli] allocator = "fixed"`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
+| `read_line` | `read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[host.cli] allocator = "fixed"` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
+| `write_error` | `write_error(text: borrow string);` | Writes UTF-8 to stderr and flushes. |
+| `write_byte` | `write_byte(value: u32);` | Writes one raw byte to stdout. Values above 255 trap. |
+| `write_bytes` | `write_bytes(data: borrow array<u8, N>) -> u32;` | Writes the whole buffer to stdout and returns N. No UTF-8 conversion or guest allocation. |
+| `flush` | `flush(stream: u32);` | Flush stdout (1) or stderr (2). Flush raw output before waiting for input. |
+| `is_terminal` | `is_terminal(stream: u32) -> u32;` | Returns 1 for a terminal and 0 otherwise. Accepts stdin (0), stdout (1) and stderr (2). |
+| `read_into` | `read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[host.cli] allocator = "fixed"`) and no UTF-8 validation. `N` is the declared array length. |
+| `read_line_into` | `read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No guest allocation or UTF-8 validation. The host buffers at most N bytes plus the line ending and drains excess input. Bytes after the count stay unchanged. |
 
 Example `project.toml` snippet:
 
@@ -526,7 +520,7 @@ address and `N` to the host as `(ptr, len)`.
 With the console permission requested above, bind `read_line` in source.
 
 ```memobits
-extern fn read_line() -> string?;
+use host::cli::io::read_line;
 
 fn main() -> u32 {
     match read_line() {
@@ -536,10 +530,10 @@ fn main() -> u32 {
 }
 ```
 
-Example `extern fn write_str` usage (also works with `[host.cli] allocator = "fixed"` for static strings and `.view(...)` slices):
+Example `io::write_owned` usage (also works with `[host.cli] allocator = "fixed"` for static strings and `.view(...)` slices):
 
 ```memobits
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 fn main() -> i32 {
     write_str("Hello, Memobits!\n");

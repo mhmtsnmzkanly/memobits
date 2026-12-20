@@ -6,7 +6,7 @@ use registry;
 use resolver;
 use self::resolver::{ResolvePlan, ResolveStatus};
 
-extern fn write_str(text: string);
+use host::cli::io::write_owned as write_str;
 
 const PROBE_VERSIONS: array<array<u32, 3>, 4> = [
     [0u32, 2u32, 9u32],
