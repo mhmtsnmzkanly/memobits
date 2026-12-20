@@ -91,6 +91,7 @@ pub fn run_with_host(
     }
     let mut linker = Linker::new(&engine);
     link_inputs!(linker, host, wasmtime::Error::msg, mut);
+    link_samples!(linker, host, wasmtime::Error::msg);
     link_console_permission!(
         linker,
         capabilities,
@@ -1808,6 +1809,13 @@ fn provider_import_enabled(import: &wasmtime::ImportType<'_>, host: &crate::Host
         return false;
     };
     let shape = (ty.params().len(), ty.results().len());
+    if let Some(wide) = host.samples.result_is_i64(import.module(), import.name()) {
+        return shape == (0, 1)
+            && matches!(
+                (wide, ty.results().next().unwrap()),
+                (true, ValType::I64) | (false, ValType::I32)
+            );
+    }
     let enabled = if import.module() == console::MODULE {
         console::accepts_import(&host.capabilities, import.name(), shape.0, shape.1)
     } else {

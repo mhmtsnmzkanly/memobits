@@ -1,7 +1,7 @@
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.
-use host::{console, args, env, fs_read, fs_write};
+use host::{console, args, env, fs_read, fs_write, wall, monotonic, random};
 
 test fn console_writes_follow_the_startup_grant() {
     let granted := console::Permission::console();
@@ -77,4 +77,31 @@ test fn file_creation_never_accepts_a_guest_path() {
     };
     assert(fs_write::Permission::fs_write());
     assert(created == 0);
+}
+
+// A wall clock may move backwards. Only compare elapsed samples.
+test fn elapsed_time_does_not_decrease() {
+    let start := try monotonic::elapsed_ns() else err {
+        assert(!monotonic::Permission::monotonic());
+        assert(err.code == 1);
+        return;
+    };
+    let end := try monotonic::elapsed_ns() else err {
+        assert(false);
+        return;
+    };
+    assert(monotonic::Permission::monotonic());
+    assert(start >= 0);
+    assert(end >= start);
+}
+
+test fn wall_time_checks_its_own_grant() {
+    let sample := wall::unix_ms();
+    assert(sample.is_ok() == wall::Permission::wall());
+}
+
+// A random value can repeat. Check access without predicting the result.
+test fn randomness_checks_its_own_grant() {
+    let sample := random::next_u32();
+    assert(sample.is_ok() == random::Permission::random());
 }

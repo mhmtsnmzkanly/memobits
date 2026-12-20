@@ -122,7 +122,28 @@ pub const ARGS_MODULE: &str = "memobits:args";
 pub const ENV_MODULE: &str = "memobits:env";
 pub const READ_MODULE: &str = "memobits:fs_read";
 pub const WRITE_MODULE: &str = "memobits:fs_write";
+pub const WALL_MODULE: &str = "memobits:wall";
+pub const MONOTONIC_MODULE: &str = "memobits:monotonic";
+pub const RANDOM_MODULE: &str = "memobits:random";
 pub const PROVIDERS: &[Provider] = &[
+    Provider {
+        path: "host::wall",
+        capability: "wall",
+        module: WALL_MODULE,
+        operations: &[("unix_ms", &[], I64)],
+    },
+    Provider {
+        path: "host::monotonic",
+        capability: "monotonic",
+        module: MONOTONIC_MODULE,
+        operations: &[("elapsed_ns", &[], I64)],
+    },
+    Provider {
+        path: "host::random",
+        capability: "random",
+        module: RANDOM_MODULE,
+        operations: &[("next_u32", &[], U32)],
+    },
     Provider {
         path: CONSOLE_PATH,
         capability: "console",

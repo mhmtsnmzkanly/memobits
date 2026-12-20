@@ -102,6 +102,11 @@ or a UTF-8 key pointer and byte length. A missing value returns -1.
 Copy repeats the lookup with the same inputs followed by destination
 pointer and exact length. Nested calls have no shared pending result.
 
+The native modules `memobits:wall`, `memobits:monotonic` and
+`memobits:random` each expose a no-argument i32 `granted` query.
+`unix_ms` and `elapsed_ns` return i64. `next_u32` returns all 32 bits
+through an i32 result. These imports require no guest memory.
+
 File headers carry only `fs_read` and `fs_write` requests. The former
 uses the same key-based length and copy ABI as `env`. The latter exposes
 `granted` and `create` with four i32 parameters for the name and text

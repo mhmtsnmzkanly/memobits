@@ -384,3 +384,53 @@ fn raw_file_creation_needs_an_explicit_target_and_valid_memory() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn scripted_services_are_repeatable_and_check_physical_types() {
+    use memobits_host::{
+        inputs::Access,
+        samples::{Samples, Source},
+        Host,
+    };
+    use memobits_runtime::{run_with_host, RunError, RunOptions, RunValue};
+    let wasm = wat::parse_str(
+        r#"(module
+        (import "memobits:wall" "unix_ms" (func $wall (result i64)))
+        (import "memobits:monotonic" "elapsed_ns" (func $elapsed (result i64)))
+        (import "memobits:random" "next_u32" (func $random (result i32)))
+        (func (export "main") (result i64)
+           call $wall call $elapsed i64.add call $random i64.extend_i32_u i64.add))"#,
+    )
+    .unwrap();
+    let bad = wat::parse_str(
+        r#"(module
+        (import "memobits:wall" "unix_ms" (func $bad (result i32)))
+        (func (export "main") (result i32) call $bad))"#,
+    )
+    .unwrap();
+    for engine in [
+        run_with_host as fn(&[u8], &str, &RunOptions, &Host) -> Result<RunValue, RunError>,
+        #[cfg(feature = "wasmtime")]
+        memobits_runtime::exec_with_host,
+    ] {
+        let mut host = Host {
+            samples: Samples {
+                wall: Access::Granted(Source::script(vec![-1, 0])),
+                monotonic: Access::Granted(Source::script(vec![1, 2])),
+                random: Access::Granted(Source::script(vec![42, u32::MAX])),
+            },
+            ..Host::default()
+        };
+        let invoke =
+            |bytes: &[u8], host: &Host| engine(bytes, "main", &RunOptions::default(), host);
+        assert!(matches!(
+            invoke(&bad, &host),
+            Err(RunError::UnsupportedImport { .. })
+        ));
+        assert_eq!(invoke(&wasm, &host).unwrap(), RunValue::I64(42));
+        assert_eq!(invoke(&wasm, &host).unwrap(), RunValue::I64(4294967297));
+        assert!(invoke(&wasm, &host).is_err());
+        host.samples = Samples::native(Some(true), Some(true), Some(false));
+        assert!(invoke(&wasm, &host).is_err());
+    }
+}

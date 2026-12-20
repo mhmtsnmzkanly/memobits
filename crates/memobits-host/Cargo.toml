@@ -5,3 +5,6 @@ edition = "2021"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }
+
+[dependencies]
+getrandom = "0.3"

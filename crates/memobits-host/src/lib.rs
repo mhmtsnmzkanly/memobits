@@ -2,12 +2,14 @@
 pub mod console;
 pub mod files;
 pub mod inputs;
+pub mod samples;
 
 /// Startup configuration shared by both engines.
 #[derive(Clone, Default)]
 pub struct Host {
     pub capabilities: Vec<HostCapability>,
     pub inputs: inputs::Inputs,
+    pub samples: samples::Samples,
 }
 
 /// Typed host capabilities that a caller explicitly enables for one run.

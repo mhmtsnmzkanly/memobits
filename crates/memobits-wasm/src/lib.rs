@@ -831,11 +831,23 @@ fn compile_target(
                                     .is_some_and(|definition| definition.is_string_option()))
                 }
                 None => {
-                    use memobits_core::host::{ARGS_MODULE, ENV_MODULE, READ_MODULE, WRITE_MODULE};
+                    use memobits_core::host::{
+                        ARGS_MODULE, ENV_MODULE, MONOTONIC_MODULE, RANDOM_MODULE, READ_MODULE,
+                        WALL_MODULE, WRITE_MODULE,
+                    };
                     let optional_text = matches!(function.signature.result.as_ref(),
                         Type::Enum(id) if program.types.get(id.0 as usize).is_some_and(|d|d.is_string_option()));
                     match (module, operation) {
-                        (ARGS_MODULE | ENV_MODULE | READ_MODULE | WRITE_MODULE, "granted")
+                        (WALL_MODULE, "unix_ms") | (MONOTONIC_MODULE, "elapsed_ns") => {
+                            parameters.is_empty()
+                                && *function.signature.result == Type::Primitive(Primitive::I64)
+                        }
+                        (RANDOM_MODULE, "next_u32")
+                        | (
+                            ARGS_MODULE | ENV_MODULE | READ_MODULE | WRITE_MODULE | WALL_MODULE
+                            | MONOTONIC_MODULE | RANDOM_MODULE,
+                            "granted",
+                        )
                         | (ARGS_MODULE, "count") => {
                             parameters.is_empty()
                                 && *function.signature.result == Type::Primitive(Primitive::U32)

@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K6. A planned feature needs an
+Work in order from G through L. Start with K7. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -72,7 +72,7 @@ Core describes callable operations in Rust. The runner fixes grants at
 startup, `memobits-host` provides native services and the runtime links
 engine callbacks. Do not embed guest source to implement a host API.
 `cli` selects a target. `console` is a capability. The CLI supports `use host::{console};`.
-Add `clock` to the group when its provider contract lands.
+Request `wall` and `monotonic` independently for timestamps and elapsed time.
 
 | Work | Scope and acceptance |
 | --- | --- |
@@ -81,7 +81,7 @@ Add `clock` to the group when its provider contract lands.
 | K3 ✓ | [Native streams](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), raw bytes, flushing, terminal detection and [guest exit status](../crates/memobits-cli/README.md#guest-exit-status). |
 | K4 ✓ | [Process inputs](language/builtins-and-stdlib.md#process-inputs) snapshot UTF-8 arguments and explicitly named environment variables. |
 | K5 ✓ | [Named files](language/builtins-and-stdlib.md#named-files) separate input snapshots and create-only outputs with independent quotas. |
-| K6 | Separate wall time, monotonic time and randomness. Provide deterministic test providers. |
+| K6 ✓ | [Clocks and randomness](language/builtins-and-stdlib.md#clocks-and-randomness) have separate grants and reproducible scripted providers. |
 | K7 | Define custom host registration and an embedding SDK. Validate signatures, lifetimes and resource cleanup. |
 | K8 | Specify HTTP destination grants, redirects, size limits, cancellation and asynchronous completion before exposing a portable client. |
 | K9 | Map supported imports to versioned WIT and evaluate WASI compatibility. Check older artifacts and rejected shapes. |

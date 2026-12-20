@@ -403,6 +403,12 @@ The first command compiles source. The second runs the saved module with
 Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
 instance. The application build excludes the test functions.
 
+Use `wall::unix_ms()` to timestamp a report. Measure work by subtracting
+two `monotonic::elapsed_ns()` samples from the same execution. Avoid
+assertions that require time to advance or random samples to differ.
+For exact expected values, inject [scripted samples](../../crates/memobits-host/README.md#scripted-samples).
+The [guide](../../examples/guide/src/host_services.mb) checks each grant separately.
+
 For a file conversion tool, use `host::fs_read` for input and
 `host::fs_write` for output. Bind `source` and `report` separately with
 [runner grants](../../crates/memobits-cli/README.md#file-grants).

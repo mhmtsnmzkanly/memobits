@@ -228,6 +228,7 @@ pub(crate) fn provider_module(
         let result = match output {
             Unit => None,
             U32 => Some(scalar("u32")),
+            I64 => Some(scalar("i64")),
             OptionString => Some(ty("?", vec![scalar("string")])),
             _ => unreachable!(),
         };

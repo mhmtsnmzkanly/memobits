@@ -346,6 +346,13 @@ pub(super) fn provider_import_enabled(import: &wasmi::ImportType<'_>, host: &cra
         return false;
     };
     let shape = (ty.params().len(), ty.results().len());
+    if let Some(wide) = host.samples.result_is_i64(import.module(), import.name()) {
+        return shape == (0, 1)
+            && matches!(
+                (wide, ty.results()[0]),
+                (true, ValType::I64) | (false, ValType::I32)
+            );
+    }
     let enabled = if import.module() == console::MODULE {
         console::accepts_import(&host.capabilities, import.name(), shape.0, shape.1)
     } else {

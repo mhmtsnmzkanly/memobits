@@ -353,6 +353,24 @@ growable memory declaration or a `memory.grow` instruction, including
 embedded packages. A separately instantiated module has its own memory.
 The page count is per module, not a process-wide host limit.
 
+### Clocks and randomness
+
+Request the services you use under `[host.cli]`. For example, set
+`permissions.required = ["wall", "monotonic", "random"]`, then import
+`use host::{wall, monotonic, random};`. Each operation takes no arguments.
+
+| Required call | Type | Interpretation |
+| --- | --- | --- |
+| `wall::unix_ms()` | `i64` | Milliseconds since the Unix epoch, rounded down. Clock corrections can move time backwards. |
+| `monotonic::elapsed_ns()` | `i64` | Nanoseconds from the native launch snapshot. Two samples can be equal. |
+| `random::next_u32()` | `u32` | One OS random sample. Repetition is possible. |
+
+Optional calls add `! Permission`. Denial returns code 1 without sampling.
+An unavailable native source or an out-of-range clock traps. The
+[guide](../../examples/guide/src/host_services.mb) checks access without
+assuming a particular time or random value. For reproducible engine tests
+use [scripted samples](../../crates/memobits-host/README.md#scripted-samples).
+
 ### Named files
 
 Request `permissions.required = ["fs_read", "fs_write"]` under `[host.cli]`

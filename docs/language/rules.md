@@ -785,6 +785,12 @@ setting, including operations that allocate. The alloc layer requires
   `--allow all`. A required capability without a grant stops execution
   before the guest starts. The [header](artifact-header.md) carries requests.
   The JSON locator carries paths and hashes.
+- [Clocks and randomness](builtins-and-stdlib.md#clocks-and-randomness)
+  are independent CLI requests. `wall::unix_ms()` is signed Unix time in
+  milliseconds. `monotonic::elapsed_ns()` returns nanoseconds since the
+  launch snapshot. Elapsed time is nonnegative and never decreases.
+  `random::next_u32()` returns a full-width unsigned sample. All three
+  work with fixed allocation and follow the optional permission contract.
 - [Named files](builtins-and-stdlib.md#named-files) use separate CLI services
   `fs_read` and `fs_write`. A grant binds a logical name to one runner-selected
   file. Guest text never supplies a filesystem path. Input is a startup UTF-8

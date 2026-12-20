@@ -26,6 +26,16 @@ uses its descriptor with `NOFOLLOW`. On Windows it uses the canonical
 parent, rejects input reparse points and requires exclusive creation.
 Other platforms reject file grants. Cloned hosts share the output budget.
 
+## Scripted samples
+
+The [sample providers](src/samples.rs) use the system wall clock, an
+`Instant` for elapsed time and `getrandom` for native random values.
+For repeatable tests, construct `Samples` using `Access::Granted(Source::script(values))`
+for each selected service. Supply nonnegative, nondecreasing elapsed
+times. Clones share each cursor. Exhaustion traps and never draws from
+a live source. Create fresh scripts to replay the same sequence.
+See the [cross-engine test](../memobits-runner/tests/standalone.rs).
+
 Run from the workspace root.
 
 ```sh

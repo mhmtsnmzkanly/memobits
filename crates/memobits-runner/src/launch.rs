@@ -34,8 +34,10 @@ impl Launch {
                     .ok_or_else(|| LoadError::usage("--allow requires a capability list or all"))?;
                 let mut names = BTreeSet::new();
                 for name in value.split(',') {
-                    if !matches!(name, "console" | "args" | "all")
-                        || !names.insert(name.to_owned())
+                    if !matches!(
+                        name,
+                        "console" | "args" | "wall" | "monotonic" | "random" | "all"
+                    ) || !names.insert(name.to_owned())
                         || (name == "all" && value != "all")
                     {
                         return Err(LoadError::usage(format!(
@@ -122,20 +124,31 @@ impl Launch {
                     "missing required capability 'env'; grant with --allow-env NAME",
                 ));
             }
-            if name == "args" && !allowed("args") {
-                return Err(LoadError::usage(
-                    "missing required capability 'args'; grant with --allow args",
-                ));
+            if matches!(name.as_str(), "args" | "wall" | "monotonic" | "random") && !allowed(name) {
+                return Err(LoadError::usage(format!(
+                    "missing required capability '{name}'; grant with --allow {name}"
+                )));
             }
         }
         let other = |names: &[String]| {
             names
                 .iter()
-                .filter(|n| !matches!(n.as_str(), "args" | "env" | "fs_read" | "fs_write"))
+                .filter(|n| {
+                    !matches!(
+                        n.as_str(),
+                        "args" | "env" | "fs_read" | "fs_write" | "wall" | "monotonic" | "random"
+                    )
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         };
+        let grant = |name: &str| requested(name).then(|| allowed(name));
         let mut host = Host {
+            samples: memobits_host::samples::Samples::native(
+                grant("wall"),
+                grant("monotonic"),
+                grant("random"),
+            ),
             capabilities: crate::resolve(&other(required), &other(optional), allowed("console"))?,
             ..Host::default()
         };

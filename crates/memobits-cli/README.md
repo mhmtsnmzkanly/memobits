@@ -424,6 +424,16 @@ An unsupported result shape or out-of-range success reports an error
 after execution. This does not undo guest output. Traps and runner
 failures keep their diagnostics and status 1.
 
+### Clocks and randomness
+
+Add `wall`, `monotonic` or `random` to the single `--allow` list to grant
+each requested service independently. `--allow all` includes these services.
+Run the [guide](../../examples/guide/src/host_services.mb) from the repository root.
+
+```sh
+mb test --project examples/guide/project.toml --allow wall,monotonic,random host_services
+```
+
 ### File grants
 
 Use `--allow-read NAME=PATH` and `--allow-write NAME=PATH` on native

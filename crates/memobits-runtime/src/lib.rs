@@ -8,6 +8,38 @@
 
 #[macro_use]
 mod inputs;
+
+macro_rules! link_sample {
+    ($linker:ident,$source:expr,$module:expr,$name:literal,$result:ty,$err:path) => {
+        if let Some(granted) = $source.decision() {
+            let source = $source.clone();
+            $linker
+                .func_wrap($module, "granted", move || i32::from(granted))
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
+            $linker
+                .func_wrap($module, $name, move || {
+                    source.sample().map(|v| v as $result).map_err($err)
+                })
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        }
+    };
+}
+
+macro_rules! link_samples {
+    ($linker:ident, $host:ident, $err:path) => {{
+        use memobits_host::samples::{MONOTONIC, RANDOM, WALL};
+        link_sample!($linker, $host.samples.wall, WALL, "unix_ms", i64, $err);
+        link_sample!(
+            $linker,
+            $host.samples.monotonic,
+            MONOTONIC,
+            "elapsed_ns",
+            i64,
+            $err
+        );
+        link_sample!($linker, $host.samples.random, RANDOM, "next_u32", i32, $err);
+    }};
+}
 pub use memobits_host::Host;
 
 // Both core engines use the same typed imports for a denied optional
@@ -380,6 +412,7 @@ pub fn run_with_host(
     }
     let mut linker = Linker::new(&engine);
     link_inputs!(linker, host, WasmiError::new,);
+    link_samples!(linker, host, WasmiError::new);
     link_console_permission!(
         linker,
         capabilities,
@@ -623,6 +656,9 @@ fn check_dependency_policy<'a>(
         Header::read(&dependency.wasm).map_err(|error| RunError::Validate(error.to_string()))?;
     for module in services {
         let (name, decision) = match module {
+            memobits_host::samples::WALL => ("wall", host.samples.wall.decision()),
+            memobits_host::samples::MONOTONIC => ("monotonic", host.samples.monotonic.decision()),
+            memobits_host::samples::RANDOM => ("random", host.samples.random.decision()),
             memobits_host::files::READ => ("fs_read", host.inputs.reads.decision()),
             memobits_host::files::WRITE => ("fs_write", host.inputs.writes.decision()),
             memobits_host::inputs::ARGS => ("args", host.inputs.args.decision()),
@@ -654,7 +690,10 @@ fn check_dependency_policy<'a>(
 fn is_provider(module: &str) -> bool {
     matches!(
         module,
-        memobits_host::files::READ
+        memobits_host::samples::WALL
+            | memobits_host::samples::MONOTONIC
+            | memobits_host::samples::RANDOM
+            | memobits_host::files::READ
             | memobits_host::files::WRITE
             | console::MODULE
             | memobits_host::inputs::ARGS
