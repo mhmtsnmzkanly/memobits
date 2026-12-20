@@ -114,11 +114,21 @@ fn value(ty: ValueType, interface: &mut InstanceType) -> ComponentValType {
     })
 }
 
-pub(super) fn instantiate(c: &mut ComponentBuilder, core: &[u8]) -> Result<u32, String> {
+#[derive(Default)]
+pub(super) struct Interfaces {
+    pub operations: BTreeMap<&'static str, BTreeMap<&'static str, &'static Operation>>,
+    instances: BTreeMap<&'static str, u32>,
+}
+
+pub(super) fn instantiate<'a>(
+    shared: &mut Interfaces,
+    c: &mut ComponentBuilder,
+    core: &'a [u8],
+    mut arguments: Vec<(&'a str, ModuleArg)>,
+) -> Result<u32, String> {
     let module = c.core_module_raw(None, core);
     let mut imports_by_module = BTreeMap::<&str, BTreeMap<&str, &Operation>>::new();
     let mut memory = None;
-    let mut arguments = Vec::new();
     let mut types = Vec::new();
     let mut callbacks = BTreeMap::new();
     for payload in Parser::new(0).parse_all(core) {
@@ -131,6 +141,9 @@ pub(super) fn instantiate(c: &mut ComponentBuilder, core: &[u8]) -> Result<u32, 
             Payload::ImportSection(imports) => {
                 for import in imports.into_imports() {
                     let import = import.map_err(|e| e.to_string())?;
+                    if import.module.starts_with("memobits:package:") {
+                        continue;
+                    }
                     if let ("memobits:adapter", "memory", TypeRef::Memory(ty)) =
                         (import.module, import.name, import.ty)
                     {
@@ -174,7 +187,12 @@ pub(super) fn instantiate(c: &mut ComponentBuilder, core: &[u8]) -> Result<u32, 
     }
     for (name, imports) in imports_by_module {
         let mut interface = InstanceType::new();
-        for op in imports.values() {
+        for op in shared
+            .operations
+            .get(name)
+            .into_iter()
+            .flat_map(|ops| ops.values())
+        {
             let params = op
                 .parameters()
                 .map(|(n, t)| (n, value(t, &mut interface)))
@@ -216,8 +234,10 @@ pub(super) fn instantiate(c: &mut ComponentBuilder, core: &[u8]) -> Result<u32, 
                 members.push((raw, member));
             }
         }
-        let ty = c.type_instance(None, &interface);
-        let host = c.import(interface_name, ComponentTypeRef::Instance(ty));
+        let host = *shared.instances.entry(interface_name).or_insert_with(|| {
+            let ty = c.type_instance(None, &interface);
+            c.import(interface_name, ComponentTypeRef::Instance(ty))
+        });
         let mut lowered = Vec::new();
         for op in imports.values() {
             let func = c.alias_export(host, op.member, ComponentExportKind::Func);

@@ -225,3 +225,16 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl FunctionSignature {
+    /// A direct Core call may never pass an address between guest memories.
+    pub fn requires_memory_bridge(&self) -> bool {
+        self.result
+            .as_ref()
+            .is_some_and(ValueType::is_owned_aggregate)
+            || self
+                .parameters
+                .iter()
+                .any(|p| p.ty.is_owned_aggregate() || p.access != ParameterAccess::Owned)
+    }
+}

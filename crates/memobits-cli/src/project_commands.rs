@@ -301,8 +301,16 @@ pub(super) fn project_command(
                     }
                     source_error(vec![diag], &result)
                 };
-                component::encode(&bytes, &program, &result, &exports, library)
-                    .map_err(component_error)?
+                component::encode(
+                    &bytes,
+                    &program,
+                    &result,
+                    &exports,
+                    library,
+                    project,
+                    &compilation.binary_artifacts,
+                )
+                .map_err(component_error)?
             } else {
                 (bytes, exports.len())
             };

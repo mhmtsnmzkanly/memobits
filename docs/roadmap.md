@@ -77,7 +77,7 @@ for commands that work today.
 
 ### P · Packaging
 
-- [ ] P1 · Bind package dependencies through the common plan. Validate
+- [x] P1 · Bind package dependencies through the common plan. Validate
   identities, imports and permissions before instantiation.
 - [ ] P2 · Emit a sibling `.wit` for Components from the same interface
   used for encoding. Decode and compare the world in tests. Publish Wasm,

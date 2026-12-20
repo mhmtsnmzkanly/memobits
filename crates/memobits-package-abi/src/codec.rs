@@ -903,7 +903,7 @@ pub fn bundled_dependencies(wasm: &[u8]) -> Result<Vec<BundledDependency>, Error
     Ok(dependencies)
 }
 
-fn linked_interface(module: &str, wasm: &[u8]) -> Result<PackageInterface, Error> {
+pub fn linked_interface(module: &str, wasm: &[u8]) -> Result<PackageInterface, Error> {
     let interface = PackageInterface::from_wasm(wasm)?;
     interface.validate_wasm(wasm)?;
     if module != package_module_name(&interface.package) {

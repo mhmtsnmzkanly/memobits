@@ -199,6 +199,11 @@ fn a_flattened_external_closure_needs_only_the_outer_locator() {
         previous = Some(name);
     }
     assert_eq!(f.run(&["run", "app.wasm"]).stdout, b"Result: i32(42)\n");
+    let build = f.run(&["build", "--component", "--output", "linked.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    assert!(!f.0.join("linked.wasm.dependencies").exists());
+    #[cfg(feature = "wasmtime")]
+    assert_eq!(f.run(&["exec", "linked.wasm"]).stdout, b"Result: i32(42)\n");
     let json = fs::read_to_string(f.0.join("outer.json")).unwrap();
     f.write("outer.json", json.replace("outer.wasm", "other.wasm"));
     assert!(!f.run(&["build"]).status.success());
@@ -945,5 +950,50 @@ fn cli_io_specializes_each_buffer_width_and_preserves_raw_bytes() {
         let run = f.run_with_stdin(&["run", "--allow", "console"], b"AB");
         assert!(run.status.success(), "{run:?}");
         assert_eq!(run.stdout, b"ABCDEResult: u32(7)\n");
+    }
+}
+
+#[test]
+fn component_package_permissions_must_be_covered_by_the_root() {
+    let f = Fixture::new("component-policy");
+    f.write("lib/project.toml","[package]\nname='logger'\n[host.cli]\npermissions.required=['console']\n[exports]\nlog='api::log'\n");
+    f.write(
+        "lib/src/api.mb",
+        "use host::cli::io; pub fn log() -> i32 { io::write_i32(7); 42 }",
+    );
+    let built = f.run(&[
+        "build",
+        "--lib",
+        "--project",
+        "lib/project.toml",
+        "--output",
+        "log.wasm",
+    ]);
+    assert!(built.status.success(), "{built:?}");
+    f.write(
+        "src/main.mb",
+        "use logger::log; use host::cli::io; fn main() -> i32 { io::flush(1); log() }",
+    );
+    for kind in ["optional", "required"] {
+        f.write("project.toml",format!("[package]\nname='app'\n[host.cli]\nentry='main::main'\npermissions.{kind}=['console']\n[dependencies.logger]\ntype='binary'\npath='log.wasm'\nimport=[]\n"));
+        let build = f.run(&["build", "--component", "--output", "linked.wasm"]);
+        if kind == "optional" {
+            assert!(
+                !build.status.success()
+                    && String::from_utf8_lossy(&build.stderr).contains("permissions"),
+                "{build:?}"
+            );
+            assert!(!f.0.join("linked.wasm").exists());
+        } else {
+            assert!(build.status.success(), "{build:?}");
+            #[cfg(feature = "wasmtime")]
+            {
+                assert!(!f.run(&["exec", "linked.wasm"]).status.success());
+                assert_eq!(
+                    f.run(&["exec", "linked.wasm", "--allow", "console"]).stdout,
+                    b"Host i32: 7\nResult: i32(42)\n"
+                );
+            }
+        }
     }
 }

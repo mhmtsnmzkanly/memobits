@@ -272,3 +272,20 @@ defines worlds, functions, names and value types. WIT and the Component Model
 continue to evolve: pin a mutually compatible version in the implementation
 and do not assume later proposal features, such as fixed-length lists, are
 available in the selected baseline.
+
+## Linking local packages
+
+A Component embeds the selected Core library modules, including the resolved
+closure of external packages. The resulting file needs no package directory.
+The linker checks each module identity, header, selected export and import,
+rejects cycles and package start functions, and validates the completed
+Component before publication. A required library service must be required
+by the root. An optional service needs a root request. The runner still
+checks the grant at startup.
+
+Direct package calls pass owned scalar arguments and results. The same
+signature check selects a memory bridge for Core on both engines. Component
+linking rejects calls that would pass borrowed or aggregate addresses
+between independent memories. Use an ordinary source dependency for those
+calls, or select Core. This restriction applies to internal package links.
+The outer WIT interface supports the richer shapes described above.

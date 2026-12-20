@@ -790,16 +790,7 @@ fn instantiate_package_dependencies(
             let function = instance
                 .get_func(&*store, alias)
                 .ok_or_else(|| RunError::Validate(format!("missing Wasm function '{alias}'")))?;
-            let needs_package_bridge = export
-                .signature
-                .result
-                .as_ref()
-                .is_some_and(memobits_package_abi::ValueType::is_owned_aggregate)
-                || export.signature.parameters.iter().any(|parameter| {
-                    parameter.ty.is_owned_aggregate()
-                        || parameter.access != memobits_package_abi::ParameterAccess::Owned
-                });
-            let function = if needs_package_bridge {
+            let function = if export.signature.requires_memory_bridge() {
                 string_package_bridge(
                     &mut *store,
                     &instance,

@@ -6,6 +6,7 @@ mod hosts;
 mod list_adapter;
 mod list_shape;
 mod outcome;
+mod packages;
 mod record_adapter;
 mod string_adapter;
 mod variant_adapter;
@@ -281,6 +282,8 @@ pub fn encode(
     resolution: &Resolution,
     exports: &BTreeMap<String, FunctionId>,
     library: bool,
+    project: &memobits_project::Project,
+    dependencies: &[memobits_project::BinaryPackageArtifact],
 ) -> Result<(Vec<u8>, usize), ComponentError> {
     // Decode the section once, then select each outcome by its source alias.
     // A library with no outcome exports may omit the section entirely.
@@ -601,7 +604,7 @@ pub fn encode(
             data: outcome::marker_tag(adapter).into(),
         });
     }
-    let instance = hosts::instantiate(&mut component, core)?;
+    let instance = packages::instantiate(&mut component, core, project, dependencies)?;
     let mut nominal_types = HashMap::new();
     let mut error_type_shapes: HashMap<String, ErrorTypeShape> = HashMap::new();
     if needs_error_type {

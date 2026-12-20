@@ -10,7 +10,7 @@ mod layout;
 mod model;
 mod transport;
 
-pub use codec::{append_bundled_dependency, bundled_dependencies};
+pub use codec::{append_bundled_dependency, bundled_dependencies, linked_interface};
 pub use layout::value_storage_size;
 pub use model::{
     BundledDependency, EnumField, Error, FunctionSignature, PackageEnum, PackageEnumVariant,

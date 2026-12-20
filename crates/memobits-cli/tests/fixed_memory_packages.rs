@@ -34,6 +34,13 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
         "src/main.mb",
         "use codec::echo;\nfn run() -> i32 { let text := echo(\"şeker 🌍\"); if text.len() == 11 && text.starts_with(\"şeker 🌍\") { 42 } else { 0 } }\n",
     );
+    let rejected = fixture.run(&["build", "--component", "--output", "unsupported.wasm"]);
+    assert!(
+        !rejected.status.success()
+            && String::from_utf8_lossy(&rejected.stderr).contains("cross-memory"),
+        "{rejected:?}"
+    );
+    assert!(!fixture.0.join("unsupported.wasm").exists());
     let source_run = fixture.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
