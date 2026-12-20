@@ -1550,6 +1550,18 @@ fn utf8_validation_checks_receiver_type_and_borrows_through_length_evaluation() 
             "BE005",
             "borrowed",
         ),
+        (
+            "type Buf { bytes: array<u8,2> } fn main() { var b := Buf { bytes: [65,66] }; b.bytes.validate_utf8({ b.bytes[0] = 0; 1 }); }",
+            "BE005", "borrowed",
+        ),
+        (
+            "type Buf { bytes: array<u8,2> } fn main() { var b := Buf { bytes: [65,66] }; let text := try b.bytes.to_utf8_string({ b.bytes[0] = 0; 1 }) else { return; }; }",
+            "BE005", "borrowed",
+        ),
+        (
+            "type Buf { bytes: array<u8,2> } fn main() { var b := Buf { bytes: [65,66] }; let v := b.bytes.view_str(0,2); b.bytes[0] = 0; assert(v.is_some()); }",
+            "BE005", "borrowed",
+        ),
     ] {
         f.write("utf8.mb", source);
         let diagnostic = err(f.run(&["ownership", "utf8.mb"]), code);

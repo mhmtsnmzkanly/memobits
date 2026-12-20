@@ -5486,8 +5486,7 @@ impl<'a> Builder<'a> {
                                 );
                             }
                             BuiltinMethod::ViewStr => {
-                                let source = self.lower_expr(base)?;
-                                let source = read(self.borrow(source, Access::Borrow)?);
+                                let source = read(self.lower_read_receiver(base)?);
                                 let start = self.lower_expr(&arguments[0])?;
                                 let start = read(self.scalar(start)?);
                                 let end = self.lower_expr(&arguments[1])?;
@@ -5507,8 +5506,7 @@ impl<'a> Builder<'a> {
                                 );
                             }
                             BuiltinMethod::ValidateUtf8 | BuiltinMethod::ToUtf8String => {
-                                let source = self.lower_expr(base)?;
-                                let source = read(self.borrow(source, Access::Borrow)?);
+                                let source = read(self.lower_read_receiver(base)?);
                                 let length = self.lower_expr(&arguments[0])?;
                                 let length = read(self.scalar(length)?);
                                 return self.emit(

@@ -92,6 +92,11 @@ escapes literally without interpolation (escape a backtick as `` `` ``).
 ### UTF-8 operations on `array<u8, N>`
 
 `validate_utf8` and `to_utf8_string` operate on the prefix `0..length`.
+The receiver can be a record field or an indexed array. Its borrow starts
+before argument evaluation. Handle the owned String result immediately
+with `try` or a match that binds the success value, or return it directly.
+See the [runnable field and row checks](../../examples/guide/src/text.mb).
+
 Invalid UTF-8, negative `length` or `length > N` produces `Err(Utf8Error)`.
 `Utf8Error` derives from `Error` and has public fields `code: u32` and
 `offset: i32?`. `view_str` takes a range and reports failure with `None`.
@@ -99,7 +104,7 @@ Invalid UTF-8, negative `length` or `length > N` produces `Err(Utf8Error)`.
 | Method | Mode | Layer | Behavior and rules |
 | --- | --- | --- | --- |
 | `validate_utf8(length: i32) -> i32 ! Utf8Error` | `borrow self` | `core` | Validates UTF-8 in `bytes[0..length]` and returns the Unicode scalar count. |
-| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of an `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[host.cli] allocator = "fixed"`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
+| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of an `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be rooted in a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[host.cli] allocator = "fixed"`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
 | `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `core` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
 
 ## Collections: `List<T>` and `array<T, N>`

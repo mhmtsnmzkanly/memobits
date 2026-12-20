@@ -422,6 +422,7 @@ the failure and add a test that distinguishes the repair from the old behavior.
 | BE001 after `add` | The function consumed the title. | Inspect it before transfer or borrow it from its new owner. |
 | TE022 on extraction | A field or index still belongs to its container. | Borrow for inspection or use a supported removal operation. |
 | BE005 during traversal | A reader is live while the same owner is being mutated. | Collect the decision during the read and mutate after the loan ends. |
+| A packet stores UTF-8 in a byte array | Use `packet.bytes.view_str(0, end)` for a scoped view, or `try packet.bytes.to_utf8_string(length)` for independent storage. | Compute the bounds before the call. The borrow covers argument evaluation. See [byte methods](../../examples/guide/src/text.mb). |
 | A string slice fails | Check byte offsets at both ends. | Use UTF-8 boundaries. For scalar traversal see [text](../../examples/guide/src/text.mb). |
 | Only the saved module fails | Compare the build, host and grants. | Rebuild from the tested manifest and replay identical input. |
 
