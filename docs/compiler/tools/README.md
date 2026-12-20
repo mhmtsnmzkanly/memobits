@@ -51,3 +51,34 @@ project and compares EqMap with the LRU application's chained table for
 bytes, five wall times and their median in milliseconds after one warmup.
 Each sample includes starting the CLI. Use a release binary for performance
 decisions. See the [workload limits](../research.md#collections).
+
+## Editor measurements
+
+The manual [Compiler probes workflow](../../../.github/workflows/compiler-probes.yml)
+records the machine and revision and runs one workload at a time. On an idle
+Linux machine, reproduce the editor probe from the repository root.
+
+```sh
+CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p memobits-cli --features editor-timings
+python3 docs/compiler/tools/idle_runner.py
+timeout 120 python3 docs/compiler/tools/editor_profile.py target/debug/mb
+```
+
+The idle check requires five consecutive one-second samples at or above
+95% aggregate CPU idle. It times out after a minute. The optional Cargo
+feature writes per-update timings to stderr only when the probe sets
+`MEMOBITS_EDITOR_TIMINGS`. Regular builds omit the
+counters. The probe checks diagnostic equivalence for serial edits and
+bursts of ten, recovery from malformed input, a stale document version
+and a queued cancellation. The first ten edits warm up the process.
+Each series measures 100 edits to a module with 100 helper functions.
+
+Queue time starts after decoding a complete request and ends at dispatch.
+Parse time includes lexing and all synchronous parses on the editor thread,
+including those nested inside project analysis. Semantic time includes
+project loading, resolution, checking and diagnostics minus nested parses.
+Publication covers the remaining work in diagnostic publication including
+serialization and writing to stdout. Handler time includes applying the
+edit and the timing log write for publication. It excludes queue time.
+Use [editor_latency.py](editor_latency.py) with two ordinary binaries for
+end-to-end comparisons without instrumentation.

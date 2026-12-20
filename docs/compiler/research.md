@@ -7,7 +7,8 @@ defines which decisions require approval.
 ## Compiler and editor
 
 Replay the same edit sequence with the [stdio comparison](tools/editor_latency.py).
-Separate queue time, parsing, semantic checks and publication. Measure
+Use the [instrumented replay](tools/README.md#editor-measurements) to separate
+queue time, parsing, semantic checks and publication. Measure
 median and p95 latency on an idle runner. A lower median with worse tail
 latency is insufficient evidence for a production cache.
 

@@ -47,5 +47,7 @@ use lexer::diagnostic;
 pub use lexer::lex;
 use memobits_diagnostics::{Diagnostic, SourceId, Span};
 pub(crate) use parser::parse_surface;
+#[cfg(feature = "editor-timings")]
+pub use parser::take_parse_timings;
 pub use parser::{parse, MAX_NESTING};
 use parser::{PResult, Parser};

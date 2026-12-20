@@ -3,6 +3,9 @@ name = "memobits-syntax"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+editor-timings = []
+
 [dependencies]
 memobits-core = { path = "../memobits-core" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }

@@ -12,6 +12,19 @@ use crate::lexer::{diagnostic, lex};
 use crate::{associated, self_type};
 use memobits_diagnostics::{Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 
+#[cfg(feature = "editor-timings")]
+thread_local! {
+    static PARSES: std::cell::Cell<(u64, std::time::Duration)> = const {
+        std::cell::Cell::new((0, std::time::Duration::ZERO))
+    };
+}
+
+/// Drain parse count and elapsed time on this thread, including lexing.
+#[cfg(feature = "editor-timings")]
+pub fn take_parse_timings() -> (u64, std::time::Duration) {
+    PARSES.take()
+}
+
 /// Parse declarations, recovering at declaration and statement boundaries.
 /// SE002 denotes an unexpected token or a missing required token.
 pub fn parse(source: SourceId, text: &str) -> ParseResult {
@@ -25,7 +38,15 @@ pub(crate) fn parse_surface(source: SourceId, text: &str) -> (ParseResult, Vec<u
 }
 
 fn parse_with(source: SourceId, text: &str, rewrite: bool) -> (ParseResult, Vec<usize>) {
-    parse_tokens(lex(source, text), rewrite, |_, _| {})
+    #[cfg(feature = "editor-timings")]
+    let started = std::time::Instant::now();
+    let result = parse_tokens(lex(source, text), rewrite, |_, _| {});
+    #[cfg(feature = "editor-timings")]
+    {
+        let (count, elapsed) = PARSES.get();
+        PARSES.set((count + 1, elapsed + started.elapsed()));
+    }
+    result
 }
 
 // Report source declarations before grouped imports and associated functions

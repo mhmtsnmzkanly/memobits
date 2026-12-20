@@ -58,8 +58,14 @@ struct Server {
     shutdown: bool,
 }
 
+struct Incoming {
+    value: Value,
+    #[cfg(feature = "editor-timings")]
+    queued: std::time::Instant,
+}
+
 enum LoopEvent {
-    Message(Value),
+    Message(Incoming),
     Eof,
     ReadError(String),
     RequestFinished {
@@ -130,7 +136,12 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                             reader_cancellations.cancel(id);
                         }
                     }
-                    if reader_sender.send(LoopEvent::Message(message)).is_err() {
+                    let incoming = Incoming {
+                        value: message,
+                        #[cfg(feature = "editor-timings")]
+                        queued: std::time::Instant::now(),
+                    };
+                    if reader_sender.send(LoopEvent::Message(incoming)).is_err() {
                         break;
                     }
                 }
@@ -157,7 +168,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     let mut input_eof = false;
     loop {
         let event = receiver.recv().map_err(|error| error.to_string())?;
-        let message = match event {
+        let incoming = match event {
             LoopEvent::Eof => {
                 input_eof = true;
                 if active_requests == 0 {
@@ -195,6 +206,9 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             }
             LoopEvent::Message(message) => message,
         };
+        #[cfg(feature = "editor-timings")]
+        let queued = incoming.queued.elapsed();
+        let message = incoming.value;
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             continue;
         };
@@ -263,12 +277,24 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     .map_err(|error| error.to_string())?;
             }
             "textDocument/didChange" => {
+                #[cfg(feature = "editor-timings")]
+                let started = std::time::Instant::now();
                 if !server.did_change(&params) {
                     continue;
                 }
                 server
                     .publish_all(&mut output)
                     .map_err(|error| error.to_string())?;
+                #[cfg(feature = "editor-timings")]
+                if std::env::var_os("MEMOBITS_EDITOR_TIMINGS").is_some() {
+                    eprintln!(
+                        "mb-edit {}",
+                        json!({
+                            "version": params.pointer("/textDocument/version"),
+                            "queue_ns": queued.as_nanos(), "handler_ns": started.elapsed().as_nanos(),
+                        })
+                    );
+                }
             }
             "textDocument/didSave" => {
                 server.did_save(&params);
@@ -622,6 +648,11 @@ impl Server {
     fn publish_all(&mut self, output: &mut impl Write) -> io::Result<()> {
         // An internal compiler error must not take the server down: keep the
         // syntax diagnostics and report the failure on stderr (the client log).
+        #[cfg(feature = "editor-timings")]
+        let started = {
+            memobits_syntax::take_parse_timings();
+            std::time::Instant::now()
+        };
         let mut semantic = panic::catch_unwind(AssertUnwindSafe(|| self.semantic_diagnostics()))
             .unwrap_or_else(|payload| {
                 eprintln!(
@@ -630,6 +661,10 @@ impl Server {
                 );
                 BTreeMap::new()
             });
+        #[cfg(feature = "editor-timings")]
+        let semantic_elapsed = started.elapsed();
+        #[cfg(feature = "editor-timings")]
+        let (checks, nested) = memobits_syntax::take_parse_timings();
         for (uri, document) in &self.documents {
             let parsed = memobits_syntax::parse(SourceId(0), &document.text);
             let mut diagnostics = parsed
@@ -664,6 +699,20 @@ impl Server {
                 output,
                 &json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params }),
             )?;
+        }
+        #[cfg(feature = "editor-timings")]
+        if std::env::var_os("MEMOBITS_EDITOR_TIMINGS").is_some() {
+            let total = started.elapsed();
+            let (extra, syntax) = memobits_syntax::take_parse_timings();
+            eprintln!(
+                "mb-publish {}",
+                json!({
+                    "parse_calls": checks + extra,
+                    "parse_ns": (nested + syntax).as_nanos(),
+                    "semantic_ns": semantic_elapsed.saturating_sub(nested).as_nanos(),
+                    "publish_ns": total.saturating_sub(semantic_elapsed + syntax).as_nanos(),
+                })
+            );
         }
         Ok(())
     }
