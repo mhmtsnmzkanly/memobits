@@ -31,23 +31,20 @@ fn standalone_checks_the_envelope_and_denied_imports_cannot_do_io() {
         optional: vec!["console".into()],
     };
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
         let help = Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
-            .args([engine, "--help"])
+            .args(["run", "--engine", engine, "--help"])
             .output()
             .unwrap();
         assert!(help.status.success());
-        assert_eq!(
-            String::from_utf8_lossy(&help.stdout).contains("exec"),
-            cfg!(feature = "wasmtime")
-        );
+        assert!(!String::from_utf8_lossy(&help.stdout).contains("exec"));
         let run = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
                 .current_dir(&dir)
-                .args([engine, "guest.wasm"])
+                .args(["run", "--engine", engine, "guest.wasm"])
                 .args(args)
                 .output()
                 .unwrap()
@@ -327,13 +324,13 @@ fn raw_argument_reads_require_a_grant_even_with_guest_arguments() {
     .unwrap();
     fs::write(&path, h.append(&wasm).unwrap()).unwrap();
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
         let run = |flags: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
-                .arg(engine)
+                .args(["run", "--engine", engine])
                 .arg(&path)
                 .args(flags)
                 .args(["--", "--allow", "args", ""])
@@ -358,9 +355,9 @@ fn raw_file_creation_needs_an_explicit_target_and_valid_memory() {
     header.entry = Some("main::main".into());
     header.optional.push("fs_write".into());
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
         for (ptr, grant, expected) in [(3, false, false), (65535, true, false), (3, true, true)] {
             let wasm=wat::parse_str(format!(r#"(module
@@ -372,7 +369,7 @@ fn raw_file_creation_needs_an_explicit_target_and_valid_memory() {
             fs::write(dir.join("app.wasm"), header.append(&wasm).unwrap()).unwrap();
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_mb-runtime"));
             cmd.current_dir(&dir)
-                .args([engine, "app.wasm", "--allow", "all"]);
+                .args(["run", "--engine", engine, "app.wasm", "--allow", "all"]);
             if grant {
                 cmd.args(["--allow-write", "out=target.txt"]);
             }
@@ -692,14 +689,14 @@ fn frozen_application_header_survives_upgrade_with_bounded_execution() {
     let mut future = bytes.clone();
     future[offset] = 2;
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
         let invoke = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
                 .current_dir(&dir)
-                .args([engine, "old.wasm"])
+                .args(["run", "--engine", engine, "old.wasm"])
                 .args(args)
                 .output()
                 .unwrap()
@@ -729,4 +726,53 @@ fn frozen_application_header_survives_upgrade_with_bounded_execution() {
         }
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn runtime_detects_components_without_executing_on_an_incompatible_engine() {
+    let file = std::env::temp_dir().join(format!("mb-autodetect-{}.wasm", std::process::id()));
+    let component = wat::parse_str(
+        r#"(component
+        (core module $m (func (export "main") (result i32) i32.const 42))
+        (core instance $i (instantiate $m))
+        (func (export "main") (result s32) (canon lift (core func $i "main"))))"#,
+    )
+    .unwrap();
+    let header = Header {
+        package: PackageIdentity {
+            name: "demo".into(),
+            version: None,
+        },
+        host: "cli".into(),
+        entry: Some("main::main".into()),
+        kind: Kind::Application,
+        allocator: Allocator::Growable,
+        stack_size: 4096,
+        dependencies: vec![],
+        required: vec![],
+        optional: vec![],
+    };
+    fs::write(&file, header.append(&component).unwrap()).unwrap();
+    let run = |cmd: &str, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
+            .arg(cmd)
+            .arg(&file)
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let selected = run("run", &[]);
+    let denied = run("run", &["--engine", "wasmi"]);
+    let obsolete = run("exec", &[]);
+    fs::remove_file(&file).unwrap();
+    assert!(!obsolete.status.success());
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    #[cfg(feature = "wasmtime")]
+    assert_eq!(selected.stdout, b"Result: i32(42)\n", "{selected:?}");
+    #[cfg(not(feature = "wasmtime"))]
+    assert!(
+        !selected.status.success()
+            && String::from_utf8_lossy(&selected.stderr).contains("Components require Wasmtime"),
+        "{selected:?}"
+    );
 }

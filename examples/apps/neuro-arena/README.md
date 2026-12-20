@@ -65,7 +65,7 @@ test result: ok. 2 passed; 0 failed; 0 filtered out
 ## Expected output
 
 The documented run has no stdin input, so the arena immediately sees end of
-input. Source, standalone Wasm, and Wasmtime `exec` runs print exactly the
+input. Source, standalone Wasm, and explicit Wasmtime runs print exactly the
 following on stdout, with empty stderr:
 
 ```text

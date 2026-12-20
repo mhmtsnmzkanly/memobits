@@ -383,8 +383,8 @@ quit
 ```sh
 mb run --allow console < session.txt
 mb run task-list.wasm --allow console < session.txt
-mb exec task-list.wasm --allow console < session.txt
-mb exec task-list.component.wasm --allow console < session.txt
+mb run --engine wasmtime task-list.wasm --allow console < session.txt
+mb run task-list.component.wasm --allow console < session.txt
 ```
 
 Compare each run with this transcript. The second listing shows that
@@ -406,7 +406,9 @@ Commands: add <title>, done, list, quit
 ```
 
 The first command compiles source. The second runs the saved module with
-Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
+Wasmi. The third selects Wasmtime for that same Core file. The fourth
+reads the Component encoding and selects Wasmtime automatically.
+A source test gets a fresh
 instance. The application build excludes the test functions.
 
 When reading a remote report, let the embedding application assign a

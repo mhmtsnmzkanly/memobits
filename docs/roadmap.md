@@ -88,7 +88,7 @@ for commands that work today.
 
 - [x] Q1 · Make `mb build` produce a Component and WIT. Use `mb build --core`
   for a standalone module. Remove `--component`. Keep test modules on Core.
-- [ ] Q2 · Keep source `mb run` and `mb test` on Wasmi by default. For
+- [x] Q2 · Keep source `mb run` and `mb test` on Wasmi by default. For
   `mb run FILE.wasm`, inspect the binary encoding. Use Wasmi for Core
   and Wasmtime for Components. Preserve explicit Wasmtime selection for
   Core. Remove `exec` from both command surfaces and migrate all callers.

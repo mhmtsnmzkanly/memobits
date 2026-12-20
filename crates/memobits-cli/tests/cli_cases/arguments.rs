@@ -205,32 +205,25 @@ fn help_short_circuits_before_loading_files_but_not_before_prior_errors() {
 }
 
 #[test]
-fn exec_help_and_argument_errors_respect_the_feature_gate() {
-    let f = Fixture::new("memobits-cli");
+fn run_selects_engines_and_rejects_the_removed_command() {
+    let f = Fixture::new("engine-flags");
     let root = f.run(&["--help"]);
-    #[cfg(feature = "wasmtime")]
-    {
-        assert!(String::from_utf8_lossy(&root.stdout).contains("mb exec"));
-        let output = f.run(&["exec", "--help"]);
-        assert_eq!(output.status.code(), Some(0));
-        assert_eq!(output.stdout, root.stdout);
-        assert!(output.stderr.is_empty());
-        let missing = f.run(&["exec"]);
-        assert!(!missing.status.success());
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("project.toml"));
-        usage_error(
-            &f,
-            &["exec", "app.wasm", "--entry"],
-            "--entry requires an export name",
-        );
-    }
+    let text = String::from_utf8_lossy(&root.stdout);
+    assert!(!text.contains("mb exec"));
+    assert!(text.contains("--engine"));
+    assert!(!f.run(&["exec", "a.wasm"]).status.success());
+    usage_error(&f, &["run", "--engine", "unknown"], "--engine requires");
+    usage_error(
+        &f,
+        &["run", "--engine", "wasmi", "--engine", "wasmi"],
+        "only be specified once",
+    );
     #[cfg(not(feature = "wasmtime"))]
-    {
-        assert!(!String::from_utf8_lossy(&root.stdout).contains("mb exec"));
-        for args in [&["exec", "--help"][..], &["exec", "app.wasm"]] {
-            usage_error(&f, args, "built without the wasmtime feature");
-        }
-    }
+    usage_error(
+        &f,
+        &["run", "--engine", "wasmtime"],
+        "built without the wasmtime feature",
+    );
 }
 
 #[test]

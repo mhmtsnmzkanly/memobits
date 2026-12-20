@@ -901,7 +901,7 @@ fn main() -> i32 {
     verify(&f, 0, 42, "borrowed list payload match");
     #[cfg(feature = "wasmtime")]
     {
-        let exec = f.run(&["exec", "h4.wasm"]);
+        let exec = f.run(&["run", "--engine", "wasmtime", "h4.wasm"]);
         assert!(
             exec.status.success() && exec.stderr.is_empty(),
             "wasmtime exec failed: {}",
@@ -991,7 +991,7 @@ fn main() -> i32 {
 
     #[cfg(feature = "wasmtime")]
     {
-        let exec = _capped_fixture.run(&["exec", "stress.wasm"]);
+        let exec = _capped_fixture.run(&["run", "--engine", "wasmtime", "stress.wasm"]);
         assert!(
             exec.status.success() && exec.stderr.is_empty(),
             "capped Wasmtime run failed: {}",

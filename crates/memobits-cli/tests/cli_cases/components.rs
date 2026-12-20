@@ -69,7 +69,7 @@ fn scalar_application_components_validate_and_execute() {
             _ => None,
         };
         assert_eq!(function.result, expected_type);
-        let component = f.run(&["exec", "component.wasm"]);
+        let component = f.run(&["run", "component.wasm"]);
         assert!(component.status.success(), "{source}: {component:?}");
         assert_eq!(component.stdout, expected.as_bytes(), "{source}");
         assert!(component.stderr.is_empty());
@@ -140,11 +140,18 @@ fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
     assert_eq!(write.result, None);
     #[cfg(feature = "wasmtime")]
     {
-        let missing = f.run(&["exec", "component.wasm"]);
+        let missing = f.run(&["run", "component.wasm"]);
         assert!(!missing.status.success());
         assert!(missing.stdout.is_empty());
         assert!(String::from_utf8_lossy(&missing.stderr).contains("--allow console"));
-        let exec = f.run(&["exec", "component.wasm", "--allow", "console"]);
+        let exec = f.run(&[
+            "run",
+            "--engine",
+            "wasmtime",
+            "component.wasm",
+            "--allow",
+            "console",
+        ]);
         assert!(exec.status.success(), "{exec:?}");
         assert!(exec.stderr.is_empty());
         assert_eq!(exec.stdout, b"Host i32: 42\nResult: i32(7)\n");
@@ -173,7 +180,7 @@ fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
         b"root-option-v1",
     );
     fs::write(f.0.join("mismatched.wasm"), corrupted).unwrap();
-    let run = f.run(&["exec", "mismatched.wasm"]);
+    let run = f.run(&["run", "--engine", "wasmtime", "mismatched.wasm"]);
     assert!(!run.status.success(), "{run:?}");
     assert!(run.stdout.is_empty());
     assert!(
@@ -197,10 +204,17 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
     );
     let build = f.run(&["build", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    let missing = f.run(&["exec", "component.wasm", "--entry", "missing"]);
+    let missing = f.run(&[
+        "run",
+        "--engine",
+        "wasmtime",
+        "component.wasm",
+        "--entry",
+        "missing",
+    ]);
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("missing function export"));
-    let trap = f.run(&["exec", "component.wasm"]);
+    let trap = f.run(&["run", "component.wasm"]);
     assert!(!trap.status.success());
     assert!(
         String::from_utf8_lossy(&trap.stderr).contains("assertion failed"),
@@ -217,7 +231,7 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
     );
     let build = f.run(&["build", "--output", "loop.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    let fuel = f.run(&["exec", "loop.wasm", "--fuel", "100"]);
+    let fuel = f.run(&["run", "--engine", "wasmtime", "loop.wasm", "--fuel", "100"]);
     assert!(!fuel.status.success());
     assert!(String::from_utf8_lossy(&fuel.stderr).contains("fuel exhausted"));
 }
@@ -253,7 +267,7 @@ fn component_checked_traps_and_stack_overflow_match_core() {
             assert!(build.status.success(), "{source}: {build:?}");
         }
         let core = f.run(&["run", "core.wasm"]);
-        let component = f.run(&["exec", "component.wasm"]);
+        let component = f.run(&["run", "component.wasm"]);
         assert!(!core.status.success(), "{source}: {core:?}");
         assert_eq!(component.status.code(), core.status.code(), "{source}");
         assert_eq!(component.stdout, core.stdout, "{source}");
@@ -279,7 +293,7 @@ fn component_build_remains_available_without_wasmtime_execution() {
     wasmparser::Validator::new()
         .validate_all(&fs::read(f.0.join("component.wasm")).unwrap())
         .unwrap();
-    let exec = f.run(&["exec", "component.wasm"]);
+    let exec = f.run(&["run", "component.wasm"]);
     assert!(!exec.status.success());
     assert!(String::from_utf8_lossy(&exec.stderr).contains("without the wasmtime feature"));
 }
@@ -333,11 +347,25 @@ fn scalar_library_component_exports_selected_functions_with_wit_names() {
         .unwrap();
     assert_eq!(add.call(&mut store, (19, 23)).unwrap(), (42,));
     add.post_return(&mut store).unwrap();
-    let exec = f.run(&["exec", "library.wasm", "--entry", "the-answer"]);
+    let exec = f.run(&[
+        "run",
+        "--engine",
+        "wasmtime",
+        "library.wasm",
+        "--entry",
+        "the-answer",
+    ]);
     assert!(exec.status.success(), "{exec:?}");
     assert_eq!(exec.stdout, b"Result: i32(42)\n");
     assert!(exec.stderr.is_empty());
-    let rejected = f.run(&["exec", "library.wasm", "--entry", "add-numbers"]);
+    let rejected = f.run(&[
+        "run",
+        "--engine",
+        "wasmtime",
+        "library.wasm",
+        "--entry",
+        "add-numbers",
+    ]);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("takes parameters"));
 }
@@ -430,7 +458,14 @@ fn library_string_component_uses_canonical_abi_and_cleans_results_after_repeated
     assert!(limited_round_trip
         .call(&mut limited_store, ("x".repeat(1024 * 1024),))
         .is_err());
-    let exec = f.run(&["exec", "strings.wasm", "--entry", "welcome"]);
+    let exec = f.run(&[
+        "run",
+        "--engine",
+        "wasmtime",
+        "strings.wasm",
+        "--entry",
+        "welcome",
+    ]);
     assert!(exec.status.success(), "{exec:?}");
     assert_eq!(
         exec.stdout,
@@ -557,7 +592,7 @@ fn application_string_component_exec_returns_utf8() {
     );
     let build = f.run(&["build", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    let run = f.run(&["exec", "app.wasm"]);
+    let run = f.run(&["run", "--engine", "wasmtime", "app.wasm"]);
     assert!(run.status.success(), "{run:?}");
     assert_eq!(
         run.stdout,
@@ -2814,11 +2849,11 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
     ]) {
         let component_name = name.replace('_', "-");
         for (command, artifact, entry) in [
-            ("run", "core.wasm", name),
-            ("exec", "core.wasm", name),
-            ("exec", "component.wasm", component_name.as_str()),
+            ("wasmi", "core.wasm", name),
+            ("wasmtime", "core.wasm", name),
+            ("wasmtime", "component.wasm", component_name.as_str()),
         ] {
-            let output = f.run(&[command, artifact, "--entry", entry]);
+            let output = f.run(&["run", "--engine", command, artifact, "--entry", entry]);
             assert!(
                 output.status.success(),
                 "{command} {artifact} {entry}: {output:?}"
@@ -2957,11 +2992,11 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
         optional.post_return(&mut store).unwrap();
     }
     for (command, artifact, entry) in [
-        ("run", "core.wasm", "maybeValue"),
-        ("exec", "core.wasm", "maybeValue"),
-        ("exec", "component.wasm", "maybe-value"),
+        ("wasmi", "core.wasm", "maybeValue"),
+        ("wasmtime", "core.wasm", "maybeValue"),
+        ("wasmtime", "component.wasm", "maybe-value"),
     ] {
-        let rejected = f.run(&[command, artifact, "--entry", entry]);
+        let rejected = f.run(&["run", "--engine", command, artifact, "--entry", entry]);
         assert!(!rejected.status.success());
         let diagnostic = String::from_utf8_lossy(&rejected.stderr);
         assert!(
@@ -2975,7 +3010,14 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
         b"library-v1\0maybe-value\0root-option-v1",
     );
     fs::write(f.0.join("duplicate-component.wasm"), duplicate).unwrap();
-    let output = f.run(&["exec", "duplicate-component.wasm", "--entry", "some"]);
+    let output = f.run(&[
+        "run",
+        "--engine",
+        "wasmtime",
+        "duplicate-component.wasm",
+        "--entry",
+        "some",
+    ]);
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("duplicate component outcome metadata")
@@ -2985,8 +3027,15 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
     let duplicate =
         memobits_runtime::with_custom_section(&bytes, memobits_entry_abi::LIBRARY_SECTION, b"");
     fs::write(f.0.join("duplicate-core.wasm"), duplicate).unwrap();
-    for command in ["run", "exec"] {
-        let output = f.run(&[command, "duplicate-core.wasm", "--entry", "some"]);
+    for command in ["wasmi", "wasmtime"] {
+        let output = f.run(&[
+            "run",
+            "--engine",
+            command,
+            "duplicate-core.wasm",
+            "--entry",
+            "some",
+        ]);
         assert!(!output.status.success());
         assert!(
             String::from_utf8_lossy(&output.stderr).contains("duplicate library export metadata")
@@ -3280,7 +3329,14 @@ fn component_host_then_trap_preserves_core_output_and_diagnostic() {
         assert!(build.status.success(), "{build:?}");
     }
     let core = f.run(&["run", "core.wasm", "--allow", "console"]);
-    let component = f.run(&["exec", "component.wasm", "--allow", "console"]);
+    let component = f.run(&[
+        "run",
+        "--engine",
+        "wasmtime",
+        "component.wasm",
+        "--allow",
+        "console",
+    ]);
     assert!(!core.status.success());
     assert_eq!(component.status.code(), core.status.code());
     assert_eq!(component.stdout, b"Host i32: 42\n");
@@ -3385,8 +3441,8 @@ fn component_standalone_options_match_source_and_core() {
         };
         assert!(matches!(resolve.types[id].kind, wit_parser::TypeDefKind::Option(ty) if ty == wit));
         let core = f.run(&["run", "core.wasm"]);
-        let core_exec = f.run(&["exec", "core.wasm"]);
-        let component = f.run(&["exec", "component.wasm"]);
+        let core_exec = f.run(&["run", "--engine", "wasmtime", "core.wasm"]);
+        let component = f.run(&["run", "component.wasm"]);
         for output in [&source_run, &core, &core_exec, &component] {
             assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
             assert_eq!(output.stdout, expected.as_bytes(), "{source}");
@@ -3454,8 +3510,8 @@ fn component_nested_scalar_options_match_source_core_and_component() {
         ));
 
         let core = f.run(&["run", "nested-core.wasm"]);
-        let core_exec = f.run(&["exec", "nested-core.wasm"]);
-        let component = f.run(&["exec", "nested-component.wasm"]);
+        let core_exec = f.run(&["run", "--engine", "wasmtime", "nested-core.wasm"]);
+        let component = f.run(&["run", "--engine", "wasmtime", "nested-component.wasm"]);
         for output in [&source_run, &core, &core_exec, &component] {
             assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
             assert_eq!(output.stdout, expected.as_bytes(), "{source}: {output:?}");
@@ -3477,8 +3533,8 @@ fn component_nested_scalar_options_match_source_core_and_component() {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
         }
-        let component = f.run(&["exec", "nested-component.wasm"]);
-        let core = f.run(&["exec", "nested-core.wasm"]);
+        let component = f.run(&["run", "--engine", "wasmtime", "nested-component.wasm"]);
+        let core = f.run(&["run", "--engine", "wasmtime", "nested-core.wasm"]);
         for output in [&component, &core] {
             assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
             assert_eq!(output.stdout, expected.as_bytes(), "{source}: {output:?}");
@@ -3559,8 +3615,14 @@ fn component_three_level_scalar_options_match_all_execution_modes() {
         for (mode, output) in [
             ("source", &source_run),
             ("run-core", &f.run(&["run", "deep-core.wasm"])),
-            ("exec-core", &f.run(&["exec", "deep-core.wasm"])),
-            ("component", &f.run(&["exec", "deep-component.wasm"])),
+            (
+                "exec-core",
+                &f.run(&["run", "--engine", "wasmtime", "deep-core.wasm"]),
+            ),
+            (
+                "component",
+                &f.run(&["run", "--engine", "wasmtime", "deep-component.wasm"]),
+            ),
         ] {
             assert_eq!(output.status.code(), Some(0), "{mode} {source}: {output:?}");
             assert_eq!(
@@ -3604,8 +3666,8 @@ fn component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_t
         for output in [
             f.run(&["run"]),
             f.run(&["run", "accepted-core.wasm"]),
-            f.run(&["exec", "accepted-core.wasm"]),
-            f.run(&["exec", "accepted-component.wasm"]),
+            f.run(&["run", "--engine", "wasmtime", "accepted-core.wasm"]),
+            f.run(&["run", "--engine", "wasmtime", "accepted-component.wasm"]),
         ] {
             assert_eq!(output.status.code(), Some(0), "{accepted}: {output:?}");
             assert_eq!(output.stdout, expected.as_bytes(), "{accepted}: {output:?}");
@@ -3760,7 +3822,7 @@ fn component_root_outcomes_match_source_and_core() {
             wit_parser::Type::F64
         };
         assert_eq!(result.ok, Some(expected_ok));
-        let exec = f.run(&["exec", "outcome.wasm"]);
+        let exec = f.run(&["run", "--engine", "wasmtime", "outcome.wasm"]);
         let core = f.run(&["run", "outcome-core.wasm"]);
         for output in [&source_run, &core, &exec] {
             assert!(output.status.success(), "{source}: {output:?}");
@@ -3802,10 +3864,10 @@ fn component_outcomes_preserve_derived_error_fields_and_identity() {
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
     for (artifact, command) in [
-        ("derived-core.wasm", "exec"),
-        ("derived-component.wasm", "exec"),
+        ("derived-core.wasm", "wasmtime"),
+        ("derived-component.wasm", "wasmtime"),
     ] {
-        let output = f.run(&[command, artifact]);
+        let output = f.run(&["run", "--engine", command, artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -3872,7 +3934,7 @@ fn component_outcomes_preserve_unit_enum_error_fields() {
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
     for artifact in ["enum-error-core.wasm", "enum-error-component.wasm"] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -3949,7 +4011,7 @@ fn component_outcomes_preserve_primitive_payload_enum_error_fields() {
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
     for artifact in ["variant-error-core.wasm", "variant-error-component.wasm"] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4031,10 +4093,10 @@ fn component_outcomes_transfer_string_error_fields_and_clean_them_in_post_return
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
     for (command, artifact) in [
-        ("exec", "string-error-core.wasm"),
-        ("exec", "string-error-component.wasm"),
+        ("wasmtime", "string-error-core.wasm"),
+        ("wasmtime", "string-error-component.wasm"),
     ] {
-        let output = f.run(&[command, artifact]);
+        let output = f.run(&["run", "--engine", command, artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4119,7 +4181,7 @@ fn component_outcomes_transfer_nested_record_error_fields_and_clean_them_in_post
     }
     let expected = "Result: Err(component-nested-error::main::Derived, code=17, detail.label=string(\"Zoë 東京 🌍\"), detail.count=u16(4), context=string(\"context\"))\n";
     for artifact in ["nested-error-core.wasm", "nested-error-component.wasm"] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4174,7 +4236,7 @@ fn component_outcomes_transfer_fixed_array_error_fields_and_clean_them_in_post_r
     }
     let expected = "Result: Err(component-array-error::main::Derived, code=18, items.0.label=string(\"Zoë 東京 🌍\"), items.0.count=u16(4), items.1.label=string(\"again\"), items.1.count=u16(5), context=string(\"context\"))\n";
     for artifact in ["array-error-core.wasm", "array-error-component.wasm"] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4231,7 +4293,7 @@ fn component_outcomes_transfer_primitive_list_error_fields_and_clean_them_in_pos
     }
     let expected = "Result: Err(component-list-error::main::Derived, code=12, detail.values=list([u32(10), u32(20)]))\n";
     for artifact in ["list-error-core.wasm", "list-error-component.wasm"] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4288,7 +4350,7 @@ fn component_outcomes_transfer_string_list_error_fields_and_clean_them_in_post_r
         "string-list-error-core.wasm",
         "string-list-error-component.wasm",
     ] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4347,7 +4409,7 @@ fn component_outcomes_transfer_nested_string_lists_and_clean_them_in_post_return
         "nested-list-error-core.wasm",
         "nested-list-error-component.wasm",
     ] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4424,7 +4486,7 @@ fn component_error_lists_support_sixteen_levels_and_clean_recursive_storage() {
         "deep-list-error-core.wasm",
         "deep-list-error-component.wasm",
     ] {
-        let output = f.run(&["exec", artifact]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4469,7 +4531,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         ("derived-core.wasm", "checked"),
         ("derived-component.wasm", "checked"),
     ] {
-        let output = f.run(&["exec", artifact, "--entry", entry]);
+        let output = f.run(&["run", "--engine", "wasmtime", artifact, "--entry", entry]);
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
@@ -4597,7 +4659,7 @@ fn component_optional_root_outcomes_match_source_and_core() {
             wit_parser::TypeDefKind::Option(_)
         ));
         let core = f.run(&["run", "core.wasm"]);
-        let component = f.run(&["exec", "optional.wasm"]);
+        let component = f.run(&["run", "--engine", "wasmtime", "optional.wasm"]);
         assert!(core.status.success(), "{source}: {core:?}");
         assert!(component.status.success(), "{source}: {component:?}");
         assert!(source_run.stderr.is_empty());
@@ -4691,7 +4753,7 @@ fn component_char_outcomes_match_source_and_core() {
         };
         assert_eq!(success, wit_parser::Type::Char);
         let core = f.run(&["run", "core.wasm"]);
-        let component = f.run(&["exec", "component.wasm"]);
+        let component = f.run(&["run", "component.wasm"]);
         assert!(core.status.success(), "{source}: {core:?}");
         assert!(component.status.success(), "{source}: {component:?}");
         assert!(source_run.stderr.is_empty());
@@ -4733,7 +4795,7 @@ fn component_root_outcome_checked_traps_match_core() {
             assert!(out.status.success(), "{source}: {out:?}");
         }
         let core = f.run(&["run", "core.wasm"]);
-        let component = f.run(&["exec", "component.wasm"]);
+        let component = f.run(&["run", "component.wasm"]);
         assert!(!core.status.success());
         assert_eq!(component.stderr, core.stderr, "{source}");
         assert!(String::from_utf8_lossy(&component.stderr).contains(message));
@@ -4780,7 +4842,7 @@ fn component_root_outcome_reuses_instance_and_rejects_duplicate_metadata() {
         b"root-error-v1",
     );
     fs::write(f.0.join("duplicate.wasm"), duplicate).unwrap();
-    let output = f.run(&["exec", "duplicate.wasm"]);
+    let output = f.run(&["run", "--engine", "wasmtime", "duplicate.wasm"]);
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(
@@ -4906,7 +4968,7 @@ fn aggregate_application_results_agree_across_engines() {
         for args in [
             &["run"][..],
             #[cfg(feature = "wasmtime")]
-            &["exec"][..],
+            &["run", "--engine", "wasmtime"][..],
         ] {
             let out = f.run(args);
             assert!(out.status.success(), "{source}: {out:?}");
@@ -4919,7 +4981,7 @@ fn aggregate_application_results_agree_across_engines() {
         {
             let build = f.run(&["build", "--output", "values.wasm"]);
             assert!(build.status.success(), "{source}: {build:?}");
-            let out = f.run(&["exec", "values.wasm"]);
+            let out = f.run(&["run", "--engine", "wasmtime", "values.wasm"]);
             assert!(out.status.success(), "{source}: {out:?}");
             assert_eq!(
                 String::from_utf8(out.stdout).unwrap(),

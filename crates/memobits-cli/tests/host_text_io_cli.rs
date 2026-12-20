@@ -49,7 +49,9 @@ fn console_text_io_preserves_utf8_line_endings_and_eof_across_execution_modes() 
     {
         let exec = fixture.run_with_stdin(
             &[
-                "exec",
+                "run",
+                "--engine",
+                "wasmtime",
                 "core.wasm",
                 "--project",
                 "project.toml",
@@ -64,7 +66,9 @@ fn console_text_io_preserves_utf8_line_endings_and_eof_across_execution_modes() 
         assert!(component_build.status.success(), "{component_build:?}");
         let component = fixture.run_with_stdin(
             &[
-                "exec",
+                "run",
+                "--engine",
+                "wasmtime",
                 "text.component.wasm",
                 "--project",
                 "project.toml",
@@ -98,13 +102,17 @@ fn console_text_io_rejects_invalid_and_truncated_utf8() {
         let component_build = fixture.run(&["build", "--output", "text.component.wasm"]);
         assert!(component_build.status.success(), "{component_build:?}");
         modes.push(vec![
-            "exec".to_owned(),
+            "run".to_owned(),
+            "--engine".to_owned(),
+            "wasmtime".to_owned(),
             "core.wasm".to_owned(),
             "--project".to_owned(),
             "project.toml".to_owned(),
         ]);
         modes.push(vec![
-            "exec".to_owned(),
+            "run".to_owned(),
+            "--engine".to_owned(),
+            "wasmtime".to_owned(),
             "text.component.wasm".to_owned(),
             "--project".to_owned(),
             "project.toml".to_owned(),

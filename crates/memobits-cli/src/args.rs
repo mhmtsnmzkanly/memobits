@@ -51,7 +51,7 @@ pub(super) fn take_project(
     Ok(())
 }
 
-/// The `--fuel N` and `--no-fuel-limit` options shared by run, exec and test.
+/// The `--fuel N` and `--no-fuel-limit` options shared by run and test.
 #[derive(Default)]
 pub(super) struct FuelArgs {
     limit: Option<u64>,

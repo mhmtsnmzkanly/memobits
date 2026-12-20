@@ -131,9 +131,16 @@ fn masterclass_task_list_matches_transcript() {
         ][..],
         &["run", wasm, "--allow", "console"],
         #[cfg(feature = "wasmtime")]
-        &["exec", wasm, "--allow", "console"],
+        &["run", "--engine", "wasmtime", wasm, "--allow", "console"],
         #[cfg(feature = "wasmtime")]
-        &["exec", component.to_str().unwrap(), "--allow", "console"],
+        &[
+            "run",
+            "--engine",
+            "wasmtime",
+            component.to_str().unwrap(),
+            "--allow",
+            "console",
+        ],
     ] {
         let output = run_with_stdin(args, &input);
         assert_eq!(artifact_stdout(args[0], &output), expected, "{args:?}");

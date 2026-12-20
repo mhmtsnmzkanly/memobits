@@ -19,11 +19,11 @@ fn compare(f: &Fixture, project: &str, expected: u32, fixed: bool) {
         assert_fixed_layout(&bytes, 1);
     }
     for command in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
-        let out = f.run(&[command, &artifact]);
+        let out = f.run(&["run", "--engine", command, &artifact]);
         assert!(out.status.success(), "{project} {command}: {out:?}");
         assert!(out.stderr.is_empty(), "{out:?}");
         assert_eq!(

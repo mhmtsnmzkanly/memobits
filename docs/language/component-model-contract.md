@@ -84,9 +84,9 @@ world root {
 The shipped application Component supports zero-argument entries with scalar,
 Unit, primitive `T?`, scalar options through thirty-two levels, and supported
 `T ! Error` / `T ?! Error` results. A component validator and independent WIT
-decoder check the actual export and type; `mb exec` invokes supported
+decoder check the actual export and type; `mb run` invokes supported
 Components for comparison with core Wasm.
-`mb run` and `mb test` continue to use Wasmi; `mb exec` uses Wasmtime. A
+Source runs and tests default to Wasmi. Components run with Wasmtime. A
 component without a supported `main`, with a wrong signature, or supplied to
 an unsupported command must produce a clear error before guest execution.
 
@@ -99,7 +99,7 @@ must be bool, char, integer or float; outcomes support root `Error` and
 supported derived errors while preserving public fields and concrete identity.
 Deterministic WIT names and ordering apply. A host can call parameterized
 exports with up to 16 flattened canonical parameters; larger flat signatures
-are rejected. `mb exec` invokes supported zero-argument exports; parameterized
+are rejected. `mb run` invokes supported zero-argument exports; parameterized
 library exports are called by an external Component host.
 Type exports and unsupported signatures remain gated. Application and library selection, export aliases, visibility,
 and failure atomicity must continue to follow the existing artifact contract.

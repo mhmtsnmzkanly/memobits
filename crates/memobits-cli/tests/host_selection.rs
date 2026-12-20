@@ -99,17 +99,20 @@ permissions.required = ["console"]
     assert_eq!(allowed.stdout, b"Host i32: 1\nResult: i32(42)\n");
     fs::remove_file(f.0.join("project.toml")).unwrap();
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
-        let refused = f.run(&[engine, file]);
+        let refused = f.run(&["run", "--engine", engine, file]);
         assert!(!refused.status.success());
         assert!(refused.stdout.is_empty());
         assert!(String::from_utf8_lossy(&refused.stderr).contains("--allow console"));
-        let result = f.run(&[engine, file, "--allow", "all"]);
+        let result = f.run(&["run", "--engine", engine, file, "--allow", "all"]);
         assert_eq!(result.stdout, allowed.stdout);
-        assert!(!f.run(&[engine, file, "--allow", "bogus"]).status.success());
+        assert!(!f
+            .run(&["run", "--engine", engine, file, "--allow", "bogus"])
+            .status
+            .success());
     }
     fs::write(
         path.with_extension("json"),
@@ -209,7 +212,11 @@ fn a_flattened_external_closure_needs_only_the_outer_locator() {
     assert!(build.status.success(), "{build:?}");
     assert!(!f.0.join("linked.wasm.dependencies").exists());
     #[cfg(feature = "wasmtime")]
-    assert_eq!(f.run(&["exec", "linked.wasm"]).stdout, b"Result: i32(42)\n");
+    assert_eq!(
+        f.run(&["run", "--engine", "wasmtime", "linked.wasm"])
+            .stdout,
+        b"Result: i32(42)\n"
+    );
     let json = fs::read_to_string(f.0.join("outer.json")).unwrap();
     f.write("outer.json", json.replace("outer.wasm", "other.wasm"));
     assert!(!f.run(&["build", "--core"]).status.success());
@@ -282,11 +289,14 @@ fn main() -> i32 {
     let built = f.run(&["build", "--core"]);
     assert!(built.status.success(), "{built:?}");
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
-        for mut args in [vec![engine], vec![engine, "target/cli/maybe.wasm"]] {
+        for mut args in [
+            vec!["run", "--engine", engine],
+            vec!["run", "--engine", engine, "target/cli/maybe.wasm"],
+        ] {
             let denied = f.run(&args);
             assert_eq!(denied.stdout, b"Result: i32(42)\n", "{denied:?}");
             args.extend(["--allow", "console"]);
@@ -302,12 +312,20 @@ fn main() -> i32 {
         let built = f.run(&["build", "--output", "component.wasm"]);
         assert!(built.status.success(), "{built:?}");
         assert_eq!(
-            f.run(&["exec", "component.wasm"]).stdout,
+            f.run(&["run", "--engine", "wasmtime", "component.wasm"])
+                .stdout,
             b"Result: i32(42)\n"
         );
         assert_eq!(
-            f.run(&["exec", "component.wasm", "--allow", "console"])
-                .stdout,
+            f.run(&[
+                "run",
+                "--engine",
+                "wasmtime",
+                "component.wasm",
+                "--allow",
+                "console"
+            ])
+            .stdout,
             b"Host i32: 9\nResult: i32(10)\n"
         );
     }
@@ -770,16 +788,16 @@ fn main() -> i32 {
         let out = f.run(&build);
         assert!(out.status.success(), "{out:?}");
         for engine in [
-            "run",
+            "wasmi",
             #[cfg(feature = "wasmtime")]
-            "exec",
+            "wasmtime",
         ] {
-            if component && engine == "run" {
+            if component && engine == "wasmi" {
                 continue;
             }
-            let denied = f.run(&[engine, file]);
+            let denied = f.run(&["run", "--engine", engine, file]);
             assert_eq!(denied.stdout, b"Result: i32(1)\n", "{denied:?}");
-            let granted = f.run(&[engine, file, "--allow", "console"]);
+            let granted = f.run(&["run", "--engine", engine, file, "--allow", "console"]);
             assert_eq!(
                 granted.stdout, b"Host i32: 7\nHost i32: 8\nResult: i32(42)\n",
                 "{granted:?}"
@@ -848,11 +866,14 @@ fn main() -> i32 {
 }"#,
     );
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
-        let out = f.run_with_stdin(&[engine, "--allow", "console"], b"A\nB\n");
+        let out = f.run_with_stdin(
+            &["run", "--engine", engine, "--allow", "console"],
+            b"A\nB\n",
+        );
         assert_eq!(out.stdout, b"ABBResult: i32(42)\n", "{out:?}");
     }
 }
@@ -885,9 +906,9 @@ fn cli_services_preserve_streams_and_require_both_file_grants() {
     let f = Fixture::new("cli-services");
     f.write("project.toml","[package]\nname='files'\n[host.cli]\nentry='main::main'\npermissions.required=['console','fs_write']\n");
     for command in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
         for op in ["move", "rename"] {
             f.write(
@@ -902,7 +923,15 @@ fn cli_services_preserve_streams_and_require_both_file_grants() {
                 ),
             );
             f.write("in", "keep");
-            let base = [command, "--allow", "console", "--allow-write", "target=out"];
+            let base = [
+                "run",
+                "--engine",
+                command,
+                "--allow",
+                "console",
+                "--allow-write",
+                "target=out",
+            ];
             let denied = f.run(&base);
             assert!(denied.status.success(), "{denied:?}");
             assert_eq!(denied.stdout, b"abc\nd\nResult: u32(0)\n");
@@ -921,6 +950,8 @@ fn cli_services_preserve_streams_and_require_both_file_grants() {
             assert_eq!(f.run(&base).stdout, b"Result: u32(0)\n");
             assert!(f.0.join("out").exists());
             let delete = f.run(&[
+                "run",
+                "--engine",
                 command,
                 "--allow",
                 "console",
@@ -1004,9 +1035,20 @@ fn component_package_permissions_must_be_covered_by_the_root() {
             assert!(build.status.success(), "{build:?}");
             #[cfg(feature = "wasmtime")]
             {
-                assert!(!f.run(&["exec", "linked.wasm"]).status.success());
+                assert!(!f
+                    .run(&["run", "--engine", "wasmtime", "linked.wasm"])
+                    .status
+                    .success());
                 assert_eq!(
-                    f.run(&["exec", "linked.wasm", "--allow", "console"]).stdout,
+                    f.run(&[
+                        "run",
+                        "--engine",
+                        "wasmtime",
+                        "linked.wasm",
+                        "--allow",
+                        "console"
+                    ])
+                    .stdout,
                     b"Host i32: 7\nResult: i32(42)\n"
                 );
             }

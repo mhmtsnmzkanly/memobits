@@ -57,7 +57,7 @@ def validate(root, artifact):
     for label, args in (
         ("source", ("run", "--project", project)),
         ("Wasmi", ("run", artifact)),
-        ("Wasmtime", ("exec", artifact)),
+        ("Wasmtime", ("run", "--engine", "wasmtime", artifact)),
     ):
         actual = run(*args, "--allow", "console")
         if actual != expected:

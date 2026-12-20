@@ -6,7 +6,7 @@ with Wasmtime from the repository root:
 ```sh
 artifact_dir=$(mktemp -d)
 target/debug/mb build --project examples/topics/component/project.toml --output "$artifact_dir/component.wasm"
-target/debug/mb exec "$artifact_dir/component.wasm"
+target/debug/mb run "$artifact_dir/component.wasm"
 ```
 
 The same project explicitly exports a zero-argument scalar library function
@@ -15,7 +15,7 @@ and select the normalized WIT export:
 
 ```sh
 target/debug/mb build --lib --project examples/topics/component/project.toml --output "$artifact_dir/library.wasm"
-target/debug/mb exec "$artifact_dir/library.wasm" --entry library-answer
+target/debug/mb run "$artifact_dir/library.wasm" --entry library-answer
 ```
 
 The manifest also exports `library-optional`, `library-result` and
@@ -24,7 +24,7 @@ The manifest also exports `library-optional`, `library-result` and
 check `Some`, `Err` and `Ok(None)`. Build the component with the same command
 above; the CLI runner only calls zero-argument exports, so a Component host
 must supply arguments to exercise these three functions. The zero-argument
-`library-answer` run above remains executable with `mb exec`.
+`library-answer` run above remains executable with `mb run`.
 
 It also exports `library-prefix`, which takes `borrow string` and a byte
 endpoint and returns `(borrow string)? from text`. Its WIT type is
@@ -45,7 +45,7 @@ artifact intact. Other tests cover normalized name collisions, the reserved
 outcome name `types`, deterministic builds and mismatches between the
 outcome marker and the exported WIT result.
 
-`mb run` and `mb test` continue to use core Wasm.
+Source runs and tests use Core. Artifact runs select the engine by encoding.
 Recognized compiler-generated traps retain source diagnostics; unrecognized
 component traps use the generic Wasmtime diagnostic.
 

@@ -43,7 +43,7 @@ expressions, one per line:
 printf '(+ 10 20)\n42\nexit\n' | cargo run -p memobits-cli -- run --project examples/apps/repl/project.toml --allow console
 cargo run -p memobits-cli -- build --core --project examples/apps/repl/project.toml
 cargo run -p memobits-cli -- run examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt
-cargo run -p memobits-cli -- exec examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt
+cargo run -p memobits-cli -- run --engine wasmtime examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt
 ```
 
 Run the standalone Wasm artifact with `--allow console` to grant console access.

@@ -256,7 +256,9 @@ fn main() -> i32 {
     #[cfg(feature = "wasmtime")]
     {
         let wasmtime = fixture.run(&[
-            "exec",
+            "run",
+            "--engine",
+            "wasmtime",
             "write-str.wasm",
             "--project",
             "project.toml",
@@ -276,7 +278,7 @@ fn main() -> i32 {
 
     #[cfg(feature = "wasmtime")]
     {
-        let no_project_exec = fixture.run(&["exec", "write-str.wasm"]);
+        let no_project_exec = fixture.run(&["run", "--engine", "wasmtime", "write-str.wasm"]);
         assert!(!no_project_exec.status.success(), "{no_project_exec:?}");
         assert!(no_project_exec.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&no_project_exec.stderr);
@@ -340,7 +342,9 @@ fn main() -> i32 {
     #[cfg(feature = "wasmtime")]
     {
         let wasmtime = fixture.run(&[
-            "exec",
+            "run",
+            "--engine",
+            "wasmtime",
             "no-alloc-borrow.wasm",
             "--project",
             "project.toml",
@@ -388,7 +392,9 @@ fn write_str_owned_static_literal_works_with_alloc_false() {
     #[cfg(feature = "wasmtime")]
     {
         let wasmtime = fixture.run(&[
-            "exec",
+            "run",
+            "--engine",
+            "wasmtime",
             "no-alloc-owned.wasm",
             "--project",
             "project.toml",
@@ -610,7 +616,9 @@ fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
     {
         let wasmtime = fixture.run_with_stdin(
             &[
-                "exec",
+                "run",
+                "--engine",
+                "wasmtime",
                 "read-line.wasm",
                 "--project",
                 "project.toml",
@@ -739,7 +747,9 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
     {
         let wasmtime = fixture.run_with_stdin(
             &[
-                "exec",
+                "run",
+                "--engine",
+                "wasmtime",
                 "sized.wasm",
                 "--project",
                 "project.toml",
@@ -856,7 +866,9 @@ fn view_str_processes_alloc_free_input_across_engines() {
         {
             let wasmtime = fixture.run_with_stdin(
                 &[
-                    "exec",
+                    "run",
+                    "--engine",
+                    "wasmtime",
                     "view.wasm",
                     "--project",
                     "project.toml",
@@ -904,9 +916,9 @@ fn view_str_keeps_its_buffer_borrowed_and_checks_the_receiver() {
 
 fn engines() -> &'static [&'static str] {
     &[
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ]
 }
 
@@ -939,7 +951,10 @@ fn main() -> i32 {
     let build = f.run(&["build", "--core", "--output", "streams.wasm"]);
     assert!(build.status.success(), "{build:?}");
     for &engine in engines() {
-        for mut args in [vec![engine], vec![engine, "streams.wasm"]] {
+        for mut args in [
+            vec!["run", "--engine", engine],
+            vec!["run", "--engine", engine, "streams.wasm"],
+        ] {
             args.extend(["--allow", "console", "--exit-code"]);
             let out = f.run(&args);
             assert_eq!(out.status.code(), Some(17), "{out:?}");
@@ -973,7 +988,7 @@ fn main() -> i32 {
 "#,
     );
     for &engine in engines() {
-        let out = f.run(&[engine]);
+        let out = f.run(&["run", "--engine", engine]);
         assert_eq!(out.stdout, b"Result: i32(42)\n", "{out:?}");
         assert!(out.stderr.is_empty(), "{out:?}");
     }
@@ -996,7 +1011,7 @@ fn exit_code_is_opt_in_bounded_and_handles_returned_errors() {
     ] {
         f.write("src/main.mb", entry);
         for &engine in engines() {
-            let out = f.run(&[engine, "--exit-code"]);
+            let out = f.run(&["run", "--engine", engine, "--exit-code"]);
             assert_eq!(out.status.code(), Some(code), "{entry} {out:?}");
             assert!(
                 out.stdout.is_empty() && out.stderr.is_empty(),

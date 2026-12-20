@@ -2,9 +2,9 @@ mod common;
 use common::Fixture;
 
 const ENGINES: &[&str] = if cfg!(feature = "wasmtime") {
-    &["run", "exec"]
+    &["wasmi", "wasmtime"]
 } else {
-    &["run"]
+    &["wasmi"]
 };
 
 #[test]
@@ -64,7 +64,7 @@ fn main() -> i32 { show("a".concat("b")) + show("c") }"#,
                     "{source}: {}",
                     String::from_utf8_lossy(&build.stderr)
                 );
-                let run = f.run(&[engine, &f.app_path(), "--allow", "console", "--fuel", "1000000"]);
+                let run = f.run(&["run","--engine",engine, &f.app_path(), "--allow", "console", "--fuel", "1000000"]);
                 assert_eq!(run.status.success(), success, "{source}: {run:?}");
                 if let Some(before) = &reference {
                     assert_eq!(&run, before, "{source}: {flags:?}");
@@ -120,7 +120,14 @@ fn main() -> i32 {{
             let run = |flags: &[&str]| {
                 let build = f.run(flags);
                 assert!(build.status.success(), "{build:?}");
-                f.run(&[engine, &f.app_path(), "--allow", "console"])
+                f.run(&[
+                    "run",
+                    "--engine",
+                    engine,
+                    &f.app_path(),
+                    "--allow",
+                    "console",
+                ])
             };
             let baseline = run(&["build", "--core"]);
             assert_eq!(baseline.status.success(), divisor != 0, "{baseline:?}");
@@ -158,7 +165,7 @@ fn main() -> i32 {
             let run = |flags: &[&str]| {
                 let build = f.run(flags);
                 assert!(build.status.success(), "{build:?}");
-                f.run(&[engine, &f.app_path()])
+                f.run(&["run", "--engine", engine, &f.app_path()])
             };
             let before = run(&["build", "--core"]);
             if policy.ends_with('1') {
@@ -202,7 +209,7 @@ fn main() -> i32 {{ descend({depth}) }}
             let run = |flags: &[&str]| {
                 let build = f.run(flags);
                 assert!(build.status.success(), "{build:?}");
-                f.run(&[engine, &f.app_path()])
+                f.run(&["run", "--engine", engine, &f.app_path()])
             };
             let before = run(&["build", "--core"]);
             if depth == 2 {
@@ -268,7 +275,7 @@ pub fn answer() -> i32 {
                 assert_eq!(wit.worlds[world].exports.len(), 2);
             }
             for &engine in ENGINES {
-                if component && engine == "run" {
+                if component && engine == "wasmi" {
                     continue;
                 }
                 let entry = if component {
@@ -276,7 +283,7 @@ pub fn answer() -> i32 {
                 } else {
                     "the_answer"
                 };
-                let output = f.run(&[engine, "lib.wasm", "--entry", entry]);
+                let output = f.run(&["run", "--engine", engine, "lib.wasm", "--entry", entry]);
                 assert!(output.status.success(), "{output:?}");
                 assert!(
                     String::from_utf8_lossy(&output.stdout).contains("42"),
@@ -338,7 +345,7 @@ fn main() -> i32 {{
                 size = Some(bytes);
             }
             for &engine in ENGINES {
-                let result = project.run(&[engine, &project.app_path()]);
+                let result = project.run(&["run", "--engine", engine, &project.app_path()]);
                 assert!(result.status.success(), "{ty} {result:?}");
                 assert!(
                     String::from_utf8_lossy(&result.stdout).contains("i32(42)"),

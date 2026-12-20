@@ -23,9 +23,9 @@ cargo run -p memobits-cli -- run --project examples/guide/project.toml
 artifact_dir=$(mktemp -d)
 cargo run -p memobits-cli -- build --core --project examples/guide/project.toml --output "$artifact_dir/guide.wasm"
 cargo run -p memobits-cli -- run "$artifact_dir/guide.wasm"
-cargo run -p memobits-cli -- exec "$artifact_dir/guide.wasm"
+cargo run -p memobits-cli -- run --engine wasmtime "$artifact_dir/guide.wasm"
 cargo run -p memobits-cli -- build --project examples/guide/project.toml --output "$artifact_dir/guide-component.wasm"
-cargo run -p memobits-cli -- exec "$artifact_dir/guide-component.wasm"
+cargo run -p memobits-cli -- run "$artifact_dir/guide-component.wasm"
 ```
 
 ## Handling collection allocation failures
@@ -86,7 +86,7 @@ it with the same report. `mb check` type-checks every module and every test;
 
 ## Expected output
 
-Source, standalone core Wasm, and Wasmtime `exec` runs print exactly the following on stdout, with empty stderr. `crates/memobits-cli/tests/examples_documented.rs` checks the source and standalone core Wasm runs (via Wasmi) together with the test summary above, while Wasmtime `exec` parity is checked by `.github/scripts/cli-smoke.sh` and `.github/scripts/example-ci.py`. For reproducible multi-package dependency builds, use `mb lock` and `--locked` (see [binary-package](../apps/binary-package/README.md)).
+Source, standalone core Wasm, and explicit Wasmtime runs print exactly the following on stdout, with empty stderr. `crates/memobits-cli/tests/examples_documented.rs` checks the source and standalone core Wasm runs (via Wasmi) together with the test summary above, while explicit Wasmtime parity is checked by `.github/scripts/cli-smoke.sh` and `.github/scripts/example-ci.py`. For reproducible multi-package dependency builds, use `mb lock` and `--locked` (see [binary-package](../apps/binary-package/README.md)).
 
 ```text
 Result: Ok(i32(42))
@@ -102,7 +102,7 @@ shapes documented by the Component Model contract. Direct WIT strings, nested
 lists through sixteen levels, supported records, enums, and fixed arrays use
 canonical adapters with guest-owned copies and cleanup. Other aggregate shapes,
 deeper nested lists, unsupported enum payloads, and unsupported derived-error
-fields remain gated. `mb run` and `mb test` use zero-argument exports; `mb exec`
+fields remain gated. The runners call zero-argument exports. `mb run`
 also invokes supported Components.
 
 ## Editor support

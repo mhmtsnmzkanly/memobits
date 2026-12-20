@@ -591,7 +591,7 @@ fn main() -> i32 {
 
     #[cfg(feature = "wasmtime")]
     {
-        let exec = f.run(&["exec", "cross-anon-enum.wasm"]);
+        let exec = f.run(&["run", "--engine", "wasmtime", "cross-anon-enum.wasm"]);
         assert!(
             exec.status.success(),
             "Wasmtime run failed: {}",

@@ -106,7 +106,7 @@ Run it from the repository root with input piped or redirected:
 printf 'pattern: (a|b)*c\ntext: aababc\n' | cargo run -p memobits-cli -- run --project examples/apps/regex-dfa/project.toml --allow console
 cargo run -p memobits-cli -- build --core --project examples/apps/regex-dfa/project.toml
 cargo run -p memobits-cli -- run examples/apps/regex-dfa/target/cli/regex-dfa.wasm --allow console < input.txt
-cargo run -p memobits-cli -- exec examples/apps/regex-dfa/target/cli/regex-dfa.wasm --allow console < input.txt
+cargo run -p memobits-cli -- run --engine wasmtime examples/apps/regex-dfa/target/cli/regex-dfa.wasm --allow console < input.txt
 ```
 
 Run the standalone Wasm artifact with `--allow console` to grant console access.

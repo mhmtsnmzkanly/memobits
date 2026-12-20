@@ -390,7 +390,7 @@ test fn component_char_outcome_facts() {
 // Component library exports can use these primitive result shapes with up to
 // 16 owned scalar parameters; outcomes require exact root Error. See
 // ../topics/component/README.md for the manifest
-// export setup; `mb exec` can select only zero-argument exports, so an external
+// export setup; `mb run` can select only zero-argument exports, so an external
 // Component host must pass arguments to call the parameterized examples.
 fn library_option(value: i32) -> i32? {
     if value >= 0 { Some(value) } else { None }

@@ -3,23 +3,20 @@ use memobits_runner::{display_run_value, Engine, Launch};
 use memobits_runtime::RunOptions;
 use std::{env, path::PathBuf, process::ExitCode};
 
-#[cfg(not(feature = "wasmtime"))]
-const HELP: &str = "Usage: mb-runtime run FILE.wasm [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
-#[cfg(feature = "wasmtime")]
-const HELP: &str = "Usage: mb-runtime run|exec FILE.wasm [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
-
+const HELP: &str = "Usage: mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
 fn execute() -> Result<u8, String> {
     let mut args = env::args_os().skip(1);
-    let exec = match args.next().as_deref().and_then(|s| s.to_str()) {
-        Some("run") => false,
-        #[cfg(feature = "wasmtime")]
-        Some("exec") => true,
+    match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("run") => (),
         Some("-h" | "--help") => {
             println!("{HELP}");
             return Ok(0);
         }
         _ => return Err(HELP.into()),
     };
+    let mut arguments = args.collect();
+    let engine = Engine::take(&mut arguments).map_err(|e| e.to_string())?;
+    let mut args = arguments.into_iter();
     let path = PathBuf::from(args.next().ok_or(HELP)?);
     if matches!(path.to_str(), Some("--help" | "-h")) && args.next().is_none() {
         println!("{HELP}");
@@ -58,16 +55,6 @@ fn execute() -> Result<u8, String> {
         fuel: fuel.unwrap_or(Some(memobits_runtime::DEFAULT_FUEL)),
     };
     let entry = entry.as_deref().unwrap_or("main");
-    let engine = if exec {
-        #[cfg(feature = "wasmtime")]
-        {
-            Engine::Wasmtime
-        }
-        #[cfg(not(feature = "wasmtime"))]
-        unreachable!()
-    } else {
-        Engine::Interpreter
-    };
     let value = launch
         .run(&path, entry, engine, &options)
         .map_err(|e| e.to_string())?;

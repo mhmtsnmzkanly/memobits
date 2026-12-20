@@ -91,7 +91,7 @@ the raw samples and setup times.
 
 For the same CLI manifest, replace the body of `fn main() -> i32` with
 each expression below. Build with `mb build --core --strip --output out.wasm`.
-On `737c949`, `mb run out.wasm` and `mb exec out.wasm` produced
+On `737c949`, `mb run out.wasm` and `mb run --engine wasmtime out.wasm` produced
 `i32(42)` for every row. These are standalone Core Wasm sizes.
 
 | Body | Bytes |

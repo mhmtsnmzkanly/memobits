@@ -19,13 +19,12 @@ target/debug/mb run --project examples/topics/numeric/project.toml
 ```
 
 Build the same program as a standalone Wasm file and run it with either
-engine. The default CLI includes Wasmi (`run` and `test`) and Wasmtime
-(`exec`). A light build with `--no-default-features` omits Wasmtime.
+engine. The CLI uses Wasmi for source, tests and Core. Components select Wasmtime automatically. A light build with `--no-default-features` omits Wasmtime.
 
 ```sh
 target/debug/mb build --core --project examples/topics/numeric/project.toml --output target/numeric.wasm
 target/debug/mb run target/numeric.wasm
-target/debug/mb exec target/numeric.wasm
+target/debug/mb run --engine wasmtime target/numeric.wasm
 ```
 
 For library exports, inspect the numeric project's `[exports]` table with
@@ -59,7 +58,7 @@ and the tests that check their output.
   implement `KeyEquality` and use `EqSet` or `EqMap`.
 - [ByteView and ByteCursor](crates/memobits-core/byte-io.md) operate on fixed
   byte arrays without imports or host permissions.
-- `mb exec` can also run supported WebAssembly Components. For result
+- `mb run` can also run supported WebAssembly Components. For result
   shapes, including nested scalar options and supported derived errors,
   see the [Component contract](docs/language/component-model-contract.md)
   and [runnable example](examples/topics/component/README.md).
@@ -90,7 +89,7 @@ and the tests that check their output.
 | `memobits-package-abi` | Private package interface metadata for Wasm dependencies |
 | `memobits-host` | Native providers, startup grants and versioned WIT host mappings |
 | `memobits-runtime` | Wasmi and Wasmtime execution, import validation and engine bindings |
-| `memobits-runner` | Shared artifact loader and standalone `mb-runtime run` and `exec` |
+| `memobits-runner` | Shared artifact loader and standalone `mb-runtime run` |
 | `memobits-cli` | The `mb` command |
 
 ## Development

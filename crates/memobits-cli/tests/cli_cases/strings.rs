@@ -910,11 +910,11 @@ fn core_string_entry_copies_owned_utf8_on_both_engines() {
         let build = f.run(&["build", "--core", "--output", "text.wasm"]);
         assert!(build.status.success(), "{build:?}");
         for command in [
-            "run",
+            "wasmi",
             #[cfg(feature = "wasmtime")]
-            "exec",
+            "wasmtime",
         ] {
-            let run = f.run(&[command, "text.wasm"]);
+            let run = f.run(&["run", "--engine", command, "text.wasm"]);
             assert!(run.status.success(), "{run:?}");
             assert_eq!(
                 String::from_utf8(run.stdout).unwrap(),

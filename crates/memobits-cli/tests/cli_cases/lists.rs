@@ -969,7 +969,7 @@ fn main() -> i32 {
 
     #[cfg(feature = "wasmtime")]
     {
-        let exec = f.run(&["exec", "insert-remove.wasm"]);
+        let exec = f.run(&["run", "--engine", "wasmtime", "insert-remove.wasm"]);
         assert!(exec.status.success(), "{exec:?}");
         assert_eq!(exec.stdout, source.stdout);
     }
@@ -1018,7 +1018,7 @@ fn list_insert_and_remove_bounds_traps_on_both_engines() {
 
         #[cfg(feature = "wasmtime")]
         {
-            let exec = f.run(&["exec", &wasm_name]);
+            let exec = f.run(&["run", "--engine", "wasmtime", &wasm_name]);
             assert!(!exec.status.success(), "{name}: expected Wasmtime trap");
             assert!(
                 String::from_utf8_lossy(&exec.stderr).contains("array index out of bounds"),

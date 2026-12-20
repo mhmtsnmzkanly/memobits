@@ -4,7 +4,7 @@ use std::fs;
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn exec_matches_run_for_unused_externref_table() {
+fn wasmtime_matches_wasmi_for_unused_externref_table() {
     let f = Fixture::new("memobits-cli");
     // (module (table 1 externref) (func (export "main") (result i32) i32.const 42))
     let bytes: &[u8] = &[
@@ -17,7 +17,7 @@ fn exec_matches_run_for_unused_externref_table() {
     ];
     fs::write(f.0.join("externref.wasm"), bytes).unwrap();
     let run = f.run(&["run", "externref.wasm"]);
-    let exec = f.run(&["exec", "externref.wasm"]);
+    let exec = f.run(&["run", "--engine", "wasmtime", "externref.wasm"]);
     for output in [&run, &exec] {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, b"Result: i32(42)\n");
@@ -28,7 +28,7 @@ fn exec_matches_run_for_unused_externref_table() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn exec_matches_run_for_the_same_outcome_artifact() {
+fn wasmtime_matches_wasmi_for_the_same_outcome_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -40,7 +40,7 @@ fn exec_matches_run_for_the_same_outcome_artifact() {
         .status
         .success());
     let run = f.run(&["run", "app.wasm"]);
-    let exec = f.run(&["exec", "app.wasm"]);
+    let exec = f.run(&["run", "--engine", "wasmtime", "app.wasm"]);
     assert!(exec.status.success(), "{exec:?}");
     assert_eq!(exec.stdout, b"Result: Ok(i32(42))\n");
     assert_eq!(exec.stdout, run.stdout);
@@ -50,7 +50,7 @@ fn exec_matches_run_for_the_same_outcome_artifact() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn exec_parity_for_outcomes_traps_and_fuel() {
+fn engine_parity_for_outcomes_traps_and_fuel() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -80,7 +80,7 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
             "{source}"
         );
         let run = f.run(&["run", "app.wasm"]);
-        let exec = f.run(&["exec", "app.wasm"]);
+        let exec = f.run(&["run", "--engine", "wasmtime", "app.wasm"]);
         assert!(run.status.success(), "{run:?}");
         assert_eq!(exec.status.code(), run.status.code(), "{source}");
         assert_eq!(exec.stdout, run.stdout, "{source}");
@@ -97,7 +97,7 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
         .status
         .success());
     let run = f.run(&["run", "trap.wasm"]);
-    let exec = f.run(&["exec", "trap.wasm"]);
+    let exec = f.run(&["run", "--engine", "wasmtime", "trap.wasm"]);
     assert_eq!(exec.status.code(), run.status.code());
     assert_eq!(exec.stdout, run.stdout);
     assert_eq!(exec.stderr, run.stderr);
@@ -108,7 +108,7 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
         .status
         .success());
     let run = f.run(&["run", "loop.wasm", "--fuel", "100"]);
-    let exec = f.run(&["exec", "loop.wasm", "--fuel", "100"]);
+    let exec = f.run(&["run", "--engine", "wasmtime", "loop.wasm", "--fuel", "100"]);
     assert_eq!(exec.status.code(), run.status.code());
     assert_eq!(exec.stderr, run.stderr);
     assert!(String::from_utf8_lossy(&exec.stderr).contains("fuel exhausted"));
@@ -116,7 +116,7 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
+fn engine_parity_for_export_selection_invalid_input_and_stack_overflow() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -136,7 +136,7 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
     ] {
         let mut run_args = vec!["run"];
         run_args.extend(args.iter().copied());
-        let mut exec_args = vec!["exec"];
+        let mut exec_args = vec!["run", "--engine", "wasmtime"];
         exec_args.extend(args.iter().copied());
         let run = f.run(&run_args);
         let exec = f.run(&exec_args);
@@ -145,8 +145,8 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
         assert_eq!(exec.stderr, run.stderr);
     }
     f.write("invalid.wasm", "not wasm");
-    for command in ["run", "exec"] {
-        let output = f.run(&[command, "invalid.wasm"]);
+    for command in ["wasmi", "wasmtime"] {
+        let output = f.run(&["run", "--engine", command, "invalid.wasm"]);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("invalid WebAssembly module"));
     }
@@ -154,7 +154,7 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn exec_parity_for_typed_host_import() {
+fn engine_parity_for_typed_host_import() {
     let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='exec-host'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
     f.write(
@@ -172,7 +172,9 @@ fn exec_parity_for_typed_host_import() {
         "console",
     ]);
     let exec = f.run(&[
-        "exec",
+        "run",
+        "--engine",
+        "wasmtime",
         "host.wasm",
         "--project",
         "project.toml",
@@ -183,19 +185,19 @@ fn exec_parity_for_typed_host_import() {
     assert_eq!(exec.stdout, b"Host i32: 42\nResult: i32(7)\n");
     assert_eq!(exec.stdout, run.stdout);
     assert_eq!(exec.stderr, run.stderr);
-    let no_host = f.run(&["exec", "host.wasm"]);
+    let no_host = f.run(&["run", "--engine", "wasmtime", "host.wasm"]);
     assert!(!no_host.status.success());
     assert!(String::from_utf8_lossy(&no_host.stderr).contains("--allow console"));
 }
 
 #[cfg(not(feature = "wasmtime"))]
 #[test]
-fn exec_is_not_advertised_when_wasmtime_is_disabled() {
+fn explicit_wasmtime_is_rejected_in_light_builds() {
     let f = Fixture::new("memobits-cli");
     let help = f.run(&["--help"]);
     assert!(help.status.success());
     assert!(!String::from_utf8_lossy(&help.stdout).contains("mb exec"));
-    let output = f.run(&["exec", "app.wasm"]);
+    let output = f.run(&["run", "--engine", "wasmtime", "app.wasm"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("built without the wasmtime feature"));
 }

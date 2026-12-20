@@ -94,11 +94,11 @@ fn scripted_router_checks_framing_middleware_and_response_codes_without_network(
     let build = f.run(&["build", "--core"]);
     assert!(build.status.success(), "{build:?}");
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
-        let out = f.run(&[engine, &f.app_path()]);
+        let out = f.run(&["run", "--engine", engine, &f.app_path()]);
         assert_eq!(out.stdout, b"Result: i32(200)\n", "{out:?}");
     }
 }
@@ -120,11 +120,11 @@ fn optional_http_without_transport_fails_before_host_io() {
  }"#,
     );
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
-        let out = f.run(&[engine, "--allow", "all"]);
+        let out = f.run(&["run", "--engine", engine, "--allow", "all"]);
         assert_eq!(out.stdout, b"Result: i32(1)\n", "{out:?}");
     }
 }

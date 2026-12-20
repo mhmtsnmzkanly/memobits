@@ -57,7 +57,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
     assert_eq!(dependencies.len(), 1);
     assert_fixed_layout(&dependencies[0].wasm, 1);
     #[cfg(feature = "wasmtime")]
-    assert_artifact_result(&fixture, "exec", 42);
+    assert_artifact_result(&fixture, "wasmtime", 42);
 
     fixture.write(
         "project.toml",
@@ -82,7 +82,7 @@ fn assert_fixed_layout(bytes: &[u8], expected_memories: usize) {
 }
 
 fn assert_artifact_result(fixture: &Fixture, command: &str, expected: i32) {
-    let output = fixture.run(&[command, "app.wasm"]);
+    let output = fixture.run(&["run", "--engine", command, "app.wasm"]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         output.stdout,
@@ -99,9 +99,9 @@ fn check_fixed_sidecar(fixture: &Fixture, expected: i32, root_memories: usize) {
     ] {
         assert_fixed_layout(&fs::read(fixture.0.join(file)).unwrap(), memories);
     }
-    assert_artifact_result(fixture, "run", expected);
+    assert_artifact_result(fixture, "wasmi", expected);
     #[cfg(feature = "wasmtime")]
-    assert_artifact_result(fixture, "exec", expected);
+    assert_artifact_result(fixture, "wasmtime", expected);
 }
 
 #[test]
@@ -526,7 +526,7 @@ fn check_fixed_package(fixture: &Fixture, expected: usize, refused: Option<&str>
         &["run"][..],
         &["run", "app.wasm"],
         #[cfg(feature = "wasmtime")]
-        &["exec", "app.wasm"],
+        &["run", "--engine", "wasmtime", "app.wasm"],
     ] {
         let output = fixture.run(args);
         if let Some(step) = refused {

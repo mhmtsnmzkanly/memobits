@@ -15,7 +15,7 @@ From the repository root, run both paths. The first prints only
 mb run --project examples/topics/optional-console/project.toml
 mb build --core --project examples/topics/optional-console/project.toml --output target/report.wasm
 mb run target/report.wasm --allow console
-mb exec target/report.wasm --allow console
+mb run --engine wasmtime target/report.wasm --allow console
 ```
 
 ## Tests

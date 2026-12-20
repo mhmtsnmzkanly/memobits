@@ -31,14 +31,14 @@ fn reads_and_creations_use_only_named_targets() {
     let built = f.run(&["build", "--core"]);
     assert!(built.status.success(), "{built:?}");
     for engine in [
-        "run",
+        "wasmi",
         #[cfg(feature = "wasmtime")]
-        "exec",
+        "wasmtime",
     ] {
         for target in [&[][..], &["target/cli/files.wasm"][..]] {
             let out = f.run(
                 &[
-                    &[engine][..],
+                    &["run", "--engine", engine][..],
                     target,
                     &[
                         "--allow-read",

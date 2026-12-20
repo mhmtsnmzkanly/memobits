@@ -384,7 +384,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n", "{bundled_run:?}");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -403,7 +403,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -457,7 +457,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -476,7 +476,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -542,7 +542,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -561,7 +561,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -638,7 +638,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -653,7 +653,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -708,7 +708,7 @@ fn external_source_dependencies_build_and_flatten_nested_sidecars() {
     assert_eq!(artifact_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let artifact_exec = f.run(&["exec", "external-source.wasm"]);
+        let artifact_exec = f.run(&["run", "--engine", "wasmtime", "external-source.wasm"]);
         assert!(artifact_exec.status.success(), "{artifact_exec:?}");
         assert_eq!(artifact_exec.stdout, b"Result: i32(42)\n");
     }
@@ -777,7 +777,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -796,7 +796,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -873,7 +873,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
     assert_eq!(artifact_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let artifact_exec = f.run(&["exec", "app.wasm"]);
+        let artifact_exec = f.run(&["run", "--engine", "wasmtime", "app.wasm"]);
         assert!(artifact_exec.status.success(), "{artifact_exec:?}");
         assert_eq!(artifact_exec.stdout, b"Result: i32(42)\n");
     }
@@ -919,7 +919,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
     assert_eq!(external_artifact_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_artifact_exec = f.run(&["exec", "external-app.wasm"]);
+        let external_artifact_exec = f.run(&["run", "--engine", "wasmtime", "external-app.wasm"]);
         assert!(
             external_artifact_exec.status.success(),
             "{external_artifact_exec:?}"
@@ -1018,7 +1018,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1037,7 +1037,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     assert_eq!(external_wasm_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1134,7 +1134,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1153,7 +1153,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     assert_eq!(external_wasm_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1239,7 +1239,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1258,7 +1258,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
     assert_eq!(external_wasm_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1348,7 +1348,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let exec = f.run(&["exec", "bundled.wasm"]);
+        let exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(exec.status.success(), "{exec:?}");
         assert_eq!(exec.stdout, b"Result: i32(42)\n");
     }
@@ -1364,7 +1364,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
     assert!(external_build.status.success(), "{external_build:?}");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1420,7 +1420,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
     assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        let bundled_exec = f.run(&["run", "--engine", "wasmtime", "bundled.wasm"]);
         assert!(bundled_exec.status.success(), "{bundled_exec:?}");
         assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
     }
@@ -1439,7 +1439,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
     assert_eq!(external_wasm_run.stdout, b"Result: i32(42)\n");
     #[cfg(feature = "wasmtime")]
     {
-        let external_exec = f.run(&["exec", "external.wasm"]);
+        let external_exec = f.run(&["run", "--engine", "wasmtime", "external.wasm"]);
         assert!(external_exec.status.success(), "{external_exec:?}");
         assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
     }

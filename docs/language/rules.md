@@ -765,8 +765,11 @@ setting, including operations that allocate. The alloc layer requires
 
 **Rules.**
 
-- `mb run` and `mb test` use Wasmi (fuel limits, detailed trap reports);
-  `mb exec` runs source projects, built artifacts and Components with Wasmtime.
+- `mb run` uses Wasmi for source and Core by default. `mb test` uses Wasmi.
+  Both runners inspect the Wasm encoding and use Wasmtime for Components.
+  Use `--engine wasmtime` for explicit selection on Core or source.
+  `--engine wasmi` rejects Components. A light build rejects Wasmtime
+  before guest execution. Failures never trigger a retry on another engine.
 - A zero-argument application entry can return an owned `string`. Core runners
   check the descriptor range, allocation and UTF-8, copy the bytes into host
   storage and release the instance. Borrowed entry results remain unsupported.
@@ -840,7 +843,7 @@ setting, including operations that allocate. The alloc layer requires
   input and host failures retain the existing operation-specific behavior.
   Any module importing `io` can query `io::Permission::console() -> bool`.
   See the [report example](../../examples/topics/optional-console/README.md).
-- `mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` use the
+- `mb-runtime run FILE.wasm` uses the
   same artifact loader and grant checks. This runtime-only distribution
   requires a versioned header. It accepts no project or source inputs.
 - By default the runners display the development result. The

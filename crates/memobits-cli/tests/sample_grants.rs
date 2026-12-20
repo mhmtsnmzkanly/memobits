@@ -26,9 +26,9 @@ fn time_and_randomness_are_independent_and_support_fixed_memory() {
         let build = f.run(&["build", "--core"]);
         assert!(build.status.success(), "{build:?}");
         for engine in [
-            "run",
+            "wasmi",
             #[cfg(feature = "wasmtime")]
-            "exec",
+            "wasmtime",
         ] {
             for (grant, value) in [
                 ("wall,random", 1),
@@ -37,7 +37,14 @@ fn time_and_randomness_are_independent_and_support_fixed_memory() {
                 ("random,monotonic,wall", 42),
                 ("all", 42),
             ] {
-                let out = f.run(&[engine, "target/cli/sample.wasm", "--allow", grant]);
+                let out = f.run(&[
+                    "run",
+                    "--engine",
+                    engine,
+                    "target/cli/sample.wasm",
+                    "--allow",
+                    grant,
+                ]);
                 if mode == "required" && value != 42 {
                     assert!(!out.status.success());
                     assert!(out.stdout.is_empty());

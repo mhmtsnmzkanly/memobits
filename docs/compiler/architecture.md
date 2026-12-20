@@ -75,9 +75,9 @@ flowchart TD
     F --> G["Wasm layout, ABI, and code generation"]
     G --> H["Core Wasm bytes"]
     H --> I["Wasmi via mb run or mb test"]
-    H --> J["Wasmtime via mb exec"]
+    H --> J["Wasmtime via mb run --engine wasmtime"]
     H --> K["Component encoding with typed interface"]
-    K --> L["Wasmtime Component execution via mb exec"]
+    K --> L["Wasmtime Component execution via mb run"]
 ```
 
 Source execution compiles to Wasm bytes in memory and passes those bytes to the
@@ -122,7 +122,7 @@ MB
 "$mb" build --core --project "$scratch/project.toml" --output "$scratch/text.wasm"
 "$mb" run --project "$scratch/project.toml"
 "$mb" run "$scratch/text.wasm"
-"$mb" exec "$scratch/text.wasm"
+"$mb" run --engine wasmtime "$scratch/text.wasm"
 ```
 
 The last three commands print `Result: u32(5)`, `Result: i32(5)` and
@@ -261,7 +261,7 @@ Wasm module can still violate the entry or host contract.
 The core runtime loads the module, validates supported imports, supplies
 authorized host functions, instantiates the module and invokes the selected
 export. It uses fuel and trap information to report execution failures.
-`mb run` and `mb test` use Wasmi. `mb exec` uses Wasmtime when that CLI
+Source runs and tests use Wasmi. Component runs use Wasmtime when that CLI
 feature is enabled. Each source-level test runs in a fresh instance. The CLI
 formats runtime values and diagnostics.
 
@@ -307,7 +307,7 @@ interface around its embedded modules.
 "$mb" build --core --project examples/topics/host-capability/project.toml --output "$scratch/host.wasm"
 "$mb" run "$scratch/host.wasm" --allow console
 "$mb" build --project "$scratch/project.toml" --output "$scratch/text-component.wasm"
-"$mb" exec "$scratch/text-component.wasm"
+"$mb" run "$scratch/text-component.wasm"
 ```
 
 The core-only example prints `Result: Ok(i32(57911))`. The host example

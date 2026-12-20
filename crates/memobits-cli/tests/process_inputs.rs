@@ -63,12 +63,18 @@ fn required_inputs_are_scoped_and_preserve_empty_strings() {
     );
     let build = f.run(&["build", "--core", "--project", "project.toml"]);
     assert!(build.status.success(), "{build:?}");
-    for engine in ["run", "exec"] {
-        if engine == "exec" && !cfg!(feature = "wasmtime") {
+    for engine in ["wasmi", "wasmtime"] {
+        if engine == "wasmtime" && !cfg!(feature = "wasmtime") {
             continue;
         }
         for target in [&src[..], &["target/cli/inputs.wasm"][..]] {
-            check(run(&f, &[&[engine][..], target, &grants].concat()), "42");
+            check(
+                run(
+                    &f,
+                    &[&["run", "--engine", engine][..], target, &grants].concat(),
+                ),
+                "42",
+            );
         }
     }
 }
@@ -147,5 +153,29 @@ fn fixed_memory_allows_counts_but_excludes_owned_text() {
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("get"),
         "{output:?}"
+    );
+}
+
+#[test]
+fn engine_flag_after_separator_is_guest_data() {
+    let f = project(
+        "required",
+        r#"if (args::get(0) ?? "").starts_with("--engine") && args::count()==2 {42} else {0}"#,
+    );
+    check(
+        run(
+            &f,
+            &[
+                "run",
+                "--allow",
+                "all",
+                "--allow-env",
+                "MB_DEMO",
+                "--",
+                "--engine",
+                "not-a-runner",
+            ],
+        ),
+        "42",
     );
 }

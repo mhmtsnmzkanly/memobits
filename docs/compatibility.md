@@ -88,7 +88,7 @@ install -m755 target/release/mb target/release/mb-runtime "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
 mb build --core --project examples/topics/numeric/project.toml --output target/numeric.wasm
 mb-runtime run target/numeric.wasm
-mb-runtime exec target/numeric.wasm
+mb-runtime run --engine wasmtime target/numeric.wasm
 ```
 
 Each numeric invocation prints `Result: Ok(i32(42))`. On Windows copy
@@ -104,7 +104,7 @@ bash .github/scripts/cli-smoke.sh release light
 ```
 
 The light pair runs core Wasm with Wasmi. It cannot execute Components
-or use `exec`. The default pair also supports Wasmtime. Both enforce
+or use Wasmtime. The default pair also supports Wasmtime. Both enforce
 startup grants. Install both binaries from one build. Ship required
 dependencies and locators with the application. Neither configuration
 includes an HTTP transport or a browser runtime.

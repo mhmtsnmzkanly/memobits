@@ -128,7 +128,7 @@ fn fixed_pool_works_in_source_standalone_tests_and_components() {
     assert_eq!(component.memory, fixed.memory);
     #[cfg(feature = "wasmtime")]
     for file in ["list.wasm", "component.wasm"] {
-        let run = project.run(&["exec", file]);
+        let run = project.run(&["run", "--engine", "wasmtime", file]);
         succeeds(&run);
         assert_eq!(stdout(&run), "Result: i32(100)\n");
     }
@@ -1428,7 +1428,7 @@ fn public_collections_recover_after_fixed_pool_refusal() {
             &["run"][..],
             &["run", "collections.wasm"],
             #[cfg(feature = "wasmtime")]
-            &["exec", "collections.wasm"],
+            &["run", "--engine", "wasmtime", "collections.wasm"],
         ] {
             let run = project.run(args);
             succeeds(&run);

@@ -129,7 +129,7 @@ build emits a deterministic dependency directory next to the root artifact,
 with one artifact per exact package identity and a manifest listing aliases,
 identities, paths, selected exports and SHA-256 hashes. Temporary outputs are
 fully written and validated before any destination is replaced; a failed build
-restores the previous artifact set. `mb run` and `mb exec` resolve those paths
+restores the previous artifact set. `mb run` resolves those paths
 relative to the root artifact and reject missing or hash-mismatched dependencies
 before starting the guest. Sidecars from binary dependencies are flattened into
 the root artifact's sidecar. Move `name.wasm`, `name.json` and

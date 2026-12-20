@@ -12,10 +12,10 @@ the same profile:
 target/debug/mb run --project examples/topics/host-capability/project.toml --allow console
 target/debug/mb build --core --project examples/topics/host-capability/project.toml --output target/host-capability.wasm
 target/debug/mb run target/host-capability.wasm --allow console
-target/debug/mb exec target/host-capability.wasm --allow console
+target/debug/mb run --engine wasmtime target/host-capability.wasm --allow console
 artifact_dir=$(mktemp -d)
 target/debug/mb build --project examples/topics/host-capability/project.toml --output "$artifact_dir/host-component.wasm"
-target/debug/mb exec "$artifact_dir/host-component.wasm" --allow console
+target/debug/mb run "$artifact_dir/host-component.wasm" --allow console
 ```
 
 Each run calls `write_i32` and returns a bare `i32`. In a Component the

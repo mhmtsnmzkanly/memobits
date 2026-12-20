@@ -26,13 +26,17 @@ artifact="$target/ci-guide-$profile-$mode.wasm"
 "$mb" test --project "$project"
 "$mb" fmt --check --project "$project"
 
-if [[ "$mode" == default ]]; then
-  "$mb" exec "$artifact"
-  "$runtime" exec "$artifact"
-else
-  if output=$("$mb" exec "$artifact" 2>&1); then
-    echo "exec unexpectedly succeeded without the wasmtime feature" >&2
-    exit 1
+component="$target/ci-guide-$profile-$mode.component.wasm"
+"$mb" build --project "$project" --output "$component"
+for runner in "$mb" "$runtime"; do
+  if [[ "$mode" == default ]]; then
+    "$runner" run "$artifact" --engine wasmtime
+    "$runner" run "$component"
+  else
+    if output=$("$runner" run "$component" 2>&1); then
+      echo "Component unexpectedly succeeded without Wasmtime" >&2
+      exit 1
+    fi
+    grep -F "built without the wasmtime feature" <<< "$output"
   fi
-  grep -F "exec is unavailable" <<< "$output"
-fi
+done

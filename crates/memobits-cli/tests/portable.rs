@@ -24,11 +24,11 @@ fn compare(name: &str, source: &str, modules: &[(&str, &str)], json: bool) {
             "{name} {policy} bytes={}",
             std::fs::metadata(f.0.join("probe.wasm")).unwrap().len()
         );
-        for engine in ["run", "exec"] {
-            if engine == "exec" && !cfg!(feature = "wasmtime") {
+        for engine in ["wasmi", "wasmtime"] {
+            if engine == "wasmtime" && !cfg!(feature = "wasmtime") {
                 continue;
             }
-            let mut args = vec![engine, "probe.wasm"];
+            let mut args = vec!["run", "--engine", engine, "probe.wasm"];
             if json {
                 args.extend(["--allow", "console"]);
             }

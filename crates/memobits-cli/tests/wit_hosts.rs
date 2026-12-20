@@ -113,9 +113,9 @@ fn main() -> i32 {
             &["run"][..],
             &["run", "core.wasm"],
             #[cfg(feature = "wasmtime")]
-            &["exec", "core.wasm"],
+            &["run", "--engine", "wasmtime", "core.wasm"],
             #[cfg(feature = "wasmtime")]
-            &["exec", "app.wasm"],
+            &["run", "--engine", "wasmtime", "app.wasm"],
         ] {
             let out = f.run(&[command, &["--allow", grant, "--", "a", "b"]].concat());
             assert!(out.status.success(), "{out:?}");
@@ -153,11 +153,16 @@ fn component_text_buffers_and_file_grants_round_trip() {
     f.write("in", "héllo");
     let build = f.run(&["build", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    assert!(!f.run(&["exec", "app.wasm"]).status.success());
+    assert!(!f
+        .run(&["run", "--engine", "wasmtime", "app.wasm"])
+        .status
+        .success());
     assert!(!f.0.join("out").exists());
     let run = f.run_with_stdin(
         &[
-            "exec",
+            "run",
+            "--engine",
+            "wasmtime",
             "app.wasm",
             "--allow",
             "console,args",
@@ -226,7 +231,45 @@ fn main() -> i32 ! Error { io::write_str("ok "); Ok(42) }"#,
     assert!(f.0.join("demo.wit").is_file());
     #[cfg(feature = "wasmtime")]
     assert_eq!(
-        f.run(&["exec", "demo.wasm", "--allow", "console"]).stdout,
+        f.run(&[
+            "run",
+            "--engine",
+            "wasmtime",
+            "demo.wasm",
+            "--allow",
+            "console"
+        ])
+        .stdout,
         b"ok Result: Ok(i32(42))\n"
+    );
+}
+
+#[test]
+fn run_chooses_the_encoding_even_when_the_filename_suggests_core() {
+    let f = Fixture::new("encoding-selection");
+    f.write(
+        "project.toml",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    assert!(f.run(&["build", "--output", "core.wasm"]).status.success());
+    let out = f.run(&["run", "core.wasm"]);
+    #[cfg(feature = "wasmtime")]
+    assert_eq!(out.stdout, b"Result: i32(42)\n", "{out:?}");
+    #[cfg(not(feature = "wasmtime"))]
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("Components require Wasmtime"),
+        "{out:?}"
+    );
+    let denied = f.run(&["run", "core.wasm", "--engine", "wasmi"]);
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    assert!(f
+        .run(&["build", "--core", "--output", "demo.component.wasm"])
+        .status
+        .success());
+    assert_eq!(
+        f.run(&["run", "demo.component.wasm"]).stdout,
+        b"Result: i32(42)\n"
     );
 }

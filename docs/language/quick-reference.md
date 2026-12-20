@@ -162,7 +162,7 @@ A failed read or write leaves the position unchanged.
 
 ## Command line
 
-With the mb executable on PATH, run from a project directory:
+With the `mb` executable on PATH, run from a project directory:
 
 ```sh
 mb check
@@ -171,13 +171,13 @@ mb test
 mb run
 mb build --core --output app.wasm
 mb run app.wasm
-mb exec app.wasm
+mb run --engine wasmtime app.wasm
 ```
 
 Use `mb fmt` to apply canonical formatting. `mb check` includes test bodies.
 Use `mb build --tests` for a test artifact. An ordinary application build
 skips type checking test bodies and excludes them from the artifact. Supply
-`--allow console` to run, exec or test a target requiring the console.
-`exec` requires a Wasmtime-enabled CLI. See the [CLI reference](../../crates/memobits-cli/README.md)
+`--allow console` to run or test a target requiring the console.
+Components require a Wasmtime-enabled CLI. See the [CLI reference](../../crates/memobits-cli/README.md)
 for options and the [guide commands](../../examples/guide/README.md) for a
 source/core/Component example.

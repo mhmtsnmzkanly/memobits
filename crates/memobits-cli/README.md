@@ -1,8 +1,19 @@
 # mb
 
+| Command | Default engine |
+| --- | --- |
+| `mb run` and `mb test` | Wasmi |
+| `mb run FILE.wasm` or `mb-runtime run FILE.wasm` with Core | Wasmi |
+| The same artifact commands with a Component | Wasmtime |
+
+Both runners read the encoding from the file bytes. Use `--engine wasmtime`
+for a Core module or source project. Use `--engine wasmi` to require Core.
+Engine selection happens once. Traps and permission errors stop the run.
+The light build can produce Components but cannot run them.
+
 Build the standalone runner with `cargo build --locked -p memobits-runner`.
-`mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` require a
-[versioned header](../../docs/language/artifact-header.md). Both accept
+`mb-runtime run FILE.wasm` requires a
+[versioned header](../../docs/language/artifact-header.md). Both runners accept
 `--allow console`, `--allow all`, `--entry NAME`, `--exit-code` and fuel options.
 
 `cargo run -p memobits-cli --bin mb -- project [--project PATH]` loads a
@@ -417,11 +428,11 @@ Package metadata v12 carries the supported package outcome and borrowed-result
 shapes. Component exports additionally support direct strings, lists, records,
 enums and arrays within the contract's limits, with up to 16 flattened
 canonical parameters. The CLI runner commands `run` and `test` invoke
-zero-argument exports; `exec` can invoke supported Components.
+zero-argument exports; `run` also invokes Components with Wasmtime.
 
 ### Guest exit status
 
-Use `mb run --exit-code`, `mb exec FILE.wasm --exit-code` or
+Use `mb run --exit-code`, `mb run --engine wasmtime FILE.wasm --exit-code` or
 `mb-runtime run FILE.wasm --exit-code` to suppress the development
 `Result:` line and preserve guest output. Source and artifact runs
 interpret the same runtime value. Unit exits 0. A raw Wasm i32 or i64
@@ -461,7 +472,7 @@ mb test --project examples/guide/project.toml --allow wall,monotonic,random host
 ### File grants
 
 Use `--allow-read NAME=PATH` and `--allow-write NAME=PATH` on native
-`run`, `exec` and `test` commands. Repeat each flag for distinct names.
+`run` and `test` commands. Repeat each flag for distinct names.
 The runner resolves UTF-8 paths from its working directory. Choose trusted
 parent directories and keep them stable during execution. Names match
 `[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}` and are case-sensitive. The guest
@@ -492,7 +503,7 @@ mb test --project examples/guide/project.toml --allow-read source=README.md --al
 
 ### Process inputs
 
-For `mb run`, `mb exec`, `mb test` and the standalone runner, put options
+For `mb run`, `mb test` and the standalone runner, put options
 before `--`. Each token after it is data, including flags and empty strings.
 Use one `--allow` list such as `--allow console,args`. Passing tokens alone
 grants nothing. With no separator the argument list is empty.
@@ -534,8 +545,7 @@ host. It preserves unrelated files and custom output paths. Use
 
 The [manifest rules](../../docs/language/rules.md#1-programs-projects-and-builds)
 define host selection. Use `mb build --core --host core` for a declared freestanding
-target. Both `mb run` and `mb exec` compile from source in memory or take
-a Wasm path. The latter requires a Wasmtime-enabled build. Source and
+target. `mb run` accepts source or a Wasm path. Source and Core default to Wasmi. Components require Wasmtime. Use `--engine wasmtime` to select Wasmtime explicitly. Source and
 artifact commands require an explicit runner grant such as
 `--allow console` for console access. Request it under `[host.cli]` with
 `permissions.required = ["console"]`. The artifact cannot grant itself

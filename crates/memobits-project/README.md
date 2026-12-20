@@ -73,7 +73,7 @@ with their selected export sets and instantiated in dependency order by both
 runtimes, including transitive bundled packages. Core builds store external
 binary dependencies in a deterministic adjacent sidecar with SHA-256 hashes;
 nested external dependencies are flattened into the same sidecar. Artifact
-`run` and `exec` validate and load this graph before starting the guest.
+`run` validates and loads this graph before starting the guest.
 Source and binary dependencies may be marked `external = true`; external
 dependencies are carried in the adjacent hash-checked sidecar. Source package
 builds are compiled into their own artifacts before being linked.

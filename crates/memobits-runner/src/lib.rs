@@ -8,9 +8,62 @@ pub use memobits_runtime::{RunOptions, RunValue};
 
 #[derive(Clone, Copy)]
 pub enum Engine {
+    Auto,
     Interpreter,
     #[cfg(feature = "wasmtime")]
     Wasmtime,
+}
+
+pub type Executor = fn(
+    &[u8],
+    &str,
+    &RunOptions,
+    &memobits_runtime::Host,
+) -> Result<RunValue, memobits_runtime::RunError>;
+
+impl Engine {
+    /// Read runner options only before the guest argument delimiter.
+    pub fn take(args: &mut Vec<std::ffi::OsString>) -> LoadResult<Self> {
+        let mut selection = None;
+        while let Some(at) = args
+            .iter()
+            .take_while(|s| *s != "--")
+            .position(|s| s == "--engine")
+        {
+            if selection.is_some() {
+                return Err(LoadError::usage("--engine may only be specified once"));
+            }
+            let value = args.get(at + 1).and_then(|s| s.to_str());
+            selection = Some(match value {
+                Some("wasmi") => Self::Interpreter,
+                #[cfg(feature = "wasmtime")]
+                Some("wasmtime") => Self::Wasmtime,
+                #[cfg(not(feature = "wasmtime"))]
+                Some("wasmtime") => {
+                    return Err(LoadError::usage("built without the wasmtime feature"))
+                }
+                _ => return Err(LoadError::usage("--engine requires wasmi or wasmtime")),
+            });
+            args.drain(at..at + 2);
+        }
+        Ok(selection.unwrap_or(Self::Auto))
+    }
+
+    pub fn select(self, bytes: &[u8]) -> LoadResult<Executor> {
+        let component = bytes.starts_with(b"\0asm\x0d\0\x01\0");
+        match (self, component) {
+            (Self::Auto | Self::Interpreter, false) => Ok(memobits_runtime::run_with_host),
+            (Self::Interpreter, true) => Err(LoadError::usage(
+                "Components require Wasmtime, remove --engine wasmi",
+            )),
+            #[cfg(feature = "wasmtime")]
+            (Self::Auto, true) | (Self::Wasmtime, _) => Ok(memobits_runtime::exec_with_host),
+            #[cfg(not(feature = "wasmtime"))]
+            (Self::Auto, true) => Err(LoadError::usage(
+                "Components require Wasmtime, built without the wasmtime feature",
+            )),
+        }
+    }
 }
 
 impl Launch {
@@ -26,12 +79,8 @@ impl Launch {
         let (bytes, header) = load(path, false)?;
         let header =
             header.ok_or_else(|| LoadError::usage("a memobits.artifact header is required"))?;
+        let execute = engine.select(&bytes)?;
         let host = self.resolve(&header.required, &header.optional)?;
-        let execute = match engine {
-            Engine::Interpreter => memobits_runtime::run_with_host,
-            #[cfg(feature = "wasmtime")]
-            Engine::Wasmtime => memobits_runtime::exec_with_host,
-        };
         execute(&bytes, entry, options, &host).map_err(LoadError::runtime)
     }
 }

@@ -20,8 +20,8 @@ mod components;
 #[path = "cli_cases/examples.rs"]
 mod examples;
 
-#[path = "cli_cases/exec.rs"]
-mod exec;
+#[path = "cli_cases/engines.rs"]
+mod engines;
 
 #[path = "cli_cases/extensions.rs"]
 mod extensions;

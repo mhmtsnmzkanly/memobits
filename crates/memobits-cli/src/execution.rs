@@ -53,9 +53,8 @@ fn display_run_value(value: memobits_runtime::RunValue, ty: Option<&Type>) -> St
     }
 }
 
-pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<CommandOutcome> {
-    #[cfg(not(feature = "wasmtime"))]
-    let _ = exec;
+pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutcome> {
+    let engine = memobits_runner::Engine::take(&mut arguments)?;
     let mut exit_code = false;
     if arguments.first().is_some_and(|arg| is_help(arg)) {
         ensure_help_end(arguments.len() != 1)?;
@@ -106,15 +105,9 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
             .map(|path| Project::load(".", Some(path)).map_err(project_error))
             .transpose()?;
         let (bytes, header) = super::publication::load(&wasm_path, false)?;
+        let execute = engine.select(&bytes)?;
         let capabilities = grants.resolve(project.as_ref(), header.as_ref())?;
-        #[cfg(feature = "wasmtime")]
-        let result = if exec {
-            memobits_runtime::exec_with_host(&bytes, &entry, &run_options, &capabilities)
-        } else {
-            memobits_runtime::run_with_host(&bytes, &entry, &run_options, &capabilities)
-        };
-        #[cfg(not(feature = "wasmtime"))]
-        let result = memobits_runtime::run_with_host(&bytes, &entry, &run_options, &capabilities);
+        let result = execute(&bytes, &entry, &run_options, &capabilities);
         let value = result.map_err(runtime_error)?;
         if exit_code {
             return CommandOutcome::guest(value);
@@ -199,15 +192,9 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         )
         .map_err(|error| CliError::export(error.to_string()))?;
     }
+    let execute = engine.select(&bytes)?;
     let capabilities = grants.resolve(Some(project), None)?;
-    #[cfg(feature = "wasmtime")]
-    let result = if exec {
-        memobits_runtime::exec_with_host(&bytes, "main", &run_options, &capabilities)
-    } else {
-        memobits_runtime::run_with_host(&bytes, "main", &run_options, &capabilities)
-    };
-    #[cfg(not(feature = "wasmtime"))]
-    let result = memobits_runtime::run_with_host(&bytes, "main", &run_options, &capabilities);
+    let result = execute(&bytes, "main", &run_options, &capabilities);
     let value = result.map_err(runtime_error)?;
     if exit_code {
         return CommandOutcome::guest(value);
