@@ -37,3 +37,5 @@ jobs:
         run: |
           python3 docs/compiler/tools/idle_runner.py
           timeout 120 python3 docs/compiler/tools/editor_profile.py target/debug/mb
+      - name: Compare full parsing, local edits and retained snapshots
+        run: bash docs/compiler/tools/snapshot_probe.sh --idle

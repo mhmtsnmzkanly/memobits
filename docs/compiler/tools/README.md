@@ -82,3 +82,20 @@ serialization and writing to stdout. Handler time includes applying the
 edit and the timing log write for publication. It excludes queue time.
 Use [editor_latency.py](editor_latency.py) with two ordinary binaries for
 end-to-end comparisons without instrumentation.
+
+## Syntax measurements
+
+Run `bash docs/compiler/tools/snapshot_probe.sh --idle` on Linux with GNU
+time. Without `--idle` the same script runs a functional check on a busy
+developer machine. The script locates the test binary from Cargo output,
+checks equivalence and measures each mode in a fresh process. Compilation
+and Cargo are outside the timed region.
+
+For 300 functions with comments, CRLF and Unicode, compare `cold` full
+parsing with `events` lossless snapshots and `local` same-width decimal
+replacement. Compare `cold-wide` and `fallback` on the same wider edit.
+`cached` looks up unchanged text and clones the module for resolution.
+Each mode discards five warmups and reports p50 and p95 over 100 samples.
+Peak resident memory includes the harness. Compare `trees` (text and
+AST) with `retained` (full snapshots) for 32 simultaneously retained
+modules. This stress case exceeds the test cache's eight-entry limit.

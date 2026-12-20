@@ -16,9 +16,11 @@ latency is insufficient evidence for a production cache.
 
 The [snapshot experiment](../../crates/memobits-syntax/src/parser/snapshots.rs)
 retains source bytes, token spans, errors and the AST. Its local path
-accepts same-width numeric edits in clean functions. Check full-parse
-fallback, malformed input, stale results and retained memory before
-expanding reuse. Include the cost of cloning the module for resolution.
+accepts same-width numeric edits in clean functions. The [comparison](tools/README.md#syntax-measurements)
+measures full parsing, fallback, retained memory and cloning for resolution.
+Equivalence tests cover malformed input, absolute ranges, grouped constants,
+membership, cancellation and formatting. No production client reuses a
+snapshot.
 
 ## Ownership and IR
 

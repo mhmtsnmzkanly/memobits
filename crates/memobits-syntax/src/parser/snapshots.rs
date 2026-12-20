@@ -220,6 +220,55 @@ fn decimal_edits_and_fallback_match_cold_parse() {
     }
 }
 
+#[test]
+fn grouped_declarations_and_membership_keep_absolute_spans_after_local_edits() {
+    let id = SourceId(43);
+    let text = "// Δ\r\npub const { A: u32 = B, B: u32 = 123 };\r\nconst fn twice(n: u32) -> u32 { n * 2 }\r\nfn f(x: u32) -> bool { x not in 10..99 }";
+    let original = Snapshot::new(id, text);
+    assert!(original.parsed.diagnostics.is_empty());
+    assert_eq!(original.events.len(), 3);
+    assert_eq!(original.parsed.module.items.len(), 4);
+    for (old, new, local) in [
+        ("123", "456", false),
+        ("* 2", "* 3", true),
+        ("99", "77", true),
+        ("99", "100", false),
+        ("99", "??", false),
+        ("not in", "in", false),
+        ("Δ", "π", false),
+    ] {
+        let changed = text.replace(old, new);
+        let (edited, reused) = original.edit(&changed);
+        assert_eq!(local, reused, "{changed}");
+        compare(&edited, &parse(id, &changed));
+        let snapshot = Snapshot::new(id, &changed);
+        assert_eq!(snapshot.reconstruct(), changed);
+        if edited.diagnostics.is_empty() {
+            let formatted = format_source(id, &changed).unwrap();
+            assert_eq!(format_source(id, &formatted).unwrap(), formatted);
+        }
+    }
+}
+
+#[test]
+fn recovery_keeps_the_following_declaration_and_uses_a_full_reparse() {
+    let id = SourceId(44);
+    let source = "const { A: i32 = 1, B: i32 = };\nfn good() -> i32 { 123 }";
+    let broken = Snapshot::new(id, source);
+    assert_eq!(broken.reconstruct(), source);
+    assert!(!broken.parsed.diagnostics.is_empty());
+    assert_eq!(broken.parsed.module.items.len(), 1);
+    assert_eq!(
+        broken.parsed.module.items[0].span.start,
+        source.find("fn good").unwrap()
+    );
+    for changed in [source.replace("123", "234"), source.replace("= }", "= 2 }")] {
+        let (parsed, reused) = broken.edit(&changed);
+        assert!(!reused);
+        compare(&parsed, &parse(id, &changed));
+    }
+}
+
 // Workspace-local, immutable snapshots. Target, manifest, imports, host
 // settings and Core selection are applied after parsing and never cached.
 #[derive(Default)]
@@ -322,20 +371,42 @@ fn measure_snapshot_paths() {
     let changed = source.replace("f150() -> i32 { 123", "f150() -> i32 { 987");
     let id = SourceId(3);
     let mut cache = Cache::default();
-    let original = (mode == "local").then(|| Snapshot::new(id, &source));
+    let original =
+        matches!(mode.as_str(), "local" | "fallback").then(|| Snapshot::new(id, &source));
+    let changed = if matches!(mode.as_str(), "cold-wide" | "fallback") {
+        changed.replace("987", "9876")
+    } else {
+        changed
+    };
+    if mode == "retained" || mode == "trees" {
+        // Keep many distinct modules alive so RSS rises above harness overhead.
+        let mut snapshots = Vec::new();
+        let mut trees = Vec::new();
+        for i in 0..32 {
+            let text = format!("// module {i}\n{source}");
+            if mode == "retained" {
+                snapshots.push(Snapshot::new(id, &text));
+            } else {
+                trees.push((parse(id, &text), text));
+            }
+        }
+        std::hint::black_box((&snapshots, &trees));
+        println!("{mode} modules=32 functions=9600");
+        return;
+    }
     let mut times = Vec::new();
     for i in 0..105 {
         let start = Instant::now();
         match mode.as_str() {
-            "cold" => {
+            "cold" | "cold-wide" => {
                 std::hint::black_box(parse(id, &changed));
             }
             "events" => {
                 std::hint::black_box(Snapshot::new(id, &changed));
             }
-            "local" => {
+            "local" | "fallback" => {
                 let (updated, local) = original.as_ref().unwrap().edit(&changed);
-                assert!(local);
+                assert_eq!(local, mode == "local");
                 std::hint::black_box(updated);
             }
             "cached" => {
