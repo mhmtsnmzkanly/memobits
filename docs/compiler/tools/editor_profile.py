@@ -116,6 +116,7 @@ def main(binary):
             if reference is None:
                 reference = output
             assert reference == output
+            print(json.dumps(dict(burst=burst, samples=rows)))
             counts = sorted(set(row["parse_calls"] for row in rows))
             print(f"burst={burst} n={len(rows)} parse_calls={counts}")
             for key in ("queue", "parse", "semantic", "publish", "handler"):

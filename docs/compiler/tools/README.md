@@ -99,3 +99,32 @@ Each mode discards five warmups and reports p50 and p95 over 100 samples.
 Peak resident memory includes the harness. Compare `trees` (text and
 AST) with `retained` (full snapshots) for 32 simultaneously retained
 modules. This stress case exceeds the test cache's eight-entry limit.
+
+## Compiler and guest baselines
+
+Use the manual [Compiler probes workflow](../../../.github/workflows/compiler-probes.yml)
+for an isolated build and execution baseline. It records a clean build
+and a rebuild after touching only the CLI entry source on the disposable
+runner. Each is a single observation. GNU time reports peak resident
+memory for the largest process, not the sum of parallel workers.
+
+For the compilation samples, build the default CLI with
+`CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p memobits-cli`.
+Run `python3 docs/compiler/tools/compiler_baseline.py target/debug/mb`
+from the repository root on Linux. Each project runs three warmups and
+ten samples per command. JSON records include wall time in nanoseconds
+(including starting GNU time and the CLI), resident memory in KiB, output
+bytes and artifact hashes. Repeated commands must have identical output.
+Compare hashes only at identical source paths. The fixtures cover arithmetic,
+arrays, generic operators, a fixed List, Core text, CSV and regex compilation.
+The regex CLI imports a host operation outside the component profile.
+That row measures rejection (PE006) and checks that no artifact appears.
+
+The final step runs the [repeated map test](../verification.md#repeated-map-measurements)
+with a release build. It reports Core and component bytes, Core function
+and operator counts, first-call fuel per engine, page limits and retention,
+and separate setup and warm-call times. Refusal and growth are checked
+under both engines. Stable page counts establish a bound on guest memory.
+Use the [live-block tests](../../../crates/memobits-wasm/src/tests.rs)
+to investigate individual allocations. The baseline measures complete
+programs without instrumenting generic specialization or helper counts.

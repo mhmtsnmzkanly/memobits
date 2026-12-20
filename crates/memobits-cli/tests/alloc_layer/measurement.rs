@@ -29,6 +29,14 @@ fn samples(label: &str, mut call: impl FnMut()) {
         *time = start.elapsed().as_nanos();
     }
     println!("{label} ns {times:?}");
+    times.sort_unstable();
+    let mid = TRIALS / 2;
+    println!(
+        "{label} ns min={} median={} max={}",
+        times[0],
+        (times[mid - 1] + times[mid]) as f64 / 2.0,
+        times[TRIALS - 1]
+    );
 }
 
 // Scalar entries keep memory private. Expose it only in the execution

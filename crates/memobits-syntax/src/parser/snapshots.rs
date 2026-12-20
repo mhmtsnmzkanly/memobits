@@ -420,6 +420,7 @@ fn measure_snapshot_paths() {
             times.push(start.elapsed().as_nanos())
         }
     }
+    println!("{mode} samples_ns={times:?}");
     times.sort_unstable();
     println!("{mode} p50={} p95={} ns", times[49], times[94]);
 }

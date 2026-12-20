@@ -13,7 +13,7 @@ concurrency:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
@@ -31,6 +31,16 @@ jobs:
           python3 --version
           lscpu
           free -h
+      - name: Measure a clean build and a CLI rebuild
+        env:
+          CARGO_INCREMENTAL: 1
+        run: |
+          python3 docs/compiler/tools/idle_runner.py
+          /usr/bin/time -f 'clean wall_s=%e peak_rss_kib=%M' cargo build --locked -p memobits-cli
+          touch crates/memobits-cli/src/main.rs
+          /usr/bin/time -f 'rebuild wall_s=%e peak_rss_kib=%M' cargo build --locked -p memobits-cli
+          python3 docs/compiler/tools/idle_runner.py
+          python3 docs/compiler/tools/compiler_baseline.py target/debug/mb
       - name: Build instrumented editor
         run: cargo build --locked -p memobits-cli --features editor-timings
       - name: Replay editor updates on a quiet runner
@@ -39,3 +49,10 @@ jobs:
           timeout 120 python3 docs/compiler/tools/editor_profile.py target/debug/mb
       - name: Compare full parsing, local edits and retained snapshots
         run: bash docs/compiler/tools/snapshot_probe.sh --idle
+      - name: Measure repeated calls on both engines
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 32
+        run: |
+          cargo test --locked --release -p memobits-cli --test alloc_layer --no-run
+          python3 docs/compiler/tools/idle_runner.py
+          MEMOBITS_REVIEW=1 cargo test --locked --release -p memobits-cli --test alloc_layer repeated_map_replacements -- --nocapture

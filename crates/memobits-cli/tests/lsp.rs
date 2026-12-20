@@ -1231,3 +1231,95 @@ fn membership_diagnostics_clear_when_the_needle_type_matches() {
         }
     }
 }
+
+// Compare the same source revision at the actual CLI and stdio boundaries.
+// All primary spans in this corpus fit on one line.
+fn check_clients(source: &str, expected: &[&str]) {
+    let f = Fixture::new("client-parity");
+    f.write(
+        "project.toml",
+        "[package]\nname='parity'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", source);
+    let cli = f.run(&["check"]);
+    assert_eq!(
+        cli.status.success(),
+        expected.is_empty(),
+        "{source}: {cli:?}"
+    );
+    let stderr = String::from_utf8(cli.stderr).unwrap();
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let replies = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+        ],
+    );
+    let published = replies
+        .iter()
+        .find(|m| m["params"]["uri"] == uri && m["params"]["version"] == 1)
+        .unwrap_or_else(|| panic!("{replies:?}"));
+    let errors: Vec<_> = published["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] == 1)
+        .collect();
+    let codes: Vec<_> = errors.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, expected, "{source}: {stderr}, {errors:?}");
+    let mut lines = stderr.lines().filter(|line| {
+        line.starts_with("error[") || line.starts_with(" --> ") || line.starts_with("   | ")
+    });
+    for error in errors {
+        let header = format!(
+            "error[{}]: {}",
+            error["code"].as_str().unwrap(),
+            error["message"].as_str().unwrap()
+        );
+        assert_eq!(lines.next(), Some(header.as_str()), "{stderr}");
+        let range = &error["range"];
+        let row = range["start"]["line"].as_u64().unwrap() as usize;
+        assert_eq!(range["start"]["line"], range["end"]["line"]);
+        let line = source.split('\n').nth(row).unwrap();
+        let column = |edge: &str| {
+            let units = range[edge]["character"].as_u64().unwrap() as usize;
+            let prefix = line.encode_utf16().take(units).collect::<Vec<_>>();
+            assert_eq!(prefix.len(), units);
+            String::from_utf16(&prefix).unwrap().chars().count()
+        };
+        let start = column("start");
+        let len = (column("end") - start).max(1);
+        let suffix = format!("main.mb:{}:{}", row + 1, start + 1);
+        assert!(
+            lines.next().unwrap().ends_with(&suffix),
+            "{stderr} {suffix}"
+        );
+        assert_eq!(
+            lines.next().unwrap(),
+            format!("   | {}{}", " ".repeat(start), "^".repeat(len))
+        );
+    }
+    // A malformed entry has no declaration. The CLI also reports the
+    // project-level error, which has no source span for the editor.
+    if source == "fn main() -> i32 { 42" {
+        assert_eq!(
+            lines.next(),
+            Some("error[ME006]: definition 'main::main' does not exist")
+        );
+    }
+    assert_eq!(lines.next(), None, "{stderr}");
+}
+
+#[test]
+fn cli_and_editor_agree_on_valid_syntax_type_and_ownership_revisions() {
+    for (source, expected) in [
+        ("fn main() -> i32 { 42 }", &[][..]),
+        ("fn main() -> i32 { let a := [1, 2]; if 2 in a { 42 } else { 0 } }", &[]),
+        ("fn main() -> i32 { /* 🌙 */ true }", &["TE002"]),
+        ("fn main() -> i32 { let text := \"a\".concat(\"b\"); let moved := text; text.len() as i32 }", &["BE001"]),
+        ("fn main() -> i32 { 42", &["SE002", "SE002"]),
+        ("fn first() -> u32 { true }\r\nfn main() -> i32 { false }", &["TE002","TE002"]),
+    ] { check_clients(source,expected); }
+}
