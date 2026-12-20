@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with G4. A planned feature needs an
+Work in order from G through L. Start with G5. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -25,9 +25,9 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] G3 · Support [constant functions](language/rules.md#constant-functions)
   with [bounded evaluation](compiler/research.md#bounded-evaluation-experiment).
   Keep contextual constants on hold.
-- [ ] G4 · Review the [research list](#research-list) and decide the language
-  surface before optimizing it. Verify adopted changes in the guide,
-  formatter, editor and Masterclass. Keep the example catalog runnable.
+- [x] G4 · Keep explicit state, private fields, host trap reporting and
+  target-wide allocation policy. Keep effect summaries experimental.
+  See [decisions and coverage](compiler/research.md#state-visibility-and-effects).
 - [ ] G5 · Evaluate [syntax and interface proposals](#syntax-and-interface-proposals)
   before H. Require a concrete caller and a comparison with existing syntax.
 
@@ -161,19 +161,6 @@ to each change. Compare against an unoptimized build.
 A physical library loader is a separate decision after I3. Keep Rust Core
 as the default. Any replacement must preserve intrinsic identities,
 shadowing, allocation behavior, diagnostics and artifact compatibility.
-
-## Research list
-
-These topics require a decision before scheduling. The
-[compiler experiments](compiler/research.md) describe how to test each hypothesis.
-
-| Topic | Question |
-| --- | --- |
-| Function-local `static` (from IDEA-04) | What are the costs: initialization order, storage duration, reentrancy, test isolation, Wasm globals versus memory? Adopt if the disadvantages are small. |
-| `readonly` struct fields (from IDEA-05) | What does it add over private fields with accessor functions? |
-| `on_panic` host hook (IDEA-11) | Is there a real use case? A trapped instance must never resume. |
-| Allocation policies per module or scope (M02) | Precedence and inheritance; a nested scope must not loosen `allocator = "fixed"`. |
-| Transitive effect model (M03) | The [effects experiment](compiler/research.md#ownership-and-ir) is test-only. What evidence would justify production use for M02 or optimization? |
 
 ## On hold
 

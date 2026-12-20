@@ -95,3 +95,59 @@ arguments. The prototype also charged the outer call and argument.
 A separate limit of 1,048,576 visits bounds combined work across declarations
 in one folding pass. Measure editor latency under many independent roots
 before raising either limit.
+
+## State, visibility and effects
+
+### Function-local storage
+
+The [cache simulator](../../examples/apps/cache-sim/src/cache.mb) keeps
+its clock in each cache. `access(share self, addr)` advances one timeline.
+A mutable function-local `static` would couple two caches in one instance.
+A Wasm global could store a scalar per instance. An addressable aggregate
+would need stable storage in linear memory and a rule for releasing owned
+fields. Eager initialization would need an order across dependencies.
+Lazy initialization would need a guard against recursive initialization
+and a policy for traps. Neither approach isolates two callers that reenter
+the same instance. [Fresh test instances](../../crates/memobits-cli/tests/test_command.rs)
+would mask this sharing. Pass state explicitly and use `const` for fixed
+values.
+
+### Read access
+
+The [scheduler heap](../../examples/apps/generic-scheduler/src/heap.mb)
+exposes `len()` and `peek_rank()` through `borrow self`. Returning a scalar
+keeps the backing list private and does not extend its loan. A public
+`readonly` list field would also expose representation and require rules
+for moves, element writes, shared projections and record updates. An
+accessor can survive a change of storage. [Cross-module assignment tests](../../crates/memobits-cli/tests/structs_cli.rs)
+cover TE025 for writes to private fields.
+
+### Reporting a trap
+
+A CLI or web host can report a failed invocation at its boundary. The
+[console and component test](../../crates/memobits-cli/tests/cli_cases/components.rs)
+checks that output written before an assertion survives and the engines
+agree on the diagnostic. A guest `on_panic` hook could allocate or trap
+again after fuel or stack exhaustion. Report the original failure from
+the host and discard the trapped instance. A future telemetry consumer
+would need a bounded host event with no guest callbacks or resumption.
+
+### Allocation and call effects
+
+A fixed heap allows allocation within its pool. A lexical ban on allocation
+would answer a different question. A list created in a nested scope can
+escape to a caller that grows or releases it later. A second allocator
+would require provenance through moves, returns and package transfers.
+Keep the target policy across scopes. [Package checks](../../crates/memobits-cli/tests/fixed_memory_packages.rs)
+reject conflicting source policies and page counts and detect growable
+memory in nested binary dependencies of a fixed root.
+
+The [effect summary](../../crates/memobits-compiler/tests/effects.rs)
+propagates cleanup and loans through direct calls, marks recursion as
+potential divergence and treats unknown indirect calls conservatively.
+Before enforcing a no-allocation contract, require an application that
+needs it, coverage of all reachable allocation paths including ABI copies,
+and diagnostics tracing the offending call chain. Before an optimization
+uses a summary, measure the benefit and analysis overhead on the same
+workload and prove preservation of traps, host ordering and cleanup under
+the [optimization gates](../roadmap.md#compiler-decision-gates).

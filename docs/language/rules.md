@@ -125,6 +125,27 @@ See the [artifact header](artifact-header.md) for the execution metadata.
 **Limits.** The built-in copy operation accepts non-Unit primitives only. There is no copy-on-write, global mutable
 storage or `static`.
 
+### Constant functions
+
+A module-level `const fn` or `pub const fn` can be called in a module
+constant initializer. Ordinary calls run at runtime. Use immutable integer
+or boolean parameters and an explicit integer or boolean result. Write a
+single expression using parameters, integer and boolean literals, integer
+type constants, scalar operators, casts and positional calls to other
+constant functions. Pass module constants as arguments. Generic parameters,
+defaults, references, statements and host calls are outside this subset.
+Import public functions from source modules as usual.
+
+Both operands of `&&` and `||` are checked. Inside a constant function,
+evaluation skips the right operand when the left determines the result.
+Ordinary constant initializers retain eager checks. Evaluated arithmetic
+reports overflow (LE001), zero divisors (LE002) and invalid shifts (LE003).
+Cycles are rejected even in unused declarations (LE004). Unsupported
+expressions and calls to ordinary functions in constants produce LE005.
+Depth is limited to 64. Each constant may evaluate 4,096 expressions inside
+function bodies, including nested calls and their arguments. One folding
+pass allows 1,048,576 such visits in total. Exceeding a limit produces LE006.
+
 ## 3. Types
 
 **What it is.** Built-in value types, user nominal types, tuples, anonymous
@@ -801,7 +822,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 | Type unions `i32 \| f64 \| string` | Tagged enums cover the need with named variants. |
 | Exponentiation `**` | The checked integer `pow` method exists. |
 | `borrow`/`share` blocks | `.borrow()`/`.share()` with lexical loans already state access and extent. |
-| `@no_alloc` annotation | The project allocator switch is sufficient; finer policies are research items. |
+| `@no_alloc` annotation | The target policy governs the pool. A separate no-allocation contract would need transitive call checks. |
 | Dynamic tuple `.nth()`, tuple swap | Projections, destructuring and `swap` cover the need. |
 | Delayed `T?` declarations, implicit `None`, `.unwrap()` | Declarations require initializers; absence is explicit. |
 | `when`, ternary, `_ => self` shorthand | `if` expressions and exhaustive `match` cover them. |
@@ -816,26 +837,4 @@ existing feature already covers it, whether it is orthogonal to other
 constructs, how ownership, evaluation order and cleanup work, whether it
 allocates in the guest or host, and what ABI, diagnostic, test and
 performance cost it adds. An idea may be rejected, postponed, written as a
-library function or reduced to syntax sugar. New ideas go to the
-[roadmap research list](../roadmap.md#research-list).
-
-## Constant functions
-
-A module-level `const fn` or `pub const fn` can be called in a module
-constant initializer. Ordinary calls run at runtime. Use immutable integer
-or boolean parameters and an explicit integer or boolean result. Write a
-single expression using parameters, integer and boolean literals, integer
-type constants, scalar operators, casts and positional calls to other
-constant functions. Pass module constants as arguments. Generic parameters,
-defaults, references, statements and host calls are outside this subset.
-Import public functions from source modules as usual.
-
-Both operands of `&&` and `||` are checked. Inside a constant function,
-evaluation skips the right operand when the left determines the result.
-Ordinary constant initializers retain eager checks. Evaluated arithmetic
-reports overflow (LE001), zero divisors (LE002) and invalid shifts (LE003).
-Cycles are rejected even in unused declarations (LE004). Unsupported
-expressions and calls to ordinary functions in constants produce LE005.
-Depth is limited to 64. Each constant may evaluate 4,096 expressions inside
-function bodies, including nested calls and their arguments. One folding
-pass allows 1,048,576 such visits in total. Exceeding a limit produces LE006.
+library function or reduced to syntax sugar. See the [state and effect decisions](../compiler/research.md#state-visibility-and-effects).
