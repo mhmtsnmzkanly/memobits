@@ -36,12 +36,9 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] Grouped module constants share visibility and preserve individual
   bindings. Compare the public dimensions and private tuning parameters in
   [boids](../examples/apps/boids/src/boids.mb).
-- **Membership.** Range membership already works. Compare
-  `xs.contains(x)` with `x in xs` and `!(x in xs)` with `x not in xs`.
-  Evaluate array and list values, set elements, map keys and text
-  substrings. Specify precedence, equality, empty needles and left-to-right
-  single evaluation. Prototype a borrowing `core::ops::Contains` contract
-  on a user-defined inventory before adding compiler dispatch.
+- [x] Membership uses `in` and `not in` for ranges, numeric and boolean
+  arrays and primitive Lists. Keep [other membership contracts](compiler/research.md#membership)
+  explicit.
 - **Collection syntax.** Evaluate read and write indexing, slicing and
   custom iteration separately. Specify bounds failures, loan duration,
   mutation during iteration, early cleanup and interaction with

@@ -1343,3 +1343,14 @@ fn count_labels(labels: List<string>) -> u32 { labels.len() }
 test fn empty_list_argument() {
     assert(count_labels([]) == 0);
 }
+
+test fn membership_borrows_the_collection() {
+    let ids: array<u8, 3> = [7, 21, 42];
+    assert(42 in ids);
+    assert(1 + 2 not in ids && 7 in ids);
+    var seen: List<u8> = [];
+    assert(42 not in seen);
+    seen.push(ids[2]);
+    assert(42 in seen);
+    assert(42 not in 0..42);
+}

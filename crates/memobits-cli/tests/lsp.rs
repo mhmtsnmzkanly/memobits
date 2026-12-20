@@ -1190,3 +1190,44 @@ fn grouped_constant_definition_points_to_the_declaration_after_a_forward_use() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn membership_diagnostics_clear_when_the_needle_type_matches() {
+    let f = Fixture::new("membership-lsp");
+    f.write(
+        "project.toml",
+        "[package]\nname='membership'\n[host.cli]\nentry='main::main'\n",
+    );
+    let text="fn main() -> i32 { let ids: array<u8, 2> = [1, 2]; if 42i32 not in ids { 42 } else { 0 } }";
+    f.write("src/main.mb", text);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}}),
+            json!({"id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":4}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":text.replace("42i32","42u8")}]}}),
+            json!({"id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":4}}}),
+        ],
+    );
+    for version in [1, 2] {
+        let packet = messages
+            .iter()
+            .find(|m| {
+                m["method"] == "textDocument/publishDiagnostics"
+                    && m["params"]["version"] == version
+            })
+            .unwrap_or_else(|| panic!("{messages:?}"));
+        let diagnostics = packet["params"]["diagnostics"].as_array().unwrap();
+        if version == 1 {
+            assert!(
+                diagnostics.iter().any(|d| d["code"] == "TE002"),
+                "{messages:?}"
+            );
+        } else {
+            assert!(diagnostics.is_empty(), "{messages:?}");
+        }
+    }
+}

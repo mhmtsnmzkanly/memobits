@@ -38,7 +38,7 @@ pub fn new_game() -> HangmanGame {
 
 // Returns true when the letter was already guessed (hit or miss).
 pub fn has_tried(game: borrow HangmanGame, letter: u32) -> bool {
-    game.tried.contains(letter)
+    letter in game.tried
 }
 
 // Reveals every position holding `letter`. Returns true on a hit. A miss

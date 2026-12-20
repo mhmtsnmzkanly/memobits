@@ -28,7 +28,7 @@ pub fn is_space_or_tab(b: u8) -> bool {
 }
 
 pub fn is_escapable_byte(b: u8) -> bool {
-    ESCAPABLE_BYTES.contains(b)
+    b in ESCAPABLE_BYTES
 }
 
 pub fn byte_or_zero(s: borrow string, i: u32) -> u8 {

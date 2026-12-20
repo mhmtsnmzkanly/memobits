@@ -151,3 +151,24 @@ and diagnostics tracing the offending call chain. Before an optimization
 uses a summary, measure the benefit and analysis overhead on the same
 workload and prove preservation of traps, host ordering and cleanup under
 the [optimization gates](../roadmap.md#compiler-decision-gates).
+
+## Membership
+
+[Hangman](../../examples/apps/mini-games/src/games/hangman/rules.mb)
+searches a List of letters. [Markdown](../../examples/apps/markdown/src/text.mb)
+searches a fixed array of bytes. Both use primitive equality. The compiler
+can reuse the collection search instruction after evaluating the needle.
+The [order tests](../../crates/memobits-cli/tests/range_membership.rs)
+include a right operand that updates the original needle and returns a
+temporary List. Negation preserves the same evaluation and cleanup.
+
+The inventory prototype in those tests models a possible
+`core::ops::Contains<T>` as a local interface. Both arguments are borrowed.
+The caller can replace an element after a search and reuse the same key.
+This works through generic calls without a compiler dispatch rule.
+Keep the interface local until independent collections need a shared
+contract. Sets and maps already select [key identity](../../examples/guide/src/collections.mb)
+for elements and keys. Searching map values is a separate traversal.
+[Text search](../../examples/guide/src/text.mb) uses UTF-8 byte offsets
+and accepts the empty needle even in empty text. Retain explicit methods
+for these operations.

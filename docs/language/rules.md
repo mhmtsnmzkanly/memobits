@@ -389,6 +389,15 @@ and quoted strings to locals before interpolating them.
   without moving it. Membership binds like an ordered comparison, so
   `x in 0..w && y in 0..h` combines two tests. The integer types must
   agree, with ordinary contextual typing for integer literals.
+- `x in items` searches numeric or boolean arrays and primitive Lists with
+  the equality and receiver rules of `items.contains(x)`. Evaluate and
+  snapshot the element first, then evaluate the collection once. Borrow
+  it for the search and release temporary owners afterward. An empty
+  collection returns false. Use `x not in items` or `x not in a..b` to
+  negate the result at the same precedence. The word `not` is contextual.
+  Use explicit methods for key identity, substrings and user-defined
+  collections. Unsupported right operands produce TE017 and incompatible
+  element types produce TE002.
 - Iterating a range value reads both bounds before the first iteration.
   The loop neither moves the value nor keeps a loan into the body.
   Later changes to its fields affect subsequent loops only.

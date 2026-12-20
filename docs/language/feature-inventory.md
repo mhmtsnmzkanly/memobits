@@ -39,6 +39,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | LANG-25 | Shipped | Read-only zero-based loop ordinal independent of source positions. | [loop_counter_counts_body_entries](../../examples/guide/src/numbers.mb) |
 | LANG-26 | Shipped | Bounded integer and boolean constant functions. | [constant_functions_share_checked_arithmetic](../../examples/guide/src/numbers.mb) |
 | LANG-27 | Shipped | Grouped module constants with shared visibility. | [grouped_constants_allow_forward_references](../../examples/guide/src/numbers.mb) |
+| LANG-28 | Shipped | Collection membership and negated membership. | [membership_borrows_the_collection](../../examples/guide/src/collections.mb) |
 | LANG-09 | Shipped | `loop if` checks a boolean before each iteration. | [conditional_loop_if_cleanup_and_loans](../../examples/guide/src/numbers.mb) |
 | LANG-10 | Shipped | Payload-free enum values copy and compare by tag by default. | [payload_free_enum_equality_compares_variants](../../examples/guide/src/aggregates.mb) |
 | LANG-11 | Shipped | Associated functions in inherent extensions, called as `Type::name(...)`. | [associated_function_builds_a_value](../../examples/guide/src/aggregates.mb) |

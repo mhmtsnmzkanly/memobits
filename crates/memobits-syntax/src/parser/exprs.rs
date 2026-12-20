@@ -762,7 +762,9 @@ impl Parser {
                 && self.tokens.get(self.pos + 1).is_some_and(
                     |token| matches!(&token.kind, TokenKind::Symbol(symbol) if symbol == "<"),
                 );
+            let negated = self.at("not") && self.next_at("in");
             let (operator, power) = match &self.current().kind {
+                _ if negated => ("in".to_owned(), 4),
                 TokenKind::Word(s) if s == "in" => (s.clone(), 4),
                 TokenKind::Symbol(s) => {
                     let operator = if shift_right {
@@ -797,7 +799,7 @@ impl Parser {
                 break;
             }
             self.advance();
-            if matches!(operator.as_str(), "<<" | ">>") {
+            if negated || matches!(operator.as_str(), "<<" | ">>") {
                 self.advance();
             }
             let rhs_start = self.current().span.start;
@@ -832,6 +834,16 @@ impl Parser {
                     right,
                 },
             };
+            if negated {
+                self.height += 1;
+                left = Node {
+                    span: left.span,
+                    kind: ExprKind::Unary {
+                        operator: "!".into(),
+                        operand: Box::new(left),
+                    },
+                };
+            }
         }
         self.height -= 1;
         Ok(left)

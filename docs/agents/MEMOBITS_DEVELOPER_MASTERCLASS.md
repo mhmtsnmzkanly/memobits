@@ -70,6 +70,20 @@ Compare `cart.Subtotal::total()` with `cart.WithFee::total()` to see which
 implementation adds the fee. The same guide selects a conversion with
 `amount.Convert<i32>::convert()` and reads a constant with `GuideScore::Bounded::Step`.
 
+### Read a membership check in evaluation order
+
+[Hangman](../../examples/apps/mini-games/src/games/hangman/rules.mb) checks
+`letter in game.tried`. With these simple operands it answers the same
+question as `game.tried.contains(letter)`. Use `letter not in game.tried`
+for a new guess. If either operand has effects, the order matters.
+`next_id() in inventory()` captures the ID first. The method call
+`inventory().contains(next_id())` evaluates the inventory first.
+
+An empty collection has no members. Range membership supports both
+spellings too. For a key set or map, keep `.contains(key)` and the key's
+identity contract. For a substring, use `text.find(needle)` to get a byte
+offset. An empty needle matches at zero.
+
 ### Group related constants
 
 The [boids grid](../../examples/apps/boids/src/boids.mb) exports its dimensions

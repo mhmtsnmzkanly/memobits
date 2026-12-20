@@ -9127,8 +9127,8 @@ impl Checker {
                 right,
             } if operator == "in" => {
                 self.allow_array_value(right);
-                let value =
-                    (!untyped_range_literal(left)).then(|| read_type(self.expr(left, None)));
+                let value = (right.kind.is_range() && !untyped_range_literal(left))
+                    .then(|| read_type(self.expr(left, None)));
                 let hint = match (&value, &right.kind) {
                     (Some(ty), ExprKind::Binary { operator, .. })
                         if integer(ty) && right.kind.is_range() =>
@@ -9141,18 +9141,36 @@ impl Checker {
                     }
                     _ => None,
                 };
-                let range = read_type(self.expr(right, hint.as_ref()));
+                let (range, boxed) = peel_boxes(read_type(self.expr(right, hint.as_ref())));
                 let element = match &range {
-                    Ty::Struct(id, _) => self.table.range(*id).map(|(element, _)| element),
+                    Ty::Struct(id, _) if !boxed => {
+                        self.table.range(*id).map(|(element, _)| element)
+                    }
+                    Ty::Array(element, _)
+                        if (numeric(element) || **element == BOOL)
+                            && (!boxed || self.list_read_receiver(right)) =>
+                    {
+                        Some((**element).clone())
+                    }
+                    Ty::List(element)
+                        if matches!(**element, Ty::Primitive(kind) if kind != "Unit")
+                            && self.list_read_receiver(right) =>
+                    {
+                        Some((**element).clone())
+                    }
                     _ => None,
                 };
                 let value = value.unwrap_or_else(|| read_type(self.expr(left, element.as_ref())));
                 if let Some(element) = element {
                     self.ensure(&value, &element, left.span);
                 } else if !matches!(range, Ty::Error | Ty::Never) {
-                    self.error(17, right.span, "membership requires an integer range");
+                    self.error(17, right.span, "membership requires an integer range, a numeric or boolean array, or a searchable primitive List");
                 }
-                BOOL
+                if range == Ty::Never || value == Ty::Never {
+                    Ty::Never
+                } else {
+                    BOOL
+                }
             }
             ExprKind::Binary {
                 operator,

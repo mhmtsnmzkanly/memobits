@@ -191,10 +191,31 @@ impl Builder<'_> {
         let Some(ty) = self.ty(right) else {
             return self.lower_expr(right);
         };
-        let Type::Struct(id) = (match &ty {
+        let receiver = match &ty {
             Type::Reference { inner, .. } => inner.as_ref(),
             other => other,
-        }) else {
+        };
+        if self.box_depth(right) > 0 || matches!(receiver, Type::Array { .. } | Type::List(_)) {
+            // The needle was captured before evaluating the container.
+            let start = self.owned_locals.len();
+            let result = self.lower_read_receiver(right).and_then(|source| {
+                self.emit(
+                    span,
+                    InstructionKind::CollectionSearch {
+                        source: read(source),
+                        value: read(value),
+                        return_index: false,
+                    },
+                    Some(Type::Primitive(Primitive::Bool)),
+                )
+            });
+            if result.is_some() {
+                self.end_owned_locals(start, span);
+            }
+            self.owned_locals.truncate(start);
+            return result;
+        }
+        let Type::Struct(id) = receiver else {
             return None;
         };
         let inclusive = self.types[id.0 as usize].range_inclusive?;
