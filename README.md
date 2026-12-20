@@ -2,8 +2,8 @@
 
 Memobits is an experimental statically typed language with ownership-based
 memory safety, compiled to portable WebAssembly. The compiler is a Rust
-workspace under `crates/`. It is developed incrementally: the executable
-subset is small and the output ABI is not stable.
+workspace under `crates/`. The [compatibility contract](docs/compatibility.md)
+describes supported source, CLI and artifact boundaries before 1.0.
 
 ## Usage
 

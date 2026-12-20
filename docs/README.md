@@ -11,6 +11,7 @@ and [application catalog](../examples/README.md).
 | Check syntax or diagnose a rejected program | [Quick reference](language/quick-reference.md) · [Known limits](language/known-limits.md) |
 | Choose an API | [Built-ins](language/builtins-and-stdlib.md) · [Collections](../crates/memobits-core/collections.md) · [Byte I/O](../crates/memobits-core/byte-io.md) |
 | Configure a project or editor | [CLI](../crates/memobits-cli/README.md) · [Packages](language/package-dependencies.md) · [Formatting](language/formatting.md) · [LSP](language/lsp.md) |
+| Upgrade a project | [Compatibility and migration](compatibility.md) |
 | Ship a Wasm artifact | [Header and permissions](language/artifact-header.md) · [Component contract](language/component-model-contract.md) |
 
 ## Change the compiler

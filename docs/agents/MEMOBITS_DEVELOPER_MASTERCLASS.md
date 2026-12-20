@@ -469,6 +469,10 @@ startup failures and optional grants against the same core Wasm on the CLI.
 For an interactive consumer, [Five notes](../../crates/memobits-runner/web/README.md#five-notes)
 keeps the pitch table in the guest and device lifetimes in the page.
 
+When changing toolchains, follow the [upgrade procedure](../compatibility.md#upgrade-procedure).
+Keep the task list transcript as a fixture and compare it with the new
+source and artifact runs. Preserve the original Wasm and locator together.
+
 ## 5. Diagnose failures
 
 Start at the first failing stage. Keep the smallest input that reproduces
