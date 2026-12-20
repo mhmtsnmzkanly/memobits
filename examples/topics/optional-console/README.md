@@ -1,6 +1,6 @@
 # Optional console output
 
-A batch job reports the number of completed records when console access
+The program imports `host::console` and checks the startup grant. A batch job reports the number of completed records when console access
 is granted. It can finish quietly otherwise. The program receives the
 same grant throughout the run. An ungranted call returns a Permission
 error with code 1 before any host I/O.

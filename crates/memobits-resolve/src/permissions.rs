@@ -1,56 +1,88 @@
 //! Adapt optional console declarations before name and type checking.
 //! Only the generated wrapper can name the private raw import. The backend
 //! still checks the raw signature against the same table as a required import.
+use memobits_core::library::permissions::{checked_call, query, QUERY};
 use memobits_diagnostics::{Diagnostic, SourceId};
-use memobits_syntax::{Access, ExprKind, ItemKind, Module, StatementKind, TypeArgument};
+use memobits_syntax::{
+    core_body, Access, Block, Item, ItemKind, Module, Type, TypeArgument, TypeDefinition,
+};
 
 pub const RAW_CONSOLE: &str = "\0console:";
 
-const QUERY: &str = "\0console:console_granted";
-
-fn bind_call(call: &mut memobits_syntax::Expr, name: &str) {
-    let ExprKind::Call { callee, .. } = &mut call.kind else {
-        unreachable!("permission template call")
-    };
-    callee.kind = ExprKind::Path(vec![name.to_owned()]);
-}
-
-fn bind_query(condition: &mut memobits_syntax::Expr) {
-    let ExprKind::Binary { left, .. } = &mut condition.kind else {
-        unreachable!("permission template comparison")
-    };
-    bind_call(left, QUERY);
-}
-
-pub(crate) fn install(id: SourceId, module: &mut Module, optional: bool) -> Result<(), Diagnostic> {
-    let mut api = memobits_syntax::parse(
-        id,
-        "
-        extern fn console_granted() -> u32;
-        type Permission: Error {} extend {
-            fn console() -> bool { console_granted() == 1 }
-        }
-    ",
-    );
-    debug_assert!(api.diagnostics.is_empty(), "{:?}", api.diagnostics);
-    for item in &mut api.module.items {
-        if let ItemKind::Function {
-            name,
-            external,
-            body,
-            ..
-        } = &mut item.kind
-        {
-            if *external {
-                *name = QUERY.to_owned();
-            } else {
-                bind_query(body.tail.as_mut().expect("Permission::console body"));
-            }
-        }
-    }
-    // Keep the Permission type in scope even when an extern is malformed.
+pub(crate) fn install(
+    id: SourceId,
+    module: &mut Module,
+    optional: bool,
+    provider: bool,
+) -> Result<(), Diagnostic> {
     let original = module.items.len();
-    module.items.extend(api.module.items);
+    let span = memobits_diagnostics::Span {
+        source: id,
+        start: 0,
+        end: 0,
+    };
+    let scalar = |name: &str| Type {
+        span,
+        path: vec![name.into()],
+        arguments: vec![],
+    };
+    let function = |name: &str, result: &str, external: bool, body: Block| Item {
+        span,
+        kind: ItemKind::Function {
+            public: provider && !external,
+            external,
+            name: name.into(),
+            body,
+            result: Some(scalar(result)),
+            constant: false,
+            test: false,
+            parameters: vec![],
+            bounds: vec![],
+            generic_parameters: vec![],
+            return_source: None,
+            default_result: None,
+        },
+    };
+    module
+        .items
+        .push(function(QUERY, "u32", true, core_body(span, vec![])));
+    if !provider {
+        let imported = module.items.iter().any(|item| {
+            matches!(&item.kind, ItemKind::Use { path, alias, .. }
+                if path == &["host", "console", "Permission"]
+                    && alias.as_deref().is_none_or(|name| name == "Permission"))
+        });
+        if !imported {
+            // Legacy declarations and provider calls must return the same nominal error.
+            module.items.push(Item {
+                span,
+                kind: ItemKind::Use {
+                    public: false,
+                    path: vec!["host".into(), "console".into(), "Permission".into()],
+                    alias: None,
+                    group: vec![],
+                },
+            });
+        }
+    } else {
+        module.items.push(Item {
+            span,
+            kind: ItemKind::Type {
+                public: provider,
+                name: "Permission".into(),
+                generic_parameters: vec![],
+                bounds: vec![],
+                definition: TypeDefinition::Struct(vec![]),
+                base: Some(scalar("Error")),
+            },
+        });
+        module.items.push(function(
+            "Permission::console",
+            "bool",
+            false,
+            core_body(span, query()),
+        ));
+    }
     for item in &module.items[..original] {
         if matches!(&item.kind, ItemKind::Function{external:true,name,..} if name=="console_granted")
         {
@@ -114,63 +146,10 @@ pub(crate) fn install(id: SourceId, module: &mut Module, optional: bool) -> Resu
             *public = false;
             *raw_name = format!("{RAW_CONSOLE}{name}");
             *raw_result = (!unit).then(|| value.clone());
-            let arg = parameters.first().map_or(String::new(), |param| {
-                if param.access == Access::Share {
-                    format!("{}.share()", param.name)
-                } else {
-                    param.name.clone()
-                }
-            });
-            let call = if unit {
-                format!("invoke({arg}); Ok(())")
-            } else {
-                format!("let answer := invoke({arg}); Ok(answer)")
-            };
-            let mut wrapper = memobits_syntax::parse(
-                id,
-                &format!(
-                    "fn wrapper() {{
-                if console_granted() == 0 {{ return Err(Permission {{ code: 1 }}); }}
-                {call}
-            }}"
-                ),
-            );
-            if !wrapper.diagnostics.is_empty() {
-                return Err(invalid());
-            }
-            let ItemKind::Function {
-                body: mut checked, ..
-            } = wrapper.module.items.remove(0).kind
-            else {
-                unreachable!()
-            };
-            let call = match &mut checked.statements[1].kind {
-                StatementKind::Expression(call) | StatementKind::Binding { value: call, .. } => {
-                    call
-                }
-                _ => unreachable!(),
-            };
-            bind_call(call, raw_name);
-            bind_call(
-                checked.tail.as_mut().expect("permission success"),
-                "\0prelude:Ok",
-            );
-            let StatementKind::Expression(guard) = &mut checked.statements[0].kind else {
-                unreachable!()
-            };
-            let ExprKind::If {
-                condition,
-                then_branch,
-                ..
-            } = &mut guard.kind
-            else {
-                unreachable!()
-            };
-            bind_query(condition);
-            let StatementKind::Return(Some(err)) = &mut then_branch.statements[0].kind else {
-                unreachable!()
-            };
-            bind_call(err, "\0prelude:Err");
+            let arg = parameters
+                .first()
+                .map(|p| (p.name.as_str(), p.access == Access::Share));
+            let checked = core_body(item.span, checked_call(raw_name, arg, unit));
             wrappers.push((index, checked, raw));
         }
         for (index, checked, raw) in wrappers {
@@ -183,4 +162,105 @@ pub(crate) fn install(id: SourceId, module: &mut Module, optional: bool) -> Resu
         }
     }
     Ok(())
+}
+
+/// Construct typed declarations directly from the same signatures as the ABI checker.
+pub(crate) fn console_module(
+    id: SourceId,
+    alloc: bool,
+    optional: bool,
+) -> (String, memobits_syntax::ParseResult) {
+    use memobits_core::host::{console_api, HostValueType::*};
+    use memobits_syntax::Parameter;
+    let mut text = std::string::String::new();
+    let mut items = Vec::new();
+    for sig in console_api(alloc) {
+        let start = text.len();
+        text.push_str(sig.name);
+        let span = memobits_diagnostics::Span {
+            source: id,
+            start,
+            end: text.len(),
+        };
+        text.push('\n');
+        let ty = |name: &str, args: Vec<Type>| Type {
+            span,
+            path: vec![name.into()],
+            arguments: args.into_iter().map(TypeArgument::Type).collect(),
+        };
+        let scalar = |name| ty(name, vec![]);
+        let parameters = sig
+            .params
+            .iter()
+            .map(|param| Parameter {
+                span,
+                mutable: false,
+                name: "value".into(),
+                default: None,
+                access: if *param == String {
+                    Access::Borrow
+                } else {
+                    Access::Owned
+                },
+                ty: scalar(match param {
+                    I32 => "i32",
+                    U32 => "u32",
+                    String => "string",
+                    _ => unreachable!(),
+                }),
+            })
+            .collect();
+        let result = match sig.result {
+            Unit => None,
+            U32 => Some(scalar("u32")),
+            OptionString => Some(ty("?", vec![scalar("string")])),
+            _ => unreachable!(),
+        };
+        let result = if optional {
+            Some(ty(
+                "!",
+                vec![
+                    result.unwrap_or_else(|| scalar("\0tuple")),
+                    scalar("Permission"),
+                ],
+            ))
+        } else {
+            result
+        };
+        items.push(Item {
+            span,
+            kind: ItemKind::Function {
+                public: true,
+                constant: false,
+                external: true,
+                test: false,
+                name: sig.name.into(),
+                generic_parameters: vec![],
+                bounds: vec![],
+                parameters,
+                result,
+                return_source: None,
+                default_result: None,
+                body: Block {
+                    span,
+                    statements: vec![],
+                    tail: None,
+                },
+            },
+        });
+    }
+    let mut module = Module { items };
+    let mut diagnostics = vec![];
+    if let Err(d) = install(id, &mut module, optional, true) {
+        diagnostics.push(d);
+    }
+    (
+        text,
+        memobits_syntax::ParseResult {
+            module,
+            diagnostics,
+            warnings: vec![],
+            loop_labels: vec![],
+        },
+    )
 }

@@ -2,6 +2,7 @@
 //! The frontend supplies locations and lowers these into ordinary generic items.
 mod bytes;
 mod collections;
+pub mod permissions;
 
 pub const COLLECTIONS: &str = "$core_collections";
 
@@ -165,6 +166,8 @@ fn guard(cond: Value, v: Value) -> Step {
 }
 
 pub enum Value {
+    Unit,
+    Binding(String),
     Select(Box<Value>, Box<Value>, Box<Value>),
     Var(Name),
     Number(u64),

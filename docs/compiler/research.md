@@ -159,6 +159,12 @@ the distributed table. The [refusal tests](../../crates/memobits-cli/tests/alloc
 also check that a failed insertion returns both owners. The application
 table's infallible insertion cannot supply that guarantee.
 
+The [release probe](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50624447802)
+measured fixed-heap medians for 256 keys. Wasmtime took 775 µs for
+EqMap, 70 µs for the distributed table and 1909 µs for one bucket.
+Wasmi took 9205, 594 and 21000 µs respectively. These are warm calls
+on one runner, including map construction and release.
+
 Keep EqMap linear. A typical large distributed workload can justify
 a separate index, but key equality alone supplies no stable hash,
 small maps pay a substantial size cost and collision behavior reverses

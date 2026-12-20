@@ -194,33 +194,35 @@ pub(super) fn encode_frames_traced(
     // its declared byte length to a `(ptr, len) -> i32` import.
     let is_sized_read =
         |function: &Function| console_import(function).is_some_and(ConsoleImport::is_sized_read);
-    let read_line_imports = selected
-        .iter()
-        .filter(|function| is_read_line(function))
-        .count() as u32;
-    let import_count = selected
-        .iter()
-        .filter(|function| host_import(function).is_some())
-        .count() as u32
-        + read_line_imports;
-    let mut next_import = 0u32;
-    let mut next_definition = import_count;
-    let mut indices = reachable
-        .iter()
-        .map(|id| {
-            let function = &program.functions[*id as usize];
-            let index = if host_import(function).is_some() {
-                let index = next_import;
-                next_import += if is_read_line(function) { 2 } else { 1 };
-                index
-            } else {
-                let index = next_definition;
-                next_definition += 1;
-                index
-            };
-            (*id, index)
-        })
-        .collect::<BTreeMap<_, _>>();
+    // The virtual console and legacy declarations can reach the same raw
+    // operation. Components require unique import names. Keep distinct
+    // wrappers for different ownership modes and concrete buffer sizes.
+    let mut indices = BTreeMap::new();
+    let mut raw_console = BTreeMap::new();
+    let mut import_count = 0u32;
+    let mut emit_import = BTreeSet::new();
+    for (&id, function) in reachable.iter().zip(&selected) {
+        let Some((_, name)) = host_import(function) else {
+            continue;
+        };
+        if console_import(function).is_some() {
+            if let Some(&index) = raw_console.get(name) {
+                indices.insert(id, index);
+                continue;
+            }
+            raw_console.insert(name, import_count);
+        }
+        emit_import.insert(id);
+        indices.insert(id, import_count);
+        import_count += if is_read_line(function) { 2 } else { 1 };
+    }
+    let mut adapter_base = import_count;
+    for (&id, function) in reachable.iter().zip(&selected) {
+        if host_import(function).is_none() {
+            indices.insert(id, adapter_base);
+            adapter_base += 1;
+        }
+    }
     let layout = library_adapters
         .last()
         .map(|item| &item.adapter)
@@ -317,19 +319,14 @@ pub(super) fn encode_frames_traced(
     let adapter_indices: BTreeMap<_, _> = library_adapters
         .iter()
         .enumerate()
-        .map(|(index, item)| {
-            (
-                &item.alias,
-                selected.len() as u32 + read_line_imports + index as u32,
-            )
-        })
+        .map(|(index, item)| (&item.alias, adapter_base + index as u32))
         .collect();
     let mut export_section = ExportSection::new();
     for (name, function) in exports {
         let index = if let Some(&index) = adapter_indices.get(name) {
             index
         } else if entry.is_some() && name == entry_abi::ENTRY_EXPORT {
-            selected.len() as u32 + read_line_imports
+            adapter_base
         } else {
             indices[&function.0]
         };
@@ -528,7 +525,7 @@ pub(super) fn encode_frames_traced(
                     + u32::from(has_list_reserve),
             );
         }
-        selected.len() as u32 + read_line_imports + adapter_count
+        adapter_base + adapter_count
     });
     if package_owned_values {
         let heap = heap_copy_index.expect("package String signatures require the guest allocator");
@@ -580,7 +577,7 @@ pub(super) fn encode_frames_traced(
                 };
             types.ty().function([ValType::I32; 3], [ValType::I64]);
             functions.function(signatures.len() as u32 + prior);
-            (selected.len() as u32 + read_line_imports + prior, program)
+            (adapter_base + prior, program)
         });
     let has_float = reachable.iter().any(|id| {
         let function = &program.functions[*id as usize];
@@ -663,7 +660,7 @@ pub(super) fn encode_frames_traced(
                 );
             }
         }
-        selected.len() as u32 + read_line_imports + prior
+        adapter_base + prior
     });
     let has_frames = heap_copy_index.is_some()
         || reachable.iter().any(|id| {
@@ -741,6 +738,7 @@ pub(super) fn encode_frames_traced(
     });
     for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
         if let Some((module, name)) = host_import(function) {
+            let emit = emit_import.contains(id);
             if is_sized_read(function) {
                 let Some(Type::Array { len, .. }) = function
                     .signature
@@ -751,7 +749,13 @@ pub(super) fn encode_frames_traced(
                     return Err("sized read import needs an array parameter".into());
                 };
                 let raw_import = indices[id];
-                import_section.import(module, name, EntityType::Function(sized_read_type.unwrap()));
+                if emit {
+                    import_section.import(
+                        module,
+                        name,
+                        EntityType::Function(sized_read_type.unwrap()),
+                    );
+                }
                 let wrapper_index = import_count + functions.len();
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
@@ -759,8 +763,18 @@ pub(super) fn encode_frames_traced(
             } else if is_read_line(function) {
                 let (length_type, copy_type) = read_line_types.unwrap();
                 let raw_length = indices[id];
-                import_section.import(module, "read_line_len", EntityType::Function(length_type));
-                import_section.import(module, "read_line_copy", EntityType::Function(copy_type));
+                if emit {
+                    import_section.import(
+                        module,
+                        "read_line_len",
+                        EntityType::Function(length_type),
+                    );
+                    import_section.import(
+                        module,
+                        "read_line_copy",
+                        EntityType::Function(copy_type),
+                    );
+                }
                 let Type::Enum(option) = function.signature.result.as_ref() else {
                     return Err("read_line must return string?".into());
                 };
@@ -777,11 +791,13 @@ pub(super) fn encode_frames_traced(
                 host_wrappers.push(HostWrapper::ReadLine(raw_length, raw_length + 1, payload));
             } else if console_import(function) == Some(ConsoleImport::WriteStr) {
                 let raw_import = indices[id];
-                import_section.import(
-                    module,
-                    name,
-                    EntityType::Function(write_str_import_type.unwrap()),
-                );
+                if emit {
+                    import_section.import(
+                        module,
+                        name,
+                        EntityType::Function(write_str_import_type.unwrap()),
+                    );
+                }
                 let wrapper_index = import_count + functions.len();
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
@@ -791,7 +807,7 @@ pub(super) fn encode_frames_traced(
                     .first()
                     .is_some_and(|parameter| parameter.access == memobits_ir::Access::Owned);
                 host_wrappers.push(HostWrapper::WriteStr(raw_import, owned_param));
-            } else {
+            } else if emit {
                 import_section.import(module, name, EntityType::Function(*type_index));
             }
         }

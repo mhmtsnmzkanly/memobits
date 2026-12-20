@@ -720,3 +720,141 @@ fn external_wrapper_cannot_hide_conflicting_source_placement() {
         }
     }
 }
+
+#[test]
+fn namespaced_and_legacy_console_share_permissions_and_component_bindings() {
+    let f = Fixture::new("mb-console-namespace");
+    f.write("project.toml","[package]\nname='mixed'\n[host.cli]\nentry='main::main'\npermissions.optional=['console']\n");
+    f.write(
+        "src/main.mb",
+        r#"
+use host::{console};
+extern fn write_i32(n: i32) -> () ! Permission;
+fn report() -> () ! Permission { console::write_i32(7) }
+fn main() -> i32 {
+    try report() else err { return err.code as i32; };
+    try write_i32(8) else err { return -1; };
+    if Permission::console() { 42 } else { -2 }
+}
+"#,
+    );
+    for (file, component) in [("mixed.wasm", false), ("component.wasm", true)] {
+        if component && !cfg!(feature = "wasmtime") {
+            continue;
+        }
+        let mut build = vec!["build", "--output", file];
+        if component {
+            build.push("--component");
+        }
+        let out = f.run(&build);
+        assert!(out.status.success(), "{out:?}");
+        for engine in [
+            "run",
+            #[cfg(feature = "wasmtime")]
+            "exec",
+        ] {
+            if component && engine == "run" {
+                continue;
+            }
+            let denied = f.run(&[engine, file]);
+            assert_eq!(denied.stdout, b"Result: i32(1)\n", "{denied:?}");
+            let granted = f.run(&[engine, file, "--allow", "console"]);
+            assert_eq!(
+                granted.stdout, b"Host i32: 7\nHost i32: 8\nResult: i32(42)\n",
+                "{granted:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn console_paths_work_outside_entry_and_follow_selected_host() {
+    let f = Fixture::new("mb-console-path");
+    f.write("project.toml","[package]\nname='display'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n[host.core]\nentry='main::main'\n");
+    f.write(
+        "src/main.mb",
+        "use log; fn main() -> i32 { log::emit(); 42 }",
+    );
+    f.write(
+        "src/log.mb",
+        r#"use host::console as io;
+use host::console::write_i32;
+pub fn emit() { io::write_str("ok"); write_i32(7); host::console::write_scalar(65); }"#,
+    );
+    let out = f.run(&["run", "--host", "cli", "--allow", "console"]);
+    assert_eq!(out.stdout, b"okHost i32: 7\nAResult: i32(42)\n", "{out:?}");
+    let core = f.run(&["check", "--host", "core"]);
+    assert!(!core.status.success());
+    assert!(
+        String::from_utf8_lossy(&core.stderr).contains("unavailable for target 'core'"),
+        "{core:?}"
+    );
+    f.write(
+        "src/log.mb",
+        "use host::console; pub fn emit() { console::read_line(); }",
+    );
+    let fixed = f.run(&["check", "--host", "cli"]);
+    assert!(!fixed.status.success());
+    assert!(String::from_utf8_lossy(&fixed.stderr).contains("read_line"));
+    f.write(
+        "project.toml",
+        "[package]\nname='display'\n[host.cli]\nentry='main::main'\n",
+    );
+    let missing = f.run(&["check"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("permissions.required"));
+}
+
+#[test]
+fn console_shares_raw_imports_but_keeps_ownership_adapters() {
+    let f = Fixture::new("mb-console-adapters");
+    f.write("project.toml","[package]\nname='both'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
+    f.write(
+        "src/main.mb",
+        r#"
+use host::console;
+use host::console::Permission;
+extern fn read_line() -> string?;
+extern fn write_str(text: string);
+fn main() -> i32 {
+    if !Permission::console() { return 1; }
+    let first := read_line() ?? "empty";
+    let second := console::read_line() ?? "empty";
+    write_str(first);
+    console::write_str(second.borrow());
+    console::write_str(second.borrow());
+    42
+}"#,
+    );
+    for engine in [
+        "run",
+        #[cfg(feature = "wasmtime")]
+        "exec",
+    ] {
+        let out = f.run_with_stdin(&[engine, "--allow", "console"], b"A\nB\n");
+        assert_eq!(out.stdout, b"ABBResult: i32(42)\n", "{out:?}");
+    }
+}
+
+#[test]
+fn ordinary_host_module_names_are_not_provider_imports() {
+    let f = Fixture::new("mb-console-local-host");
+    f.write(
+        "project.toml",
+        "[package]\nname='local'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use host; fn main() -> i32 { host::answer() }",
+    );
+    f.write("src/host.mb", "pub fn answer() -> i32 { 42 }");
+    let out = f.run(&["run"]);
+    assert_eq!(out.stdout, b"Result: i32(42)\n", "{out:?}");
+    f.write("src/host/console.mb", "pub fn answer() -> i32 { 1 }");
+    let reserved = f.run(&["check"]);
+    assert!(!reserved.status.success());
+    assert!(
+        String::from_utf8_lossy(&reserved.stderr).contains("reserved"),
+        "{reserved:?}"
+    );
+}

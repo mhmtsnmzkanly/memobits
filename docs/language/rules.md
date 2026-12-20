@@ -772,7 +772,14 @@ setting, including operations that allocate. The alloc layer requires
 - The CLI host profile (`[host.cli]`) provides typed console
   imports: `write_i32`, `read_scalar`, `write_scalar`, `write_str` (no guest
   allocation), `read_line` (alloc layer) and the allocation-free
-  `read_into` / `read_line_into`. Declare imports through `extern fn`. Set
+  `read_into` / `read_line_into`. Use `use host::{console};` and `console::write_i32(42);` from any
+  module of the selected target. A fully qualified call, a module alias
+  or a direct function import resolves to the same operation. The
+  `host::` namespace resolves against the selected provider. Importing a
+  service cannot grant access. The entry module can still use `extern fn`
+  declarations, including concrete buffer sizes for both sized reads.
+  The namespaced API borrows text, omits sized reads and exposes
+  `read_line` only with growable memory. Set
   `permissions.required = ["console"]` to request console access. The
   runner fixes the granted set at startup using `--allow console` or
   `--allow all`. A required capability without a grant stops execution
@@ -780,6 +787,8 @@ setting, including operations that allocate. The alloc layer requires
   The JSON locator carries paths and hashes.
 - With `permissions.optional = ["console"]`, each console declaration
   in the entry module returns its usual value followed by `! Permission`.
+  Namespaced operations acquire that same result automatically. Other
+  modules can refer to the error as `console::Permission`.
   For example, use `extern fn write_i32(n: i32) -> () ! Permission;`.
   Without the grant the call returns `Err(Permission { code: 1 })`
   without reading input, writing output or modifying a buffer. Arguments

@@ -574,9 +574,15 @@ through these boundaries.
 1. [Core](../../crates/memobits-core/src/host.rs) describes a single source
    operation returning `string?`. [Project selection](../../crates/memobits-project/src/hosts.rs)
    makes it available to a CLI target that requests console access.
+   The [resolver](../../crates/memobits-resolve/src/permissions.rs)
+   constructs the virtual `host::console` module and applies the same
+   [Core permission checks](../../crates/memobits-core/src/library/permissions.rs)
+   to optional namespace calls and legacy declarations.
 2. The [backend](../../crates/memobits-wasm/src/host_imports.rs) recognizes
    the operation and emits the length and copy imports. Guest code
-   reserves string storage between the calls.
+   reserves string storage between the calls. Legacy and namespaced
+   declarations share one physical import for each operation. Their
+   adapters retain the caller's ownership mode.
 3. The [runner](../../crates/memobits-runner/src/lib.rs) resolves required
    and optional access at startup. The engines validate physical imports
    and link the authorized callbacks or denied stubs.

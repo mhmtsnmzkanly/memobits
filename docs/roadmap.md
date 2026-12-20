@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K2. A planned feature needs an
+Work in order from G through L. Start with K3. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -71,13 +71,13 @@ independently switchable and measure compilation cost as well as execution.
 Core describes callable operations in Rust. The runner fixes grants at
 startup, `memobits-host` provides native services and the runtime links
 engine callbacks. Do not embed guest source to implement a host API.
-`cli` selects a target. `console` is a capability. The proposed
-`use host::{console, clock};` should work wherever both contracts exist.
+`cli` selects a target. `console` is a capability. The CLI supports `use host::{console};`.
+Add `clock` to the group when its provider contract lands.
 
 | Work | Scope and acceptance |
 | --- | --- |
 | K1 ✓ | [Native provider v1](language/artifact-header.md#native-provider-v1) checks startup grants, dependency identities, locator integrity and transitive access. |
-| K2 | Design `host::` resolution and compatibility with `extern fn`. Diagnose unavailable required services for the selected target. |
+| K2 ✓ | [Console namespace](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), target diagnostics and legacy declarations share the same provider. |
 | K3 | Define stdout, stderr, raw bytes, flushing, terminal detection and exit codes. Preserve a way to display development results. |
 | K4 | Expose arguments and explicitly allowed environment variables. Specify encoding and missing values. |
 | K5 | Scope filesystem reads and writes independently. Test traversal, symlinks, malformed paths and quotas. |

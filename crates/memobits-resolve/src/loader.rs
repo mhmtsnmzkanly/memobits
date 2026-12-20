@@ -74,7 +74,15 @@ impl<'a> SourceLoader<'a> {
                     }
             },
         );
-        let (text, mut parsed) = if let Some(lib) = library::lookup(module) {
+        let (text, mut parsed) = if module == memobits_core::host::CONSOLE_PATH {
+            let optional = self
+                .project
+                .manifest
+                .host
+                .as_ref()
+                .is_some_and(|h| h.permissions.optional.iter().any(|s| s == "console"));
+            crate::permissions::console_module(id, self.project.manifest.alloc(), optional)
+        } else if let Some(lib) = library::lookup(module) {
             memobits_syntax::core_module(id, lib)
         } else {
             let text = if let Some(source) = virtual_source(module) {
@@ -115,7 +123,8 @@ impl<'a> SourceLoader<'a> {
                     if let Err(error) = crate::permissions::install(
                         id,
                         &mut parsed.module,
-                        !host.permissions.optional.is_empty(),
+                        host.permissions.optional.iter().any(|s| s == "console"),
+                        false,
                     ) {
                         parsed.diagnostics.push(error);
                     }

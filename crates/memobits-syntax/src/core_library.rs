@@ -5,6 +5,7 @@ use memobits_core::library::{self, Declaration, Generic, Method, Step, Ty, Value
 
 pub fn core_module(source: SourceId, library: &library::Module) -> (String, ParseResult) {
     let mut builder = Builder {
+        origin: None,
         source,
         labels: String::new(),
     };
@@ -33,11 +34,15 @@ fn access(mode: library::Access) -> Access {
     }
 }
 struct Builder {
+    origin: Option<Span>,
     source: SourceId,
     labels: String,
 }
 impl Builder {
     fn span(&mut self) -> Span {
+        if let Some(span) = self.origin {
+            return span;
+        }
         let start = self.labels.len();
         self.labels.push(' ');
         Span {
@@ -193,7 +198,9 @@ impl Builder {
             .collect();
         let result = m.result.map(|t| self.ty(t));
         let body = Some(self.block(m.body));
-        span.end = self.labels.len();
+        if self.origin.is_none() {
+            span.end = self.labels.len();
+        }
         InterfaceMethod {
             span,
             public: m.public,
@@ -266,7 +273,9 @@ impl Builder {
             Some(Step::Result(v)) => Some(Box::new(self.expr(v))),
             _ => None,
         };
-        span.end = self.labels.len();
+        if self.origin.is_none() {
+            span.end = self.labels.len();
+        }
         Block {
             span,
             statements,
@@ -315,7 +324,9 @@ impl Builder {
             },
             Step::Result(_) => unreachable!("Core results must terminate their block"),
         };
-        span.end = self.labels.len();
+        if self.origin.is_none() {
+            span.end = self.labels.len();
+        }
         Node { span, kind }
     }
     fn boxed(&mut self, v: Value) -> Box<Expr> {
@@ -340,6 +351,8 @@ impl Builder {
         use ExprKind as E;
         let mut span = self.span();
         let kind = match v {
+            Value::Unit => E::Tuple(vec![]),
+            Value::Binding(n) => E::Path(vec![n]),
             Value::Var(n) => E::Path(vec![n.into()]),
             Value::Number(n) => E::Number(NumberLiteral::plain(n.to_string())),
             Value::Bool(b) => E::Bool(b),
@@ -411,7 +424,19 @@ impl Builder {
                 })),
             },
         };
-        span.end = self.labels.len();
+        if self.origin.is_none() {
+            span.end = self.labels.len();
+        }
         Node { span, kind }
     }
+}
+
+/// Lower a Core body into the syntax shared by the resolver and type checker.
+pub fn core_body(origin: Span, steps: Vec<Step>) -> Block {
+    Builder {
+        source: origin.source,
+        origin: Some(origin),
+        labels: String::new(),
+    }
+    .block(steps)
 }

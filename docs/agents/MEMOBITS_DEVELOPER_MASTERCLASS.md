@@ -198,12 +198,11 @@ permissions.required = ["console"]
 ### `src/main.mb`
 
 ```memobits
-extern fn read_line() -> string?;
-extern fn write_str(text: borrow string);
-pub fn input_line() -> string? { read_line() }
+use host::{console};
+pub fn input_line() -> string? { console::read_line() }
 
 pub fn say(text: borrow string) {
-    write_str(text);
+    console::write_str(text);
 }
 
 use todo;

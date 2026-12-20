@@ -1,8 +1,8 @@
 // A batch job can finish without printing the count of completed records.
-extern fn write_i32(value: i32) -> () ! Permission;
+use host::{console};
 
 fn report(count: i32) -> i32 {
-    try write_i32(count) else err {
+    try console::write_i32(count) else err {
         return err.code as i32;
     };
     0

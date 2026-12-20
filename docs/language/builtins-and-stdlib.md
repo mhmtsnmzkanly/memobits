@@ -355,8 +355,14 @@ The page count is per module, not a process-wide host limit.
 
 ### Supported CLI console capabilities (`memobits:console`)
 
-Declare the capability in `project.toml` and bind it in Memobits source with
-`extern fn`:
+Request console in `project.toml`. Use `use host::{console};` to call
+`console::write_i32(42);` or `use host::console as io;` to call
+`io::write_i32(42);`. This works outside the entry module too. The module
+includes both scalar operations, `write_i32`, borrowing `write_str` and,
+with growable memory, `read_line`. Optional calls return a permission
+outcome. See the [runnable example](../../examples/topics/optional-console/src/main.mb).
+The entry module can also declare the following signatures explicitly.
+Use this form to supply the array length for sized reads.
 
 | Import name | `extern fn` declaration | Behavior |
 | --- | --- | --- |

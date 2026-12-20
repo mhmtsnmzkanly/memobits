@@ -439,7 +439,8 @@ a Wasm path. The latter requires a Wasmtime-enabled build. Source and
 artifact commands require an explicit runner grant such as
 `--allow console` for console access. Request it under `[host.cli]` with
 `permissions.required = ["console"]`. The artifact cannot grant itself
-permission. Supported console declarations include
+permission. Use `use host::{console};` to call `console::write_i32(42);`
+in any module. The entry module still supports
 `write_i32(i32) -> unit`, `read_scalar() -> u32`, `write_scalar(u32) -> unit`,
 `write_str(string) -> unit`, and `read_line() -> string?`. In project source, declare them with
 `extern fn` (for example `extern fn write_i32(value: i32);`,

@@ -81,3 +81,13 @@ pub const CONSOLE: &[Signature] = &[
     signature(ReadInto, "read_into", &[Bytes], U32),
     signature(ReadLineInto, "read_line_into", &[Bytes], I32),
 ];
+
+/// Source namespace, distinct from the Wasm import module.
+pub const CONSOLE_PATH: &str = "host::console";
+
+/// Sized buffers still take their concrete array length from an extern declaration.
+pub fn console_api(alloc: bool) -> impl Iterator<Item = &'static Signature> {
+    CONSOLE.iter().filter(move |s| {
+        !s.operation.is_sized_read() && s.operation != Granted && (alloc || s.operation != ReadLine)
+    })
+}

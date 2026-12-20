@@ -1,0 +1,14 @@
+// The manifest requests optional console access. An empty write checks the
+// result without adding text to the test log. See topics/optional-console
+// for the same program run with and without --allow console.
+use host::{console};
+
+test fn console_writes_follow_the_startup_grant() {
+    let granted := console::Permission::console();
+    try console::write_str("") else err {
+        assert(!granted);
+        assert(err.code == 1);
+        return;
+    };
+    assert(granted);
+}

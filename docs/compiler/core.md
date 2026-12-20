@@ -310,7 +310,10 @@ for the whole checked program with a two-page fixed memory.
 
 Starting with one page and allowing two adds 26 bytes and 182 wasmi fuel
 in each case. Wasmtime fuel stays unchanged. Compare fuel only within an
-engine. The measurements include checks and cannot isolate callback time.
+engine. In the [release probe](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50624447802),
+fixed-memory Wasmtime warm medians rose from 500.5 to 801 ns for the list
+and 356 to 590.5 ns for the array/window. Wasmi medians rose from 4872.5
+to 4977.5 ns and 3906 to 4887.5 ns respectively. The measurements include checks and cannot isolate callback time.
 
 Search stops before a deliberately trapping later item. Fold and sort
 need no intermediate list. Fusing the callbacks requires one destination

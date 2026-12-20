@@ -74,7 +74,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Repeated array | `let bytes: array<u8, 16> = [0; 16];` or `[value; N]` with a const generic length. |
 | Grouped imports | `pub use geometry::{Point as Pixel, Rect};` re-exports both names. Omit `pub` to keep imports local. |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
-| CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, bind each [host import](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `extern fn` and run with `--allow console`. |
+| CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, import [console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `use host::{console};`, call `console::write_i32(42);` and run with `--allow console`. |
 | Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
 | Line input | `extern fn read_line() -> string?;` needs `allocator = "growable"`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
 
