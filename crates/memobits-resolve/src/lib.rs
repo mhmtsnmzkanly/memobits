@@ -39,7 +39,7 @@ pub enum Target {
     Test,
 }
 pub struct SourceModule {
-    /// Qualified values that resolve to a module or package ahead of an
+    /// Qualified values mapped into a package namespace or resolved ahead of an
     /// implicit Core type with the same first segment.
     pub qualified_overrides: BTreeMap<String, String>,
     pub id: SourceId,
@@ -318,15 +318,9 @@ pub fn expand_package_path(
             .map(str::to_owned)
             .collect();
     }
-    let should_prefix = !namespace.is_empty() && !joined.starts_with(&format!("{namespace}::"));
-    if should_prefix {
-        format!("{namespace}::{joined}")
-            .split("::")
-            .map(str::to_owned)
-            .collect()
-    } else {
-        path.to_vec()
-    }
+    // This is a source spelling relative to the declaring package.
+    // Its first module may have the same name as the consumer's alias.
+    candidate.split("::").map(str::to_owned).collect()
 }
 // A concrete constant is named Owner::Interface::Member. Expand the
 // caller's interface alias independently of the owner type's import.
@@ -679,6 +673,18 @@ fn resolve_with_packages(
             diagnostics: Vec::new(),
             warnings: Vec::new(),
         };
+        // Dependency tests belong to the library's own test target.
+        // Exclude them before collecting names or following test-only calls.
+        if result
+            .module_namespaces
+            .get(&module)
+            .is_some_and(|ns| !ns.is_empty())
+        {
+            parsed
+                .module
+                .items
+                .retain(|item| !matches!(item.kind, ItemKind::Function { test: true, .. }));
+        }
         defaults.register(&module, &mut parsed.module);
         let mut names = BTreeSet::new();
         for item in &parsed.module.items {
@@ -1050,7 +1056,16 @@ fn resolve_with_packages(
                 ));
                 continue;
             }
-            let path = if site.expanded { path } else { expand(path) };
+            let path = if site.expanded {
+                path
+            } else {
+                let target = expand(path.clone());
+                // The type checker still sees the original qualified expression.
+                if !site.shadowed && target != path {
+                    qualified_overrides.insert(path, target.clone());
+                }
+                target
+            };
             if !site.shadowed {
                 if let Some(target) = split(&path, project) {
                     symbol_uses.push((site, target));

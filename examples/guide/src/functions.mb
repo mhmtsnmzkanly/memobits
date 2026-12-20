@@ -605,3 +605,13 @@ test fn indexed_hooks_and_forwarded_captures() {
     assert(state.hits == 3);
     assert(state.text.len() == 7);
 }
+
+// For package boundaries, copy examples/apps/binary-package to a temporary
+// directory. In app/project.toml set the codec dependency type to "source"
+// and path to "../codec". Run mb lock and mb run in app. Replace echo("β")
+// with codec::echo("β"), then repeat mb lock and mb run. Selected exports
+// are the only visible names. Run mb test separately in each package.
+test fn qualified_and_imported_calls_agree() {
+    let bytes := text::byte_length("β");
+    assert(bytes == reexported_byte_length("β"));
+}

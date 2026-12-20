@@ -20,7 +20,15 @@ identity are an error.
 `[exports]` table. Listed paths select public definition targets, not the local
 aliases in the importing manifest. Every selected name must exist and resolve to a public function or
 public type. Source packages may also export interfaces. In source, the dependency alias is the leading path segment:
-`use geometry::Point` and `use geometry::make_point()`.
+`use geometry::Point;` imports the type. Call a selected source function
+as `geometry::make_point()` or import it with `use geometry::make_point;`
+and call `make_point()`. Use the exported name even if the declaration has
+a different internal name. A module inside the dependency can have the same
+name as the consumer's alias. Its paths remain relative to its own package.
+
+Run `mb test` separately for each source package. The consumer's test
+artifact contains its own tests only. A dependency's tests are excluded
+before resolving their bodies in the consumer.
 
 Package aliases activate only the explicitly imported package boundary.
 Cross-package extension candidates follow the existing module rule: public
