@@ -423,63 +423,69 @@ pub struct Terminator {
     pub kind: TerminatorKind,
 }
 
-impl TerminatorKind {
-    /// Outgoing control-flow edges of this terminator.
-    pub fn edges(&self) -> Vec<&Edge> {
-        match self {
-            Self::Goto(edge) => vec![edge],
-            Self::Branch {
-                then_edge,
-                else_edge,
-                ..
-            } => vec![then_edge, else_edge],
-            Self::Switch {
-                targets, default, ..
-            } => targets
-                .iter()
-                .map(|(_, edge)| edge)
-                .chain(default.iter())
-                .collect(),
-            Self::Return(_) | Self::Unreachable => Vec::new(),
-        }
-    }
+macro_rules! impl_terminator_visitors {
+    ($visit:ident, $edges:ident, $iter:ident $(, $m:ident)?) => {
+        impl TerminatorKind {
+            /// Outgoing control-flow edges of this terminator.
+            pub fn $edges(& $($m)? self) -> Vec<& $($m)? Edge> {
+                match self {
+                    Self::Goto(edge) => vec![edge],
+                    Self::Branch {
+                        then_edge,
+                        else_edge,
+                        ..
+                    } => vec![then_edge, else_edge],
+                    Self::Switch {
+                        targets, default, ..
+                    } => targets
+                        .$iter()
+                        .map(|(_, edge)| edge)
+                        .chain(default.$iter())
+                        .collect(),
+                    Self::Return(_) | Self::Unreachable => Vec::new(),
+                }
+            }
 
-    /// Visit every operand read or consumed by this terminator, including outgoing edge arguments.
-    pub fn for_each_operand(&self, mut f: impl FnMut(&Operand)) {
-        match self {
-            Self::Goto(edge) => {
-                for argument in &edge.arguments {
-                    f(argument);
-                }
-            }
-            Self::Branch {
-                condition,
-                then_edge,
-                else_edge,
-            } => {
-                f(condition);
-                for argument in then_edge.arguments.iter().chain(&else_edge.arguments) {
-                    f(argument);
-                }
-            }
-            Self::Switch {
-                tag,
-                targets,
-                default,
-                ..
-            } => {
-                f(tag);
-                for edge in targets.iter().map(|(_, edge)| edge).chain(default.iter()) {
-                    for argument in &edge.arguments {
-                        f(argument);
+            /// Visit every operand read or consumed by this terminator, including outgoing edge arguments.
+            pub fn $visit(& $($m)? self, mut f: impl FnMut(& $($m)? Operand)) {
+                match self {
+                    Self::Goto(edge) => {
+                        for argument in & $($m)? edge.arguments {
+                            f(argument);
+                        }
                     }
+                    Self::Branch {
+                        condition,
+                        then_edge,
+                        else_edge,
+                    } => {
+                        f(condition);
+                        for argument in then_edge.arguments.$iter().chain(& $($m)? else_edge.arguments) {
+                            f(argument);
+                        }
+                    }
+                    Self::Switch {
+                        tag,
+                        targets,
+                        default,
+                        ..
+                    } => {
+                        f(tag);
+                        for edge in targets.$iter().map(|(_, edge)| edge).chain(default.$iter()) {
+                            for argument in & $($m)? edge.arguments {
+                                f(argument);
+                            }
+                        }
+                    }
+                    Self::Return(Some(value)) => f(value),
+                    Self::Return(None) | Self::Unreachable => {}
                 }
             }
-            Self::Return(Some(value)) => f(value),
-            Self::Return(None) | Self::Unreachable => {}
         }
-    }
+    };
 }
+impl_terminator_visitors!(for_each_operand, edges, iter);
+impl_terminator_visitors!(for_each_operand_mut, edges_mut, iter_mut, mut);
 
 impl InstructionKind {
     /// Classify runtime effects without following operands or callees.
@@ -609,164 +615,172 @@ impl InstructionKind {
             Self::EndStringLocal { .. } | Self::EndListLocal { .. } | Self::EndStructLocal { .. }
         )
     }
-
-    /// Visit every operand read, consumed, borrowed, or shared by this instruction.
-    pub fn for_each_operand(&self, mut f: impl FnMut(&Operand)) {
-        match self {
-            Self::Constant(_)
-            | Self::EndStructLocal { .. }
-            | Self::EndStringLocal { .. }
-            | Self::EmptyList
-            | Self::EndListLocal { .. }
-            | Self::ListClear { .. }
-            | Self::ListShrink { .. }
-            | Self::ListPop { .. } => {}
-            Self::InitConcatString { strings, .. } | Self::StringEquals { strings } => {
-                for operand in strings {
-                    f(operand);
-                }
-            }
-            Self::AppendString { owner, suffix } => {
-                f(owner);
-                f(suffix);
-            }
-            Self::InitInterpolatedString { parts, .. } => {
-                for part in parts {
-                    match part {
-                        InterpolationPart::Text(_) => {}
-                        InterpolationPart::Value(operand)
-                        | InterpolationPart::FormattedValue(operand, _) => f(operand),
-                    }
-                }
-            }
-            Self::DropLocal { value }
-            | Self::CharFromU32 { value }
-            | Self::ReplaceStringField { value, .. }
-            | Self::Cast { value, .. }
-            | Self::Assign { value, .. } => f(value),
-            Self::Assert { condition } => f(condition),
-            Self::ValidateUtf8 {
-                source,
-                length: other,
-                ..
-            }
-            | Self::ListGet {
-                source,
-                index: other,
-            }
-            | Self::ListRead {
-                source,
-                index: other,
-            }
-            | Self::CollectionSearch {
-                source,
-                value: other,
-                ..
-            }
-            | Self::StringIsCharBoundary {
-                source,
-                offset: other,
-            }
-            | Self::StringByteAt {
-                source,
-                offset: other,
-            }
-            | Self::StringScalarAt {
-                source,
-                offset: other,
-            }
-            | Self::StringNextScalar {
-                source,
-                offset: other,
-            }
-            | Self::StringScalarRead {
-                source,
-                offset: other,
-                ..
-            } => {
-                f(source);
-                f(other);
-            }
-            Self::ListPush { value, .. } => f(value),
-            Self::ListReserve { additional, .. } => f(additional),
-            Self::ListTryReserve { additional, .. } => f(additional),
-            Self::ListRemove { index, .. } => f(index),
-            Self::ListInsert { index, value, .. } => {
-                f(index);
-                f(value);
-            }
-            Self::ListLen { source }
-            | Self::ListCapacity { source }
-            | Self::StringLen { source }
-            | Self::Copy { source } => f(source),
-            Self::StringSearch {
-                source,
-                needle,
-                start,
-                ..
-            } => {
-                f(source);
-                f(needle);
-                if let Some(start) = start {
-                    f(start);
-                }
-            }
-            Self::StringSlice { source, start, end }
-            | Self::StringView {
-                source, start, end, ..
-            } => {
-                f(source);
-                f(start);
-                f(end);
-            }
-            Self::Capture(operand) | Self::Unary { operand, .. } => f(operand),
-            Self::Borrow { owner, .. } => f(owner),
-            Self::ArrayNew { init } => match init {
-                ArrayInit::Elements(elements) => {
-                    for element in elements {
-                        f(element);
-                    }
-                }
-                ArrayInit::Zeroed => {}
-            },
-            Self::ElementAddr { base, index, .. } => {
-                f(base);
-                f(index);
-            }
-            Self::StructNew { fields: items, .. } | Self::EnumNew { payload: items, .. } => {
-                for item in items {
-                    f(item);
-                }
-            }
-            Self::FieldAddr { base, .. }
-            | Self::VariantAddr { base, .. }
-            | Self::Extract { base, .. }
-            | Self::EnumTag { base }
-            | Self::VariantExtract { base, .. } => f(base),
-            Self::SwapPlaces { left, right } | Self::Binary { left, right, .. } => {
-                f(left);
-                f(right);
-            }
-            Self::Load { reference } => f(reference),
-            Self::Store { reference, value } => {
-                f(reference);
-                f(value);
-            }
-            Self::Call { callee, arguments } => {
-                f(callee);
-                for argument in arguments {
-                    f(argument);
-                }
-            }
-            Self::ClosureNew { captures, .. } => {
-                for capture in captures {
-                    f(capture);
-                }
-            }
-            Self::ClosureOwned { env, .. } => f(env),
-        }
-    }
 }
+
+macro_rules! impl_instruction_visitors {
+    ($visit:ident $(, $m:ident)?) => {
+        impl InstructionKind {
+            /// Visit every operand read, consumed, borrowed, or shared by this instruction.
+            pub fn $visit(& $($m)? self, mut f: impl FnMut(& $($m)? Operand)) {
+                match self {
+                    Self::Constant(_)
+                    | Self::EndStructLocal { .. }
+                    | Self::EndStringLocal { .. }
+                    | Self::EmptyList
+                    | Self::EndListLocal { .. }
+                    | Self::ListClear { .. }
+                    | Self::ListShrink { .. }
+                    | Self::ListPop { .. } => {}
+                    Self::InitConcatString { strings, .. } | Self::StringEquals { strings } => {
+                        for operand in strings {
+                            f(operand);
+                        }
+                    }
+                    Self::AppendString { owner, suffix } => {
+                        f(owner);
+                        f(suffix);
+                    }
+                    Self::InitInterpolatedString { parts, .. } => {
+                        for part in parts {
+                            match part {
+                                InterpolationPart::Text(_) => {}
+                                InterpolationPart::Value(operand)
+                                | InterpolationPart::FormattedValue(operand, _) => f(operand),
+                            }
+                        }
+                    }
+                    Self::DropLocal { value }
+                    | Self::CharFromU32 { value }
+                    | Self::ReplaceStringField { value, .. }
+                    | Self::Cast { value, .. }
+                    | Self::Assign { value, .. } => f(value),
+                    Self::Assert { condition } => f(condition),
+                    Self::ValidateUtf8 {
+                        source,
+                        length: other,
+                        ..
+                    }
+                    | Self::ListGet {
+                        source,
+                        index: other,
+                    }
+                    | Self::ListRead {
+                        source,
+                        index: other,
+                    }
+                    | Self::CollectionSearch {
+                        source,
+                        value: other,
+                        ..
+                    }
+                    | Self::StringIsCharBoundary {
+                        source,
+                        offset: other,
+                    }
+                    | Self::StringByteAt {
+                        source,
+                        offset: other,
+                    }
+                    | Self::StringScalarAt {
+                        source,
+                        offset: other,
+                    }
+                    | Self::StringNextScalar {
+                        source,
+                        offset: other,
+                    }
+                    | Self::StringScalarRead {
+                        source,
+                        offset: other,
+                        ..
+                    } => {
+                        f(source);
+                        f(other);
+                    }
+                    Self::ListPush { value, .. } => f(value),
+                    Self::ListReserve { additional, .. } => f(additional),
+                    Self::ListTryReserve { additional, .. } => f(additional),
+                    Self::ListRemove { index, .. } => f(index),
+                    Self::ListInsert { index, value, .. } => {
+                        f(index);
+                        f(value);
+                    }
+                    Self::ListLen { source }
+                    | Self::ListCapacity { source }
+                    | Self::StringLen { source }
+                    | Self::Copy { source } => f(source),
+                    Self::StringSearch {
+                        source,
+                        needle,
+                        start,
+                        ..
+                    } => {
+                        f(source);
+                        f(needle);
+                        if let Some(start) = start {
+                            f(start);
+                        }
+                    }
+                    Self::StringSlice { source, start, end }
+                    | Self::StringView {
+                        source, start, end, ..
+                    } => {
+                        f(source);
+                        f(start);
+                        f(end);
+                    }
+                    Self::Capture(operand) | Self::Unary { operand, .. } => f(operand),
+                    Self::Borrow { owner, .. } => f(owner),
+                    Self::ArrayNew { init } => match init {
+                        ArrayInit::Elements(elements) => {
+                            for element in elements {
+                                f(element);
+                            }
+                        }
+                        ArrayInit::Zeroed => {}
+                    },
+                    Self::ElementAddr { base, index, .. } => {
+                        f(base);
+                        f(index);
+                    }
+                    Self::StructNew { fields: items, .. } | Self::EnumNew { payload: items, .. } => {
+                        for item in items {
+                            f(item);
+                        }
+                    }
+                    Self::FieldAddr { base, .. }
+                    | Self::VariantAddr { base, .. }
+                    | Self::Extract { base, .. }
+                    | Self::EnumTag { base }
+                    | Self::VariantExtract { base, .. } => f(base),
+                    Self::SwapPlaces { left, right } | Self::Binary { left, right, .. } => {
+                        f(left);
+                        f(right);
+                    }
+                    Self::Load { reference } => f(reference),
+                    Self::Store { reference, value } => {
+                        f(reference);
+                        f(value);
+                    }
+                    Self::Call { callee, arguments } => {
+                        f(callee);
+                        for argument in arguments {
+                            f(argument);
+                        }
+                    }
+                    Self::ClosureNew { captures, .. } => {
+                        for capture in captures {
+                            f(capture);
+                        }
+                    }
+                    Self::ClosureOwned { env, .. } => f(env),
+                }
+            }
+        }
+    };
+}
+impl_instruction_visitors!(for_each_operand);
+impl_instruction_visitors!(for_each_operand_mut, mut);
 
 #[cfg(test)]
 mod tests {

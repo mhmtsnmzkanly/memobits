@@ -657,7 +657,8 @@ pub(super) fn compile_tests(
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project, &program, &exports)?;
-    let mut bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
+    let mut bytes =
+        compile_with_locations(&program, &exports, &options, &resolution, true, false, &[])?;
     for dep in compilation
         .binary_artifacts
         .iter()
@@ -753,13 +754,14 @@ pub(super) fn compile_with_locations(
     resolution: &memobits_resolve::Resolution,
     library: bool,
     component: bool,
+    passes: &[memobits_compiler::passes::Pass],
 ) -> CliResult<Vec<u8>> {
     let output = if library {
         memobits_compiler::Output::Library(exports)
     } else {
         memobits_compiler::Output::Application(exports["main"])
     };
-    let compiled = memobits_compiler::emit(program, output, options, component)
+    let compiled = memobits_compiler::passes::emit(program, output, options, component, passes)
         .map_err(|diagnostics| source_error(diagnostics, resolution))?;
     if compiled.trap_sites.is_empty() {
         return Ok(compiled.bytes);

@@ -139,3 +139,33 @@ fn malformed_closure_targets_and_capture_counts_report_errors_before_emission() 
         );
     }
 }
+
+#[test]
+fn scalar_passes_reduce_literals_and_prune_only_unreachable_traps() {
+    let both = &[passes::constants as passes::Pass, passes::dead_code];
+    for source in [
+        "fn main() -> i32 { 6 * 7 }",
+        "fn main() -> i32 { if true { 42 } else { 41 } }",
+        "fn main() -> i32 { let n := 0; if 6 * 7 == 42 { 42 } else { 1 / n } }",
+    ] {
+        let p = lower(source);
+        let baseline = emit(&p, &[]).unwrap();
+        let optimized = emit(&p, both).unwrap();
+        assert!(optimized.bytes.len() < baseline.bytes.len(), "{source}");
+        assert!(optimized.trap_sites.is_empty(), "{source}");
+    }
+    let p = lower("fn main() -> i32 { let n := 0; if true { 1 / n } else { 42 } }");
+    let result = emit(&p, both).unwrap();
+    assert!(!result.trap_sites.is_empty());
+}
+
+#[test]
+fn selecting_scalar_passes_skips_unchanged_programs() {
+    let local = lower("fn main() -> i32 { let n := 6; n * 7 }");
+    assert!(passes::select_scalar(&local, true, true).is_empty());
+    let branch = lower("fn main() -> i32 { if true { 42 } else { 41 } }");
+    assert_eq!(passes::select_scalar(&branch, true, true).len(), 1);
+    let arithmetic = lower("fn main() -> i32 { 6 * 7 }");
+    assert_eq!(passes::select_scalar(&arithmetic, true, true).len(), 2);
+    assert!(passes::select_scalar(&arithmetic, false, true).is_empty());
+}

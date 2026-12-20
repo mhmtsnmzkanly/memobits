@@ -47,9 +47,20 @@ def measure(command, directory, artifact=None, rejection=None):
     print(json.dumps(row), flush=True)
 
 
+def pass_cost(binary, directory):
+    for project in ["topics/basics", "apps/csv"]:
+        manifest = f"examples/{project}/project.toml"
+        artifact = directory / "passes.wasm"
+        for flags in ([], ["--fold-constants"], ["--dead-code"],
+                      ["--fold-constants", "--dead-code"]):
+            measure([binary, "build", "--project", manifest, *flags,
+                     "--output", str(artifact)], directory, artifact)
+
+
 def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
+        pass_cost(binary, directory)
         for project in ["topics/basics", "topics/arrays", "topics/generics-operators",
                         "topics/fixed-list", "topics/core-only", "apps/csv", "apps/regex-dfa"]:
             args = ["--project", f"examples/{project}/project.toml"]

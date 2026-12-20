@@ -8,8 +8,13 @@ const WARMUPS: usize = 3;
 const TRIALS: usize = 10;
 
 fn build(project: &Fixture, cli: &Path, component: bool) -> Vec<u8> {
+    build_with_flags(project, cli, component, &[])
+}
+
+fn build_with_flags(project: &Fixture, cli: &Path, component: bool, flags: &[&str]) -> Vec<u8> {
     let mut command = Command::new(cli);
-    command.current_dir(&project.0).args(["build", "--strip"]);
+    command.args(["build", "--strip"]).args(flags);
+    command.current_dir(&project.0);
     if component {
         command.arg("--component");
     }
@@ -72,6 +77,10 @@ fn expose_memory(bytes: &[u8]) -> Vec<u8> {
 // Measure engine-specific fuel on a separate instance. Metering changes
 // generated code and must stay out of the wall-time samples.
 fn fuel(bytes: &[u8], limit: usize, expected: i32) {
+    measure_fuel(bytes, limit, expected, false);
+}
+
+fn measure_fuel(bytes: &[u8], limit: usize, expected: i32, timed: bool) {
     const BUDGET: u64 = 10_000_000_000;
     let mut config = wasmtime::Config::new();
     config.consume_fuel(true);
@@ -93,6 +102,11 @@ fn fuel(bytes: &[u8], limit: usize, expected: i32) {
         "wasmtime first call fuel {}",
         start - store.get_fuel().unwrap()
     );
+    if timed {
+        samples("wasmtime warm", || {
+            assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        });
+    }
 
     let mut config = wasmi::Config::default();
     config.consume_fuel(true);
@@ -112,6 +126,11 @@ fn fuel(bytes: &[u8], limit: usize, expected: i32) {
         "wasmi first call fuel {}",
         start - store.get_fuel().unwrap()
     );
+    if timed {
+        samples("wasmi warm", || {
+            assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        });
+    }
 }
 
 fn execute(bytes: &[u8], pages: u64, expected: i32) {
@@ -455,4 +474,36 @@ fn diff_lookahead_rejects_invalidation() {
     "#,
     );
     super::fails_with(&project.run(&["check"]), "BE005");
+}
+
+#[test]
+fn scalar_pass_cost() {
+    let project = make_fixture(
+        "",
+        "fn main() -> i32 {
+        var total := 0;
+        loop i in 0..1000 {
+            if 6 * 7 == 42 { total += 2 * 3; } else { total += 1; }
+        }
+        total
+    }",
+    );
+    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    for flags in [
+        &[][..],
+        &["--fold-constants"],
+        &["--dead-code"],
+        &["--fold-constants", "--dead-code"],
+    ] {
+        let bytes = build_with_flags(&project, cli, false, flags);
+        let layout = shape(&bytes);
+        assert!(!layout.grows && layout.memory.is_none());
+        println!(
+            "{flags:?} bytes={} instructions={} functions={}",
+            bytes.len(),
+            layout.instructions,
+            layout.functions
+        );
+        measure_fuel(&bytes, 0, 6000, env::var_os("MEMOBITS_REVIEW").is_some());
+    }
 }

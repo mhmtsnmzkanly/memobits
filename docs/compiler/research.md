@@ -325,3 +325,48 @@ Keep shared algorithms in [J4](../roadmap.md#j--core-and-standard-library).
   policies. A user conversion could fail while another payload and earlier
   arguments still need cleanup. Keep propagation restricted to the
   supported outcomes and options. Traps bypass guest recovery.
+
+## Scalar pass comparison
+
+Repeat the [baseline](#scalar-artifact-baseline) with each flag alone
+and both together. Each cell gives Core Wasm / Component bytes with
+`--strip`. Both engines returned 42 for every Core Wasm build.
+
+| Body | Disabled | `--fold-constants` | `--dead-code` | Both |
+| --- | ---: | ---: | ---: | ---: |
+| `6 * 7` | 198 / 254 | 132 / 187 | 198 / 254 | 120 / 175 |
+| `if true { 42 } else { 41 }` | 196 / 252 | 196 / 252 | 154 / 209 | 154 / 209 |
+| `let n := 6; n * 7` | 210 / 266 | 210 / 266 | 210 / 266 | 210 / 266 |
+| `if 6 * 7 == 42 { 42 } else { 41 }` | 291 / 347 | 222 / 278 | 291 / 347 | 154 / 209 |
+
+The [scalar_pass_cost probe](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+runs the comparison in a 1,000-iteration loop, returning 6,000. Each
+artifact has one function, no linear memory and no allocator. Fuel counts
+are specific to each engine and build. A tight fuel budget can therefore
+expire at a different point when the user selects passes.
+
+| Selection | Bytes | Instructions | Wasmi fuel | Wasmtime fuel |
+| --- | ---: | ---: | ---: | ---: |
+| Disabled | 685 | 265 | 250164 | 192062 |
+| Folding | 590 | 217 | 217499 | 160062 |
+| Dead code | 685 | 265 | 250164 | 192062 |
+| Both | 444 | 153 | 183465 | 140062 |
+
+The [debug compiler probe](tools/compiler_baseline.py) samples each
+selection after three warmups. A local Linux run pinned to one CPU on
+a shared machine gave these ten-trial wall times in ms, including process
+startup. Ranges include scheduling outliers.
+
+| Project | Disabled median (range) | Both median (range) | Core bytes |
+| --- | ---: | ---: | ---: |
+| basics | 13.73 (12.41–88.53) | 17.26 (15.78–55.23) | 6232 → 6220 |
+| csv | 103.50 (77.34–199.77) | 119.55 (80.98–152.04) | 8278 → 8278 |
+
+Initial CSV trials spent 385 ms at the median with both flags. Repeated
+whole-program checks dominated even without a rewrite. A read-only scan
+now skips passes with no candidates. Actual rewrites still pay for the
+clone and verification at every boundary. Median peak RSS stayed within
+28–32 MiB rounded up. Keep both flags opt-in. The small size benefit on
+basics and variable compiler cost do not justify a default change.
+Use the [quiet runner](../../.github/workflows/compiler-probes.yml) for
+raw compiler samples and warmed release execution measurements.

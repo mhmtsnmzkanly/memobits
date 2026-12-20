@@ -178,7 +178,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         .as_ref();
     let options = backend_options(project, &program, &exports)?;
     let mut bytes =
-        compile_with_locations(&program, &exports, &options, &resolution, false, false)?;
+        compile_with_locations(&program, &exports, &options, &resolution, false, false, &[])?;
     for dependency in compilation.binary_artifacts.iter() {
         bytes = memobits_package_abi::append_bundled_dependency(
             &bytes,

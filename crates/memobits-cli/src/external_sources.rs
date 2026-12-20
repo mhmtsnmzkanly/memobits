@@ -143,7 +143,7 @@ impl ExternalSourceBuilds {
         let exports = build_exports(project, &resolution, &program, true)?;
         let options = backend_options(project, &program, &exports)?;
         let mut bytes =
-            compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
+            compile_with_locations(&program, &exports, &options, &resolution, true, false, &[])?;
         if project
             .manifest
             .host

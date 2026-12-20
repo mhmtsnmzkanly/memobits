@@ -41,6 +41,8 @@ pub(super) fn project_command(
     let mut tests = false;
     let mut component_output = false;
     let mut strip = false;
+    let mut fold = false;
+    let mut prune = false;
     let mut output = None;
     let mut lock_check = false;
     let mut locked = false;
@@ -75,6 +77,14 @@ pub(super) fn project_command(
             set_flag(&mut locked, "--locked")?;
             continue;
         }
+        if arg == "--fold-constants" && command == "build" {
+            set_flag(&mut fold, "--fold-constants")?;
+            continue;
+        }
+        if arg == "--dead-code" && command == "build" {
+            set_flag(&mut prune, "--dead-code")?;
+            continue;
+        }
         if arg == "--strip" && command == "build" {
             set_flag(&mut strip, "--strip")?;
             continue;
@@ -96,6 +106,11 @@ pub(super) fn project_command(
             )));
         }
         take_project(&mut selected, &mut args)?;
+    }
+    if tests && (fold || prune) {
+        return Err(CliError::usage(
+            "compiler passes cannot be combined with --tests",
+        ));
     }
     if tests && library {
         return Err(CliError::usage("--tests cannot be combined with --lib"));
@@ -230,6 +245,7 @@ pub(super) fn project_command(
                 &result,
                 library,
                 component_output,
+                &memobits_compiler::passes::select_scalar(&program, fold, prune),
             )?;
             // `--strip` drops the trap location table; traps then report
             // without a source location.

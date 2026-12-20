@@ -166,3 +166,21 @@ arguments consume the original local at capture time; arithmetic reads snapshot
 the value without moving the local. Binary left operands, local callees, and
 compound-assignment destinations are captured before later expressions execute.
 Short-circuit right operands remain in conditional control flow.
+
+### Scalar passes
+
+The [scalar implementation](../../crates/memobits-compiler/src/passes/scalar.rs)
+runs only on request. Folding scans SSA definitions once in storage order.
+It accepts decimal `i32` operands, checked arithmetic and comparisons.
+Overflow, zero divisors, unsupported operations and unknown inputs keep the
+original instruction and span. It never propagates through a mutable local.
+
+Dead code elimination selects a successor only for a known boolean. It
+retains the chosen edge arguments, walks reachability from the entry and
+renumbers blocks and values together. Within live blocks only unused
+primitive literals can disappear. Calls, potential traps and loop back
+edges stay live even if their results have no users. Functions with
+nonprimitive locals or SSA values skip pruning. Shared operand visitors
+cover instruction operands, switch defaults and edge arguments.
+See [execution comparisons](../../crates/memobits-cli/tests/optimization.rs)
+and [measurements](research.md#scalar-pass-comparison).

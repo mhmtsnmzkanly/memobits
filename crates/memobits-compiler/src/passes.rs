@@ -1,6 +1,8 @@
 //! Ordered, opt-in passes. A failed revision never replaces the checked input.
+mod scalar;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_ir::{Function, Instruction, InstructionKind, Operand, Program, Source};
+pub use scalar::{constants, dead_code, select_scalar};
 
 /// Internal compiler passes must preserve entry indices, source provenance,
 /// observable behavior, cleanup and evaluation order.
