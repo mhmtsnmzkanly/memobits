@@ -467,8 +467,15 @@ as a component. Its integer write and flush share one
 `memobits:host/console@1.0.0` import. Compare the output with the core run,
 then omit the console grant and check that execution stops before output.
 Check the [host table](../language/component-model-contract.md#host-imports-v1)
-when porting another program. For example, counting arguments works in
-both formats, while reading argument text requires core Wasm.
+when porting another program. Both formats support argument counts
+and text through `use host::cli::args;`. The declared capability is
+`args`. A runner flag after `--` becomes guest data.
+
+Inspect `task-list.component.wit`. Its `main` export describes the result
+and its console import describes the reachable operations. Try deleting
+the generated WIT in the temporary project and replaying the Component.
+The executable carries the interface. Keep the JSON locator with the Wasm
+file. A rebuild restores the WIT file.
 
 For browser experiments, use the [frame probe](../../crates/memobits-runner/web/README.md).
 Keep each call short and return control to the page after one step. Compare

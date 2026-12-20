@@ -53,3 +53,13 @@ fn main() -> i32 {
         "Result: i32(42)"
     );
 }
+
+#[test]
+fn checked_access_does_not_disable_static_array_bounds() {
+    let f = app_fixture("collection-bounds", "window");
+    f.rejects(
+        "type Window { data: array<i32, 3> } fn main() -> i32 { let w := Window { data: [1, 2, 3] }; w.data[3] }",
+        "TE008",
+        "out of bounds for length 3",
+    );
+}

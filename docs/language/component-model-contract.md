@@ -27,7 +27,8 @@ contracts below.
 
 ## Current boundary
 
-`mb build` emits a core module. Application `main` is a zero-argument export;
+`mb build` wraps the emitted Core module in a Component.
+`mb build --core` publishes the module directly. Application `main` is a zero-argument export;
 library functions use manifest `[exports]` aliases. A
 primitive application option or outcome, including one-to-thirty-two-level nested scalar options,
 uses a private entry adapter and metadata. Direct WIT `string`, lists, public
@@ -52,7 +53,7 @@ values. The table records the current mapping target and shipped boundary.
 | `string` | `string` | Supported for direct application results and library parameters/results, and as the element of nested lists through depth sixteen. Wasmtime's canonical UTF-8 lowering validates host strings; adapters copy inputs into owned Memobits strings, release canonical input buffers after the call, and release returned allocations through `post-return`. A borrowed String parameter is also supported when it is the declared source of a library `(borrow string)?` result; the result view is copied to owned WIT storage before return. A public record result may contain exactly one such borrowed String Option field, including nested Option chains; fixed arrays may contain multiple borrowed Options. The adapter copies each present view into canonical owned storage and releases it in `post-return`. Nesting beyond sixteen list levels remains gated. |
 | `List<T>` | `list<T>` | Supported for primitive scalar `T` and `String` leaves through sixteen nested list levels. Inputs use recursive guest-owned copies and release canonical allocations after transfer; results use recursive canonical post-return cleanup. Nesting beyond sixteen levels and other owned element types remain gated. |
 | `T?` | `option<T>` | Application results with one through thirty-two nested scalar options map to the same depth of WIT `option`, preserving every `Some`/`None` state. Library exports support primitive options with owned scalar parameters, plus the borrowed String result shapes described for `string`. Untyped raw Wasm conventions remain gated. Internal tags and payloads are converted to the canonical ABI. |
-| `T ! E`, `T ?! E` | `result<T, E>`, `result<option<T>, E>` | Application results and explicitly exported library results support Unit or bool, char, integer or float `T` and root or derived `Error` records whose fields are public primitive scalars, `String`, recursive Lists with primitive or String leaves through sixteen levels, recursively nested public records, or fixed arrays with primitive/String leaves; Unit maps to `result<_, error>`. Derived error records preserve declared fields and full type identity. String leaves transfer their UTF-8 pointer/length to canonical WIT storage; primitive Lists transfer pointer/length and release their guest allocation; Recursive List fields are rebuilt as canonical descriptors and their nested String and List allocations are released recursively in `post-return`. Unsupported/private or other aggregate fields remain gated. Returned `Err` is not a trap. |
+| `T ! E`, `T ?! E` | `result<T, E>`, `result<option<T>, E>` | Application results and explicitly exported library results support Unit or bool, char, integer or float `T` and root or derived `Error` records whose fields are public primitive scalars, supported unit or primitive-payload enums, `String`, recursive Lists with primitive or String leaves through sixteen levels, recursively nested public records, or fixed arrays with primitive/String leaves; Unit maps to `result<_, error>`. Derived error records preserve declared fields and full type identity. String leaves transfer their UTF-8 pointer/length to canonical WIT storage; primitive Lists transfer pointer/length and release their guest allocation; Recursive List fields are rebuilt as canonical descriptors and their nested String and List allocations are released recursively in `post-return`. Unsupported/private or other aggregate fields remain gated. Returned `Err` is not a trap. |
 | Tuple | `tuple<...>` | Preserve element order. Source tuple labels do not create WIT fields. |
 | Public nominal struct | Named WIT `record` | Shipped for non-empty, non-generic records with all fields public and primitive, `String`, List fields with primitive/String leaves through 16 levels, or nested public non-generic records. Nested WIT records preserve each nominal type. Flattened canonical fields are copied into inline guest record layouts; normalized field-name collisions, private nested types and unsupported shapes are rejected. Core inputs are copied into guest-owned storage and released after the call; canonical String/List inputs are released after transfer. Core results are copied to 8-byte-aligned canonical storage; nested String/List allocations and the result block are released by `post-return`. Other owned fields and structural anonymous records remain gated. |
 | Public nominal enum | WIT `enum` or `variant` | Shipped for non-generic enums whose cases are unit-only, carry at most one primitive payload each with a shared canonical flat type, carry String payloads, carry recursive primitive/String List payloads through sixteen list levels (List cases share one WIT List type), or carry one public record payload type with the record adapter's supported primitive, String, List and nested-record fields. Preserve case order and normalized names. Convert case indices and payloads between canonical flattening and compact guest tags/aligned payload storage. String, List and record inputs are copied to guest-owned storage and canonical buffers are released after transfer; String, List and record results use canonical indirect-result memory and release owned payloads and the result block in `post-return`. Other owned and multi-field payload cases remain gated. |
@@ -107,13 +108,10 @@ The flat-parameter boundary is tested at both edges: a 16-parameter library
 export builds, exposes ordered kebab-case WIT parameters, and can be called
 through the Component API; a 17-parameter export is rejected without replacing
 an existing output artifact.
-The world name and package above are illustrative: the component exposes an
-inspectable interface, but does not establish a stable package identity or
-versioning policy. These names do not establish a package-identity, versioning,
-registry, or stability policy. Do not derive a
-public package identity from an unchecked manifest string. The component embeds its inspectable
-WIT world. The companion [JSON locator](artifact-header.md) describes
-the component file. No standalone `.wit` file is emitted.
+The decoded world and package names describe the generated interface.
+The package identity comes from the artifact header. A Component build
+publishes a sibling [WIT document and JSON locator](artifact-header.md#generated-wit).
+Core builds omit the WIT file.
 
 ## Names and collisions
 
@@ -175,17 +173,15 @@ preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`. Unit success is repres
 with one `code: u32` field. The WIT result is `result<T, error>` or
 `result<option<T>, error>` for supported primitive `T`. The adapter checks the private concrete identity before removing
 that internal word and presenting the error record; it rejects a mismatched
-identity. ABI metadata v12 carries bounded nested-option depth, unit- and primitive-payload-enum Error fields with case names and payload layouts, flattened
-primitive or String leaf paths, recursive List element types and depth, and
-offsets for supported nested Error records; it reads v2–v11. Each leaf's internal and
-canonical offsets. Derived errors are exported under their full declared type
-name in the `types` interface; fields retain their normalized names and WIT
-types. The adapter uses the canonical result layout and does not allocate.
-Repeated calls repopulate the private return cell before it is lifted. Errors
-with private or non-primitive fields remain gated; arbitrary errors are never
-reduced to a code or string.
+identity. Entry metadata readers accept version 12 only. It records option depth,
+enum cases and payload layouts, leaf paths, List element types, and nested
+error field offsets. Derived errors retain their declared identity in the
+`types` interface. The adapter copies each supported field to its canonical
+offset. Owned strings and nested Lists need cleanup after lifting. Repeated
+calls repopulate the return cell. Private fields and unsupported shapes
+prevent export.
 
-## Imports, acceptance and implementation sequence
+## Aggregate adapters
 
 Direct `List<T>` parameters and results currently map to WIT `list<T>` when
 `T` is a primitive scalar or `String`, through sixteen nested list levels. The
@@ -213,12 +209,12 @@ their own nominal WIT record types and flatten recursively for canonical
 parameters and results. Fixed arrays of supported values are also accepted; Unit fields and other
 unsupported owned values remain gated.
 
-Public nominal unit-only enums map to WIT `enum`. Primitive-payload enums in
-the supported boundary map to WIT `variant`. Canonical case indices and
+Public nominal unit-only enums map to WIT `enum`. Supported single-payload enums
+map to WIT `variant`, including the owned cases in the mapping table. Canonical case indices and
 payloads convert to and from the guest enum's compact tag and aligned payload
 storage. The adapter releases parameter allocations after the call. Indirect
 canonical results use temporary guest storage released by `post-return` after
-the host consumes the value. Owned and multi-field payload cases remain gated.
+the host consumes the value. Other owned cases and multi-field payloads remain gated.
 
 ## Host imports v1
 

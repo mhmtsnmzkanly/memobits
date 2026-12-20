@@ -79,8 +79,7 @@ test result: ok. 393 passed; 0 failed; 0 filtered out
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a
 substring filter to select tests by qualified name (`... test --project
-examples/guide/project.toml text::`). `mb build --tests --output
-guide-tests.wasm` writes the test artifact and `mb test guide-tests.wasm` runs
+examples/guide/project.toml text::`). `mb build --tests --project examples/guide/project.toml --output guide-tests.wasm` writes the test artifact and `mb test guide-tests.wasm` runs
 it with the same report. `mb check` type-checks every module and every test;
 `mb build` and `mb run` ignore tests.
 

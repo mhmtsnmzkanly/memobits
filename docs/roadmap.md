@@ -2,7 +2,8 @@
 
 ## Work list
 
-Phases G through L are complete. Continue with [M through Q](#core-and-component-delivery). The
+The current work list ends at [Q3](#core-and-component-delivery).
+The next development phase requires a new decision. The
 [decision gates](#compiler-decision-gates) and [deferred work](#on-hold)
 remain in effect. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
@@ -25,8 +26,7 @@ ships. Check the [inventory](language/feature-inventory.md) and
 
 ## Core and Component delivery
 
-The following decisions guide migration. Only checked items describe
-completed changes. See the [current CLI](../crates/memobits-cli/README.md)
+The checkboxes record the scope of each delivery step. See the [current CLI](../crates/memobits-cli/README.md)
 for commands that work today.
 
 ### M · Shared ABI
@@ -37,7 +37,7 @@ for commands that work today.
 - [x] M2 · Extend that model to one export plan for strings, lists, records,
   enums, arrays, options and outcomes. Include ownership, layout limits,
   required memory hooks and cleanup. Keep Core and Component layouts distinct.
-- [x] M3 · Remove obsolete ABI readers, unversioned host imports and any
+- [x] M3 · Remove obsolete ABI readers, unversioned Component host imports and any
   remaining legacy manifest paths. Keep current-version checks, malformed
   data tests and explicit rejection of unsupported versions. Replace
   compatibility fixtures with current contract tests in the same change.
@@ -78,7 +78,9 @@ for commands that work today.
 ### P · Packaging
 
 - [x] P1 · Bind package dependencies through the common plan. Validate
-  identities, imports and permissions before instantiation.
+  identities, imports and permissions before instantiation. Component
+  package links use [direct signatures](language/component-model-contract.md#linking-local-packages).
+  Cross-memory package transfers require Core or a source dependency.
 - [x] P2 · Emit a sibling `.wit` for Components from the same interface
   used for encoding. Decode and compare the world in tests. Publish Wasm,
   WIT and JSON together and preserve prior outputs on failure. Core builds
@@ -94,7 +96,7 @@ for commands that work today.
   Core. Remove `exec` from both command surfaces and migrate all callers.
   A light runner must diagnose an unavailable Component engine before
   execution. Never retry a failed invocation on another engine.
-- [ ] Q3 · Recheck clean installs, examples, language guide, Masterclass,
+- [x] Q3 · Recheck clean installs, examples, language guide, Masterclass,
   CI scripts and release smoke tests on both feature configurations.
 
 ## Completed phases
@@ -160,7 +162,7 @@ Request `wall` and `monotonic` independently for timestamps and elapsed time.
 | Work | Scope and acceptance |
 | --- | --- |
 | K1 ✓ | [Native provider v1](language/artifact-header.md#native-provider-v1) checks startup grants, dependency identities, locator integrity and transitive access. |
-| K2 ✓ | [Console namespace](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), target diagnostics and legacy declarations share the same provider. |
+| K2 ✓ | [Console namespace](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), and target diagnostics use the selected provider. O3 removed source host declarations. |
 | K3 ✓ | [Native streams](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), raw bytes, flushing, terminal detection and [guest exit status](../crates/memobits-cli/README.md#guest-exit-status). |
 | K4 ✓ | [Process inputs](language/builtins-and-stdlib.md#process-inputs) snapshot UTF-8 arguments and explicitly named environment variables. |
 | K5 ✓ | [Named files](language/builtins-and-stdlib.md#named-files) separate input snapshots and create-only outputs with independent quotas. |

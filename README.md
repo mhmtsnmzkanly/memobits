@@ -18,8 +18,16 @@ cargo build --locked -p memobits-cli
 target/debug/mb run --project examples/topics/numeric/project.toml
 ```
 
-Build the same program as a standalone Wasm file and run it with either
-engine. The CLI uses Wasmi for source, tests and Core. Components select Wasmtime automatically. A light build with `--no-default-features` omits Wasmtime.
+The default build produces a Component with sibling WIT and JSON files.
+The runner selects Wasmtime for Components and Wasmi for source, tests
+and Core. A light build with `--no-default-features` omits Wasmtime.
+
+```sh
+target/debug/mb build --project examples/topics/numeric/project.toml --output target/numeric.component.wasm
+target/debug/mb run target/numeric.component.wasm
+```
+
+Use `--core` to run the same program on either engine.
 
 ```sh
 target/debug/mb build --core --project examples/topics/numeric/project.toml --output target/numeric.wasm

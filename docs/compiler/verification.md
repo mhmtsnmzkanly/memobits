@@ -21,7 +21,7 @@ for any change in expected output.
 `masterclass_task_list_matches_transcript` extracts the three project files
 from the [Masterclass](../agents/MEMOBITS_DEVELOPER_MASTERCLASS.md#3-build-the-task-list).
 It tests the project and compares its documented session with source,
-standalone Wasm and, when enabled, Wasmtime execution. Keep the file
+Core on Wasmi and, when enabled, both Core and Component on Wasmtime. Keep the file
 headings, input and transcript together with the tutorial.
 
 ```sh

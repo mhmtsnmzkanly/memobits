@@ -141,8 +141,13 @@ work around a reported gap.
   caller's original String, including record fields, fixed arrays, and a
   selected custom enum payload. Untyped raw Wasm conventions remain open.
 - [Component host imports](component-model-contract.md#host-imports-v1)
-  accept scalar operations only. Use core Wasm for argument text, file data,
-  HTTP bodies and custom callbacks.
+  include text, byte buffers, named file operations, arguments, environment,
+  clocks, random samples, HTTP bodies and registered callbacks. HTTP and
+  callbacks require an embedding application. A single sized console read
+  is limited to 16 MiB in a Component.
+- [Component package links](component-model-contract.md#linking-local-packages)
+  accept direct scalar calls. Passing an address between independent package
+  memories requires a Core build or an ordinary source dependency.
 - The [MEM-01 acceptance review](../compiler/core.md#mem-01-acceptance-review)
   records the tested allocation and ownership boundaries. `KeyIdentity` uses
   a `u32` projection. Use `KeyEquality` for pairwise comparison. Neither API

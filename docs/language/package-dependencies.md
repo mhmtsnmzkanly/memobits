@@ -1,5 +1,11 @@
 # Local package dependencies
 
+Use `mb build --lib --core` for an importable binary dependency.
+`mb build --lib` produces a Component for a WIT consumer.
+[Component package linking](component-model-contract.md#linking-local-packages)
+covers direct scalar signatures and startup permissions.
+
+
 Memobits supports local source and binary dependencies with lock format v1.
 Remote distribution is deferred. The linking contract is private to Memobits.
 
