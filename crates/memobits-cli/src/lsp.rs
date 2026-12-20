@@ -1,3 +1,4 @@
+use super::errors::CliError;
 use super::external_sources::ExternalSourceBuilds;
 #[path = "lsp_features.rs"]
 mod features;
@@ -700,6 +701,30 @@ impl Server {
                 &json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params }),
             )?;
         }
+        // Manifests are outside the source inventory. Clear errors even
+        // when repairing an export or removing a root drops the entire key.
+        let manifests = self
+            .published
+            .keys()
+            .chain(semantic.keys())
+            .filter(|uri| uri.ends_with("/project.toml") && !self.documents.contains_key(*uri))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for uri in manifests {
+            let diagnostics = semantic.remove(&uri).unwrap_or_default();
+            if diagnostics.is_empty() {
+                self.published.remove(&uri);
+            } else {
+                self.published.insert(uri.clone(), uri.clone());
+            }
+            write_message(
+                output,
+                &json!({
+                    "jsonrpc":"2.0", "method":"textDocument/publishDiagnostics",
+                    "params":{"uri":uri,"diagnostics":diagnostics}
+                }),
+            )?;
+        }
         #[cfg(feature = "editor-timings")]
         if std::env::var_os("MEMOBITS_EDITOR_TIMINGS").is_some() {
             let total = started.elapsed();
@@ -728,22 +753,29 @@ impl Server {
     }
 
     fn semantic_diagnostics_for_root(&self, root: &Path) -> BTreeMap<String, Vec<Value>> {
-        let Ok(mut project) = Project::load(root, None) else {
-            return BTreeMap::new();
+        let mut project = match Project::load(root, None) {
+            Ok(project) => project,
+            Err(error) if root.join("project.toml").is_file() => {
+                return project_diagnostic(root, CliError::project(error));
+            }
+            Err(_) => return BTreeMap::new(),
         };
         let source_overrides = self.source_overrides();
         self.add_open_modules(&mut project, &source_overrides);
-        let Ok(external_source_builds) =
-            ExternalSourceBuilds::prepare_with_source_overrides(&project, source_overrides.clone())
-        else {
-            return BTreeMap::new();
+        let external_source_builds = match ExternalSourceBuilds::prepare_with_source_overrides(
+            &project,
+            source_overrides.clone(),
+        ) {
+            Ok(builds) => builds,
+            Err(error) => return project_diagnostic(root, error),
         };
-        let Ok(graph) = PackageGraph::load_with_source_overrides_and_external_artifacts(
+        let graph = match PackageGraph::load_with_source_overrides_and_external_artifacts(
             project,
             source_overrides.clone(),
             external_source_builds.artifacts(),
-        ) else {
-            return BTreeMap::new();
+        ) {
+            Ok(graph) => graph,
+            Err(error) => return project_diagnostic(root, CliError::project(error)),
         };
         let compilation = graph.compilation();
         let checked = memobits_compiler::Request {
@@ -769,10 +801,19 @@ impl Server {
             let Ok(uri) = path_to_uri(&source.path) else {
                 continue;
             };
-            by_uri
-                .entry(uri)
-                .or_default()
-                .push(diagnostic_json(&diagnostic, &source.text));
+            let mut rendered = diagnostic_json(&diagnostic, &source.text);
+            let related: Vec<_> = diagnostic.labels.iter().filter_map(|label| {
+                let owner = resolution.modules.values().find(|m| m.id == label.span.source)?;
+                let file = path_to_uri(&owner.path).ok()?;
+                Some(json!({
+                    "location":{"uri":self.client_uri(&file),"range":range_json(&owner.text,label.span)},
+                    "message":label.message
+                }))
+            }).collect();
+            if !related.is_empty() {
+                rendered["relatedInformation"] = Value::Array(related);
+            }
+            by_uri.entry(uri).or_default().push(rendered);
         }
         for warning in &resolution.warnings {
             let Some(span) = warning.span else {
@@ -1040,7 +1081,7 @@ impl Server {
                         if declared == &name
                 )
         });
-        let imports = ImportScope::new(workspace_root, module.as_deref());
+        let imports = ImportScope::new(self, workspace_root, module.as_deref());
         let qualified_target = qualified_path_at(
             &memobits_syntax::lex(SourceId(0), &document.text).tokens,
             token.span,
@@ -1126,7 +1167,7 @@ impl Server {
                 let workspace_root =
                     uri_to_path(uri).and_then(|path| self.workspace_for_file(&path));
                 let current = uri_to_path(uri).and_then(|path| self.module_name(&path));
-                let imports = ImportScope::new(workspace_root, current.as_deref());
+                let imports = ImportScope::new(self, workspace_root, current.as_deref());
                 let mut names = current
                     .into_iter()
                     .collect::<std::collections::BTreeSet<_>>();
@@ -1266,7 +1307,9 @@ impl Server {
         let mut result: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
         let modules = match Project::load(root, None) {
             Ok(project) => {
-                if let Ok(graph) = PackageGraph::declared(project.clone()) {
+                if let Ok(graph) =
+                    PackageGraph::declared_with_overrides(project.clone(), self.source_overrides())
+                {
                     for module in graph.source_modules() {
                         result.entry(module.path).or_default().push(module.name);
                     }
@@ -1323,10 +1366,12 @@ struct ImportScope {
 }
 
 impl ImportScope {
-    fn new(root: Option<&Path>, current: Option<&str>) -> Self {
+    fn new(server: &Server, root: Option<&Path>, current: Option<&str>) -> Self {
         let compilation = root
             .and_then(|r| Project::load(r, None).ok())
-            .and_then(|project| PackageGraph::declared(project).ok())
+            .and_then(|project| {
+                PackageGraph::declared_with_overrides(project, server.source_overrides()).ok()
+            })
             .map(|graph| graph.compilation());
         Self {
             current: current.unwrap_or_default().to_owned(),
@@ -1866,6 +1911,24 @@ fn write_message(output: &mut impl Write, value: &Value) -> io::Result<()> {
     write!(output, "Content-Length: {}\r\n\r\n", body.len())?;
     output.write_all(&body)?;
     output.flush()
+}
+
+fn project_diagnostic(root: &Path, error: CliError) -> BTreeMap<String, Vec<Value>> {
+    let CliError::Project { kind, message } = error else {
+        return BTreeMap::new();
+    };
+    let Ok(uri) = path_to_uri(&root.join("project.toml")) else {
+        return BTreeMap::new();
+    };
+    // Graph errors have no source span. Anchor at the manifest start.
+    let start = json!({"line":0,"character":0});
+    BTreeMap::from([(
+        uri,
+        vec![json!({
+            "range":{"start":start,"end":start}, "severity":1,
+            "code":format!("PE{:03}",kind.code()), "source":"memobits", "message":message
+        })],
+    )])
 }
 
 fn diagnostic_json(diagnostic: &Diagnostic, text: &str) -> Value {

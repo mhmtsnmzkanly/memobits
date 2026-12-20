@@ -14,7 +14,7 @@ pub(super) enum ProjectErrorKind {
 }
 
 impl ProjectErrorKind {
-    fn code(&self) -> u16 {
+    pub(super) fn code(&self) -> u16 {
         match self {
             Self::Io => 1,
             Self::ManifestSyntax => 2,

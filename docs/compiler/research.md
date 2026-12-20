@@ -46,6 +46,25 @@ Across 32 retained modules, process peak RSS was 15,496 KiB with snapshots
 and 12,168 KiB with just text and parsed trees. Keep full parsing until a
 broader edit corpus demonstrates a net benefit with bounded memory.
 
+## Scalar artifact baseline
+
+For the same CLI manifest, replace the body of `fn main() -> i32` with
+each expression below. Build with `mb build --strip --output out.wasm`.
+On `737c949`, `mb run out.wasm` and `mb exec out.wasm` produced
+`i32(42)` for every row. These are standalone Core Wasm sizes.
+
+| Body | Bytes |
+| --- | ---: |
+| `42` | 120 |
+| `6 * 7` | 198 |
+| `if true { 42 } else { 41 }` | 196 |
+| `let n := 6; n * 7` | 210 |
+
+The differences justify investigating redundant arithmetic and branches.
+They establish no speedup or general code-size target. Retain checked
+operations when folding would change a trap, its location or whether
+execution reaches it. Compare with the [compiler and guest baselines](tools/README.md#compiler-and-guest-baselines).
+
 ## Ownership and IR
 
 Compare standalone loan checks with combined ownership validation using

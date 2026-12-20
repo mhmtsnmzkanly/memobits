@@ -34,6 +34,15 @@ asynchronously and respond with JSON-RPC error `-32800` when canceled.
   same update. Syntax and name-resolution errors still block further
   analysis. See
   [F38 in known limits](known-limits.md#diagnostics-after-errors-f38).
+- Definition and completion use the open source text to resolve package
+  exports. A broken export produces PE003 on the importing project's
+  `project.toml`. Project graph errors have no source range and use the
+  start of the manifest. Repairing the dependency or removing the root
+  clears the manifest diagnostic. The manifest itself is read from disk.
+- Secondary diagnostic locations appear in `relatedInformation`, including
+  the start and later use of a conflicting loan. The CLI renders these
+  as notes. Errors without a source range such as ME006 for a missing
+  application entry after a syntax error can appear only in CLI output.
 - Source dependencies marked `external = true` are prebuilt for diagnostics;
   open-buffer overrides are used while compiling their package artifacts.
 - Newly opened `.mb` files under the project source root participate in

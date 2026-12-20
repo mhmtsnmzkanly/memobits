@@ -42,11 +42,11 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] H3 · The [compiler API](../crates/memobits-compiler/README.md) and
   [IR boundaries](compiler/typed-ir.md#effects-and-changes-to-ir) cover source
   provenance, effects, structural validation and ownership at emission.
-- [ ] H4 · Compare the CLI and editor on valid and invalid inputs. Establish
-  reproducible speed, memory and artifact baselines for I.
-- [ ] H5 · Replay minimized G2 fixtures in the CLI and editor. Include
-  dependency edits, stale imports and ownership diagnostics. Keep these
-  fixtures self-contained so CI needs no private application checkout.
+- [ ] H4 · Verify [compiler and guest baselines](compiler/tools/README.md#compiler-and-guest-baselines)
+  on a quiet runner. See the [scalar comparison](compiler/research.md#scalar-artifact-baseline).
+- [x] H5 · [CLI and editor replays](../crates/memobits-cli/tests/lsp.rs)
+  compare valid and invalid revisions, ownership labels, dependency edits,
+  stale imports and restored definitions using self-contained fixtures.
 
 ### I · Compiler optimization
 

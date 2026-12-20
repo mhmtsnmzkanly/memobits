@@ -1270,7 +1270,10 @@ fn check_clients(source: &str, expected: &[&str]) {
     let codes: Vec<_> = errors.iter().map(|d| d["code"].as_str().unwrap()).collect();
     assert_eq!(codes, expected, "{source}: {stderr}, {errors:?}");
     let mut lines = stderr.lines().filter(|line| {
-        line.starts_with("error[") || line.starts_with(" --> ") || line.starts_with("   | ")
+        line.starts_with("error[")
+            || line.starts_with(" note: ")
+            || line.starts_with(" --> ")
+            || line.starts_with("   | ")
     });
     for error in errors {
         let header = format!(
@@ -1279,27 +1282,38 @@ fn check_clients(source: &str, expected: &[&str]) {
             error["message"].as_str().unwrap()
         );
         assert_eq!(lines.next(), Some(header.as_str()), "{stderr}");
-        let range = &error["range"];
-        let row = range["start"]["line"].as_u64().unwrap() as usize;
-        assert_eq!(range["start"]["line"], range["end"]["line"]);
-        let line = source.split('\n').nth(row).unwrap();
-        let column = |edge: &str| {
-            let units = range[edge]["character"].as_u64().unwrap() as usize;
-            let prefix = line.encode_utf16().take(units).collect::<Vec<_>>();
-            assert_eq!(prefix.len(), units);
-            String::from_utf16(&prefix).unwrap().chars().count()
-        };
-        let start = column("start");
-        let len = (column("end") - start).max(1);
-        let suffix = format!("main.mb:{}:{}", row + 1, start + 1);
-        assert!(
-            lines.next().unwrap().ends_with(&suffix),
-            "{stderr} {suffix}"
-        );
-        assert_eq!(
-            lines.next().unwrap(),
-            format!("   | {}{}", " ".repeat(start), "^".repeat(len))
-        );
+        let related = error["relatedInformation"].as_array().into_iter().flatten();
+        for entry in std::iter::once(None).chain(related.map(Some)) {
+            let range = match entry {
+                None => &error["range"],
+                Some(note) => {
+                    let expected = format!(" note: {}", note["message"].as_str().unwrap());
+                    assert_eq!(lines.next(), Some(expected.as_str()));
+                    assert_eq!(note["location"]["uri"], uri);
+                    &note["location"]["range"]
+                }
+            };
+            let row = range["start"]["line"].as_u64().unwrap() as usize;
+            assert_eq!(range["start"]["line"], range["end"]["line"]);
+            let line = source.split('\n').nth(row).unwrap();
+            let column = |edge: &str| {
+                let units = range[edge]["character"].as_u64().unwrap() as usize;
+                let prefix = line.encode_utf16().take(units).collect::<Vec<_>>();
+                assert_eq!(prefix.len(), units);
+                String::from_utf16(&prefix).unwrap().chars().count()
+            };
+            let start = column("start");
+            let len = (column("end") - start).max(1);
+            let suffix = format!("main.mb:{}:{}", row + 1, start + 1);
+            assert!(
+                lines.next().unwrap().ends_with(&suffix),
+                "{stderr} {suffix}"
+            );
+            assert_eq!(
+                lines.next().unwrap(),
+                format!("   | {}{}", " ".repeat(start), "^".repeat(len))
+            );
+        }
     }
     // A malformed entry has no declaration. The CLI also reports the
     // project-level error, which has no source span for the editor.
@@ -1322,4 +1336,178 @@ fn cli_and_editor_agree_on_valid_syntax_type_and_ownership_revisions() {
         ("fn main() -> i32 { 42", &["SE002", "SE002"]),
         ("fn first() -> u32 { true }\r\nfn main() -> i32 { false }", &["TE002","TE002"]),
     ] { check_clients(source,expected); }
+}
+
+#[test]
+fn editor_replays_ownership_and_lookup_regressions_with_the_cli() {
+    check_clients(
+        r#"fn read(items: borrow List<string?>) -> u32? { let x := items[0]?; Some(x.len()) }
+fn main() -> i32 { let items: List<string?> = [Some("ok")]; (read(items.borrow()) ?? 0) as i32 }"#,
+        &["TE022"],
+    );
+    for source in [
+        r#"type Ctx { pub msg: string }
+type Hook = fn(share Ctx);
+fn hook(ctx: share Ctx) { ctx.msg = "up".concat("dated"); }
+fn run(hooks: borrow List<Hook>, ctx: share Ctx) { hooks[0](ctx); }
+fn main() -> i32 { let hooks: List<Hook> = [hook]; var c := Ctx { msg: "" }; run(hooks.borrow(), c.share()); 42 }"#,
+        r#"fn fetch() -> List<u32>? { let data: List<u32> = [1]; Some(data) }
+fn go() -> i32? { var q: List<u32> = [2, 3]; q = fetch()?; Some(q.len() as i32) }
+fn main() -> i32 { 41 + (go() ?? 0) }"#,
+        r#"type Ev { pub page: string }
+fn make(s: string?) -> Ev { Ev { page: s ?? "" } }
+fn main() -> i32 { let e := make(None); 42 + e.page.len() as i32 }"#,
+        "fn main() -> i32 { let n: u32? = Some(41); (n?.checked_add(1) ?? 0) as i32 }",
+        "fn take(xs: List<u32>) -> u32 { xs.len() } fn main() -> i32 { 42 + take([]) as i32 }",
+    ] {
+        check_clients(source, &[]);
+    }
+    check_clients(
+        r#"type State { text: string, hits: i32 }
+extend State { fn change(share self) { let live := self.text.borrow(); self.text = "new"; self.hits++; assert(live.len() > 0); } }
+fn main() -> i32 { var s := State { text: "old", hits: 0 }; s.change(); 42 }"#,
+        &["BE005"],
+    );
+}
+
+#[test]
+fn dependency_edits_invalidate_exports_and_stale_versions_do_not_restore_them() {
+    let f = Fixture::new("dependency-replay");
+    f.write("project.toml", "[package]\nname='consumer'\n[host.cli]\nentry='main::main'\n[dependencies.foo]\ntype='source'\npath='dep'\nimport=[]\n");
+    f.write("dep/project.toml","[package]\nname='library'\nversion='0.1.0'\n[host.cli]\nentry='api::main'\n[exports]\nanswer='api::id'\n");
+    f.write("dep/src/foo.mb", "pub fn value() -> i32 { 42 }");
+    let source = "use foo::answer; fn main() -> i32 { answer() }";
+    let good = "pub fn id() -> i32 { foo::value() } fn main() -> i32 { 0 }";
+    let missing = "pub fn changed() -> i32 { 42 } fn main() -> i32 { 0 }";
+    let wrong = "pub fn id() -> bool { false } fn main() -> i32 { 0 }";
+    f.write("src/main.mb", source);
+    for (text, code) in [(missing, "PE003"), (wrong, "TE002"), (good, "")] {
+        f.write("dep/src/api.mb", text);
+        let result = f.run(&["check"]);
+        assert_eq!(result.status.success(), code.is_empty(), "{result:?}");
+        if !code.is_empty() {
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(code),
+                "{result:?}"
+            );
+        }
+    }
+    // Only an unsaved edit restores the exported name. Navigation and
+    // diagnostics must use the same overlay, including after a stale edit.
+    f.write("dep/src/api.mb", missing);
+    let root = path_to_uri(&f.0).unwrap();
+    let main = format!("{root}/src/main.mb");
+    let dep = format!("{root}/dep/src/api.mb");
+    let manifest = format!("{root}/project.toml");
+    let edit = |version, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":dep,"version":version},"contentChanges":[{"text":text}]}});
+    let definition = |id| json!({"id":id,"method":"textDocument/definition","params":{"textDocument":{"uri":main},"position":{"line":0,"character":source.rfind("answer()").unwrap()}}});
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":main,"version":1,"text":source}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":dep,"version":1,"text":good}}}),
+            edit(2, wrong),
+            edit(3, missing),
+            edit(2, good),
+            definition(2),
+            edit(4, good),
+            definition(3),
+        ],
+    );
+    let codes = |uri: &str| {
+        messages
+            .iter()
+            .filter(|m| m["params"]["uri"] == uri)
+            .map(|m| {
+                m["params"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| d["code"].as_str().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes(&main),
+        vec![vec![], vec![], vec!["TE002"], vec![], vec![]]
+    );
+    let result = |id| &messages.iter().find(|msg| msg["id"] == id).unwrap()["result"];
+    assert!(result(2).is_null(), "{:?}", result(2));
+    assert_eq!(result(3)["uri"], dep);
+    assert_eq!(
+        codes(&manifest),
+        vec![vec!["PE003"], vec![], vec!["PE003"], vec![]]
+    );
+}
+
+#[test]
+fn removing_and_restoring_an_imported_enum_function_updates_the_consumer() {
+    let f = Fixture::new("enum-replay");
+    f.write(
+        "project.toml",
+        "[package]\nname='lookup'\n[host.cli]\nentry='main::main'\n",
+    );
+    let source = "use a; use a::E; fn main() -> i32 { match E::parse() { E::A => 42 } }";
+    f.write("src/main.mb", source);
+    let missing = "pub type E [A]";
+    let good = "pub type E [A] pub extend E { pub fn parse() -> E { E::A } }";
+    f.write("src/a.mb", missing);
+    let bad = f.run(&["check"]);
+    assert!(!bad.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("ME006"),
+        "{bad:?}"
+    );
+    f.write("src/a.mb", good);
+    assert!(f.run(&["check"]).status.success());
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let api = format!("{root}/src/a.mb");
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":api,"version":1,"text":missing}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":api,"version":2},"contentChanges":[{"text":good}]}}),
+        ],
+    );
+    let updates = messages
+        .iter()
+        .filter(|m| m["params"]["uri"] == uri)
+        .map(|m| &m["params"]["diagnostics"])
+        .collect::<Vec<_>>();
+    assert_eq!(updates.len(), 3);
+    assert_eq!(updates[0], &json!([]));
+    assert_eq!(updates[1][0]["code"], "ME006");
+    assert_eq!(updates[2], &json!([]));
+}
+
+#[test]
+fn a_removed_root_clears_its_manifest_diagnostic() {
+    let f = Fixture::new("manifest-removal");
+    f.write("project.toml", "[package\n");
+    let source = "fn main() -> i32 { 42 }";
+    f.write("src/main.mb", source);
+    let root = path_to_uri(&f.0).unwrap();
+    let manifest = format!("{root}/project.toml");
+    let uri = format!("{root}/src/main.mb");
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":source}}}),
+            json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{"removed":[{"uri":root}],"added":[]}}}),
+        ],
+    );
+    let updates = messages
+        .iter()
+        .filter(|m| m["params"]["uri"] == manifest)
+        .map(|m| &m["params"]["diagnostics"])
+        .collect::<Vec<_>>();
+    assert_eq!(updates.len(), 2, "{messages:?}");
+    assert_eq!(updates[0][0]["code"], "PE002");
+    assert_eq!(updates[1], &json!([]));
 }
