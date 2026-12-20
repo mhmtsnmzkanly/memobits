@@ -127,7 +127,9 @@ any position that accepts a String value. Under `[host.cli] allocator = "fixed"`
 the fixed pool. A literal without placeholders stays a static literal.
 Module constants: `const NAME: T = expr;` and `pub const NAME: T = expr;` at module
 level. `T` is required (SE002 without it) and must be an integer type, `f32`, `f64`,
-`bool`, `char` or `string` (TE017). The value is computed at compile time from
+`bool`, `char`, `string` or a supported constant array. For integer and boolean
+formulas, use [constant functions](../../docs/language/rules.md#constant-functions).
+LE006 covers depth, array size and evaluation work limits. The value is computed at compile time from
 literals, other constants (same or imported modules, any order) and the built-in
 operators (arithmetic, casts, bit and shift operators on every integer width, comparisons, `&&`,
 `||`, `!`, unary `-`; string constants are a literal or another string constant)
@@ -135,8 +137,8 @@ with the checked semantics of other static expressions: LE001 overflow, LE002 ze
 divisor, LE003 shift count at or above the width, TE008 literal does not fit, TE002 initializer type is not
 the declared type, TE007 operand types. LE004 is a cycle and names it
 (`constant cycle: A -> B -> A`; constants of different modules are shown as
-`module::NAME`). LE005 is a non-constant initializer (a call, a function or type
-name, a block, `if`, `match`, an array or string interpolation). Errors are
+`module::NAME`). LE005 is a non-constant initializer (an ordinary call, a function or type
+name, a block, `if`, `match` or string interpolation). Errors are
 reported even for a constant nothing uses. Every use is replaced by the value (no
 storage, so string constants are static literals and work under `allocator = "fixed"`);
 uses are checked like a typed literal, so `let x: u32 = SMALL_U8` is TE002 and

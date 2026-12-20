@@ -54,6 +54,7 @@ impl Defaults {
                 helpers.push(Item {
                     span,
                     kind: ItemKind::Function {
+                        constant: false,
                         name: helper,
                         public: false,
                         test: false,

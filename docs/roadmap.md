@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with G3. A planned feature needs an
+Work in order from G through L. Start with G4. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -22,10 +22,9 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] G2 · Review application regressions in ownership, callbacks, package
   resolution and method lookup. Keep [intentional limits](language/known-limits.md)
   distinct from compiler errors.
-- [ ] G3 · Decide [constant functions](compiler/research.md#constant-functions)
-  after the [bounded evaluation experiment](compiler/research.md#bounded-evaluation-experiment).
-  Resolve short-circuit behavior, total work limits and editor cost before
-  adopting syntax. Keep contextual constants on hold.
+- [x] G3 · Support [constant functions](language/rules.md#constant-functions)
+  with [bounded evaluation](compiler/research.md#bounded-evaluation-experiment).
+  Keep contextual constants on hold.
 - [ ] G4 · Review the [research list](#research-list) and decide the language
   surface before optimizing it. Verify adopted changes in the guide,
   formatter, editor and Masterclass. Keep the example catalog runnable.

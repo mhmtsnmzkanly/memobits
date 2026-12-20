@@ -466,7 +466,13 @@ fn variant_exists(
 /// them, inline their uses and drop the const items.
 pub fn fold_standalone_constants(module: &mut Module) -> Vec<Diagnostic> {
     let mut modules = [("source".to_owned(), module)];
-    consts::fold(&mut modules, &|_| None, &BTreeSet::new(), &BTreeMap::new())
+    consts::fold(
+        &mut modules,
+        &|_| None,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        None,
+    )
 }
 
 /// Resolve explicit imports from one package's modules.
@@ -1256,6 +1262,7 @@ fn resolve_with_packages(
             &|path| split(path, project),
             &prelude,
             &imports,
+            packages,
         );
         result.diagnostics.extend(diagnostics);
     }

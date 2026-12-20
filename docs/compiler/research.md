@@ -59,32 +59,10 @@ to decide whether a reusable API adds behavior.
 
 ## Constant functions
 
-Keep `const fn` as a proposal pending a language
-decision. A small, explicitly marked subset would let users share checked
-arithmetic between named constants and ordinary calls. The concrete benefit
-is a single definition of a formula used both for a static size and a
-runtime calculation. There is no measured speedup claim.
-
-### Current behavior
-
-Constant arithmetic is supported. Calling an ordinary function from a
-constant initializer fails with LE005. A `const fn` declaration is not
-accepted syntax. See the [constant tests](../../crates/memobits-cli/tests/g5_const.rs)
-for checked arithmetic, cycles, visibility and calls.
-
-### Alternatives and cost
-
-- The [Go specification](https://go.dev/ref/spec#Constant_expressions)
-  limits constant expressions to constant operands. Keeping a closed set
-  of operations gives predictable checks but leaves repeated formulas.
-- [Rust constant functions](https://doc.rust-lang.org/reference/const_eval.html#const-functions)
-  permit compile-time calls in constant contexts and ordinary execution
-  elsewhere. This fits Memobits because the caller already supplies the
-  context. Evaluate with target widths and the language's checked arithmetic.
-- [Zig's evaluation quota](https://ziglang.org/documentation/master/#setEvalBranchQuota)
-  limits backward branches during compile-time execution. Memobits would
-  also need to account for repeated straight-line calls. A depth limit alone
-  allows exponential work when each call invokes two smaller computations.
+The [language rules](../language/rules.md#constant-functions) define the
+accepted subset. The resolver shares function bodies across evaluations
+and checks dependencies even when a function is unused. The editor and
+compiler use the same limits.
 
 ### Bounded evaluation experiment
 
@@ -92,7 +70,6 @@ A disposable resolver prototype evaluated one-parameter integer and boolean
 functions from parsed fixture bodies. It used ordinary function declarations
 as an explicit test set, a parameter frame per call, a cycle check and a
 budget charged once per expression visit, including argument evaluation.
-The production parser and evaluator do not accept these calls in constants.
 
 **Depth alone cannot bound work.** Use `f0(x) = x * 2` and define each
 successive function as `fn(x) = fprev(x) + fprev(x)` with a distinct name
@@ -110,55 +87,11 @@ is `V(0) = 5`, `V(n) = 2 * V(n - 1) + 3`. No recursion is involved.
 
 Each median covers nine fresh debug test processes with one root each.
 The timer surrounded folding after parsing. These are local measurements
-on a 4 GiB machine, not editor latency or release benchmarks. The prototype
-cloned expression bodies at calls, so visit counts alone cannot bound
-copy costs. Production evaluation should use shared immutable bodies.
-A 4,096-visit limit stopped levels 10, 16 and 24. A 16,384-visit limit
-admitted level 11 and stopped level 12. Test 4,096 as a starting point
-alongside a total compilation budget before selecting a default.
+on a 4 GiB machine, not editor latency or release benchmarks.
 
-Ordinary functions gave the same six results through source and standalone
-Wasm on Wasmi and Wasmtime. Both engines trapped on `u8` addition overflow
-and division by zero. The prototype diagnosed both during folding.
-Nested calls such as `f(f(40))` worked and direct recursion was rejected.
-
-**Resolve short-circuit behavior before adoption.** For a `u32` parameter,
-`x != 0 && 42 / x > 0` returns false at runtime for zero. Substituting a
-named zero constant in the current constant evaluator produces LE002,
-as did the prototype. Separate validation of both operands from execution
-of the selected path. Test skipped division, overflow, ill-typed operands
-and calls that would exhaust the budget. Keep ordinary initializer
-compatibility an explicit decision.
-
-### Remaining adoption checks
-
-Compare today's `const BYTES: u32 = 21 * 2;` with the following **proposed**
-form. The function could also accept an ordinary runtime argument.
-
-```mb
-const fn bytes_for(count: u32) -> u32 { count * 2 }
-const BYTES: u32 = bytes_for(21);
-```
-
-1. Start with typed integer and boolean parameters, one result expression,
-   positional calls, and an acyclic graph of marked functions. Reject
-   allocation, references, host operations, mutation, loops, recursion,
-   generics, indirect calls and error propagation. Validate unused bodies too.
-2. The [resolver](../../crates/memobits-resolve/src/lib.rs) folds constants
-   before named argument expansion and extension checks. Array lengths can
-   already depend on those values. Resolve callee identities and check the
-   restricted signatures before folding. Reuse the [constant evaluator](../../crates/memobits-resolve/src/consts.rs)
-   with a parameter environment. Do not run guest Wasm during a build.
-3. Preserve the existing depth and size limits. Charge an additional
-   deterministic step budget per root initializer, including nested calls.
-   Report the call chain and failing expression on overflow, division by
-   zero, a cycle or budget exhaustion. Choose a threshold from measurements.
-4. Compare the same inputs in constant and runtime contexts, from source and
-   standalone Wasm. Cover width boundaries, cross-module privacy, a function
-   calling itself through a constant, and a branching call graph. Measure
-   compiler time, peak memory and editor latency on an idle host. Verify
-   that a constant-only call adds no reachable runtime helper.
-
-The owner decision is whether sharing these formulas warrants a new function
-qualifier and a compile-time execution budget. This experiment does not
-require opening DG-2.
+A 4,096-visit limit stopped levels 10, 16 and 24. Production charges
+expression visits inside function bodies, including nested calls and their
+arguments. The prototype also charged the outer call and argument.
+A separate limit of 1,048,576 visits bounds combined work across declarations
+in one folding pass. Measure editor latency under many independent roots
+before raising either limit.

@@ -660,3 +660,26 @@ test fn optional_integer_methods() {
     let bits: u8? = Some(7);
     assert((bits?.count_ones() ?? 0) == 3);
 }
+
+// A packet uses two bytes per sample. The same formula sizes a fixed
+// buffer at compile time and checks a variable sample count at runtime.
+pub const fn sample_bytes(count: u32) -> u32 { count * 2 }
+const SAMPLE_BYTES: u32 = sample_bytes(21);
+
+const fn fits_group(count: u32, group: u32) -> bool {
+    group != 0 && count % group == 0
+}
+
+const COMPLETE_GROUPS: bool = fits_group(SAMPLE_BYTES, 7);
+const ZERO_GROUP: bool = fits_group(SAMPLE_BYTES, 0);
+
+test fn constant_functions_share_checked_arithmetic() {
+    let packet: array<u8, SAMPLE_BYTES> = [0; SAMPLE_BYTES];
+    assert(SAMPLE_BYTES == 42);
+    assert(packet[41] == 0);
+    let count := 21u32;
+    assert(sample_bytes(count) == SAMPLE_BYTES);
+    assert(COMPLETE_GROUPS);
+    assert(!ZERO_GROUP);
+    assert(fits_group(SAMPLE_BYTES, 0) == ZERO_GROUP);
+}

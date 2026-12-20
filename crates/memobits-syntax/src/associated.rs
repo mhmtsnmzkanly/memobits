@@ -250,6 +250,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                     generated.push(Node {
                         span: method.span,
                         kind: ItemKind::Function {
+                            constant: false,
                             public: method.public,
                             external: false,
                             test: false,
@@ -321,6 +322,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                     generated.push(Node {
                         span,
                         kind: ItemKind::Function {
+                            constant: false,
                             public: false,
                             external: false,
                             test: false,

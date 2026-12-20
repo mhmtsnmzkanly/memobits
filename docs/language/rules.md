@@ -818,3 +818,24 @@ allocates in the guest or host, and what ABI, diagnostic, test and
 performance cost it adds. An idea may be rejected, postponed, written as a
 library function or reduced to syntax sugar. New ideas go to the
 [roadmap research list](../roadmap.md#research-list).
+
+## Constant functions
+
+A module-level `const fn` or `pub const fn` can be called in a module
+constant initializer. Ordinary calls run at runtime. Use immutable integer
+or boolean parameters and an explicit integer or boolean result. Write a
+single expression using parameters, integer and boolean literals, integer
+type constants, scalar operators, casts and positional calls to other
+constant functions. Pass module constants as arguments. Generic parameters,
+defaults, references, statements and host calls are outside this subset.
+Import public functions from source modules as usual.
+
+Both operands of `&&` and `||` are checked. Inside a constant function,
+evaluation skips the right operand when the left determines the result.
+Ordinary constant initializers retain eager checks. Evaluated arithmetic
+reports overflow (LE001), zero divisors (LE002) and invalid shifts (LE003).
+Cycles are rejected even in unused declarations (LE004). Unsupported
+expressions and calls to ordinary functions in constants produce LE005.
+Depth is limited to 64. Each constant may evaluate 4,096 expressions inside
+function bodies, including nested calls and their arguments. One folding
+pass allows 1,048,576 such visits in total. Exceeding a limit produces LE006.

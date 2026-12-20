@@ -70,6 +70,19 @@ Compare `cart.Subtotal::total()` with `cart.WithFee::total()` to see which
 implementation adds the fee. The same guide selects a conversion with
 `amount.Convert<i32>::convert()` and reads a constant with `GuideScore::Bounded::Step`.
 
+### Share a size calculation
+
+The [numbers guide](../../examples/guide/src/numbers.mb) defines
+`pub const fn sample_bytes(count: u32) -> u32 { count * 2 }`.
+With `const SAMPLE_BYTES: u32 = sample_bytes(21);`, the compiler computes
+42 before laying out an `array<u8, SAMPLE_BYTES>`. Call `sample_bytes(count)`
+with input from a packet to run the same formula at runtime.
+
+Run `mb test --project examples/guide/project.toml constant_functions_share_checked_arithmetic`.
+The test also shows how `group != 0 && count % group == 0` avoids a zero
+divisor. Keep the guard inside the function so it short-circuits during
+both constant evaluation and normal execution.
+
 ## 2. Decode a packet and detect duplicates
 
 Run just the [packet test](../../examples/guide/src/core_collections.mb).

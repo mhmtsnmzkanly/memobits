@@ -10,6 +10,7 @@ a code can have several causes.
 
 | Situation | Current rule / alternative |
 | --- | --- |
+| A formula needs a loop or external data | Keep it in an ordinary function. A [constant function](rules.md#constant-functions) accepts one integer or boolean expression. Pass configuration values as arguments. |
 | SE002 on parameter access or binding | Write `name: borrow T`, `name: share T`; receiver mode precedes self. Use `let x := value` or `let x: T = value`. |
 | Record updates | The base in `Point { x: 4, ..base }` must be owned. Use an explicit copy when supported if the original must remain usable. Explicit fields evaluate before the base. |
 | Interface members | An interface constant can use `Self` as its entire type. Interface method signatures cannot use `Self`. Select overlapping names with `cart.WithFee::total()`. |

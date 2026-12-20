@@ -7,6 +7,7 @@
 //! with the same checked semantics (`LE001` overflow, `LE002` division by
 //! zero, `LE003` shift count). This pass runs after names and imports have
 //! been validated, over every loaded module.
+mod functions;
 mod nominal;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_syntax::numeric::{self, IntKind};
@@ -211,6 +212,9 @@ fn error(category: Category, number: u16, span: Span, message: impl Into<String>
 }
 
 struct Folder<'a> {
+    packages: Option<&'a super::PackageCompilation>,
+    calls: functions::Calls,
+    eval_depth: usize,
     split: &'a dyn Fn(&str) -> Option<(String, String)>,
     decls: HashMap<Key, Decl>,
     shapes: HashMap<Key, TypeDefinition>,
@@ -236,8 +240,12 @@ pub(crate) fn fold(
     split: &dyn Fn(&str) -> Option<(String, String)>,
     prelude: &BTreeSet<String>,
     type_imports: &BTreeMap<String, BTreeMap<String, String>>,
+    packages: Option<&super::PackageCompilation>,
 ) -> Vec<Diagnostic> {
     let mut folder = Folder {
+        packages,
+        calls: functions::Calls::default(),
+        eval_depth: 0,
         split,
         decls: HashMap::new(),
         shapes: HashMap::new(),
@@ -252,6 +260,9 @@ pub(crate) fn fold(
     };
     for (module, syntax) in modules.iter() {
         for item in &syntax.items {
+            if let Err(diagnostic) = folder.calls.register(module, item) {
+                folder.diagnostics.push(diagnostic);
+            }
             if let ItemKind::Const {
                 name, ty, value, ..
             } = &item.kind
@@ -317,12 +328,23 @@ pub(crate) fn fold(
                 | ItemKind::Interface { name, .. } => {
                     known.insert(name.clone());
                 }
-                ItemKind::Use { path, alias, .. } => {
+                ItemKind::Use {
+                    path,
+                    alias,
+                    public,
+                    ..
+                } => {
                     let Some(bound) = alias.as_ref().or(path.last()) else {
                         continue;
                     };
                     let target = (folder.split)(&path.join("::"));
                     if let Some(key) = &target {
+                        if *public {
+                            folder
+                                .calls
+                                .reexports
+                                .insert((module.clone(), bound.clone()), key.clone());
+                        }
                         folder
                             .imports
                             .insert((module.clone(), bound.clone()), key.clone());
@@ -341,6 +363,12 @@ pub(crate) fn fold(
         }
         folder.bindings.insert(module.clone(), bindings);
         folder.known.insert(module.clone(), known);
+    }
+    if let Err(diagnostic) = folder.check_functions() {
+        folder.diagnostics.push(diagnostic);
+    }
+    if !folder.diagnostics.is_empty() {
+        return folder.diagnostics;
     }
     let mut keys: Vec<Key> = folder.decls.keys().cloned().collect();
     keys.sort();
@@ -462,7 +490,11 @@ impl Folder<'_> {
         let decl = self.decls.get(key)?;
         let (ty, initializer) = (decl.ty.clone(), decl.value.clone());
         self.stack.push(key.clone());
+        // A declaration has its own budget even when first reached through
+        // another initializer. Memoization must not affect acceptance.
+        let saved_steps = std::mem::take(&mut self.calls.steps);
         let result = self.evaluate_declaration(key, &ty, &initializer);
+        self.calls.steps = saved_steps;
         self.stack.pop();
         self.values.insert(key.clone(), result.clone());
         result
@@ -668,6 +700,11 @@ impl Folder<'_> {
         span: Span,
         message: &str,
     ) -> Option<Const> {
+        let message = if self.calls.running() {
+            format!("{message} (const fn call chain: {})", self.calls.trace())
+        } else {
+            message.to_string()
+        };
         self.diagnostics
             .push(error(category, number, span, message));
         None
@@ -678,7 +715,7 @@ impl Folder<'_> {
             Category::StaticOperation,
             5,
             span,
-            &format!("{what} is not allowed in a const initializer; use literals, other constants and built-in operators"),
+            &format!("{what} is not allowed in a const initializer; use literals, other constants, const fn calls or built-in operators"),
         )
     }
 
@@ -689,6 +726,35 @@ impl Folder<'_> {
         module: &str,
         depth: usize,
     ) -> Option<Const> {
+        if self.eval_depth >= MAX_CONST_EXPR_DEPTH {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                "const expression nesting depth exceeds limit of 64",
+            );
+        }
+        self.eval_depth += 1;
+        let result = self.eval_inner(expr, hint, module, depth);
+        self.eval_depth -= 1;
+        result
+    }
+
+    fn eval_inner(
+        &mut self,
+        expr: &Expr,
+        hint: Option<&CTy>,
+        module: &str,
+        depth: usize,
+    ) -> Option<Const> {
+        if !self.calls.charge() {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                "const fn evaluation step budget exceeded",
+            );
+        }
         if depth >= MAX_CONST_EXPR_DEPTH {
             return self.fail(
                 Category::StaticOperation,
@@ -746,7 +812,7 @@ impl Folder<'_> {
                 left,
                 right,
             } => self.binary(expr, operator, left, right, hint, module, next),
-            ExprKind::Call { .. } => self.not_constant(expr.span, "a call"),
+            ExprKind::Call { .. } => self.evaluate_call(expr, module, next),
             ExprKind::Block(_) | ExprKind::If { .. } | ExprKind::Match { .. } => {
                 self.not_constant(expr.span, "a block, `if` or `match`")
             }
@@ -1036,6 +1102,11 @@ impl Folder<'_> {
     }
 
     fn path(&mut self, span: Span, path: &[String], module: &str) -> Option<Const> {
+        if let [name] = path {
+            if let Some(value) = self.calls.parameter(name) {
+                return Some(value);
+            }
+        }
         if let Some(value) = numeric_constant(path) {
             return Some(value);
         }
@@ -1195,6 +1266,14 @@ impl Folder<'_> {
         let (left_ty, left_value, right_ty, right_value);
         if bool_op {
             let l = self.eval(left, Some(&CTy::Bool), module, depth);
+            // Ordinary initializers still check both operands. Marked bodies
+            // receive a full type check as ordinary functions, so execution
+            // can skip an unselected operand without losing type errors.
+            if self.calls.running()
+                && matches!(&l,Some((CTy::Bool,CVal::Bool(b))) if *b == (operator == "||"))
+            {
+                return l;
+            }
             let r = self.eval(right, Some(&CTy::Bool), module, depth);
             let (l, r) = (l?, r?);
             if l.0 != CTy::Bool {

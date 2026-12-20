@@ -29,6 +29,10 @@ impl Parser {
             }
         }
         let external = self.eat("extern");
+        let constant = !test && !external && self.at("const") && self.next_at("fn");
+        if constant {
+            self.advance();
+        }
         let kind = if self.eat("fn") {
             let name = self.name()?;
             let generic_parameters = self.generic_parameters()?;
@@ -118,6 +122,7 @@ impl Parser {
                 self.block()?
             };
             ItemKind::Function {
+                constant,
                 public,
                 external,
                 test,

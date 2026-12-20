@@ -23,6 +23,7 @@ pub struct Module {
 pub enum ItemKind {
     Function {
         public: bool,
+        constant: bool,
         external: bool,
         /// A source-level `test fn`: never public, no parameters, Unit result.
         test: bool,
