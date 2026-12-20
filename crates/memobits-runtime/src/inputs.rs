@@ -1,10 +1,32 @@
-//! The two engines share a single physical ABI for startup inputs.
+//! Both engines use the same ABI for text inputs and named outputs.
+macro_rules! http_operation {
+    ($linker:ident, $host:ident, $op:ident, $err:path) => {{
+        let inputs = $host.clone();
+        $linker
+            .func_wrap(
+                memobits_host::http::MODULE,
+                stringify!($op),
+                move |id: i32| {
+                    inputs
+                        .as_ref()
+                        .ok_or("HTTP permission denied")
+                        .and_then(|client| client.$op(id as u32))
+                        .map(|n| n as i32)
+                        .map_err($err)
+                },
+            )
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+    }};
+}
+
 macro_rules! link_inputs {
     ($linker:ident, $host:ident, $err:path, $($mutable:tt)?) => {{
+        use memobits_host::http::MODULE as HTTP;
         use memobits_host::files::{READ, WRITE, create};
         use memobits_host::inputs::{copy, length, ARGS, ENV};
         let bind_error = RunError::Instantiate;
-        for module in [ARGS, ENV, READ, WRITE] {
+        let session = $host.inputs.http_session();
+        for module in [ARGS, ENV, READ, WRITE, HTTP] {
             let Some(granted) = $host.inputs.decision(module) else { continue };
             $linker
                 .func_wrap(module, "granted", move || i32::from(granted))
@@ -31,10 +53,18 @@ macro_rules! link_inputs {
                 $linker
                     .func_wrap(module, "count", move || counts.count().map_err($err))
                     .map_err(|e| bind_error(e.to_string()))?;
+            } else if module == HTTP {
+                http_operation!($linker, session, start, $err);
+                http_operation!($linker, session, poll, $err);
+                http_operation!($linker, session, close, $err);
+            }
+            if module == ARGS || module == HTTP {
+                let client = session.clone();
+                let probe = if module == HTTP { "body_len" } else { "get_len" };
                 $linker
-                    .func_wrap(module, "get_len", move |index: i32| {
+                    .func_wrap(module, probe, move |index: i32| {
                         snapshot
-                            .argument(index)
+                            .indexed(module, client.as_ref(), index)
                             .and_then(length)
                             .map_err($err)
                     })
@@ -62,11 +92,12 @@ macro_rules! link_inputs {
                     )
                     .map_err(|e| bind_error(e.to_string()))?;
             }
-            if module == ARGS {
+            if module == ARGS || module == HTTP {
+                let client = session.clone();
                 $linker
                     .func_wrap(
                         module,
-                        "get_copy",
+                        if module == HTTP { "body_copy" } else { "get_copy" },
                         move |mut caller: Caller<'_, ()>, index: i32, ptr: i32, len: i32| {
                             if !granted {
                                 return Err($err("process input permission denied"));
@@ -75,7 +106,7 @@ macro_rules! link_inputs {
                                 .get_export(entry_abi::MEMORY_EXPORT)
                                 .and_then(|e| e.into_memory())
                                 .ok_or_else(|| $err("input copy requires guest memory"))?;
-                            let value = source.argument(index).map_err($err)?;
+                            let value = source.indexed(module, client.as_ref(), index).map_err($err)?;
                             copy(value, memory.data_mut(&mut caller), ptr, len).map_err($err)
                         },
                     )

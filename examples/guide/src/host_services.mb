@@ -1,7 +1,7 @@
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.
-use host::{console, args, env, fs_read, fs_write, wall, monotonic, random, custom};
+use host::{console, args, env, fs_read, fs_write, wall, monotonic, random, custom, http};
 
 test fn console_writes_follow_the_startup_grant() {
     let granted := console::Permission::console();
@@ -115,4 +115,16 @@ test fn custom_calls_need_an_embedding_application() {
         return;
     };
     assert(custom::Permission::custom());
+}
+
+// HTTP requires an application-supplied transport. Destination zero is
+// reserved, so this test never dispatches a request even with a provider.
+test fn http_requires_an_explicit_destination() {
+    let id := try http::start(0) else err {
+        assert(!http::Permission::http());
+        assert(err.code == 1);
+        return;
+    };
+    assert(http::Permission::http());
+    assert(id == 0);
 }

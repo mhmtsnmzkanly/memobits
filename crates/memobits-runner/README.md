@@ -33,6 +33,41 @@ The application prints `Recorded [42], returned Ok(i32(0))`.
    operation must be registered with its exact signature. A partial
    registry fails even for an optional request.
 
+## HTTP adapters
+
+Use `http::Destinations::default()`, then call
+`grant(7, "https://service.example/report")` and `bind(transport)`.
+Install the resulting provider with `Launch::with_http`. Each execution
+gets fresh handles and quotas. Modules in that execution share the
+session when their headers request `http`. See the
+[complete integration test](../memobits-cli/tests/http_host.rs).
+
+A destination is an exact UTF-8 string up to 2048 bytes, with a lowercase
+ASCII DNS name and a simple absolute path. Paths accept ASCII letters,
+digits, slashes, dots, underscores, hyphens and tildes. Dot segments,
+explicit ports, credentials, queries and fragments are rejected.
+The guest cannot supply a URL, headers or a request body.
+
+The SDK supplies the [state machine](../memobits-host/src/http.rs).
+The embedder supplies the trusted connection adapter. Its `start` method
+must return immediately and perform one anonymous GET. It must enforce
+certificate, hostname and destination-address policy for each connection,
+disable redirects, cookies, ambient credentials and retries, and enforce
+the supplied absolute deadline even when the guest stops polling.
+Enforce [byte limits](../../docs/language/builtins-and-stdlib.md#scoped-http)
+while reading headers and decoding data, before allocating large buffers.
+
+An `Exchange` returns `Pending`, one final `Headers` event, zero or more
+`Data` chunks and `Complete`, or `Failed` on error. Polling must never
+block. Dropping an exchange must cancel outstanding work and release
+resources, including on a guest trap. The provider checks event order,
+sizes, status, deadline and UTF-8 before exposing the body.
+
+The test transport is in memory. It opens no sockets. A separate
+[router fixture](../memobits-cli/tests/fixtures/http_router/src/router.mb)
+exercises framing, authorization middleware and response codes without
+granting server access.
+
 ## Authority and lifetime
 
 A registry grants its entries to the entire artifact graph. Each importing

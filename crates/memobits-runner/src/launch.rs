@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Launch {
+    http: Option<memobits_host::http::Provider>,
     custom: memobits_host::custom::Registry,
     allow: Option<BTreeSet<String>>,
     names: BTreeSet<String>,
@@ -18,6 +19,11 @@ pub struct Launch {
 }
 
 impl Launch {
+    pub fn with_http(mut self, client: memobits_host::http::Provider) -> Self {
+        self.http = Some(client);
+        self
+    }
+
     /// Move callbacks into this launch. No global registrations are retained.
     pub fn with_custom(mut self, registry: memobits_host::custom::Registry) -> Self {
         self.custom = registry;
@@ -115,6 +121,11 @@ impl Launch {
         };
         let requested = |name: &str| required.iter().chain(optional).any(|n| n == name);
         for name in required {
+            if name == "http" && self.http.is_none() {
+                return Err(LoadError::usage(
+                    "missing required capability 'http'; bind destinations in the embedding SDK",
+                ));
+            }
             if name == "custom" && self.custom.is_empty() {
                 return Err(LoadError::usage(
                     "missing required capability 'custom'; register callbacks in the embedding SDK",
@@ -147,7 +158,8 @@ impl Launch {
                 .filter(|n| {
                     !matches!(
                         n.as_str(),
-                        "custom"
+                        "http"
+                            | "custom"
                             | "args"
                             | "env"
                             | "fs_read"
@@ -170,6 +182,9 @@ impl Launch {
             capabilities: crate::resolve(&other(required), &other(optional), allowed("console"))?,
             ..Host::default()
         };
+        if requested("http") {
+            host.inputs.http = self.http.clone().map_or(Access::Denied, Access::Granted);
+        }
         if requested("custom") {
             host.custom = if self.custom.is_empty() {
                 Access::Denied

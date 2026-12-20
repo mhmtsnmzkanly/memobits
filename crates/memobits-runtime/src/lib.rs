@@ -658,6 +658,7 @@ fn check_dependency_policy<'a>(
         Header::read(&dependency.wasm).map_err(|error| RunError::Validate(error.to_string()))?;
     for module in services {
         let (name, decision) = match module {
+            memobits_host::http::MODULE => ("http", host.inputs.http.decision()),
             memobits_host::custom::MODULE => ("custom", host.custom.decision()),
             memobits_host::samples::WALL => ("wall", host.samples.wall.decision()),
             memobits_host::samples::MONOTONIC => ("monotonic", host.samples.monotonic.decision()),
@@ -693,7 +694,8 @@ fn check_dependency_policy<'a>(
 fn is_provider(module: &str) -> bool {
     matches!(
         module,
-        memobits_host::custom::MODULE
+        memobits_host::http::MODULE
+            | memobits_host::custom::MODULE
             | memobits_host::samples::WALL
             | memobits_host::samples::MONOTONIC
             | memobits_host::samples::RANDOM

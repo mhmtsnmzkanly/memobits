@@ -353,6 +353,33 @@ growable memory declaration or a `memory.grow` instruction, including
 embedded packages. A separately instantiated module has its own memory.
 The page count is per module, not a process-wide host limit.
 
+### Scoped HTTP
+
+Request `http` under `[host.cli]` and use `use host::http;`. The
+[embedding SDK](../../crates/memobits-runner/README.md#http-adapters)
+binds nonzero destination IDs to exact HTTPS URLs. No standalone runner
+supplies a transport, including with `--allow all`. Optional calls add
+`! Permission`. The grant query is `http::Permission::http()`.
+
+| Required operation | Result |
+| --- | --- |
+| `http::start(destination)` | A new `u32` handle, or 0 for an unlisted destination or exhausted slots |
+| `http::poll(id)` | A `u32` status. One poll processes at most one transport event. |
+| `http::body(id)` | Owned `string?` after completion, including empty text and HTTP error bodies. Requires growable allocation. |
+| `http::close(id)` | 1 for a released handle, 0 when already closed or unknown |
+
+Poll returns 0 while pending. Codes 1 through 6 mean invalid handle,
+transport failure, timeout, size limit, invalid UTF-8 and rejected
+redirect respectively. Completed responses return their HTTP status
+(200–299 or 400–599). Terminal results are stable until close.
+Read the body before closing. Avoid tight polling loops. A poll can
+return pending repeatedly and each call consumes guest fuel.
+
+Each execution allows four simultaneous handles and 32 starts in total.
+A request has a ten-second deadline and up to 4096 polls. Headers are
+limited to 16 KiB and the decoded body to 256 KiB per request. No
+redirect is followed. See the [scripted tests](../../crates/memobits-cli/tests/http_host.rs).
+
 ### Custom host functions
 
 Declare each operation with its exact scalar signature. Use up to 16

@@ -844,7 +844,8 @@ fn compile_target(
                         }
                         (RANDOM_MODULE, "next_u32")
                         | (
-                            memobits_core::host::CUSTOM_MODULE
+                            memobits_core::host::HTTP_MODULE
+                            | memobits_core::host::CUSTOM_MODULE
                             | ARGS_MODULE
                             | ENV_MODULE
                             | READ_MODULE
@@ -878,7 +879,12 @@ fn compile_target(
                                     || *function.signature.result
                                         == Type::Primitive(Primitive::Unit))
                         }
-                        (ARGS_MODULE, "get") => {
+                        (memobits_core::host::HTTP_MODULE, "start" | "poll" | "close") => {
+                            parameters.len() == 1
+                                && owned(0, Type::Primitive(Primitive::U32))
+                                && *function.signature.result == Type::Primitive(Primitive::U32)
+                        }
+                        (memobits_core::host::HTTP_MODULE, "body") | (ARGS_MODULE, "get") => {
                             optional_text
                                 && parameters.len() == 1
                                 && owned(0, Type::Primitive(Primitive::U32))

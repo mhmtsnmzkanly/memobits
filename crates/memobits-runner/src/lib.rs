@@ -2,6 +2,7 @@
 mod launch;
 pub use launch::Launch;
 pub use memobits_host::custom::{Kind as Scalar, Registry, Value};
+pub use memobits_host::http;
 pub use memobits_runtime::{RunOptions, RunValue};
 
 #[derive(Clone, Copy)]

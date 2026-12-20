@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K8. A planned feature needs an
+Work in order from G through L. Start with K9. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -83,7 +83,7 @@ Request `wall` and `monotonic` independently for timestamps and elapsed time.
 | K5 ✓ | [Named files](language/builtins-and-stdlib.md#named-files) separate input snapshots and create-only outputs with independent quotas. |
 | K6 ✓ | [Clocks and randomness](language/builtins-and-stdlib.md#clocks-and-randomness) have separate grants and reproducible scripted providers. |
 | K7 ✓ | [Embedding SDK](../crates/memobits-runner/README.md) registers typed callbacks, checks the entire dependency graph and releases launch resources. |
-| K8 | Specify HTTP destination grants, redirects, size limits, cancellation and asynchronous completion before exposing a portable client. |
+| K8 ✓ | [Scoped HTTP](language/builtins-and-stdlib.md#scoped-http) supports bounded asynchronous GET through an embedding adapter. [Scripted requests](../crates/memobits-cli/tests/http_host.rs) exercise completion, cancellation and an in-memory router. |
 | K9 | Map supported imports to versioned WIT and evaluate WASI compatibility. Check older artifacts and rejected shapes. |
 | K10 | Prototype a web host with a browser event loop. Check browser restrictions and shared API semantics before promising artifact portability. |
 | K11 | Investigate graphics, audio and input with a concrete consumer. |
@@ -93,9 +93,8 @@ Apply K12 checks as each service lands. A missing required grant prevents
 startup. An optional denial returns the declared error through the guest
 API. A direct unauthorized import must never perform I/O.
 
-For K8, use an in-memory HTTP router and scripted requests to
-test parsing, middleware and error responses independently of transport.
-An inbound server would need a separate capability decision.
+The HTTP service accepts only preassigned destinations. An inbound server
+needs a separate capability decision.
 
 ### L · Stability and 1.0 readiness
 

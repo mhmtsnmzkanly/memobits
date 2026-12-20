@@ -424,6 +424,16 @@ An unsupported result shape or out-of-range success reports an error
 after execution. This does not undo guest output. Traps and runner
 failures keep their diagnostics and status 1.
 
+### HTTP
+
+Only an [embedding application](../memobits-runner/README.md#http-adapters)
+can supply HTTP destinations and a transport. `--allow all` does not grant
+network access. Use the in-memory router tests without a network connection.
+
+```sh
+mb test --project crates/memobits-cli/tests/fixtures/http_router/project.toml
+```
+
 ### Embedded applications
 
 Use the [Rust SDK](../memobits-runner/README.md) to register `host::custom`

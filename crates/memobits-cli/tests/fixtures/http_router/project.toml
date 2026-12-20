@@ -1,0 +1,9 @@
+[package]
+name = "report-router"
+version = "0.1.0"
+
+[host.cli]
+entry = "router::main"
+
+[exports]
+dispatch = "router::dispatch"

@@ -4,7 +4,7 @@ version = "0.1.0"
 
 [host.cli]
 entry = "main::main"
-permissions.optional = ["console", "args", "env", "fs_read", "fs_write", "wall", "monotonic", "random", "custom"]
+permissions.optional = ["console", "args", "env", "fs_read", "fs_write", "wall", "monotonic", "random", "custom", "http"]
 
 [host.cli.custom]
 record = { params = ["i32"], result = "unit" }

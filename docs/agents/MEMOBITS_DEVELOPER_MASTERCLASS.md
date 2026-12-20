@@ -403,6 +403,14 @@ The first command compiles source. The second runs the saved module with
 Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
 instance. The application build excludes the test functions.
 
+When reading a remote report, let the embedding application assign a
+destination ID. With [HTTP access](../language/builtins-and-stdlib.md#scoped-http),
+start the request and check for a nonzero handle. Poll between other work.
+A 404 is a completed response with a possible body. A timeout has no body.
+Close the handle in both paths. Use the
+[scripted adapter](../../crates/memobits-cli/tests/http_host.rs) to test
+completion and denial without depending on a live endpoint.
+
 For application-owned reporting, declare `record` in
 `[host.cli.custom]` and request optional `custom`. In the
 [batch example](../../examples/topics/optional-console/src/main.mb),

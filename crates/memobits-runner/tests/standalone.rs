@@ -508,3 +508,65 @@ fn custom_grants_cover_only_declared_dependencies_and_preflight_the_entire_graph
         assert_eq!(count.load(Ordering::Relaxed), 2);
     }
 }
+
+#[test]
+fn http_exchanges_are_per_execution_and_cancelled_on_traps() {
+    use memobits_host::{
+        http::{Destinations, Event, Exchange, Transport},
+        inputs::Access,
+        Host,
+    };
+    use memobits_runtime::{run_with_host, RunError, RunOptions, RunValue};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    struct Pending(Arc<AtomicUsize>);
+    struct Adapter(Arc<AtomicUsize>);
+    impl Transport for Adapter {
+        fn start(&self, _: &str, _: std::time::Instant) -> Box<dyn Exchange> {
+            Box::new(Pending(self.0.clone()))
+        }
+    }
+    impl Exchange for Pending {
+        fn poll(&mut self) -> Event {
+            Event::Pending
+        }
+    }
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let wasm = wat::parse_str(
+        r#"(module
+    (import "memobits:http" "start" (func $start (param i32)(result i32)))
+    (func (export "main")(result i32) i32.const 7 call $start)
+    (func (export "fail")(result i32) i32.const 7 call $start drop unreachable))"#,
+    )
+    .unwrap();
+    for engine in [
+        run_with_host as fn(&[u8], &str, &RunOptions, &Host) -> Result<RunValue, RunError>,
+        #[cfg(feature = "wasmtime")]
+        memobits_runtime::exec_with_host,
+    ] {
+        let count = Arc::new(AtomicUsize::new(0));
+        let mut grants = Destinations::default();
+        grants.grant(7, "https://service.example/report").unwrap();
+        let provider = grants.bind(Adapter(count.clone())).unwrap();
+        let mut host = Host::default();
+        host.inputs.http = Access::Denied;
+        assert!(engine(&wasm, "main", &RunOptions::default(), &host).is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        host.inputs.http = Access::Granted(provider);
+        assert!(engine(&wasm, "fail", &RunOptions::default(), &host).is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        for expected in 2..=3 {
+            assert_eq!(
+                engine(&wasm, "main", &RunOptions::default(), &host).unwrap(),
+                RunValue::I32(1)
+            );
+            assert_eq!(count.load(Ordering::Relaxed), expected);
+        }
+    }
+}

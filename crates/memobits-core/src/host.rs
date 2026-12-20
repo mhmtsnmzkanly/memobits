@@ -126,7 +126,19 @@ pub const WALL_MODULE: &str = "memobits:wall";
 pub const MONOTONIC_MODULE: &str = "memobits:monotonic";
 pub const RANDOM_MODULE: &str = "memobits:random";
 pub const CUSTOM_MODULE: &str = "memobits:custom";
+pub const HTTP_MODULE: &str = "memobits:http";
 pub const PROVIDERS: &[Provider] = &[
+    Provider {
+        path: "host::http",
+        capability: "http",
+        module: HTTP_MODULE,
+        operations: &[
+            ("start", &[U32], U32),
+            ("poll", &[U32], U32),
+            ("body", &[U32], OptionString),
+            ("close", &[U32], U32),
+        ],
+    },
     Provider {
         path: "host::custom",
         capability: "custom",

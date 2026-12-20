@@ -2,6 +2,7 @@
 use crate::files::{Outputs, Snapshot, READ, WRITE};
 use std::sync::Arc;
 
+use crate::http::{Client, Provider, MODULE as HTTP};
 pub const ARGS: &str = "memobits:args";
 pub const ENV: &str = "memobits:env";
 
@@ -32,6 +33,7 @@ impl<T> Access<T> {
 
 #[derive(Clone, Default)]
 pub struct Inputs {
+    pub http: Access<Provider>,
     pub args: Access<Arc<[Arc<str>]>>,
     pub env: Access<Snapshot>,
     pub reads: Access<Snapshot>,
@@ -41,6 +43,7 @@ pub struct Inputs {
 impl Inputs {
     pub fn decision(&self, module: &str) -> Option<bool> {
         match module {
+            HTTP => self.http.decision(),
             ARGS => self.args.decision(),
             ENV => self.env.decision(),
             READ => self.reads.decision(),
@@ -56,6 +59,8 @@ impl Inputs {
         matches!(
             (module, name, params, results),
             (_, "granted", 0, 1)
+                | (HTTP, "start" | "poll" | "close" | "body_len", 1, 1)
+                | (HTTP, "body_copy", 3, 0)
                 | (ARGS, "count", 0, 1)
                 | (ARGS, "get_len", 1, 1)
                 | (ARGS, "get_copy", 3, 0)
@@ -69,6 +74,21 @@ impl Inputs {
         i32::try_from(self.args.get()?.len()).map_err(|_| "too many arguments")
     }
 
+    pub fn http_session(&self) -> Option<Client> {
+        self.http.get().ok().map(Provider::session)
+    }
+    pub fn indexed(
+        &self,
+        module: &str,
+        client: Option<&Client>,
+        index: i32,
+    ) -> Result<Option<Arc<str>>, &'static str> {
+        match module {
+            HTTP => client.ok_or("HTTP permission denied")?.body(index as u32),
+            ARGS => self.argument(index),
+            _ => Err("invalid indexed service"),
+        }
+    }
     pub fn argument(&self, index: i32) -> Result<Option<Arc<str>>, &'static str> {
         Ok(self.args.get()?.get(index as u32 as usize).cloned())
     }

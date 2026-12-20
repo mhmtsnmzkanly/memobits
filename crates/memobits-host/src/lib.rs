@@ -2,6 +2,7 @@
 pub mod console;
 pub mod custom;
 pub mod files;
+pub mod http;
 pub mod inputs;
 pub mod samples;
 

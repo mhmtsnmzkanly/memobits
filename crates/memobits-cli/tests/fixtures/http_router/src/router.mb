@@ -1,0 +1,63 @@
+// A deliberately small wire grammar for deterministic routing tests.
+// Requests have no body and carry exactly one Host field.
+type Request {
+    method: string,
+    path: string,
+}
+
+fn equals(left: borrow string, right: borrow string) -> bool {
+    left.len() == right.len() && left.starts_with(right)
+}
+
+extend Request {
+    fn parse(wire: borrow string) -> Self? {
+        if wire.len() > 2048 { return None; }
+        let end := wire.find("\r\n") ?? 0;
+        let line := wire.slice(0, end) ?? "";
+        let headers := wire.slice(end, wire.len()) ?? "";
+        if !equals(headers.borrow(), "\r\nHost: service.example\r\n\r\n") { return None; }
+        let first := line.find(" ") ?? 0;
+        if first == 0 { return None; }
+        let method := line.slice(0, first) ?? "";
+        let rest := line.slice(first + 1, end) ?? "";
+        let last := rest.find(" ") ?? 0;
+        let path := rest.slice(0, last) ?? "";
+        let version := rest.slice(last + 1, rest.len()) ?? "";
+        if !path.starts_with("/") || !equals(version.borrow(), "HTTP/1.1") { return None; }
+        Some(Self { method, path })
+    }
+
+    fn route(borrow self, authorize: fn(borrow string) -> bool) -> u32 {
+        if !equals(self.method.borrow(), "GET") { return 405; }
+        if !authorize(self.path.borrow()) { return 403; }
+        if equals(self.path.borrow(), "/report") { return 200; }
+        404
+    }
+}
+
+pub fn dispatch(wire: borrow string, authorize: fn(borrow string) -> bool) -> u32 {
+    let request := match Request::parse(wire) { Some(item) => item, None => { return 400; } };
+    request.route(authorize)
+}
+
+fn allow(path: borrow string) -> bool { true }
+
+fn main() -> i32 {
+    dispatch("GET /report HTTP/1.1\r\nHost: service.example\r\n\r\n", allow) as i32
+}
+
+test fn routing_and_middleware() {
+    assert(main() == 200);
+    assert(
+        dispatch("GET /report HTTP/1.1\r\nHost: service.example\r\n\r\n", fn(path) => false) == 403,
+    );
+    assert(dispatch("GET /other HTTP/1.1\r\nHost: service.example\r\n\r\n", allow) == 404);
+    assert(dispatch("POST /report HTTP/1.1\r\nHost: service.example\r\n\r\n", allow) == 405);
+}
+
+test fn malformed_frames_stop_before_middleware() {
+    assert(dispatch("", allow) == 400);
+    assert(dispatch("GET /report HTTP/1.0\r\nHost: service.example\r\n\r\n", allow) == 400);
+    assert(dispatch("GET /report HTTP/1.1\r\n\r\n", allow) == 400);
+    assert(dispatch("GET /report HTTP/1.1\r\nHost: service.example\r\n\r\nextra", allow) == 400);
+}

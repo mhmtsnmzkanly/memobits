@@ -190,7 +190,7 @@ pub(super) fn encode_frames_traced(
     // Optional text uses a length probe followed by a guest-allocated copy.
     use memobits_core::host::{ARGS_MODULE, ENV_MODULE, READ_MODULE};
     let string_input = |function: &Function| match host_import(function) {
-        Some((ARGS_MODULE, "get")) => Some(1u32),
+        Some((memobits_core::host::HTTP_MODULE, "body")) | Some((ARGS_MODULE, "get")) => Some(1u32),
         Some((ENV_MODULE | READ_MODULE, "get")) => Some(2),
         _ if console_import(function) == Some(ConsoleImport::ReadLine) => Some(0),
         _ => None,

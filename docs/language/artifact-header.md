@@ -102,6 +102,11 @@ or a UTF-8 key pointer and byte length. A missing value returns -1.
 Copy repeats the lookup with the same inputs followed by destination
 pointer and exact length. Nested calls have no shared pending result.
 
+The `http` request enables `memobits:http`. The `granted` query returns
+i32. `start`, `poll`, `close` and `body_len` each map one i32 to one i32.
+`body_copy` accepts the handle, destination pointer and exact length as
+i32 values. Handles and destinations are runtime state outside the header.
+
 The `custom` request covers `memobits:custom` imports. The Wasm function
 types are authoritative for linking. The `granted` query takes no arguments
 and returns i32. The [SDK](../../crates/memobits-runner/README.md) rejects
