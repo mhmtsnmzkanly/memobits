@@ -665,3 +665,68 @@ fn every_provider_distinguishes_absence_from_denied_raw_calls() {
         }
     }
 }
+
+#[test]
+fn frozen_application_header_survives_upgrade_with_bounded_execution() {
+    // This wire fixture is independent of the current Header encoder.
+    let bytes = wat::parse_str(r#"(module
+        (@custom "memobits.artifact" "\01\04args\01\050.1.0\00\03cli\01\0amain::main\00\80\50\01\07console\00\00")
+        (import "memobits:console" "write_i32" (func $write (param i32)))
+        (memory 1 1)
+        (func (export "main") (result i32)
+            (local $n i32)
+            (loop $again
+                i32.const 1 memory.grow i32.const -1 i32.ne if unreachable end
+                memory.size i32.const 1 i32.ne if unreachable end
+                local.get $n i32.const 1 i32.add local.tee $n
+                i32.const 64 i32.lt_u br_if $again)
+            i32.const 42 call $write
+            i32.const 7)
+        (func (export "spin") (loop $forever br $forever)))"#).unwrap();
+    let header = Header::read(&bytes).unwrap().unwrap();
+    assert_eq!(header.required, ["console"]);
+    let dir = std::env::temp_dir().join(format!("mb-upgrade-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("old.wasm");
+    let offset = bytes.windows(6).position(|v| v == b"\x01\x04args").unwrap();
+    let mut future = bytes.clone();
+    future[offset] = 2;
+    for engine in [
+        "run",
+        #[cfg(feature = "wasmtime")]
+        "exec",
+    ] {
+        let invoke = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
+                .current_dir(&dir)
+                .args([engine, "old.wasm"])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        fs::write(&file, &bytes).unwrap();
+        let denied = invoke(&[]);
+        assert!(!denied.status.success());
+        assert!(denied.stdout.is_empty());
+        let exhausted = invoke(&["--allow", "console", "--entry", "spin", "--fuel", "1000"]);
+        assert!(!exhausted.status.success());
+        assert!(exhausted.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&exhausted.stderr).contains("fuel exhausted"),
+            "{exhausted:?}"
+        );
+        for _ in 0..2 {
+            let ok = invoke(&["--allow", "console"]);
+            assert!(ok.status.success(), "{ok:?}");
+            assert_eq!(ok.stdout, b"Host i32: 42\nResult: i32(7)\n");
+            assert!(ok.stderr.is_empty());
+        }
+        for malformed in [&future[..], &bytes[..offset + 3], &bytes[..7]] {
+            fs::write(&file, malformed).unwrap();
+            let bad = invoke(&["--allow", "console"]);
+            assert!(!bad.status.success(), "{bad:?}");
+            assert!(bad.stdout.is_empty());
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

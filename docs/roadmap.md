@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with L2. A planned feature needs an
+Work in order from G through L. Verify L2 in CI and continue with L3. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -100,7 +100,7 @@ needs a separate capability decision.
 
 - [x] L1 · [Compatibility guarantees](compatibility.md) cover source, manifests,
   diagnostics, package metadata, CLI behavior and supported Wasm boundaries.
-- [ ] L2 · Exercise upgrade fixtures, malformed input, repeated calls,
+- [ ] L2 · Verify [upgrade fixtures](compatibility.md#upgrade-fixtures), malformed input, repeated calls,
   resource caps and cross-engine parity on each supported platform.
 - [ ] L3 · Rebuild from a clean checkout. Run installation, examples,
   Masterclass and release smoke tests. Publish supported targets and limits.

@@ -1540,3 +1540,30 @@ fn failed_utf8_chunk_write_releases_the_new_block() {
     assert_eq!(&guest.0[1][16..28], &[0; 12]);
     assert_eq!(&guest.0[0][32..], text.as_bytes());
 }
+
+#[test]
+fn frozen_scalar_interface_survives_each_supported_reader_version() {
+    // Deliberately omit fields added for aggregates and type exports. Using
+    // today's serializer to construct the input would hide reader regressions.
+    let fixture = r#"{"format_version":1,"package":{"name":"math","version":"1.2.3"},"exports":[{"alias":"add","target":"ops::add","signature":{"parameters":[{"access":"owned","ty":"i32"},{"access":"borrow","ty":"u32"}],"result":"i64"}}]}"#;
+    for version in 1..=12 {
+        let text = fixture.replacen(":1,", &format!(":{version},"), 1);
+        let decoded = PackageInterface::decode(text.as_bytes()).unwrap();
+        let mut expected = sample();
+        expected.format_version = version;
+        assert_eq!(decoded, expected);
+        let upgraded = PackageInterface::new(decoded.package, decoded.exports).unwrap();
+        assert_eq!(upgraded, sample());
+        assert_eq!(
+            PackageInterface::decode(&upgraded.encode().unwrap()).unwrap(),
+            upgraded
+        );
+    }
+    for invalid in [0, FORMAT_VERSION + 1] {
+        let text = fixture.replacen(":1,", &format!(":{invalid},"), 1);
+        assert!(PackageInterface::decode(text.as_bytes()).is_err());
+    }
+    for end in 0..fixture.len() {
+        assert!(PackageInterface::decode(&fixture.as_bytes()[..end]).is_err());
+    }
+}

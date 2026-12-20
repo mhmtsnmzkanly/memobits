@@ -44,3 +44,22 @@ Never edit a version field to force acceptance.
    fixed inputs, including denied services and resource exhaustion.
 4. Replace the application, locator and dependency directory as one set
    only after the checks pass.
+
+## Upgrade fixtures
+
+Use frozen inputs alongside round-trip tests. A writer and reader can
+change together while breaking previously emitted data.
+
+```sh
+cargo test --locked -p memobits-package-abi -p memobits-runtime -p memobits-runner --lib --test standalone --no-fail-fast
+```
+
+The [package tests](../crates/memobits-package-abi/src/tests.rs) read a
+scalar interface that predates aggregate fields, exercise each supported
+version, and reject incomplete or unknown versions. The
+[standalone tests](../crates/memobits-runner/tests/standalone.rs) run a
+fixed v1 header through the actual executable. They check a one-page cap,
+fuel exhaustion, denial, corrupt headers and repeated execution on each
+enabled engine. The [platform matrix](../.github/workflows/full-ci.yml)
+runs these in the default workspace suite and repeats the standalone
+checks with the interpreter-only build.
