@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with H4. A planned feature needs an
+Work in order from G through L. Start with I1. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -42,16 +42,16 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] H3 · The [compiler API](../crates/memobits-compiler/README.md) and
   [IR boundaries](compiler/typed-ir.md#effects-and-changes-to-ir) cover source
   provenance, effects, structural validation and ownership at emission.
-- [ ] H4 · Verify [compiler and guest baselines](compiler/tools/README.md#compiler-and-guest-baselines)
-  on a quiet runner. See the [scalar comparison](compiler/research.md#scalar-artifact-baseline).
+- [x] H4 · [Compiler and guest baselines](compiler/research.md#compiler-and-execution-baseline)
+  cover compile time, memory, artifacts and execution on both engines. See the [scalar comparison](compiler/research.md#scalar-artifact-baseline).
 - [x] H5 · [CLI and editor replays](../crates/memobits-cli/tests/lsp.rs)
   compare valid and invalid revisions, ownership labels, dependency edits,
   stale imports and restored definitions using self-contained fixtures.
 
 ### I · Compiler optimization
 
-Run the [optimization sequence](#compiler-decision-gates) only after the
-language and IR contracts are stable and DG-2 is approved. Keep each pass
+Run the [optimization sequence](#compiler-decision-gates) using the H
+verification suite and baselines. Keep each pass
 independently switchable and measure compilation cost as well as execution.
 
 ### J · Core and standard library
@@ -124,10 +124,12 @@ An inbound server would need a separate capability decision.
 
 ## Compiler decision gates
 
-**DG-2 remains closed.** Phase I and a potential physical library loader
-require explicit owner approval backed by measurements or a documented
-duplication problem. Apply the [verification contract](compiler/verification.md)
-to each change. Compare against an unoptimized build.
+**DG-2 is approved for I1–I5 after H verification.** The
+[scalar artifact comparison](compiler/research.md#scalar-artifact-baseline)
+establishes the initial size gap. Apply the [verification contract](compiler/verification.md)
+to each change and compare against an unoptimized build. Enabling a pass
+by default requires evidence for that pass. The physical library loader
+still requires a separate owner decision.
 
 | Order | Prerequisite and acceptance |
 | --- | --- |

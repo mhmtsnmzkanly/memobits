@@ -46,6 +46,47 @@ Across 32 retained modules, process peak RSS was 15,496 KiB with snapshots
 and 12,168 KiB with just text and parsed trees. Keep full parsing until a
 broader edit corpus demonstrates a net benefit with bounded memory.
 
+## Compiler and execution baseline
+
+[Quiet-runner samples](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50613759368)
+for `43e080c` used Rust 1.100.1 on Linux x86-64, Intel Xeon 6973P-C.
+The default CLI development build with two workers and no debug info
+took 81.11 s clean and 1.12 s after touching the CLI entry file.
+Peak process RSS was 1,264,676 and 599,120 KiB respectively. Each build
+was timed once. The table reports medians of ten trials after three
+warmups with the [baseline tools](tools/README.md#compiler-and-guest-baselines).
+
+| Project | Check ms | Core build ms | Build RSS KiB | Core bytes | Component bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| basics | 20.99 | 12.18 | 29,268 | 6,232 | 6,598 |
+| arrays | 35.91 | 21.07 | 29,780 | 6,812 | 7,176 |
+| generics-operators | 16.87 | 10.62 | 29,254 | 2,807 | 3,171 |
+| fixed-list | 100.21 | 49.56 | 30,528 | 2,344 | 2,400 |
+| core-only | 27.26 | 13.16 | 29,362 | 3,260 | 3,624 |
+| csv | 168.41 | 81.71 | 32,008 | 8,278 | 8,642 |
+| regex-dfa | 4,379.46 | 2,122.64 | 66,412 | 50,615 | PE006 |
+
+The regex application uses a host import outside the component profile.
+Its check cost warrants separate profiling before attributing it to a
+particular compiler stage.
+
+The release map workload used 11 Core functions. Fixed memory produced
+5,674 bytes and 2,565 instructions. Growable memory produced 5,700 bytes
+and 2,581 instructions. With a two-page fixed pool the reserve request
+failed and the instance retained two pages. The growable instance retained
+one page at a one-page cap and three pages at a five-page cap. Both
+engines agreed on refusal and successful growth.
+
+| Policy and cap | Wasmi median µs | Wasmtime median µs | Wasmi fuel | Wasmtime fuel |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed 2 | 286.92 | 40.96 | 1,371,964 | 868,262 |
+| Growable 1 | 283.07 | 41.35 | 1,372,154 | 868,269 |
+| Growable 5 | 284.76 | 40.54 | 1,374,211 | 868,301 |
+
+Fuel is engine-specific. Compare each pass with the same toolchain,
+machine and inputs, using a fresh disabled run. The workflow log includes
+the raw samples and setup times.
+
 ## Scalar artifact baseline
 
 For the same CLI manifest, replace the body of `fn main() -> i32` with
