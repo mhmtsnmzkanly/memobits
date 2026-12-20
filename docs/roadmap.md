@@ -21,12 +21,54 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [ ] G1 · Decide the [loop counter proposal](#loop-counter-proposal).
 - [ ] G2 · Review limitations in aggregate moves, temporary loans, closures
   and generic inference against runnable applications. Separate bugs from
-  intentional restrictions. Minimize each failing case before changing a rule.
+  intentional restrictions. Start with the [regression queue](#regression-queue).
 - [ ] G3 · Evaluate [constant functions](compiler/research.md#constant-functions)
   with a bounded evaluator. Keep contextual constants on hold.
 - [ ] G4 · Review the [research list](#research-list) and decide the language
   surface before optimizing it. Verify adopted changes in the guide,
   formatter, editor and Masterclass. Keep the example catalog runnable.
+- [ ] G5 · Evaluate [syntax and interface proposals](#syntax-and-interface-proposals)
+  before H. Require a concrete caller and a comparison with existing syntax.
+
+#### Regression queue
+
+Reproduce each report on current main without the application workaround.
+Some snippets were reconstructed. Split distinct failures into separate
+tests and check each against the rules. For accepted code, verify the
+result and cleanup in source and standalone Wasm on Wasmi and Wasmtime.
+For unsupported code, require an actionable source diagnostic before IR
+validation. Never silence a validator failure by weakening ownership checks.
+
+| Order | Cases to isolate | Acceptance |
+| --- | --- | --- |
+| G2a · Ownership and lowering | Indirect calls through indexed lists of hooks with a shared heap owner (LE900 or TE018), and a mutable closure capturing a shared struct parameter (TE018). | Compare direct and indirect calls, local and parameter captures, and replacement of a string field. Verify mutation reaches the caller exactly once. |
+| G2b · Optional owners | Assignment after `?` on a heap-owning enum, `if let` on an optional string, and `??` producing a string for a temporary borrow or record field (TE018). | Compare each with a named local. Cover both branches, lazy fallback and early return. |
+| G2c · Source packages | Dependency alias colliding with a module (ME003), qualified call through an alias (TE009), and dependencies containing tests (PE006). | Compare qualified and selective imports. Check and test the consumer without collecting dependency tests, then run the library suite independently. |
+| G2d · Lookup | Cross-module enum associated function mistaken for a variant (TE028) and chained checked arithmetic after postfix `?` (TE007). | Compare enum and struct lookup under `pub extend`. Compare chained calls with intermediate bindings, including overflow. |
+| G2e · Access and diagnostics | Empty owned list arguments, `?` on a borrowed optional, a `view_str` result from a match arm, and borrowing a constant (TE017). Public method in a private extension (TE007). | Decide each lifetime or inference question separately. Preserve negative escape tests. Distinguish a private extension from a missing import. |
+
+#### Syntax and interface proposals
+
+- **Grouped constants.** Compare repeated declarations with
+  `pub const { A: u32 = 1, B: u32 = 2 };` and its private form.
+  Decide visibility, duplicate names, forward references and formatting.
+  Keep existing comma-separated `let` and `var` bindings as the baseline.
+- **Membership.** Range membership already works. Compare
+  `xs.contains(x)` with `x in xs` and `!(x in xs)` with `x not in xs`.
+  Evaluate array and list values, set elements, map keys and text
+  substrings. Specify precedence, equality, empty needles and left-to-right
+  single evaluation. Prototype a borrowing `core::ops::Contains` contract
+  on a user-defined inventory before adding compiler dispatch.
+- **Collection syntax.** Evaluate read and write indexing, slicing and
+  custom iteration separately. Specify bounds failures, loan duration,
+  mutation during iteration, early cleanup and interaction with
+  `step`, `reversed` and G1. Compare generic interfaces with dedicated
+  compiler support. Keep shared algorithms in J4.
+- **Separate decisions.** Compare custom conversions and callable values
+  with explicit methods and existing constructors. Require independent
+  ownership reviews for implicit copying, destructors, dereferencing and
+  custom `?` propagation, including traps and host resource cleanup.
+  No proposal here authorizes changes to assignment or short-circuiting.
 
 #### Loop counter proposal
 
@@ -89,6 +131,9 @@ Compare source and standalone runs on both engines. Keep
   provenance, effects and ownership invariants before adding transforms.
 - [ ] H4 · Compare the CLI and editor on valid and invalid inputs. Establish
   reproducible speed, memory and artifact baselines for I.
+- [ ] H5 · Replay minimized G2 fixtures in the CLI and editor. Include
+  dependency edits, stale imports and ownership diagnostics. Keep these
+  fixtures self-contained so CI needs no private application checkout.
 
 ### I · Compiler optimization
 
@@ -105,6 +150,12 @@ independently switchable and measure compilation cost as well as execution.
 - [ ] J3 · Measure indexing, collision costs, memory ceilings and allocation
   refusal before changing collection storage. Check fixed and growable
   workloads on both engines.
+- [ ] J4 · Prototype shared search, filter, map, fold and sorting on a
+  built-in collection and a user type. Compare with explicit loops for
+  short-circuiting, allocations and fixed-pool refusal. Evaluate ordinary
+  interfaces for length, capacity, formatting, parsing, codecs and checked
+  arithmetic. Compare hashing, defaults and fallible cloning with existing
+  key, construction and copy contracts before adding new ones.
 
 ### Host capabilities
 
@@ -134,6 +185,14 @@ Apply K12 checks as each service lands. A missing required grant prevents
 startup. An optional denial returns the declared error through the guest
 API. A direct unauthorized import must never perform I/O.
 
+For K1, test the [artifact contract](language/artifact-header.md) with
+missing and modified locators, dependency identity mismatches and denied
+transitive requests. Keep permission requests in the header and grants
+fixed at startup. Evaluate a read-only capability query for optional
+services. For K8, use an in-memory HTTP router and scripted requests to
+test parsing, middleware and error responses independently of transport.
+An inbound server would need a separate capability decision.
+
 ### L · Stability and 1.0 readiness
 
 - [ ] L1 · Define compatibility guarantees for source, manifests, diagnostics,
@@ -142,6 +201,13 @@ API. A direct unauthorized import must never perform I/O.
   resource caps and cross-engine parity on each supported platform.
 - [ ] L3 · Rebuild from a clean checkout. Run installation, examples,
   Masterclass and release smoke tests. Publish supported targets and limits.
+- [ ] L4 · Select one workload per uncovered risk. Start with a shared
+  HTTP source package and multiple consumers, a fixed-memory solver and
+  a seeded VM with allocation invariants. Compare deterministic transcripts
+  across engines and verify fixed workloads never grow memory. Add a
+  closure VM, packet router, units library or miniature type checker only
+  for gaps left by existing examples. Keep large runs separate from fast
+  regression tests and run them sequentially on constrained runners.
 
 ## Compiler decision gates
 
