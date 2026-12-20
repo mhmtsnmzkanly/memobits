@@ -22,8 +22,10 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] G2 · Review application regressions in ownership, callbacks, package
   resolution and method lookup. Keep [intentional limits](language/known-limits.md)
   distinct from compiler errors.
-- [ ] G3 · Evaluate [constant functions](compiler/research.md#constant-functions)
-  with a bounded evaluator. Keep contextual constants on hold.
+- [ ] G3 · Decide [constant functions](compiler/research.md#constant-functions)
+  after the [bounded evaluation experiment](compiler/research.md#bounded-evaluation-experiment).
+  Resolve short-circuit behavior, total work limits and editor cost before
+  adopting syntax. Keep contextual constants on hold.
 - [ ] G4 · Review the [research list](#research-list) and decide the language
   surface before optimizing it. Verify adopted changes in the guide,
   formatter, editor and Masterclass. Keep the example catalog runnable.
