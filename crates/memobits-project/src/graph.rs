@@ -136,7 +136,7 @@ impl PackageGraph {
     }
 
     /// Load a graph with locally compiled artifacts for source dependencies
-    /// marked `external = true`. The map is keyed by each dependency manifest's
+    /// using isolated memory. The map is keyed by each dependency manifest's
     /// canonical path.
     pub fn load_with_external_source_artifacts(
         root: Project,
@@ -155,7 +155,7 @@ impl PackageGraph {
         Self::load_internal(root, source_overrides, BTreeMap::new(), true)
     }
 
-    /// Load source overrides and prebuilt artifacts for `external = true`
+    /// Load source overrides and prebuilt artifacts for isolated
     /// source dependencies in one graph.
     pub fn load_with_source_overrides_and_external_artifacts(
         root: Project,
@@ -678,7 +678,7 @@ struct GraphLoader {
     active: Vec<(PathBuf, String)>,
     loaded: BTreeMap<PathBuf, Arc<PackageNode>>,
     identities: BTreeMap<PackageIdentity, PathBuf>,
-    source_placement: BTreeMap<PathBuf, bool>,
+    source_placement: BTreeMap<PathBuf, (bool, bool)>,
     selections: BTreeMap<PackageIdentity, std::collections::BTreeSet<String>>,
     source_overrides: BTreeMap<PathBuf, String>,
     external_source_artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
@@ -740,12 +740,14 @@ impl GraphLoader {
                         .source_placement
                         .insert(
                             dependency_project.manifest_path.clone(),
-                            dependency.external,
+                            (dependency.external, dependency.isolated()),
                         )
-                        .is_some_and(|previous| previous != dependency.external)
+                        .is_some_and(|previous| {
+                            previous != (dependency.external, dependency.isolated())
+                        })
                     {
                         return Err(invalid(format!(
-                            "source aliases for package '{}' mix inline and external placement",
+                            "source aliases for package '{}' mix inline and external placement or memory models",
                             identity.name
                         )));
                     }
@@ -792,17 +794,17 @@ impl GraphLoader {
                             identity.name
                         )));
                     }
-                    if dependency.external
+                    if dependency.isolated()
                         && self.require_external_source_artifacts
                         && !self
                             .external_source_artifacts
                             .contains_key(&dependency_project.manifest_path)
                     {
                         return Err(invalid(format!(
-                            "external source dependency '{alias}' has not been compiled to a package artifact"
+                            "isolated source dependency '{alias}' has not been compiled to a package artifact"
                         )));
                     }
-                    if dependency.external
+                    if dependency.isolated()
                         && self
                             .external_source_artifacts
                             .contains_key(&dependency_project.manifest_path)
@@ -811,16 +813,16 @@ impl GraphLoader {
                             &self.external_source_artifacts[&dependency_project.manifest_path];
                         let interface = memobits_package_abi::PackageInterface::from_wasm(&artifact.bytes)
                             .map_err(|error| invalid(format!(
-                                "external source dependency '{alias}' has invalid package interface metadata: {error}"
+                                "isolated source dependency '{alias}' has invalid package interface metadata: {error}"
                             )))?;
                         interface.validate_wasm(&artifact.bytes).map_err(|error| invalid(format!(
-                            "external source dependency '{alias}' does not match its package interface: {error}"
+                            "isolated source dependency '{alias}' does not match its package interface: {error}"
                         )))?;
                         if interface.package.name != identity.name
                             || interface.package.version != identity.version
                         {
                             return Err(invalid(format!(
-                                "external source dependency '{alias}' artifact identity does not match its source manifest"
+                                "isolated source dependency '{alias}' artifact identity does not match its source manifest"
                             )));
                         }
                         for selected in &selection {
@@ -834,7 +836,7 @@ impl GraphLoader {
                                     .any(|export| export.target == *selected)
                             {
                                 return Err(invalid(format!(
-                                    "external source dependency '{alias}' artifact is missing selected export '{selected}'"
+                                    "isolated source dependency '{alias}' artifact is missing selected export '{selected}'"
                                 )));
                             }
                         }
@@ -864,7 +866,7 @@ impl GraphLoader {
                             path: artifact.artifact_path.clone(),
                             bytes: artifact.bytes.clone(),
                             imports,
-                            external: true,
+                            external: dependency.external,
                             interface,
                         }
                     } else {

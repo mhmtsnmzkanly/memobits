@@ -37,7 +37,10 @@ run only as Wasm.
 - `[dependencies.<alias>]` requires `type` (`source` or `binary`), `path`
   and `import`. Use `import = []` for all public exports or list internal
   target paths. `external = true` keeps a separate artifact. Bundling is
-  the default. Cycles are rejected.
+  the default. Cycles are rejected. Dependency `memory` defaults to `"auto"`.
+  Non-external source defaults to `"internal"` (same module). Binary and
+  external dependencies require `"isolated"` (separate linear memory).
+  Source can also request isolation while remaining bundled.
 - `[host.<name>.dependencies.<alias>]` and `[host.<name>.exports]` add
   host-specific names. Duplicate aliases and unknown fields are errors.
   The old `[build]`, `[package].entry`, `[export]`, dependency `src` and

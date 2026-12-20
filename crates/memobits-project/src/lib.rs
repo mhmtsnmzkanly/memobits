@@ -18,8 +18,9 @@ pub use graph::{
 };
 pub use lock::{LockedDependency, LockedIdentity, LockedPackage, Lockfile, LOCK_FORMAT_VERSION};
 pub use manifest::{
-    Build, Dependency, DependencyKind, Error, Host, HostImport, HostValueType, Manifest, Package,
-    DEFAULT_MANIFEST, DEFAULT_STACK_SIZE, MAX_STACK_SIZE, MIN_STACK_SIZE, STACK_SIZE_ALIGNMENT,
+    Build, Dependency, DependencyKind, DependencyMemory, Error, Host, HostImport, HostValueType,
+    Manifest, Package, DEFAULT_MANIFEST, DEFAULT_STACK_SIZE, MAX_STACK_SIZE, MIN_STACK_SIZE,
+    STACK_SIZE_ALIGNMENT,
 };
 
 #[cfg(test)]

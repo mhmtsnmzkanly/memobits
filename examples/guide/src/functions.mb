@@ -608,6 +608,9 @@ test fn indexed_hooks_and_forwarded_captures() {
     assert(state.text.len() == 7);
 }
 
+// In the source setup below, compare memory = "internal" (default) with
+// memory = "isolated" in [dependencies.codec]. Run mb lock and mb run
+// after each edit. The isolated variant uses the binary ABI.
 // For package boundaries, copy examples/apps/binary-package to a temporary
 // directory. In app/project.toml set the codec dependency type to "source"
 // and path to "../codec". Run mb lock and mb run in app. Replace echo("β")

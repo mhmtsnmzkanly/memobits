@@ -16,7 +16,7 @@ an omitted version is the distinct unversioned identity. Names are not
 case-folded or inferred from directory names. A dependency table key is a
 local source alias and is the qualifier used by its importer. Two aliases may
 refer to one identity only when they resolve to the same canonical local
-manifest, select the same exports and agree on inline or external placement.
+manifest, select the same exports and agree on placement and resolved memory model.
 Mixing placements for one source manifest is a project error. Internal
 module paths cannot bypass the selected names. Two different manifests with the same
 identity are an error.
@@ -172,14 +172,14 @@ started after any such error, and the root artifact is not partially replaced.
 ## Local lock file and reproducible dependency graph
 
 The distribution slice uses a root-level `memobits.lock` with format
-version `1`. Package versions remain exact identity strings; local dependency
+version `2`. Package versions remain exact identity strings; local dependency
 manifests select one package and do not introduce version ranges or a
 registry. An omitted version remains distinct from every named version.
 
 The lock records the root identity and every dependency edge in the transitive
 graph, sorted by parent identity and alias. Each edge records its source kind,
 the manifest-relative source path, target identity, selected export paths, and
-whether that edge is bundled or external. Each source package node records a
+the resolved memory model and whether that edge is bundled or external. Each source package node records a
 SHA-256 digest over its exact `project.toml` bytes and the exact bytes of every
 module listed by the loaded project. Each binary node records the digest of
 the exact Wasm artifact bytes and its validated package interface identity.
@@ -253,3 +253,37 @@ version ranges and publisher signatures remain later distribution work.
    and rollback-aware replacement of the Wasm/sidecar artifact set. External
 source dependencies are compiled bottom-up and their transitive sidecars are
 flattened into the selected root artifact.
+
+## Dependency memory
+
+Each edge selects its own model. To combine a local helper and an isolated
+codec in one artifact, use the following declarations.
+
+```toml
+[dependencies.helper]
+type = "source"
+path = "../helper"
+import = []
+memory = "internal"
+
+[dependencies.codec]
+type = "source"
+path = "../codec"
+import = ["api::echo"]
+memory = "isolated"
+```
+
+| Declaration | Default or `auto` | Explicit choices |
+| --- | --- | --- |
+| Bundled source | internal | internal, isolated |
+| External source | isolated | isolated |
+| Binary | isolated | isolated |
+
+Internal source compiles into the importing module. Isolated source is
+precompiled against the binary package ABI. Each separate instance owns
+its linear memory. Isolation does not change host permission checks or
+the allocator policy. `external` controls file placement in Core builds.
+Component builds embed package instances. The [Component contract](component-model-contract.md#linking-local-packages)
+lists the supported transfers. Unsupported combinations fail without
+switching models. Consult `dependency_memory` in the output JSON for
+direct aliases and `memobits.lock` for the complete source graph.

@@ -2,8 +2,7 @@
 
 ## Work list
 
-The current work list ends at [Q3](#core-and-component-delivery).
-The next development phase requires a new decision. The
+Phase R covers dependency memory selection. The
 [decision gates](#compiler-decision-gates) and [deferred work](#on-hold)
 remain in effect. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
@@ -23,6 +22,7 @@ ships. Check the [inventory](language/feature-inventory.md) and
 | O | Host profiles and capabilities | The same program observes the same grants across supported formats. |
 | P | Component packaging | WIT and executable exports agree, including package imports. |
 | Q | CLI and runtime selection | Source runs stay on Wasmi. Artifact runs choose the engine by format. |
+| R | Dependency memory | Verify mixed graphs, metadata and isolated calls in Core and Component builds. |
 
 ## Core and Component delivery
 
@@ -236,3 +236,8 @@ covers scoped services only.
   test results rather than treating an older count as current evidence.
 - Keep the existing bounded console integration distinct from additional WIT host
   capabilities. Broader WASI support is not implied by that integration.
+
+## Dependency memory
+
+- [x] R1. Resolve each dependency to internal or isolated memory, independently of bundling. Check aliases, locks, JSON and both output formats.
+- [ ] R2. Generate Component adapters for owned string calls. Verify fixed and growable heaps, cleanup and unsupported signatures.

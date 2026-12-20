@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(0);
 
-/// Prebuilds every source dependency declared with `external = true` into a
+/// Prebuilds every source dependency with isolated memory into a
 /// package artifact and keeps its sidecars alive for the caller's graph build.
 pub(super) struct ExternalSourceBuilds {
     workspace: PathBuf,
@@ -86,15 +86,14 @@ impl ExternalSourceBuilds {
             return Ok(());
         }
         for (alias, dependency) in &node.dependencies {
-            let PackageDependency::Source {
-                package, external, ..
-            } = dependency
-            else {
+            let PackageDependency::Source { package, .. } = dependency else {
                 continue;
             };
             self.visit_project(package, Some(policy))?;
             let child = &package.project;
-            if *external && !self.artifacts.contains_key(&child.manifest_path) {
+            if node.project.manifest.dependencies[alias].isolated()
+                && !self.artifacts.contains_key(&child.manifest_path)
+            {
                 let built = self.build_package(child.as_ref().clone(), alias, Some(policy))?;
                 self.artifacts.insert(child.manifest_path.clone(), built);
             }
@@ -168,7 +167,7 @@ impl ExternalSourceBuilds {
         }
         let interface = package_interface(project, &program, &exports)?.ok_or_else(|| {
             CliError::export(format!(
-                "external source dependency '{dependency_alias}' uses an unsupported package ABI"
+                "isolated source dependency '{dependency_alias}' uses an unsupported package ABI"
             ))
         })?;
         bytes = interface

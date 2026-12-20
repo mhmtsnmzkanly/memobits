@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs, path::Path};
 
-pub const LOCK_FORMAT_VERSION: u32 = 1;
+pub const LOCK_FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Lockfile {
@@ -36,6 +36,7 @@ pub struct LockedDependency {
     pub target: LockedIdentity,
     pub imports: Vec<String>,
     pub external: bool,
+    pub memory: memobits_package_abi::artifact::Memory,
     /// Present for binary dependencies; hashes the exact Wasm file bytes.
     pub artifact_sha256: Option<String>,
 }
@@ -120,6 +121,7 @@ fn collect_node(
                     target: identity(&package.project),
                     imports: sorted(imports),
                     external: *external,
+                    memory: node.project.manifest.dependencies[alias].resolved_memory(),
                     artifact_sha256: None,
                 });
                 collect_node(package, visited, packages, dependencies)?;
@@ -143,6 +145,7 @@ fn collect_node(
                     },
                     imports: sorted(imports),
                     external: *external,
+                    memory: node.project.manifest.dependencies[alias].resolved_memory(),
                     artifact_sha256: Some(hex_digest(bytes)),
                 });
             }

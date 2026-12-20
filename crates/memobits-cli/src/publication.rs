@@ -56,6 +56,11 @@ pub(super) fn describe(
         required: permissions.required,
         optional: permissions.optional,
         dependencies,
+        dependency_memory: manifest
+            .dependencies
+            .iter()
+            .map(|(alias, dep)| (alias.clone(), dep.resolved_memory()))
+            .collect(),
     };
     header.append(wasm).map_err(metadata_error)
 }

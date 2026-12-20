@@ -27,6 +27,7 @@ fn standalone_checks_the_envelope_and_denied_imports_cannot_do_io() {
         allocator: Allocator::Growable,
         stack_size: 4096,
         dependencies: vec![],
+        dependency_memory: Default::default(),
         required: vec![],
         optional: vec!["console".into()],
     };
@@ -113,6 +114,7 @@ fn library(name: &str) -> Header {
         allocator: Allocator::Growable,
         stack_size: 4096,
         dependencies: vec![],
+        dependency_memory: Default::default(),
         required: vec![],
         optional: vec![],
     }
@@ -667,7 +669,7 @@ fn every_provider_distinguishes_absence_from_denied_raw_calls() {
 fn frozen_application_header_survives_upgrade_with_bounded_execution() {
     // This wire fixture is independent of the current Header encoder.
     let bytes = wat::parse_str(r#"(module
-        (@custom "memobits.artifact" "\01\04args\01\050.1.0\00\03cli\01\0amain::main\00\80\50\01\07console\00\00")
+        (@custom "memobits.artifact" "\02\04args\01\050.1.0\00\03cli\01\0amain::main\00\80\50\01\07console\00\00\00")
         (import "memobits:console" "write_i32" (func $write (param i32)))
         (memory 1 1)
         (func (export "main") (result i32)
@@ -685,9 +687,9 @@ fn frozen_application_header_survives_upgrade_with_bounded_execution() {
     let dir = std::env::temp_dir().join(format!("mb-upgrade-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let file = dir.join("old.wasm");
-    let offset = bytes.windows(6).position(|v| v == b"\x01\x04args").unwrap();
+    let offset = bytes.windows(6).position(|v| v == b"\x02\x04args").unwrap();
     let mut future = bytes.clone();
-    future[offset] = 2;
+    future[offset] = 3;
     for engine in [
         "wasmi",
         #[cfg(feature = "wasmtime")]
@@ -749,6 +751,7 @@ fn runtime_detects_components_without_executing_on_an_incompatible_engine() {
         allocator: Allocator::Growable,
         stack_size: 4096,
         dependencies: vec![],
+        dependency_memory: Default::default(),
         required: vec![],
         optional: vec![],
     };

@@ -487,6 +487,15 @@ When changing toolchains, follow the [upgrade procedure](../compatibility.md#upg
 Keep the task list transcript as a fixture and compare it with the new
 source and artifact runs. Preserve the original Wasm and locator together.
 
+### Choose memory per dependency
+
+Start with `memory = "auto"` in each dependency table. A bundled source
+helper shares its importing module. Set `memory = "isolated"` for a
+separate instance and the stricter binary ABI. Inspect `dependency_memory`
+in the generated JSON, then run `mb lock` after manifest edits.
+A binary codec always has its own memory. Use its source for
+[`internal` linking](../language/package-dependencies.md#dependency-memory).
+
 ## 5. Diagnose failures
 
 Start at the first failing stage. Keep the smallest input that reproduces

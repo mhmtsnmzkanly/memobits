@@ -6,7 +6,14 @@ use sha2::{Digest, Sha256};
 use wasmparser::{Parser, Payload};
 
 pub const SECTION: &str = "memobits.artifact";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Memory {
+    Internal,
+    Isolated,
+}
 pub const MAX_LOCATOR_BYTES: usize = 16 << 20;
 const MAX_BYTES: usize = 1 << 20;
 
@@ -41,6 +48,7 @@ pub struct Header {
     pub required: Vec<String>,
     pub optional: Vec<String>,
     pub dependencies: Vec<Dependency>,
+    pub dependency_memory: std::collections::BTreeMap<String, Memory>,
 }
 
 fn invalid(detail: &str) -> Error {
@@ -96,6 +104,7 @@ struct Locator {
     format_version: u8,
     module: Location,
     dependencies: Vec<Location>,
+    dependency_memory: std::collections::BTreeMap<String, Memory>,
 }
 
 fn hex(hash: &[u8; 32]) -> String {
@@ -141,6 +150,7 @@ impl Header {
             .collect();
         Ok(Locator {
             format_version: VERSION,
+            dependency_memory: self.dependency_memory.clone(),
             module: Location {
                 package: self.package.clone(),
                 path: Some(filename.to_owned()),
@@ -198,7 +208,8 @@ impl Header {
         {
             return Err(invalid("capabilities must be sorted, unique and disjoint"));
         }
-        if !self.dependencies.iter().all(|d| identity(&d.package))
+        if !self.dependency_memory.keys().all(|alias| identifier(alias))
+            || !self.dependencies.iter().all(|d| identity(&d.package))
             || self
                 .dependencies
                 .windows(2)
@@ -284,14 +295,16 @@ mod tests {
             required: vec!["console".into()],
             optional: vec![],
             dependencies: vec![],
+            dependency_memory: Default::default(),
         }
     }
 
     #[test]
-    fn stable_v1_header_and_checked_dependencies() {
+    fn stable_v2_header_and_checked_dependencies() {
+        assert!(Header::decode(b"\x01\x04args\x01\x050.1.0\x00\x03cli\x01\x0amain::main\x00\x80\x50\x01\x07console\x00\x00").is_err());
         let mut h = fixture();
         let bytes = h.encode().unwrap();
-        assert_eq!(bytes, b"\x01\x04args\x01\x050.1.0\x00\x03cli\x01\x0amain::main\x00\x80\x50\x01\x07console\x00\x00");
+        assert_eq!(bytes, b"\x02\x04args\x01\x050.1.0\x00\x03cli\x01\x0amain::main\x00\x80\x50\x01\x07console\x00\x00\x00");
         let wasm = Module::new().finish();
         assert_eq!(Header::read(&wasm).unwrap(), None);
         h.dependencies.push(Dependency {
@@ -376,7 +389,7 @@ mod tests {
             assert!(Header::decode(&bytes[..n]).is_err());
         }
         let mut bad = bytes.clone();
-        bad[0] = 2;
+        bad[0] = VERSION + 1;
         assert!(Header::decode(&bad).is_err());
         let mut bad = bytes.clone();
         bad.push(0);

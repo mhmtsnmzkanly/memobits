@@ -6,5 +6,6 @@ entry = "main::run"
 
 [dependencies.codec]
 type = "binary"
+memory = "isolated"
 path = "target/codec.wasm"
 import = ["api::echo", "api::prefix", "api::nested_prefix", "api::has_prefix", "api::roundtrip", "api::Point"]

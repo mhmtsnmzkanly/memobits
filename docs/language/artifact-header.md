@@ -1,7 +1,7 @@
 # Artifact header and locator
 
 B16 specifies two projections of the same artifact metadata. The
-[codec](../../crates/memobits-package-abi/src/artifact.rs) implements v1.
+[codec](../../crates/memobits-package-abi/src/artifact.rs) implements v2.
 The CLI and [standalone runner](../../crates/memobits-runner/src/lib.rs)
 share the loader. The [package dependency contract](package-dependencies.md)
 defines the binary interface. A locator is optional for a self-contained
@@ -26,7 +26,7 @@ entry `main::main`, produced the following payload sizes in bytes.
 The trial used integer schema 1, string tags `application` and `growable`,
 empty optional permissions, required `console` and dependencies named
 `library0` through `library9` with version `0.1.0` and 64 hexadecimal hash
-characters each. It excluded section framing. The v1 schema uses enum
+characters each. It excluded section framing. The v2 schema uses enum
 tags, optional versions and raw digest bytes. Its exact byte fixture is
 in the codec tests. The trial measured size only.
 
@@ -42,7 +42,7 @@ and version rules.
 ## Wire contract
 
 The outer module or component has one `memobits.artifact` custom section.
-A nested module's header belongs only to that module. The first byte is 1.
+A nested module's header belongs only to that module. The first byte is 2.
 The rest is a postcard tuple in the following order.
 
 1. Package identity (name, optional version).
@@ -53,13 +53,16 @@ The rest is a postcard tuple in the following order.
    and unique and they have no common elements.
 6. Linked dependencies sorted by package key (`name` or `name@version`).
    Each has its package identity, 32 SHA-256 bytes and an external flag.
+7. Direct dependency aliases in sorted order mapped to resolved memory models
+   (internal then isolated). JSON uses lowercase names. Rebuild v1 artifacts
+   into a fresh output directory and regenerate old locks with `mb lock`.
 
 Reject duplicate sections, payloads larger than 1 MiB, unsupported versions,
 noncanonical encodings, trailing bytes, invalid identities and inconsistent
 policy. Paths and URLs stay out of the header. Any incompatible schema or
 field-order change requires a new version.
 
-The adjacent `<name>.json` has `format_version`, `module` and `dependencies`.
+The adjacent `<name>.json` has `format_version`, `module`, `dependencies` and `dependency_memory`.
 Each location has `package`, `path` and lowercase hexadecimal `sha256`. Hash
 the final Wasm bytes including the header. Paths are relative to the
 locator. For non-UTF-8 names and the reserved prefix `~hex-`, encode the

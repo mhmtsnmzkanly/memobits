@@ -1131,3 +1131,74 @@ fn failed_error_replacement_releases_original_and_unfinished_message() {
     );
     check_echo_limits(&fixture, 1, 1, 42, None);
 }
+
+#[test]
+fn source_memory_is_independent_of_bundling() {
+    let f = Fixture::new("memory-models");
+    for name in ["left", "right"] {
+        f.write(
+            format!("{name}/project.toml"),
+            format!("[package]\nname='{name}'\n[exports]\n{name}='api::{name}'\n"),
+        );
+        f.write(
+            format!("{name}/src/api.mb"),
+            format!("pub fn {name}() -> i32 {{ 21 }}"),
+        );
+    }
+    f.write(
+        "project.toml",
+        r#"[package]
+name="app"
+[host.cli]
+entry="main::run"
+[dependencies.left]
+type="source"
+path="left"
+memory="internal"
+import=[]
+[dependencies.right]
+type="source"
+path="right"
+memory="isolated"
+import=[]
+"#,
+    );
+    f.write(
+        "src/main.mb",
+        "use left::left;\nuse right::right;\nfn run() -> i32 { left() + right() }",
+    );
+    for args in [
+        vec!["lock"],
+        vec!["run", "--locked"],
+        vec!["build", "--core", "--output", "core.wasm"],
+        vec!["run", "core.wasm"],
+        vec!["build", "--output", "component.wasm"],
+    ] {
+        let out = f.run(&args);
+        assert!(out.status.success(), "{args:?} {out:?}");
+        if args[0] == "run" {
+            assert_eq!(out.stdout, b"Result: i32(42)\n");
+        }
+    }
+    for file in ["component", "core"] {
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.0.join(format!("{file}.json"))).unwrap()).unwrap();
+        assert_eq!(
+            json["dependency_memory"],
+            serde_json::json!({"left":"internal","right":"isolated"})
+        );
+        assert!(!f.0.join(format!("{file}.wasm.dependencies")).exists());
+    }
+    let core = fs::read(f.0.join("core.wasm")).unwrap();
+    assert_eq!(
+        memobits_package_abi::bundled_dependencies(&core)
+            .unwrap()
+            .len(),
+        1
+    );
+    #[cfg(feature = "wasmtime")]
+    assert_eq!(
+        f.run(&["run", "component.wasm"]).stdout,
+        b"Result: i32(42)\n"
+    );
+}

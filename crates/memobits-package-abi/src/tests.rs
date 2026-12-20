@@ -1170,6 +1170,7 @@ fn bundled_dependencies_round_trip_and_reject_duplicate_modules() {
         required: vec![],
         optional: vec![],
         dependencies: vec![],
+        dependency_memory: Default::default(),
     }
     .append(&dependency)
     .unwrap();

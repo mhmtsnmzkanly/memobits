@@ -81,6 +81,34 @@ pub struct Dependency {
     pub import: Vec<String>,
     #[serde(default)]
     pub external: bool,
+    #[serde(default)]
+    pub memory: DependencyMemory,
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DependencyMemory {
+    #[default]
+    Auto,
+    Internal,
+    Isolated,
+}
+
+impl Dependency {
+    pub fn resolved_memory(&self) -> memobits_package_abi::artifact::Memory {
+        use memobits_package_abi::artifact::Memory;
+        match self.memory {
+            DependencyMemory::Internal => Memory::Internal,
+            DependencyMemory::Auto if self.kind == DependencyKind::Source && !self.external => {
+                Memory::Internal
+            }
+            _ => Memory::Isolated,
+        }
+    }
+
+    pub fn isolated(&self) -> bool {
+        self.resolved_memory() == memobits_package_abi::artifact::Memory::Isolated
+    }
 }
 
 /// Source dependencies identify manifest-bearing packages; binary dependencies
@@ -235,6 +263,11 @@ impl Manifest {
         for (name, dependency) in &self.dependencies {
             if !identifier(name) {
                 return Err(invalid(format!("invalid dependency name {name:?}")));
+            }
+            if dependency.memory == DependencyMemory::Internal
+                && (dependency.external || dependency.kind == DependencyKind::Binary)
+            {
+                return Err(invalid(format!("dependency {name:?}: internal memory requires a source package with external = false")));
             }
             if dependency.src.trim().is_empty() {
                 return Err(invalid(format!(

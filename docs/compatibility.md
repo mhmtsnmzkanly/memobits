@@ -19,7 +19,7 @@ The versions and commands below describe the current tools.
 ## Independent versions
 
 - The [artifact header and JSON locator](language/artifact-header.md) use
-  version 1. Native provider negotiation also uses version 1. Treat each
+  version 2. Native provider negotiation uses version 1. Treat each
   as an independent contract. A locator must match the exact Wasm bytes.
 - The [package interface](../crates/memobits-package-abi/src/model.rs)
   and entry metadata readers require version 12. Dependency bundles use
@@ -58,7 +58,7 @@ cargo test --locked -p memobits-package-abi -p memobits-runtime -p memobits-runn
 The [package tests](../crates/memobits-package-abi/src/tests.rs) read a
 minimal scalar interface and reject stale, incomplete or unknown versions. The
 [standalone tests](../crates/memobits-runner/tests/standalone.rs) run a
-fixed v1 header through the actual executable. They check a one-page cap,
+fixed v2 header through the actual executable. They check a one-page cap,
 fuel exhaustion, denial, corrupt headers and repeated execution on each
 enabled engine. The [platform matrix](../.github/workflows/full-ci.yml)
 runs these in the default workspace suite and repeats the standalone

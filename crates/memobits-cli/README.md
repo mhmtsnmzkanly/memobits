@@ -424,6 +424,7 @@ and support scalar signatures, primitive options and outcomes with owned scalar
 parameters, and the borrowed String Option result shapes described by the
 [Component contract](../../docs/language/component-model-contract.md) and
 [package dependency contract](../../docs/language/package-dependencies.md).
+See [dependency memory](../../docs/language/package-dependencies.md#dependency-memory) for `auto`, `internal` and `isolated`.
 Package metadata v12 carries the supported package outcome and borrowed-result
 shapes. Component exports additionally support direct strings, lists, records,
 enums and arrays within the contract's limits, with up to 16 flattened

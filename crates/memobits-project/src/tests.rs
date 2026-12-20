@@ -154,6 +154,41 @@ impl Drop for TempDir {
 }
 
 #[test]
+fn memory_policy_is_checked_before_loading_files() {
+    use memobits_package_abi::artifact::Memory::*;
+    for (kind, external, expected) in [
+        ("source", false, Internal),
+        ("source", true, Isolated),
+        ("binary", false, Isolated),
+        ("binary", true, Isolated),
+    ] {
+        let text = format!("[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.math]\ntype='{kind}'\npath='math'\nimport=[]\nexternal={external}\n");
+        for suffix in [
+            "",
+            "memory='auto'",
+            "memory='isolated'",
+            "memory='internal'",
+            "memory='mixed'",
+        ] {
+            let m = Manifest::parse(&format!("{text}{suffix}"));
+            if suffix == "memory='mixed'" || (suffix == "memory='internal'" && expected == Isolated)
+            {
+                assert!(m.is_err());
+            } else {
+                assert_eq!(
+                    m.unwrap().dependencies["math"].resolved_memory(),
+                    if suffix == "memory='isolated'" {
+                        Isolated
+                    } else {
+                        expected
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn mandatory_dependency_fields_and_defaults() {
     let text = "[package]\nname='demo'\n[host.cli]\nentry='main::run'\n[dependencies.math]\ntype='binary'\npath='math.wasm'\nimport=[]\n";
     let m = Manifest::parse(text).unwrap();
@@ -702,4 +737,13 @@ fn validate_selected_host_and_safe_identity_after_mutation() {
     for name in [".", "..", "../api", "api@1", "c:drive"] {
         assert!(Manifest::parse(&library.replace("'api'", &format!("'{name}'"))).is_err());
     }
+}
+
+#[test]
+fn aliases_must_resolve_to_the_same_memory() {
+    let temp = TempDir::new();
+    temp.project("dependency", "dependency", "");
+    let root = temp.project("root","root","[dependencies.a]\ntype='source'\npath='../dependency'\nimport=[]\n[dependencies.b]\ntype='source'\npath='../dependency'\nimport=[]\nmemory='isolated'\n");
+    let err = PackageGraph::declared(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(err.to_string().contains("memory models"));
 }
