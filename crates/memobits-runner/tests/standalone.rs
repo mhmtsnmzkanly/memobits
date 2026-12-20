@@ -184,15 +184,25 @@ fn external_locator_must_be_present_and_match_the_artifact() {
 }
 
 fn console_package(header: Option<&Header>) -> Vec<u8> {
-    use memobits_package_abi::{
-        append_bundled_dependency, FunctionSignature, PackageExport, PackageInterface, ValueType,
-    };
     let child = wat::parse_str(
         r#"(module
       (import "memobits:console" "console_granted" (func $query (result i32)))
       (func (export "answer") (result i32) call $query))"#,
     )
     .unwrap();
+    let root = wat::parse_str(
+        r#"(module
+      (import "memobits:package:child" "answer" (func $answer (result i32)))
+      (func (export "main") (result i32) call $answer))"#,
+    )
+    .unwrap();
+    bundle_child(header, &child, &root)
+}
+
+fn bundle_child(header: Option<&Header>, child: &[u8], root: &[u8]) -> Vec<u8> {
+    use memobits_package_abi::{
+        append_bundled_dependency, FunctionSignature, PackageExport, PackageInterface, ValueType,
+    };
     let api = PackageInterface::new(
         library("child").package,
         vec![PackageExport {
@@ -205,17 +215,11 @@ fn console_package(header: Option<&Header>) -> Vec<u8> {
         }],
     )
     .unwrap();
-    let mut child = api.append_to_wasm(&child).unwrap();
+    let mut child = api.append_to_wasm(child).unwrap();
     if let Some(h) = header {
         child = h.append(&child).unwrap();
     }
-    let root = wat::parse_str(
-        r#"(module
-      (import "memobits:package:child" "answer" (func $answer (result i32)))
-      (func (export "main") (result i32) call $answer))"#,
-    )
-    .unwrap();
-    append_bundled_dependency(&root, "memobits:package:child", &["answer".into()], &child).unwrap()
+    append_bundled_dependency(root, "memobits:package:child", &["answer".into()], &child).unwrap()
 }
 
 #[test]
@@ -432,5 +436,75 @@ fn scripted_services_are_repeatable_and_check_physical_types() {
         assert!(invoke(&wasm, &host).is_err());
         host.samples = Samples::native(Some(true), Some(true), Some(false));
         assert!(invoke(&wasm, &host).is_err());
+    }
+}
+
+#[test]
+fn custom_grants_cover_only_declared_dependencies_and_preflight_the_entire_graph() {
+    use memobits_host::{
+        custom::{Kind, Registry, Value},
+        inputs::Access,
+        Host,
+    };
+    use memobits_runtime::{run_with_host, RunError, RunOptions, RunValue};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let child = wat::parse_str(
+        r#"(module
+   (import "memobits:custom" "score" (func $score (result i32)))
+   (func $begin call $score drop) (start $begin)
+   (func (export "answer") (result i32) call $score))"#,
+    )
+    .unwrap();
+    let root = |extra: &str| {
+        wat::parse_str(format!(
+            r#"(module
+  (import "memobits:package:child" "answer" (func $answer (result i32)))
+  {extra}
+  (func (export "main") (result i32) call $answer))"#
+        ))
+        .unwrap()
+    };
+    for engine in [
+        run_with_host as fn(&[u8], &str, &RunOptions, &Host) -> Result<RunValue, RunError>,
+        #[cfg(feature = "wasmtime")]
+        memobits_runtime::exec_with_host,
+    ] {
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let mut registry = Registry::default();
+        registry
+            .register("score", &[], Some(Kind::I32), move |_| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(Some(Value::I32(42)))
+            })
+            .unwrap();
+        let mut host = Host {
+            custom: Access::Granted(registry),
+            ..Host::default()
+        };
+        let invoke = |child_header: &Header, extra: &str, host: &Host| {
+            engine(
+                &bundle_child(Some(child_header), &child, &root(extra)),
+                "main",
+                &RunOptions::default(),
+                host,
+            )
+        };
+        let mut header = library("child");
+        assert!(invoke(&header, "", &host).is_err());
+        header.required.push("custom".into());
+        let conflict = r#"(import "memobits:custom" "score" (func (result i64)))"#;
+        assert!(invoke(&header, conflict, &host).is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert_eq!(invoke(&header, "", &host).unwrap(), RunValue::I32(42));
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        host.custom = Access::Denied;
+        assert!(invoke(&header, "", &host).is_err());
+        header.optional = std::mem::take(&mut header.required);
+        assert!(invoke(&header, "", &host).is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 2);
     }
 }

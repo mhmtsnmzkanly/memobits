@@ -403,6 +403,15 @@ The first command compiles source. The second runs the saved module with
 Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
 instance. The application build excludes the test functions.
 
+For application-owned reporting, declare `record` in
+`[host.cli.custom]` and request optional `custom`. In the
+[batch example](../../examples/topics/optional-console/src/main.mb),
+`custom::record(count)` lets an embedded host collect the result.
+Without a registration the same program uses console access if granted.
+Run the [Rust SDK example](../../crates/memobits-runner/README.md) to
+exercise the registered path. Create a registry for each trust boundary.
+Eligible linked libraries share its callbacks.
+
 Use `wall::unix_ms()` to timestamp a report. Measure work by subtracting
 two `monotonic::elapsed_ns()` samples from the same execution. Avoid
 assertions that require time to advance or random samples to differ.

@@ -7,6 +7,8 @@
 #![allow(clippy::too_many_arguments)]
 
 #[macro_use]
+mod custom;
+#[macro_use]
 mod inputs;
 
 macro_rules! link_sample {
@@ -585,7 +587,7 @@ pub fn run_with_host(
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, host)?;
+    instantiate_package_dependencies(&engine, &mut store, &mut linker, &module, &bundled, host)?;
     let instance = linker
         .instantiate_and_start(&mut store, &module)
         .map_err(classify_instantiation)?;
@@ -656,6 +658,7 @@ fn check_dependency_policy<'a>(
         Header::read(&dependency.wasm).map_err(|error| RunError::Validate(error.to_string()))?;
     for module in services {
         let (name, decision) = match module {
+            memobits_host::custom::MODULE => ("custom", host.custom.decision()),
             memobits_host::samples::WALL => ("wall", host.samples.wall.decision()),
             memobits_host::samples::MONOTONIC => ("monotonic", host.samples.monotonic.decision()),
             memobits_host::samples::RANDOM => ("random", host.samples.random.decision()),
@@ -690,7 +693,8 @@ fn check_dependency_policy<'a>(
 fn is_provider(module: &str) -> bool {
     matches!(
         module,
-        memobits_host::samples::WALL
+        memobits_host::custom::MODULE
+            | memobits_host::samples::WALL
             | memobits_host::samples::MONOTONIC
             | memobits_host::samples::RANDOM
             | memobits_host::files::READ
@@ -705,6 +709,7 @@ fn instantiate_package_dependencies(
     engine: &Engine,
     store: &mut Store<()>,
     linker: &mut Linker<()>,
+    root: &Module,
     dependencies: &[memobits_package_abi::BundledDependency],
     host: &Host,
 ) -> Result<(), RunError> {
@@ -723,6 +728,7 @@ fn instantiate_package_dependencies(
             host,
         )?;
     }
+    link_custom!(linker, root, pending, host, WasmiError::new);
     let known_exports = dependencies
         .iter()
         .map(|dependency| {

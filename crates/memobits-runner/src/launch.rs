@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Launch {
+    custom: memobits_host::custom::Registry,
     allow: Option<BTreeSet<String>>,
     names: BTreeSet<String>,
     arguments: Vec<OsString>,
@@ -17,6 +18,11 @@ pub struct Launch {
 }
 
 impl Launch {
+    /// Move callbacks into this launch. No global registrations are retained.
+    pub fn with_custom(mut self, registry: memobits_host::custom::Registry) -> Self {
+        self.custom = registry;
+        self
+    }
     pub fn take(
         &mut self,
         arg: &OsStr,
@@ -109,6 +115,11 @@ impl Launch {
         };
         let requested = |name: &str| required.iter().chain(optional).any(|n| n == name);
         for name in required {
+            if name == "custom" && self.custom.is_empty() {
+                return Err(LoadError::usage(
+                    "missing required capability 'custom'; register callbacks in the embedding SDK",
+                ));
+            }
             if name == "fs_read" && self.reads.is_empty() {
                 return Err(LoadError::usage(
                     "missing required capability 'fs_read'; grant with --allow-read NAME=PATH",
@@ -136,7 +147,14 @@ impl Launch {
                 .filter(|n| {
                     !matches!(
                         n.as_str(),
-                        "args" | "env" | "fs_read" | "fs_write" | "wall" | "monotonic" | "random"
+                        "custom"
+                            | "args"
+                            | "env"
+                            | "fs_read"
+                            | "fs_write"
+                            | "wall"
+                            | "monotonic"
+                            | "random"
                     )
                 })
                 .cloned()
@@ -152,6 +170,13 @@ impl Launch {
             capabilities: crate::resolve(&other(required), &other(optional), allowed("console"))?,
             ..Host::default()
         };
+        if requested("custom") {
+            host.custom = if self.custom.is_empty() {
+                Access::Denied
+            } else {
+                Access::Granted(self.custom.clone())
+            };
+        }
         if requested("args") {
             host.inputs.args = if allowed("args") {
                 let args = self

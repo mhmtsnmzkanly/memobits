@@ -1,6 +1,6 @@
 //! Runtime-only distribution. This binary has no compiler or project dependency.
-use memobits_runner::{display_run_value, load, Launch};
-use memobits_runtime::{run_with_host, RunOptions};
+use memobits_runner::{display_run_value, Engine, Launch};
+use memobits_runtime::RunOptions;
 use std::{env, path::PathBuf, process::ExitCode};
 
 #[cfg(not(feature = "wasmtime"))]
@@ -54,11 +54,6 @@ fn execute() -> Result<u8, String> {
             _ => return Err(HELP.into()),
         }
     }
-    let (bytes, header) = load(&path, false).map_err(|e| e.to_string())?;
-    let header = header.ok_or("a memobits.artifact header is required")?;
-    let caps = launch
-        .resolve(&header.required, &header.optional)
-        .map_err(|e| e.to_string())?;
     let options = RunOptions {
         fuel: fuel.unwrap_or(Some(memobits_runtime::DEFAULT_FUEL)),
     };
@@ -66,14 +61,16 @@ fn execute() -> Result<u8, String> {
     let engine = if exec {
         #[cfg(feature = "wasmtime")]
         {
-            memobits_runtime::exec_with_host
+            Engine::Wasmtime
         }
         #[cfg(not(feature = "wasmtime"))]
         unreachable!()
     } else {
-        run_with_host
+        Engine::Interpreter
     };
-    let value = engine(&bytes, entry, &options, &caps).map_err(|e| e.to_string())?;
+    let value = launch
+        .run(&path, entry, engine, &options)
+        .map_err(|e| e.to_string())?;
     if exit_code {
         return memobits_runner::guest_status(value).map_err(|e| e.to_string());
     }

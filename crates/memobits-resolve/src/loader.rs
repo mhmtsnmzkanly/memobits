@@ -90,6 +90,7 @@ impl<'a> SourceLoader<'a> {
                 provider,
                 id,
                 self.project.manifest.alloc(),
+                self.project.manifest.host.as_ref(),
                 optional,
             )
         } else if let Some(lib) = library::lookup(module) {

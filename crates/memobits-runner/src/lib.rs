@@ -1,6 +1,38 @@
 //! Artifact loading and startup policy shared by the compiler CLI and the standalone runner.
 mod launch;
 pub use launch::Launch;
+pub use memobits_host::custom::{Kind as Scalar, Registry, Value};
+pub use memobits_runtime::{RunOptions, RunValue};
+
+#[derive(Clone, Copy)]
+pub enum Engine {
+    Interpreter,
+    #[cfg(feature = "wasmtime")]
+    Wasmtime,
+}
+
+impl Launch {
+    /// Validate the artifact and consume this launch so captured resources
+    /// are released on success, a guest trap or any startup error.
+    pub fn run(
+        self,
+        path: &Path,
+        entry: &str,
+        engine: Engine,
+        options: &RunOptions,
+    ) -> LoadResult<RunValue> {
+        let (bytes, header) = load(path, false)?;
+        let header =
+            header.ok_or_else(|| LoadError::usage("a memobits.artifact header is required"))?;
+        let host = self.resolve(&header.required, &header.optional)?;
+        let execute = match engine {
+            Engine::Interpreter => memobits_runtime::run_with_host,
+            #[cfg(feature = "wasmtime")]
+            Engine::Wasmtime => memobits_runtime::exec_with_host,
+        };
+        execute(&bytes, entry, options, &host).map_err(LoadError::runtime)
+    }
+}
 use memobits_host::HostCapability;
 use memobits_package_abi::artifact::{digest, Header, Kind, MAX_LOCATOR_BYTES};
 use serde::{Deserialize, Serialize};

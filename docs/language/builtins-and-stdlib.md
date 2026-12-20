@@ -353,6 +353,28 @@ growable memory declaration or a `memory.grow` instruction, including
 embedded packages. A separately instantiated module has its own memory.
 The page count is per module, not a process-wide host limit.
 
+### Custom host functions
+
+Declare each operation with its exact scalar signature. Use up to 16
+`i32`, `i64`, `f32` or `f64` parameters and one of those results or `unit`.
+Use an ASCII identifier up to 128 bytes. The names `_`, `Permission`,
+`granted` and `console_granted` are reserved.
+
+```toml
+[host.cli]
+entry = "main::main"
+permissions.optional = ["custom"]
+
+[host.cli.custom]
+record = { params = ["i32"], result = "unit" }
+```
+
+Import `use host::custom;` and call `custom::record(42)`. Optional
+calls return a permission error when no registry was supplied. Check
+`custom::Permission::custom()` for the service grant. See the
+[reporter](../../examples/topics/optional-console/README.md) and the
+[Rust SDK](../../crates/memobits-runner/README.md).
+
 ### Clocks and randomness
 
 Request the services you use under `[host.cli]`. For example, set

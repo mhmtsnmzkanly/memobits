@@ -1233,7 +1233,10 @@ impl Server {
                             .is_some_and(|h| h.requests(p.capability))
                     }) {
                         let namespace = aliases.get(&("host".into(), provider.capability.into()));
-                        for (name, _, _) in provider.api(manifest.alloc()) {
+                        for (name, _, _) in provider
+                            .api(manifest.alloc())
+                            .chain(manifest.host.iter().flat_map(|h| h.custom_api(provider)))
+                        {
                             if let Some(labels) = namespace {
                                 for label in labels {
                                     items.push(

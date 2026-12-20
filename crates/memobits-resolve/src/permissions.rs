@@ -179,13 +179,17 @@ pub(crate) fn provider_module(
     service: &memobits_core::host::Provider,
     id: SourceId,
     alloc: bool,
+    host: Option<&memobits_project::Host>,
     optional: bool,
 ) -> (String, memobits_syntax::ParseResult) {
     use memobits_core::host::HostValueType::*;
     use memobits_syntax::Parameter;
     let mut text = std::string::String::new();
     let mut items = Vec::new();
-    for (name, params, output) in service.api(alloc) {
+    for (name, params, output) in service
+        .api(alloc)
+        .chain(host.into_iter().flat_map(|h| h.custom_api(service)))
+    {
         let start = text.len();
         text.push_str(name);
         let span = memobits_diagnostics::Span {
@@ -219,6 +223,9 @@ pub(crate) fn provider_module(
                 },
                 ty: scalar(match param {
                     I32 => "i32",
+                    I64 => "i64",
+                    F32 => "f32",
+                    F64 => "f64",
                     U32 => "u32",
                     String => "string",
                     _ => unreachable!(),
@@ -227,6 +234,9 @@ pub(crate) fn provider_module(
             .collect();
         let result = match output {
             Unit => None,
+            I32 => Some(scalar("i32")),
+            F32 => Some(scalar("f32")),
+            F64 => Some(scalar("f64")),
             U32 => Some(scalar("u32")),
             I64 => Some(scalar("i64")),
             OptionString => Some(ty("?", vec![scalar("string")])),

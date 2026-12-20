@@ -424,6 +424,12 @@ An unsupported result shape or out-of-range success reports an error
 after execution. This does not undo guest output. Traps and runner
 failures keep their diagnostics and status 1.
 
+### Embedded applications
+
+Use the [Rust SDK](../memobits-runner/README.md) to register `host::custom`
+callbacks. The CLI can build these modules. Standalone execution always
+denies the optional custom service and rejects required custom access.
+
 ### Clocks and randomness
 
 Add `wall`, `monotonic` or `random` to the single `--allow` list to grant

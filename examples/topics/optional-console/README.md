@@ -1,6 +1,9 @@
 # Optional console output
 
-The program imports `host::console` and checks the startup grant. A batch job reports the number of completed records when console access
+An embedding application can collect completed records through
+`host::custom`. Run the [Rust reporter](../../../crates/memobits-runner/README.md)
+to see it collect 42 without console access. With the CLI, the program
+falls back to `host::console` and reports the count when console access
 is granted. It can finish quietly otherwise. The program receives the
 same grant throughout the run. An ungranted call returns a Permission
 error with code 1 before any host I/O.

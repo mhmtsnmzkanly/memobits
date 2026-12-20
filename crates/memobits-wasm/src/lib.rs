@@ -844,13 +844,39 @@ fn compile_target(
                         }
                         (RANDOM_MODULE, "next_u32")
                         | (
-                            ARGS_MODULE | ENV_MODULE | READ_MODULE | WRITE_MODULE | WALL_MODULE
-                            | MONOTONIC_MODULE | RANDOM_MODULE,
+                            memobits_core::host::CUSTOM_MODULE
+                            | ARGS_MODULE
+                            | ENV_MODULE
+                            | READ_MODULE
+                            | WRITE_MODULE
+                            | WALL_MODULE
+                            | MONOTONIC_MODULE
+                            | RANDOM_MODULE,
                             "granted",
                         )
                         | (ARGS_MODULE, "count") => {
                             parameters.is_empty()
                                 && *function.signature.result == Type::Primitive(Primitive::U32)
+                        }
+                        (memobits_core::host::CUSTOM_MODULE, _) => {
+                            let scalar = |ty: &Type| {
+                                matches!(
+                                    ty,
+                                    Type::Primitive(
+                                        Primitive::I32
+                                            | Primitive::I64
+                                            | Primitive::F32
+                                            | Primitive::F64
+                                    )
+                                )
+                            };
+                            parameters.len() <= 16
+                                && parameters.iter().all(|p| {
+                                    p.access == memobits_ir::Access::Owned && scalar(&p.ty)
+                                })
+                                && (scalar(&function.signature.result)
+                                    || *function.signature.result
+                                        == Type::Primitive(Primitive::Unit))
                         }
                         (ARGS_MODULE, "get") => {
                             optional_text

@@ -125,7 +125,14 @@ pub const WRITE_MODULE: &str = "memobits:fs_write";
 pub const WALL_MODULE: &str = "memobits:wall";
 pub const MONOTONIC_MODULE: &str = "memobits:monotonic";
 pub const RANDOM_MODULE: &str = "memobits:random";
+pub const CUSTOM_MODULE: &str = "memobits:custom";
 pub const PROVIDERS: &[Provider] = &[
+    Provider {
+        path: "host::custom",
+        capability: "custom",
+        module: CUSTOM_MODULE,
+        operations: &[],
+    },
     Provider {
         path: "host::wall",
         capability: "wall",
@@ -180,7 +187,7 @@ impl Provider {
     pub fn api(
         &self,
         alloc: bool,
-    ) -> impl Iterator<Item = (&'static str, &'static [HostValueType], HostValueType)> + '_ {
+    ) -> impl Iterator<Item = (&str, &[HostValueType], HostValueType)> + '_ {
         console_api(alloc)
             .filter(|_| self.module == CONSOLE_MODULE)
             .map(|sig| (sig.name, sig.params, sig.result))

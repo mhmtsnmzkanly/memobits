@@ -785,6 +785,12 @@ setting, including operations that allocate. The alloc layer requires
   `--allow all`. A required capability without a grant stops execution
   before the guest starts. The [header](artifact-header.md) carries requests.
   The JSON locator carries paths and hashes.
+- [Custom host functions](builtins-and-stdlib.md#custom-host-functions)
+  use `host::custom`. The CLI target declares typed operations in
+  `[host.cli.custom]` and requests `custom` separately. Parameters are
+  owned numeric scalars. There are at most 16, with one scalar or unit
+  result. An optional request adds `! Permission`. The embedding
+  application supplies callbacks once per launch.
 - [Clocks and randomness](builtins-and-stdlib.md#clocks-and-randomness)
   are independent CLI requests. `wall::unix_ms()` is signed Unix time in
   milliseconds. `monotonic::elapsed_ns()` returns nanoseconds since the
@@ -835,8 +841,10 @@ setting, including operations that allocate. The alloc layer requires
 - Warnings use a non-failing channel: they never change the exit status or
   hide errors.
 
-**Limits.** File, network,
-clock and other capabilities are not available.
+**Limits.** The core target has no host imports. Native file access is
+limited to explicitly mapped files. Network access requires a separate
+provider contract. Components support only the operations listed in the
+[Component contract](component-model-contract.md).
 
 ## 14. Tests and formatting
 

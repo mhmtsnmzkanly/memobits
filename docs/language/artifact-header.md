@@ -102,6 +102,11 @@ or a UTF-8 key pointer and byte length. A missing value returns -1.
 Copy repeats the lookup with the same inputs followed by destination
 pointer and exact length. Nested calls have no shared pending result.
 
+The `custom` request covers `memobits:custom` imports. The Wasm function
+types are authoritative for linking. The `granted` query takes no arguments
+and returns i32. The [SDK](../../crates/memobits-runner/README.md) rejects
+conflicting signatures across linked modules before running start functions.
+
 The native modules `memobits:wall`, `memobits:monotonic` and
 `memobits:random` each expose a no-argument i32 `granted` query.
 `unix_ms` and `elapsed_ns` return i64. `next_u32` returns all 32 bits

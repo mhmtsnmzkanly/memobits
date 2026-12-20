@@ -42,6 +42,7 @@ struct Target {
     stack_size: Option<i64>,
     strip: bool,
     permissions: Permissions,
+    custom: BTreeMap<String, Custom>,
     exports: BTreeMap<String, String>,
     dependencies: BTreeMap<String, Dependency>,
 }
@@ -84,7 +85,31 @@ fn console_signatures() -> Vec<HostImport> {
         .collect()
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Custom {
+    params: Vec<memobits_core::host::HostValueType>,
+    result: memobits_core::host::HostValueType,
+}
+
 impl Host {
+    pub fn custom_api(
+        &self,
+        provider: &memobits_core::host::Provider,
+    ) -> impl Iterator<
+        Item = (
+            &str,
+            &[memobits_core::host::HostValueType],
+            memobits_core::host::HostValueType,
+        ),
+    > {
+        let enabled = provider.module == memobits_core::host::CUSTOM_MODULE;
+        self.custom
+            .values()
+            .filter(move |_| enabled)
+            .map(|op| (op.name.as_str(), op.params.as_slice(), op.result))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let name = self
             .profile
@@ -92,6 +117,27 @@ impl Host {
             .ok_or_else(|| invalid("missing host name"))?;
         if !matches!(name, "cli" | "core") {
             return Err(invalid(format!("unsupported host '{name}'")));
+        }
+        use memobits_core::host::HostValueType::*;
+        if self.requests("custom") == self.custom.is_empty() {
+            return Err(invalid(
+                "request custom and declare at least one function in [host.cli.custom] together",
+            ));
+        }
+        let scalar = |ty| matches!(ty, I32 | I64 | F32 | F64);
+        for (name, op) in &self.custom {
+            if !crate::manifest::identifier(name)
+                || name.len() > 128
+                || matches!(
+                    name.as_str(),
+                    "granted" | "console_granted" | "Permission" | "_"
+                )
+                || op.params.len() > 16
+                || !op.params.iter().copied().all(scalar)
+                || !(scalar(op.result) || op.result == Unit)
+            {
+                return Err(invalid(format!("invalid custom function '{name}': expected up to 16 scalar parameters and a scalar or unit result")));
+            }
         }
         let permissions = &self.permissions;
         let mut seen = std::collections::BTreeSet::new();
@@ -125,6 +171,9 @@ impl Host {
         if let Some(p) = provider(module) {
             if !self.requests(p.capability) {
                 return None;
+            }
+            if p.module == memobits_core::host::CUSTOM_MODULE && name != "granted" {
+                return self.custom.get(name).cloned();
             }
             if p.module != CONSOLE_MODULE {
                 let (name, params, result) = if name == "granted" {
@@ -180,6 +229,21 @@ impl File {
                 profile: Some(name.into()),
                 permissions: target.permissions,
                 strip: target.strip,
+                custom: target
+                    .custom
+                    .into_iter()
+                    .map(|(name, op)| {
+                        (
+                            name.clone(),
+                            HostImport {
+                                module: memobits_core::host::CUSTOM_MODULE.into(),
+                                name,
+                                params: op.params,
+                                result: op.result,
+                            },
+                        )
+                    })
+                    .collect(),
             }),
             export: merge(&self.exports, target.exports, "exports")?,
             dependencies: merge(&self.dependencies, target.dependencies, "dependencies")?,

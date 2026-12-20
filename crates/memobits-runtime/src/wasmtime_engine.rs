@@ -264,7 +264,7 @@ pub fn run_with_host(
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, host)?;
+    instantiate_package_dependencies(&engine, &mut store, &mut linker, &module, &bundled, host)?;
     let instance = linker.instantiate(&mut store, &module).map_err(|e| {
         if e.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
             RunError::FuelExhausted
@@ -338,6 +338,7 @@ fn instantiate_package_dependencies(
     engine: &Engine,
     store: &mut Store<()>,
     linker: &mut Linker<()>,
+    root: &Module,
     dependencies: &[memobits_package_abi::BundledDependency],
     host: &Host,
 ) -> Result<(), RunError> {
@@ -356,6 +357,7 @@ fn instantiate_package_dependencies(
             host,
         )?;
     }
+    link_custom!(linker, root, pending, host, wasmtime::Error::msg);
     let known_exports = dependencies
         .iter()
         .map(|dependency| {
@@ -1804,10 +1806,54 @@ fn release_borrowed_package_inputs(
     Ok(())
 }
 
+pub(super) fn custom_signature(
+    ty: &wasmtime::FuncType,
+) -> Option<memobits_host::custom::Signature> {
+    use memobits_host::custom::{Kind, Signature};
+    let kind = |ty| match ty {
+        ValType::I32 => Some(Kind::I32),
+        ValType::I64 => Some(Kind::I64),
+        ValType::F32 => Some(Kind::F32),
+        ValType::F64 => Some(Kind::F64),
+        _ => None,
+    };
+    if ty.params().len() > memobits_host::custom::MAX_PARAMS || ty.results().len() > 1 {
+        return None;
+    }
+    let params = ty.params().map(kind).collect::<Option<Vec<_>>>()?;
+    let result = match ty.results().next() {
+        None => None,
+        Some(ty) => Some(kind(ty)?),
+    };
+    Some(Signature { params, result })
+}
+pub(super) fn custom_argument(value: &Val) -> Option<memobits_host::custom::Value> {
+    use memobits_host::custom::Value;
+    Some(match value {
+        Val::I32(v) => Value::I32(*v),
+        Val::I64(v) => Value::I64(*v),
+        Val::F32(v) => Value::F32(f32::from_bits(*v)),
+        Val::F64(v) => Value::F64(f64::from_bits(*v)),
+        _ => return None,
+    })
+}
+pub(super) fn custom_result(value: memobits_host::custom::Value) -> Val {
+    use memobits_host::custom::Value;
+    match value {
+        Value::I32(v) => Val::I32(v),
+        Value::I64(v) => Val::I64(v),
+        Value::F32(v) => Val::F32(v.to_bits()),
+        Value::F64(v) => Val::F64(v.to_bits()),
+    }
+}
 fn provider_import_enabled(import: &wasmtime::ImportType<'_>, host: &crate::Host) -> bool {
     let ExternType::Func(ty) = import.ty() else {
         return false;
     };
+    if import.module() == memobits_host::custom::MODULE {
+        // link_custom validates the complete signature before instantiation.
+        return host.custom.decision().is_some();
+    }
     let shape = (ty.params().len(), ty.results().len());
     if let Some(wide) = host.samples.result_is_i64(import.module(), import.name()) {
         return shape == (0, 1)

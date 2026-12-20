@@ -341,10 +341,57 @@ pub(super) fn release_borrowed_package_inputs(
     Ok(())
 }
 
+pub(super) fn custom_signature(ty: &wasmi::FuncType) -> Option<memobits_host::custom::Signature> {
+    use memobits_host::custom::{Kind, Signature};
+    let kind = |ty| match ty {
+        ValType::I32 => Some(Kind::I32),
+        ValType::I64 => Some(Kind::I64),
+        ValType::F32 => Some(Kind::F32),
+        ValType::F64 => Some(Kind::F64),
+        _ => None,
+    };
+    if ty.params().len() > memobits_host::custom::MAX_PARAMS || ty.results().len() > 1 {
+        return None;
+    }
+    let params = ty
+        .params()
+        .iter()
+        .copied()
+        .map(kind)
+        .collect::<Option<Vec<_>>>()?;
+    let result = match ty.results().iter().copied().next() {
+        None => None,
+        Some(ty) => Some(kind(ty)?),
+    };
+    Some(Signature { params, result })
+}
+pub(super) fn custom_argument(value: &Val) -> Option<memobits_host::custom::Value> {
+    use memobits_host::custom::Value;
+    Some(match value {
+        Val::I32(v) => Value::I32(*v),
+        Val::I64(v) => Value::I64(*v),
+        Val::F32(v) => Value::F32(v.to_float()),
+        Val::F64(v) => Value::F64(v.to_float()),
+        _ => return None,
+    })
+}
+pub(super) fn custom_result(value: memobits_host::custom::Value) -> Val {
+    use memobits_host::custom::Value;
+    match value {
+        Value::I32(v) => Val::I32(v),
+        Value::I64(v) => Val::I64(v),
+        Value::F32(v) => Val::F32(v.into()),
+        Value::F64(v) => Val::F64(v.into()),
+    }
+}
 pub(super) fn provider_import_enabled(import: &wasmi::ImportType<'_>, host: &crate::Host) -> bool {
     let ExternType::Func(ty) = import.ty() else {
         return false;
     };
+    if import.module() == memobits_host::custom::MODULE {
+        // link_custom validates the complete signature before instantiation.
+        return host.custom.decision().is_some();
+    }
     let shape = (ty.params().len(), ty.results().len());
     if let Some(wide) = host.samples.result_is_i64(import.module(), import.name()) {
         return shape == (0, 1)

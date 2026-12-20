@@ -74,6 +74,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Repeated array | `let bytes: array<u8, 16> = [0; 16];` or `[value; N]` with a const generic length. |
 | Grouped imports | `pub use geometry::{Point as Pixel, Rect};` re-exports both names. Omit `pub` to keep imports local. |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
+| App callbacks | Declare [custom functions](builtins-and-stdlib.md#custom-host-functions) in `[host.cli.custom]`, request `custom` and call `custom::record(42)` after `use host::custom;`. |
 | CLI samples | For [clocks and randomness](builtins-and-stdlib.md#clocks-and-randomness), use `wall::unix_ms()`, `monotonic::elapsed_ns()` or `random::next_u32()` with separate grants. |
 | CLI files | Grant [named files](builtins-and-stdlib.md#named-files) with `--allow-read source=input.txt --allow-write report=output.txt`. Use `fs_read::get("source")` and `fs_write::create("report", "hello")`. |
 | CLI inputs | Request [args and env](builtins-and-stdlib.md#process-inputs) under `[host.cli]`. Use `args::get(0)` and `env::get("MODE")` with `--allow args --allow-env MODE -- hello`. |

@@ -3,4 +3,7 @@ name = "optional-console"
 
 [host.cli]
 entry = "main::main"
-permissions.optional = ["console"]
+permissions.optional = ["console", "custom"]
+
+[host.cli.custom]
+record = { params = ["i32"], result = "unit" }

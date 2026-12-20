@@ -34,6 +34,7 @@ pub struct Host {
     pub profile: Option<String>,
     pub permissions: crate::Permissions,
     pub strip: bool,
+    pub custom: BTreeMap<String, HostImport>,
 }
 
 /// One typed host function import enabled by the selected profile.

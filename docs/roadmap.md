@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K7. A planned feature needs an
+Work in order from G through L. Start with K8. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -82,7 +82,7 @@ Request `wall` and `monotonic` independently for timestamps and elapsed time.
 | K4 ✓ | [Process inputs](language/builtins-and-stdlib.md#process-inputs) snapshot UTF-8 arguments and explicitly named environment variables. |
 | K5 ✓ | [Named files](language/builtins-and-stdlib.md#named-files) separate input snapshots and create-only outputs with independent quotas. |
 | K6 ✓ | [Clocks and randomness](language/builtins-and-stdlib.md#clocks-and-randomness) have separate grants and reproducible scripted providers. |
-| K7 | Define custom host registration and an embedding SDK. Validate signatures, lifetimes and resource cleanup. |
+| K7 ✓ | [Embedding SDK](../crates/memobits-runner/README.md) registers typed callbacks, checks the entire dependency graph and releases launch resources. |
 | K8 | Specify HTTP destination grants, redirects, size limits, cancellation and asynchronous completion before exposing a portable client. |
 | K9 | Map supported imports to versioned WIT and evaluate WASI compatibility. Check older artifacts and rejected shapes. |
 | K10 | Prototype a web host with a browser event loop. Check browser restrictions and shared API semantics before promising artifact portability. |

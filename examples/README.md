@@ -71,7 +71,7 @@ Interactive examples read standard input. The results below use empty input
 | [component](topics/component/README.md) | Import-free scalar WebAssembly Component | `Result: i32(42)` |
 | [enums](topics/enums/README.md) | Variants, `match` and round-robin job scheduling with Queue | `Result: Ok(i32(1094300))` |
 | [generics-operators](topics/generics-operators/README.md) | `core::ops` Add/Sub/PartialEq on a `Vec2`, multi-bound and higher-order generic functions | `Result: Ok(i32(41))` |
-| [optional-console](topics/optional-console/README.md) | Report a count with an optional console grant | `Result: Ok(i32(1))` without a grant, `Result: Ok(i32(0))` with `--allow console` |
+| [optional-console](topics/optional-console/README.md) | Report a count through an embedded callback or the console | `Result: Ok(i32(1))` without a grant, `Result: Ok(i32(0))` with `--allow console` |
 | [host-capability](topics/host-capability/README.md) | Required console permission and an `extern fn` binding | `Host i32: 42` and `Result: i32(7)` |
 | [module-imports](topics/module-imports/README.md) | Direct module imports and extension activation | `Result: Ok(i32(42))` |
 | [numeric](topics/numeric/README.md) | Minimal project with a library `[exports]` | `Result: Ok(i32(42))` |

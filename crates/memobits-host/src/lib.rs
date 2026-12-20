@@ -1,5 +1,6 @@
 //! Engine-independent host capabilities for Memobits runners.
 pub mod console;
+pub mod custom;
 pub mod files;
 pub mod inputs;
 pub mod samples;
@@ -10,6 +11,7 @@ pub struct Host {
     pub capabilities: Vec<HostCapability>,
     pub inputs: inputs::Inputs,
     pub samples: samples::Samples,
+    pub custom: inputs::Access<custom::Registry>,
 }
 
 /// Typed host capabilities that a caller explicitly enables for one run.

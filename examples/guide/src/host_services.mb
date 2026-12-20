@@ -1,7 +1,7 @@
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.
-use host::{console, args, env, fs_read, fs_write, wall, monotonic, random};
+use host::{console, args, env, fs_read, fs_write, wall, monotonic, random, custom};
 
 test fn console_writes_follow_the_startup_grant() {
     let granted := console::Permission::console();
@@ -104,4 +104,15 @@ test fn wall_time_checks_its_own_grant() {
 test fn randomness_checks_its_own_grant() {
     let sample := random::next_u32();
     assert(sample.is_ok() == random::Permission::random());
+}
+
+// The CLI has no callbacks. Run topics/optional-console with the Rust
+// embed example to supply record(i32) and skip the console fallback.
+test fn custom_calls_need_an_embedding_application() {
+    try custom::record(42) else err {
+        assert(!custom::Permission::custom());
+        assert(err.code == 1);
+        return;
+    };
+    assert(custom::Permission::custom());
 }
