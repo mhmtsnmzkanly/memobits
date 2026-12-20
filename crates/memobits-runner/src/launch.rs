@@ -16,6 +16,8 @@ pub struct Launch {
     arguments: Vec<OsString>,
     reads: files::Paths,
     writes: files::Paths,
+    deletes: files::Paths,
+    moves: files::Paths,
 }
 
 impl Launch {
@@ -59,7 +61,7 @@ impl Launch {
                 }
                 self.allow = Some(names);
             }
-            Some(flag @ ("--allow-read" | "--allow-write")) => {
+            Some(flag @ ("--allow-read" | "--allow-write" | "--allow-delete" | "--allow-move")) => {
                 let value = args
                     .next()
                     .and_then(|a| a.into_string().ok())
@@ -69,6 +71,10 @@ impl Launch {
                     .ok_or_else(|| LoadError::usage(format!("{flag} requires NAME=PATH")))?;
                 let paths = if flag == "--allow-read" {
                     &mut self.reads
+                } else if flag == "--allow-delete" {
+                    &mut self.deletes
+                } else if flag == "--allow-move" {
+                    &mut self.moves
                 } else {
                     &mut self.writes
                 };
@@ -136,7 +142,7 @@ impl Launch {
                     "missing required capability 'fs_read'; grant with --allow-read NAME=PATH",
                 ));
             }
-            if name == "fs_write" && self.writes.is_empty() {
+            if name == "fs_write" && self.writes.is_empty() && self.deletes.is_empty() {
                 return Err(LoadError::usage(
                     "missing required capability 'fs_write'; grant with --allow-write NAME=PATH",
                 ));
@@ -234,10 +240,13 @@ impl Launch {
             };
         }
         if requested("fs_write") {
-            host.inputs.writes = if self.writes.is_empty() {
+            host.inputs.writes = if self.writes.is_empty() && self.deletes.is_empty() {
                 Access::Denied
             } else {
-                Access::Granted(files::Outputs::prepare(&self.writes).map_err(LoadError::usage)?)
+                Access::Granted(
+                    files::Outputs::with_changes(&self.writes, &self.deletes, &self.moves)
+                        .map_err(LoadError::usage)?,
+                )
             };
         }
         Ok(host)

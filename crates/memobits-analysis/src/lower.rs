@@ -398,6 +398,12 @@ fn lower_checked_project(
             let declared = declared.as_ref();
             let type_matches = |ty: &memobits_syntax::Type, expected: HostValueType| {
                 if expected == HostValueType::Bytes {
+                    if module_name == memobits_core::host::CONSOLE_PATH
+                        && !generic_parameters.is_empty()
+                    {
+                        return ty.path == ["array"]
+                            && matches!(ty.arguments.first(),Some(memobits_syntax::TypeArgument::Type(element)) if element.path==["u8"]);
+                    }
                     return ty.path.as_slice() == ["array"]
                         && matches!(
                             ty.arguments.as_slice(),
@@ -429,7 +435,10 @@ fn lower_checked_project(
                     }]
                     && ty.arguments.is_empty()
             };
-            let signature_matches = generic_parameters.is_empty()
+            let signature_matches = (generic_parameters.is_empty()
+                || module_name == memobits_core::host::CONSOLE_PATH
+                    && generic_parameters.len() == 1
+                    && declared.is_some_and(|import| import.params == [HostValueType::Bytes]))
                 && declared.is_some_and(|import| {
                     import.params.len() == parameters.len()
                         && parameters
@@ -730,7 +739,10 @@ fn lower_checked_project(
             let Some(import) = project.manifest.host.as_ref().and_then(|host| {
                 host.operation(
                     module_name,
-                    memobits_resolve::operation_name(module_name, &ir_name),
+                    memobits_resolve::operation_name(
+                        module_name,
+                        ir_name.split("$specialization$").next().unwrap(),
+                    ),
                 )
             }) else {
                 return Err(vec![error(
@@ -759,7 +771,17 @@ fn lower_checked_project(
         };
         let function = Function {
             path: CanonicalFunction {
-                package: resolution.package_for_module(module_name).to_owned(),
+                // A sized console wrapper has a unique IR identity but shares
+                // the physical host import with every other buffer width.
+                package: if external && fact.specialization_key.is_some() {
+                    format!(
+                        "{}#{}",
+                        resolution.package_for_module(module_name),
+                        fact.id.0
+                    )
+                } else {
+                    resolution.package_for_module(module_name).to_owned()
+                },
                 module: module_path,
                 name: ir_name,
             },

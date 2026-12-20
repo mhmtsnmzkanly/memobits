@@ -858,3 +858,91 @@ fn ordinary_host_module_names_are_not_provider_imports() {
         "{reserved:?}"
     );
 }
+
+#[test]
+fn cli_services_preserve_streams_and_require_both_file_grants() {
+    let f = Fixture::new("cli-services");
+    f.write("project.toml","[package]\nname='files'\n[host.cli]\nentry='main::main'\npermissions.required=['console','fs_write']\n");
+    for command in [
+        "run",
+        #[cfg(feature = "wasmtime")]
+        "exec",
+    ] {
+        for op in ["move", "rename"] {
+            f.write(
+                "src/main.mb",
+                format!(
+                    r#"use host::cli::{{io,fs}};
+                fn main() -> u32 {{
+                    io::write("a"); io::print("b"); io::writeln("c"); io::println("d");
+                    io::flush(1); io::flush(2);
+                    fs::{op}("source","target")
+                }}"#
+                ),
+            );
+            f.write("in", "keep");
+            let base = [command, "--allow", "console", "--allow-write", "target=out"];
+            let denied = f.run(&base);
+            assert!(denied.status.success(), "{denied:?}");
+            assert_eq!(denied.stdout, b"abc\nd\nResult: u32(0)\n");
+            let allowed = [&base[..], &["--allow-move", "source=in"]].concat();
+            f.write("out", "original");
+            assert_eq!(f.run(&allowed).stdout, b"abc\nd\nResult: u32(0)\n");
+            assert_eq!(fs::read(f.0.join("out")).unwrap(), b"original");
+            fs::remove_file(f.0.join("out")).unwrap();
+            assert_eq!(f.run(&allowed).stdout, b"abc\nd\nResult: u32(1)\n");
+            assert!(!f.0.join("in").exists());
+            assert_eq!(fs::read(f.0.join("out")).unwrap(), b"keep");
+            f.write(
+                "src/main.mb",
+                r#"use host::cli::fs; fn main() -> u32 { fs::delete("target") }"#,
+            );
+            assert_eq!(f.run(&base).stdout, b"Result: u32(0)\n");
+            assert!(f.0.join("out").exists());
+            let delete = f.run(&[
+                command,
+                "--allow",
+                "console",
+                "--allow-delete",
+                "target=out",
+            ]);
+            assert_eq!(delete.stdout, b"Result: u32(1)\n", "{delete:?}");
+            assert!(!f.0.join("out").exists());
+        }
+    }
+}
+
+#[test]
+fn cli_io_specializes_each_buffer_width_and_preserves_raw_bytes() {
+    let f = Fixture::new("cli-buffers");
+    for permission in ["required", "optional"] {
+        f.write("project.toml",format!("[package]\nname='buffers'\n[host.cli]\nentry='main::main'\npermissions.{permission}=['console']\n"));
+        let call = |s: &str| {
+            if permission == "required" {
+                s.to_string()
+            } else {
+                format!("try {s} else err {{ return err.code; }}")
+            }
+        };
+        f.write(
+            "src/main.mb",
+            format!(
+                r#"use host::cli::io;
+        fn main() -> u32 {{
+            var buffer: array<u8, 2> = [0; 2];
+            let suffix: array<u8, 3> = [67, 68, 69];
+            let read := {};
+            let a := {};
+            let b := {};
+            read + a + b
+        }}"#,
+                call("io::read_into(buffer.share())"),
+                call("io::write_bytes(buffer.borrow())"),
+                call("io::write_bytes(suffix.borrow())")
+            ),
+        );
+        let run = f.run_with_stdin(&["run", "--allow", "console"], b"AB");
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"ABCDEResult: u32(7)\n");
+    }
+}

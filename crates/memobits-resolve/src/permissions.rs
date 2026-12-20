@@ -275,6 +275,38 @@ pub(crate) fn provider_module(
             },
         });
     }
+    if service.capability == "console" {
+        let mut source = std::string::String::new();
+        for signature in memobits_core::host::CONSOLE
+            .iter()
+            .filter(|s| s.operation.is_buffer_io())
+        {
+            let access = if signature.operation.is_sized_read() {
+                "share"
+            } else {
+                "borrow"
+            };
+            let result = if signature.result == I32 {
+                "i32"
+            } else {
+                "u32"
+            };
+            let error = if optional { " ! Permission" } else { "" };
+            source.push_str(&format!(
+                "pub fn {}<const N: u32>(buffer: {access} array<u8, N>) -> {result}{error} {{}}\n",
+                signature.name
+            ));
+        }
+        let mut parsed = memobits_syntax::parse(id, &source);
+        assert!(parsed.diagnostics.is_empty(), "invalid buffer signatures");
+        for item in &mut parsed.module.items {
+            if let ItemKind::Function { external, .. } = &mut item.kind {
+                *external = true;
+            }
+        }
+        items.extend(parsed.module.items);
+        text.push_str(&source);
+    }
     let mut module = Module { items };
     let mut diagnostics = vec![];
     if let Err(d) = install(id, &mut module, optional, Some(service.capability)) {
@@ -289,4 +321,49 @@ pub(crate) fn provider_module(
             loop_labels: vec![],
         },
     )
+}
+
+pub(crate) fn cli_source(module: &str, host: &memobits_project::Host, alloc: bool) -> String {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for service in crate::PROVIDERS
+        .iter()
+        .filter(|p| p.cli_module() == module && host.requests(p.capability))
+    {
+        let path = service.path;
+        let permission = permission_type(service.capability);
+        writeln!(text, "pub use {path}::Permission as {permission};").unwrap();
+        writeln!(
+            text,
+            "pub fn check_{}() -> bool {{ {path}::Permission::{}() }}",
+            service.capability, service.capability
+        )
+        .unwrap();
+        for (name, _, _) in service.api(alloc).chain(host.custom_api(service)) {
+            let alias = if service.capability == "fs_read" && name == "get" {
+                "read"
+            } else {
+                name
+            };
+            writeln!(text, "pub use {path}::{name} as {alias};").unwrap();
+        }
+        if service.capability == "console" {
+            text.push_str("pub use host::console::{read_into, read_line_into, write_bytes};\n");
+            text.push_str("pub use host::console::write_str as write;\npub use host::console::write_str as print;\n");
+            text.push_str(memobits_core::host::cli_io_helpers(
+                host.permissions.optional.iter().any(|s| s == "console"),
+            ));
+        }
+    }
+    text
+}
+
+pub(crate) fn permission_type(service: &str) -> &'static str {
+    match service {
+        "fs_read" => "ReadPermission",
+        "fs_write" => "WritePermission",
+        "wall" => "WallPermission",
+        "monotonic" => "MonotonicPermission",
+        _ => "Permission",
+    }
 }

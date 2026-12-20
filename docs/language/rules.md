@@ -780,13 +780,13 @@ setting, including operations that allocate. The alloc layer requires
 - The CLI host profile (`[host.cli]`) provides typed console
   imports: `write_i32`, `read_scalar`, `write_scalar`, `write_str` (no guest
   allocation), `read_line` (alloc layer) and the allocation-free
-  `read_into` / `read_line_into`. Use `use host::{console};` and `console::write_i32(42);` from any
+  `read_into` / `read_line_into`. Use `use host::cli::io;` and `io::write_i32(42);` from any
   module of the selected target. A fully qualified call, a module alias
   or a direct function import resolves to the same operation. The
   `host::` namespace resolves against the selected provider. Importing a
   service cannot grant access. The entry module can still use `extern fn`
   declarations, including concrete buffer sizes for reads and writes.
-  The namespaced API borrows text, omits sized buffers and exposes
+  The namespaced API borrows text, infers byte buffer sizes and exposes
   `read_line` only with growable memory. Set
   `permissions.required = ["console"]` to request console access. The
   runner fixes the granted set at startup using `--allow console` or
@@ -800,21 +800,23 @@ setting, including operations that allocate. The alloc layer requires
   Closing a pending request cancels it. An optional denial returns
   permission error 1 before dispatch.
 - [Custom host functions](builtins-and-stdlib.md#custom-host-functions)
-  use `host::custom`. The CLI target declares typed operations in
+  use `host::cli::custom`. The CLI target declares typed operations in
   `[host.cli.custom]` and requests `custom` separately. Parameters are
   owned numeric scalars. There are at most 16, with one scalar or unit
   result. An optional request adds `! Permission`. The embedding
   application supplies callbacks once per launch.
 - [Clocks and randomness](builtins-and-stdlib.md#clocks-and-randomness)
-  are independent CLI requests. `wall::unix_ms()` is signed Unix time in
-  milliseconds. `monotonic::elapsed_ns()` returns nanoseconds since the
+  are independent CLI requests. `time::unix_ms()` is signed Unix time in
+  milliseconds. `time::elapsed_ns()` returns nanoseconds since the
   launch snapshot. Elapsed time is nonnegative and never decreases.
   `random::next_u32()` returns a full-width unsigned sample. All three
   work with fixed allocation and follow the optional permission contract.
 - [Named files](builtins-and-stdlib.md#named-files) use separate CLI services
   `fs_read` and `fs_write`. A grant binds a logical name to one runner-selected
   file. Guest text never supplies a filesystem path. Input is a startup UTF-8
-  snapshot. Output can create a new file once per name. The runner grants
+  snapshot. Output can create a new file once per name. Deletion requires
+  an explicit delete grant. Moving and renaming require a move grant for
+  the source and a fresh write grant for the destination. The runner grants
   neither service through `--allow all`. Optional denial returns the usual
   permission error before lookup or creation.
 - [Process inputs](builtins-and-stdlib.md#process-inputs) are immutable

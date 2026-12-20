@@ -236,6 +236,9 @@ pub(crate) fn error(number: u16, message: String, span: Option<Span>) -> Diagnos
 }
 pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     let path = path.strip_prefix("self::").unwrap_or(path);
+    if let Some((module, member)) = memobits_core::host::cli_module(path) {
+        return Some((module.into(), member.into()));
+    }
     if let Some((p, member)) = provider_path(path) {
         return Some((p.path.into(), member.into()));
     }
@@ -293,7 +296,8 @@ pub fn expand_package_path(
     packages: &PackageCompilation,
 ) -> Vec<String> {
     let joined = path.join("::");
-    if provider_path(&joined).is_some()
+    if memobits_core::host::cli_module(&joined).is_some()
+        || provider_path(&joined).is_some()
         || joined == "core::ops"
         || joined.starts_with("core::ops::")
         || library::split(&joined).is_some()
@@ -366,7 +370,8 @@ pub(crate) fn is_core_module(name: &str) -> bool {
     name == "core::ops" || library::lookup(name).is_some()
 }
 pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
-    provider(name).is_some()
+    memobits_core::host::CLI_MODULES.contains(&name)
+        || provider(name).is_some()
         || library::lookup(name).is_some()
         || virtual_source(name).is_some()
         || project.modules.iter().any(|item| item.name == name)
@@ -551,6 +556,18 @@ fn resolve_with_packages(
         module_imports: BTreeMap::new(),
         symbols: SymbolTable::default(),
     };
+    if project
+        .modules
+        .iter()
+        .any(|m| memobits_core::host::cli_module(&m.name).is_some())
+    {
+        result.diagnostics.push(error(
+            11,
+            "CLI service module paths are reserved".into(),
+            None,
+        ));
+        return result;
+    }
     for p in PROVIDERS {
         if project
             .modules
@@ -662,14 +679,20 @@ fn resolve_with_packages(
                     .any(|m| m.name == "host" || m.name.starts_with("host::"))
                     && !packages.is_some_and(|p| p.package_namespaces.contains("host")))
         }) {
-            let service = path.split("::").next().unwrap();
             let target = project.manifest.host_name().unwrap_or("none");
-            let known = PROVIDERS.iter().any(|p| p.capability == service);
-            let requested = project
-                .manifest
-                .host
-                .as_ref()
-                .is_some_and(|h| h.requests(service));
+            let cli = memobits_core::host::cli_module(&reference.path);
+            let service = cli
+                .map(|(name, _)| name)
+                .unwrap_or_else(|| path.split("::").next().unwrap());
+            let matches = |provider: &memobits_core::host::Provider| {
+                provider.capability == service || provider.cli_module() == service
+            };
+            let known = PROVIDERS.iter().any(matches);
+            let requested = project.manifest.host.as_ref().is_some_and(|h| {
+                PROVIDERS
+                    .iter()
+                    .any(|p| matches(p) && h.requests(p.capability))
+            });
             if !known || target != "cli" || !requested {
                 if !missing_services.insert(service.to_owned()) {
                     continue;
@@ -1205,8 +1228,7 @@ fn resolve_with_packages(
         );
         // `Type::name` may name an associated function, which the module
         // declares as a function called `Type::name`.
-        let associated = name.contains("::")
-            && source.syntax.items.iter().any(
+        let associated = name.contains("::") && source.syntax.items.iter().any(
                 |item| matches!(&item.kind, ItemKind::Function { name: n, test: false, .. } | ItemKind::Const { name:n,.. } if *n == name),
             );
         let (definition_name, variant) = if associated {

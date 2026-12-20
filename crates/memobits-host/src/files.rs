@@ -143,24 +143,126 @@ pub fn snapshot(paths: &Paths) -> Result<Snapshot, &'static str> {
 pub struct Outputs(Mutex<Quota>);
 struct Quota {
     targets: BTreeMap<String, Target>,
+    deletes: BTreeMap<String, Target>,
+    moves: BTreeMap<String, Target>,
     remaining: usize,
 }
 
 impl Outputs {
     pub fn prepare(paths: &Paths) -> Result<Arc<Self>, &'static str> {
-        validate(paths)?;
-        let mut targets = BTreeMap::new();
-        for (key, path) in paths {
-            targets.insert(
-                key.clone(),
-                Target::new(path).map_err(|_| "invalid output file grant")?,
-            );
+        Self::with_changes(paths, &Paths::new(), &Paths::new())
+    }
+
+    pub fn with_changes(
+        paths: &Paths,
+        deletes: &Paths,
+        moves: &Paths,
+    ) -> Result<Arc<Self>, &'static str> {
+        fn bind(paths: &Paths) -> Result<BTreeMap<String, Target>, &'static str> {
+            validate(paths)?;
+            paths
+                .iter()
+                .map(|(name, path)| {
+                    Ok((
+                        name.clone(),
+                        Target::new(path).map_err(|_| "invalid output file grant")?,
+                    ))
+                })
+                .collect()
         }
+        let targets = bind(paths)?;
+        let deletes = bind(deletes)?;
+        let moves = bind(moves)?;
         Ok(Arc::new(Self(Mutex::new(Quota {
             targets,
+            deletes,
+            moves,
             remaining: MAX_BYTES,
         }))))
     }
+}
+
+impl Target {
+    fn regular(&self) -> bool {
+        self.open(false)
+            .and_then(|f| f.metadata())
+            .is_ok_and(|m| m.is_file() && !m.is_symlink())
+    }
+    fn delete(&self) -> bool {
+        if !self.regular() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            rustix::fs::unlinkat(&self.parent, &self.leaf, rustix::fs::AtFlags::empty()).is_ok()
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::remove_file(&self.path).is_ok()
+        }
+    }
+    fn transfer(&self, dest: &Target) -> bool {
+        if !self.regular() {
+            return false;
+        }
+        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        {
+            rustix::fs::renameat_with(
+                &self.parent,
+                &self.leaf,
+                &dest.parent,
+                &dest.leaf,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )
+            .is_ok()
+        }
+        #[cfg(windows)]
+        {
+            // A hard link fails if the destination exists. Only unlink after success.
+            std::fs::hard_link(&self.path, &dest.path).is_ok() && self.delete()
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_vendor = "apple",
+            windows
+        )))]
+        {
+            let _ = dest;
+            false
+        }
+    }
+}
+
+pub fn change(
+    access: &Access<Arc<Outputs>>,
+    op: &str,
+    memory: &[u8],
+    source: (i32, i32),
+    destination: (i32, i32),
+) -> Result<i32, &'static str> {
+    let outputs = access.get()?;
+    if source.1 as usize > MAX_KEY || destination.1 as usize > MAX_KEY {
+        return Ok(0);
+    }
+    let source = text(memory, source.0, source.1)?;
+    let dest = text(memory, destination.0, destination.1)?;
+    let mut quota = outputs.0.lock().map_err(|_| "file output unavailable")?;
+    let changed = match op {
+        "delete" => quota
+            .deletes
+            .remove(source)
+            .is_some_and(|target| target.delete()),
+        "move" | "rename"
+            if quota.moves.contains_key(source) && quota.targets.contains_key(dest) =>
+        {
+            let from = quota.moves.remove(source).unwrap();
+            let to = quota.targets.remove(dest).unwrap();
+            from.transfer(&to)
+        }
+        _ => false,
+    };
+    Ok(i32::from(changed))
 }
 
 pub fn create(

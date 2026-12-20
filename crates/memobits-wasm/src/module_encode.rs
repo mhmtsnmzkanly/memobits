@@ -386,9 +386,15 @@ pub(super) fn encode_frames_traced(
             }
         }
     }
-    let file_output = selected
-        .iter()
-        .any(|f| host_import(f) == Some((memobits_core::host::WRITE_MODULE, "create")));
+    let file_output = selected.iter().any(|f| {
+        matches!(
+            host_import(f),
+            Some((
+                memobits_core::host::WRITE_MODULE,
+                "create" | "delete" | "move" | "rename"
+            ))
+        )
+    });
     let console_text_output = selected
         .iter()
         .any(|function| console_import(function).is_some_and(ConsoleImport::is_text_output));
@@ -698,7 +704,7 @@ pub(super) fn encode_frames_traced(
     // payload offset, probe arity)`.
     enum HostWrapper {
         WriteStr(u32, bool),
-        CreateFile(u32),
+        FileChange(u32, u32),
         StringInput(u32, u32, u32, u32),
         BufferIo(u32, u32),
     }
@@ -776,17 +782,22 @@ pub(super) fn encode_frames_traced(
                     payload,
                     arity,
                 ));
-            } else if module == memobits_core::host::WRITE_MODULE && name == "create" {
+            } else if module == memobits_core::host::WRITE_MODULE
+                && matches!(name, "create" | "delete" | "move" | "rename")
+            {
+                let arity = if name == "delete" { 1 } else { 2 };
                 let raw = indices[id];
                 if emit {
                     let physical = types.len();
-                    types.ty().function([ValType::I32; 4], [ValType::I32]);
+                    types
+                        .ty()
+                        .function(std::iter::repeat_n(ValType::I32, arity * 2), [ValType::I32]);
                     import_section.import(module, name, EntityType::Function(physical));
                 }
                 let wrapper_index = import_count + functions.len();
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
-                host_wrappers.push(HostWrapper::CreateFile(raw));
+                host_wrappers.push(HostWrapper::FileChange(raw, arity as u32));
             } else if console_import(function).is_some_and(ConsoleImport::is_text_output) {
                 let raw_import = indices[id];
                 if emit {
@@ -1066,9 +1077,9 @@ pub(super) fn encode_frames_traced(
                 wrapper.instruction(&WasmInstruction::End);
                 code.function(&wrapper);
             }
-            HostWrapper::CreateFile(raw) => {
+            HostWrapper::FileChange(raw, arity) => {
                 let mut wrapper = WasmFunction::new([]);
-                for i in 0..2 {
+                for i in 0..arity {
                     wrapper.instruction(&WasmInstruction::LocalGet(i));
                     string_descriptor::load_address(&mut wrapper);
                     wrapper.instruction(&WasmInstruction::LocalGet(i));

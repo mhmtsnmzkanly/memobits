@@ -915,8 +915,8 @@ pub fn compile_core(
                                 && parameters.len() == 1
                                 && owned(0, Type::Primitive(Primitive::U32))
                         }
-                        (WRITE_MODULE, "create") => {
-                            parameters.len() == 2
+                        (WRITE_MODULE, op @ ("create" | "rename" | "move" | "delete")) => {
+                            parameters.len() == if op == "delete" { 1 } else { 2 }
                                 && parameters.iter().all(|p| {
                                     p.ty == Type::String && p.access == memobits_ir::Access::Borrow
                                 })

@@ -462,6 +462,15 @@ parent directories and keep them stable during execution. Names match
 cannot enumerate the directory or submit a path. Even `--allow all` needs
 explicit file mappings.
 
+With `fs_write`, use `--allow-delete NAME=PATH` to allow one deletion
+attempt. For `fs::move("old", "new")` or `fs::rename("old", "new")`, pass
+`--allow-move old=before.txt --allow-write new=after.txt`. Both operations
+transfer a regular file on the same filesystem. The destination must be
+absent. Each attempt consumes both matched grants. Windows uses a hard link
+and then removes the source. If removal fails both names can remain.
+File operations return 1 on success and 0 for missing names or failed
+operations. Read snapshots never change.
+
 Each direction allows up to 64 names and 1 MiB in total per snapshot.
 Input must be regular UTF-8 files. Missing files, leaf symlinks and excess
 input stop startup. Each output allows one creation attempt. Existing

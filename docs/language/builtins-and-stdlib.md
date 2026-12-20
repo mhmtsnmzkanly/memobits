@@ -420,20 +420,35 @@ An unavailable native source or an out-of-range clock traps. The
 assuming a particular time or random value. For reproducible engine tests
 use [scripted samples](../../crates/memobits-host/README.md#scripted-samples).
 
+### CLI service modules
+
+Import `use host::cli::{io, fs, time, args, env, http, random, custom};`
+only for requested services. Each module exposes the operations selected
+by the manifest. `io::write` and `io::print` borrow a string and write UTF-8.
+`io::writeln` and `io::println` add LF. `io::flush(1)` flushes stdout and
+`io::flush(2)` flushes stderr. The compiler infers N for `io::read_into`,
+`io::read_line_into` and `io::write_bytes` from the fixed byte array.
+`time::unix_ms` and `time::elapsed_ns` keep independent clock grants.
+
 ### Named files
 
 Request `permissions.required = ["fs_read", "fs_write"]` under `[host.cli]`
-and import `use host::{fs_read, fs_write};`. Request only the services
+and import `use host::cli::fs;`. Request only the services
 you need. For example, bind `source` to an input and `report` to a new
 output with `--allow-read source=input.txt --allow-write report=output.txt`.
 
 | Call with required access | Result |
 | --- | --- |
-| `fs_read::get("source")` | Owned `string?`. Missing names yield None. Empty files yield Some(""). Requires growable allocation. |
-| `fs_write::create("report", "hello")` | `u32` equal to 1 on success or 0 for an unlisted name, a spent grant, exhausted quota or failed creation or write. Both arguments are borrowed. |
+| `fs::read("source")` | Owned `string?`. Missing names yield None. Empty files yield Some(""). Requires growable allocation. |
+| `fs::create("report", "hello")` | `u32` equal to 1 on success or 0 for an unlisted name, a spent grant, exhausted quota or failed creation or write. Both arguments are borrowed. |
+
+`fs::delete(name)`, `fs::move(source, destination)` and
+`fs::rename(source, destination)` borrow logical names and return `u32`.
+See [file grants](../../crates/memobits-cli/README.md#file-grants) for
+the separate destructive permissions and one-shot limits.
 
 Optional requests add `! Permission`. Check the service with
-`fs_read::Permission::fs_read()` or `fs_write::Permission::fs_write()`.
+`fs::ReadPermission::fs_read()` or `fs::WritePermission::fs_write()`.
 An individual name can still be absent. See the
 [guide](../../examples/guide/src/host_services.mb) and
 [runner limits](../../crates/memobits-cli/README.md#file-grants).

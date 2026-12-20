@@ -1,11 +1,11 @@
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.
-use host::{console, args, env, fs_read, fs_write, wall, monotonic, random, custom, http};
+use host::cli::{io, args, env, fs, time, random, custom, http};
 
 test fn console_writes_follow_the_startup_grant() {
-    let granted := console::Permission::console();
-    try console::write_str("") else err {
+    let granted := io::Permission::console();
+    try io::write_str("") else err {
         assert(!granted);
         assert(err.code == 1);
         return;
@@ -18,20 +18,20 @@ test fn console_writes_follow_the_startup_grant() {
 // The scalar stream operations also work in versioned Components. See
 // topics/host-capability for the build command and the required grant.
 test fn console_streams_respect_optional_access() {
-    let granted := console::Permission::console();
-    let terminal := try console::is_terminal(1) else err {
+    let granted := io::Permission::console();
+    let terminal := try io::is_terminal(1) else err {
         assert(!granted);
         assert(err.code == 1);
-        assert(console::write_error("").is_err());
-        assert(console::write_byte(65).is_err());
-        assert(console::flush(1).is_err());
+        assert(io::write_error("").is_err());
+        assert(io::write_byte(65).is_err());
+        assert(io::flush(1).is_err());
         return;
     };
     assert(granted);
     assert(terminal <= 1);
-    assert(console::write_error("").is_ok());
-    assert(console::flush(1).is_ok());
-    assert(console::flush(2).is_ok());
+    assert(io::write_error("").is_ok());
+    assert(io::flush(1).is_ok());
+    assert(io::flush(2).is_ok());
 }
 
 test fn arguments_end_at_count() {
@@ -62,44 +62,44 @@ test fn environment_requires_named_access() {
 // The runner binds simple names to individual files. A guest path cannot
 // escape the mapping, even if the runner granted access to another file.
 test fn file_input_uses_only_mapped_names() {
-    let missing := try fs_read::get("../input") else err {
-        assert(!fs_read::Permission::fs_read());
+    let missing := try fs::read("../input") else err {
+        assert(!fs::ReadPermission::fs_read());
         assert(err.code == 1);
         return;
     };
-    assert(fs_read::Permission::fs_read());
+    assert(fs::ReadPermission::fs_read());
     assert(missing.is_none());
 }
 
 test fn file_creation_never_accepts_a_guest_path() {
-    let created := try fs_write::create("../report", "test") else err {
-        assert(!fs_write::Permission::fs_write());
+    let created := try fs::create("../report", "test") else err {
+        assert(!fs::WritePermission::fs_write());
         assert(err.code == 1);
         return;
     };
-    assert(fs_write::Permission::fs_write());
+    assert(fs::WritePermission::fs_write());
     assert(created == 0);
 }
 
 // A wall clock may move backwards. Only compare elapsed samples.
 test fn elapsed_time_does_not_decrease() {
-    let start := try monotonic::elapsed_ns() else err {
-        assert(!monotonic::Permission::monotonic());
+    let start := try time::elapsed_ns() else err {
+        assert(!time::MonotonicPermission::monotonic());
         assert(err.code == 1);
         return;
     };
-    let end := try monotonic::elapsed_ns() else err {
+    let end := try time::elapsed_ns() else err {
         assert(false);
         return;
     };
-    assert(monotonic::Permission::monotonic());
+    assert(time::MonotonicPermission::monotonic());
     assert(start >= 0);
     assert(end >= start);
 }
 
 test fn wall_time_checks_its_own_grant() {
-    let sample := wall::unix_ms();
-    assert(sample.is_ok() == wall::Permission::wall());
+    let sample := time::unix_ms();
+    assert(sample.is_ok() == time::WallPermission::wall());
 }
 
 // A random value can repeat. Check access without predicting the result.
@@ -134,5 +134,20 @@ test fn http_requires_an_explicit_destination() {
 // A denied optional call returns before the host attempts any output.
 // The Component adapter preserves the same permission query.
 test fn scalar_flush_uses_the_console_grant() {
-    assert(console::flush(1).is_ok() == console::Permission::console());
+    assert(io::flush(1).is_ok() == io::Permission::console());
+}
+
+// A write grant alone cannot delete or move a file. Names with slashes
+// never resolve to a grant. The CLI integration tests exercise real files.
+test fn console_file_changes_require_named_grants() {
+    if fs::WritePermission::fs_write() {
+        assert(fs::delete("../input").is_ok());
+        assert(fs::move("../input", "../output").is_ok());
+        assert(fs::rename("../input", "../output").is_ok());
+    } else {
+        assert(fs::delete("../input").is_err());
+        assert(fs::move("../input", "../output").is_err());
+        assert(fs::rename("../input", "../output").is_err());
+    };
+    assert(io::print("").is_ok() == io::Permission::console());
 }

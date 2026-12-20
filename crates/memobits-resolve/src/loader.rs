@@ -73,7 +73,15 @@ impl<'a> SourceLoader<'a> {
                                         + crate::PROVIDERS
                                             .iter()
                                             .position(|p| p.path == module)
-                                            .unwrap_or(crate::PROVIDERS.len())
+                                            .unwrap_or_else(|| {
+                                                crate::PROVIDERS.len()
+                                                    + memobits_core::host::CLI_MODULES
+                                                        .iter()
+                                                        .position(|&m| m == module)
+                                                        .unwrap_or(
+                                                            memobits_core::host::CLI_MODULES.len(),
+                                                        )
+                                            })
                                 }) as u32
                         }
                     }
@@ -93,6 +101,22 @@ impl<'a> SourceLoader<'a> {
                 self.project.manifest.host.as_ref(),
                 optional,
             )
+        } else if memobits_core::host::CLI_MODULES.contains(&module) {
+            let text = crate::permissions::cli_source(
+                module,
+                self.project.manifest.host.as_ref().expect("checked host"),
+                self.project.manifest.alloc(),
+            );
+            let mut parsed = memobits_syntax::parse(id, &text);
+            for item in &mut parsed.module.items {
+                if let ItemKind::Function { name, .. } = &mut item.kind {
+                    if let Some(service) = name.strip_prefix("check_") {
+                        let permission = crate::permissions::permission_type(service);
+                        *name = format!("{permission}::{service}");
+                    }
+                }
+            }
+            (text, parsed)
         } else if let Some(lib) = library::lookup(module) {
             memobits_syntax::core_module(id, lib)
         } else {

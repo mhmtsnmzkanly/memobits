@@ -32,6 +32,20 @@ macro_rules! link_inputs {
                 .func_wrap(module, "granted", move || i32::from(granted))
                 .map_err(|e| bind_error(e.to_string()))?;
             if module == WRITE {
+                let deletes=$host.inputs.writes.clone();
+                $linker.func_wrap(module,"delete",move |$($mutable)? caller:Caller<'_,()>,key:i32,size:i32|{
+                    if !granted{return Err($err("file output permission denied"));}
+                    let memory=caller.get_export(entry_abi::MEMORY_EXPORT).and_then(|e|e.into_memory()).ok_or_else(||$err("file deletion requires guest memory"))?;
+                    memobits_host::files::change(&deletes,"delete",memory.data(&caller),(key,size),(0,0)).map_err($err)
+                }).map_err(|e|bind_error(e.to_string()))?;
+                for operation in ["move","rename"]{
+                    let outputs=$host.inputs.writes.clone();
+                    $linker.func_wrap(module,operation,move |$($mutable)? caller:Caller<'_,()>,key:i32,size:i32,ptr:i32,len:i32|{
+                        if !granted{return Err($err("file output permission denied"));}
+                        let memory=caller.get_export(entry_abi::MEMORY_EXPORT).and_then(|e|e.into_memory()).ok_or_else(||$err("file transfer requires guest memory"))?;
+                        memobits_host::files::change(&outputs,operation,memory.data(&caller),(key,size),(ptr,len)).map_err($err)
+                    }).map_err(|e|bind_error(e.to_string()))?;
+                }
                 let outputs = $host.inputs.writes.clone();
                 $linker
                     .func_wrap(module, "create", move |$($mutable)? caller: Caller<'_, ()>, key: i32, size: i32, ptr: i32, len: i32| {

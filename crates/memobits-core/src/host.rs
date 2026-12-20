@@ -103,7 +103,7 @@ pub const CONSOLE: &[Signature] = &[
 /// Source namespace, distinct from the Wasm import module.
 pub const CONSOLE_PATH: &str = "host::console";
 
-/// Sized buffers still take their concrete array length from an extern declaration.
+/// Sized buffer templates are installed separately with an inferred const length.
 pub fn console_api(alloc: bool) -> impl Iterator<Item = &'static Signature> {
     CONSOLE.iter().filter(move |s| {
         !s.operation.is_buffer_io() && s.operation != Granted && (alloc || s.operation != ReadLine)
@@ -179,7 +179,12 @@ pub const PROVIDERS: &[Provider] = &[
         path: "host::fs_write",
         capability: "fs_write",
         module: WRITE_MODULE,
-        operations: &[("create", &[String, String], U32)],
+        operations: &[
+            ("create", &[String, String], U32),
+            ("delete", &[String], U32),
+            ("move", &[String, String], U32),
+            ("rename", &[String, String], U32),
+        ],
     },
     Provider {
         path: "host::args",
@@ -228,4 +233,63 @@ pub fn provider_path(path: &str) -> Option<(&'static Provider, &str)> {
             },
         ))
     })
+}
+
+/// Source-facing CLI modules. Physical imports keep independent grant checks.
+pub const CLI_MODULES: &[&str] = &[
+    "host::cli::io",
+    "host::cli::time",
+    "host::cli::fs",
+    "host::cli::http",
+    "host::cli::args",
+    "host::cli::env",
+    "host::cli::custom",
+    "host::cli::random",
+];
+
+pub fn cli_module(path: &str) -> Option<(&'static str, &str)> {
+    CLI_MODULES.iter().find_map(|&name| {
+        let suffix = path.strip_prefix(name)?;
+        Some((
+            name,
+            if suffix.is_empty() {
+                ""
+            } else {
+                suffix.strip_prefix("::")?
+            },
+        ))
+    })
+}
+
+impl Provider {
+    pub fn cli_module(&self) -> &'static str {
+        match self.capability {
+            "console" => "host::cli::io",
+            "fs_read" | "fs_write" => "host::cli::fs",
+            "wall" | "monotonic" => "host::cli::time",
+            "args" => "host::cli::args",
+            "env" => "host::cli::env",
+            "random" => "host::cli::random",
+            "custom" => "host::cli::custom",
+            "http" => "host::cli::http",
+            _ => unreachable!("unknown CLI service"),
+        }
+    }
+}
+
+pub fn cli_io_helpers(optional: bool) -> &'static str {
+    if optional {
+        r#"
+pub fn writeln(value: borrow string) -> () ! Permission {
+    try write_str(value) else err { return Err(err); };
+    write_str("\n")
+}
+pub fn println(value: borrow string) -> () ! Permission { writeln(value) }
+"#
+    } else {
+        r#"
+pub fn writeln(value: borrow string) { write_str(value); write_str("\n"); }
+pub fn println(value: borrow string) { writeln(value); }
+"#
+    }
 }

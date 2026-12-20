@@ -12092,7 +12092,7 @@ fn check_resolved_mode_once(
                 .syntax
                 .items
                 .iter()
-                .find(|item| item.span == request.template.span)
+                .find(|item| item.span == request.template.span && matches!(&item.kind, ItemKind::Function{name,..} if *name==request.template.name))
             else {
                 diagnostics.push(diagnostic(
                     7,
@@ -12199,14 +12199,22 @@ fn check_resolved_mode_once(
                     share_function_arguments: Vec::new(),
                 });
             }
-            check_function_body(
-                &mut c,
-                parameters,
-                body,
-                params,
-                result,
-                default_result.as_ref(),
-            );
+            if matches!(item.kind, ItemKind::Function { external: true, .. }) {
+                c.scopes.push(HashMap::new());
+                for (parameter, param) in parameters.iter().zip(params) {
+                    bind_parameter(&mut c, parameter, param.ty);
+                }
+                c.scopes.pop();
+            } else {
+                check_function_body(
+                    &mut c,
+                    parameters,
+                    body,
+                    params,
+                    result,
+                    default_result.as_ref(),
+                );
+            }
             if let Some(facts) = c.facts.take() {
                 all_facts.push(facts);
             }

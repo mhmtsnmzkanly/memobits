@@ -53,7 +53,7 @@ for commands that work today.
 
 ### O · Host profiles and capabilities
 
-- [ ] O1 · Expose all CLI services exclusively under `host::cli`.
+- [x] O1 · Expose all CLI services exclusively under `host::cli`.
   Keep `[host.cli]` as the manifest profile and `core` freestanding.
   Resolve services independently of output format and engine. Importing
   a module or selecting the profile grants no access.

@@ -66,7 +66,8 @@ impl Inputs {
                 | (ARGS, "get_copy", 3, 0)
                 | (ENV | READ, "get_len", 2, 1)
                 | (ENV | READ, "get_copy", 4, 0)
-                | (WRITE, "create", 4, 1)
+                | (WRITE, "create" | "move" | "rename", 4, 1)
+                | (WRITE, "delete", 2, 1)
         )
     }
 
