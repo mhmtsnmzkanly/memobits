@@ -103,9 +103,118 @@ pub fn outcome_enum_cases(types: &[TypeDef], ty: &Type) -> Option<String> {
     Some(cases.join("|"))
 }
 
+/// Logical export shape. Physical field offsets stay with each encoder.
+pub struct ExportPlan<'a> {
+    pub signature: &'a memobits_ir::Signature,
+    pub string: bool,
+    pub list: bool,
+    pub record_or_array: bool,
+}
+
+impl<'a> ExportPlan<'a> {
+    pub const MAX_FLAT_PARAMS: usize = 16;
+
+    pub fn new(signature: &'a memobits_ir::Signature) -> Self {
+        let mut plan = Self {
+            signature,
+            string: signature.borrowed_result_source.is_some(),
+            list: false,
+            record_or_array: false,
+        };
+        for ty in signature
+            .parameters
+            .iter()
+            .map(|p| &p.ty)
+            .chain([signature.result.as_ref()])
+        {
+            match ty {
+                Type::String => plan.string = true,
+                Type::List(_) => plan.list = true,
+                Type::Struct(_) | Type::Array { .. } => plan.record_or_array = true,
+                _ => {}
+            }
+        }
+        plan
+    }
+
+    fn types(&self) -> impl Iterator<Item = &'a Type> {
+        self.signature
+            .parameters
+            .iter()
+            .map(|p| &p.ty)
+            .chain([self.signature.result.as_ref()])
+    }
+
+    /// Nominal resolution requires source visibility information from the client.
+    pub fn has_variant(&self, mut nominal: impl FnMut(&Type) -> bool) -> bool {
+        self.types()
+            .any(|ty| matches!(ty, Type::Enum(_)) && nominal(ty))
+    }
+
+    /// The package reserve/release pair also serves borrowed argument storage.
+    pub fn package_hooks(&self, program: &memobits_ir::Program) -> bool {
+        use super::abi_support::*;
+        self.signature
+            .parameters
+            .iter()
+            .any(|p| p.access != memobits_ir::Access::Owned)
+            || self.types().any(|ty| {
+                *ty == Type::String
+                    || component_list_supported(ty)
+                    || package_record_supported(program, ty)
+                    || package_enum_supported(program, ty)
+                    || package_array_supported(program, ty)
+            })
+    }
+
+    /// Owned transfers need memory and cleanup, including text in outcome errors.
+    pub fn component_hooks(&self, program: &memobits_ir::Program) -> bool {
+        use super::abi_support::*;
+        self.types().any(|ty| match ty {
+            Type::String | Type::Struct(_) => true,
+            Type::List(_) => component_list_supported(ty),
+            Type::Array { .. } => component_array_supported(program, ty),
+            Type::Enum(_) => component_enum_supported(program, ty),
+            _ => false,
+        }) || super::component_outcome_has_string_error(program, &self.signature.result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_selection_tracks_ownership_and_aggregate_results() {
+        use memobits_ir::{Access, ParameterType, Program, Signature};
+        let program = Program::default();
+        let mut signature = Signature {
+            parameters: vec![ParameterType {
+                access: Access::Owned,
+                ty: Type::Primitive(Primitive::I32),
+            }],
+            result: Box::new(Type::Primitive(Primitive::Unit)),
+            borrowed_result_source: None,
+        };
+        assert!(!ExportPlan::new(&signature).package_hooks(&program));
+        assert!(!ExportPlan::new(&signature).component_hooks(&program));
+        signature.parameters[0].access = Access::Share;
+        assert!(ExportPlan::new(&signature).package_hooks(&program));
+        signature.parameters.clear();
+        for ty in [
+            Type::String,
+            Type::List(Box::new(Type::String)),
+            Type::Array {
+                element: Box::new(Type::Primitive(Primitive::I32)),
+                len: 2,
+            },
+        ] {
+            *signature.result = ty;
+            let plan = ExportPlan::new(&signature);
+            assert!(plan.package_hooks(&program));
+            assert!(plan.component_hooks(&program));
+        }
+    }
     use memobits_diagnostics::{SourceId, Span};
     use memobits_ir::{CanonicalType, TypeId, VariantDef};
 

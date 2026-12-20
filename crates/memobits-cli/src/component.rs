@@ -320,6 +320,7 @@ pub fn encode(
         Vec::new()
     };
     use memobits_runner::wit::{self, Scalar};
+    use memobits_wasm::abi::ExportPlan;
     let mut imports_by_module = BTreeMap::<&str, BTreeMap<&str, &wit::Operation>>::new();
     for payload in wasmparser::Parser::new(0).parse_all(core) {
         if let wasmparser::Payload::ImportSection(imports) = payload.map_err(|e| e.to_string())? {
@@ -368,7 +369,7 @@ pub fn encode(
         // Wasmtime's canonical ABI implementation limits flat function
         // parameters to 16 values. Indirect parameter lowering is not yet
         // available in the component adapter.
-        if function.signature.parameters.len() > 16 {
+        if function.signature.parameters.len() > ExportPlan::MAX_FLAT_PARAMS {
             return Err(at(
                 "component signatures support at most 16 scalar parameters (canonical ABI limit)"
                     .into(),
@@ -408,7 +409,7 @@ pub fn encode(
                 }
             })
             .sum::<usize>();
-        if flat_parameters > 16 {
+        if flat_parameters > ExportPlan::MAX_FLAT_PARAMS {
             return Err(at(
                 "component signatures support at most 16 flattened canonical ABI parameters".into(),
                 function.span,
@@ -460,29 +461,12 @@ pub fn encode(
             }
             params.push((name, param.ty.clone()));
         }
-        let has_string = function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| parameter.ty == Type::String)
-            || *function.signature.result == Type::String
-            || function.signature.borrowed_result_source.is_some();
-        let has_list = function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| matches!(parameter.ty, Type::List(_)))
-            || matches!(function.signature.result.as_ref(), Type::List(_));
-        let has_record = function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| record_adapter::supports(&parameter.ty))
-            || record_adapter::supports(&function.signature.result);
+        let plan = ExportPlan::new(&function.signature);
+        let has_string = plan.string;
+        let has_record = plan.record_or_array;
+        let has_list = plan.list;
         let has_variant =
-            function.signature.parameters.iter().any(|parameter| {
-                variant_adapter::is_nominal_enum(&parameter.ty, program, resolution)
-            }) || variant_adapter::is_nominal_enum(&function.signature.result, program, resolution);
+            plan.has_variant(|ty| variant_adapter::is_nominal_enum(ty, program, resolution));
         if has_record && has_variant {
             return Err(at(
                 "Component records and enums cannot yet be combined in one signature".into(),
@@ -776,36 +760,12 @@ pub fn encode(
     for (alias, name, params, outcome, result) in items {
         let core_func = component.core_alias_export(None, instance, alias, ExportKind::Func);
         let source_function = &program.functions[exports[alias].0 as usize];
-        let has_string_boundary = source_function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| parameter.ty == Type::String)
-            || *source_function.signature.result == Type::String
-            || source_function.signature.borrowed_result_source.is_some();
-        let has_list_boundary = source_function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| matches!(parameter.ty, Type::List(_)))
-            || matches!(source_function.signature.result.as_ref(), Type::List(_));
-        let has_record_boundary = source_function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| record_adapter::supports(&parameter.ty))
-            || record_adapter::supports(&source_function.signature.result);
-        let has_variant_boundary = source_function
-            .signature
-            .parameters
-            .iter()
-            .any(|parameter| variant_adapter::is_nominal_enum(&parameter.ty, program, resolution))
-            || (!is_borrowed_string_option(program, &source_function.signature.result)
-                && variant_adapter::is_nominal_enum(
-                    &source_function.signature.result,
-                    program,
-                    resolution,
-                ));
+        let plan = ExportPlan::new(&source_function.signature);
+        let has_string_boundary = plan.string;
+        let has_record_boundary = plan.record_or_array;
+        let has_list_boundary = plan.list;
+        let has_variant_boundary =
+            plan.has_variant(|ty| variant_adapter::is_nominal_enum(ty, program, resolution));
         let (core_func, result, options) = if has_variant_boundary {
             let memory = component.core_alias_export(
                 None,

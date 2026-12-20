@@ -607,6 +607,12 @@ application entry or library export table to
 emission, package transport and Component wrapping share validation,
 ownership checks, function emission and trap-site tracking.
 
+`ExportPlan` inspects a signature before emission and again at the Component
+boundary. It selects memory and release hooks for owned aggregates, borrowed
+package arguments and outcome error text. Source resolution identifies nominal
+variants. Each encoder computes its physical offsets. The Component adapter
+limits flattened input to 16 slots, counting pointers and lengths separately.
+
 The [ABI module](../../crates/memobits-wasm/src/abi.rs) maps each primitive
 to its metadata tag, Core slot and WIT type. For example, `i8` and `u32`
 share an i32 slot while retaining distinct tags and interface types. Unit
@@ -626,7 +632,7 @@ Host profiles select available services. The `cli` profile supplies the
 console service via `host::console`. The freestanding `core` profile
 disallows host calls. Selecting a Core Wasm file format does not remove
 a CLI application's permissions. The [migration plan](../roadmap.md#core-and-component-delivery)
-describes the planned CLI service tree under `host::console` and command changes.
+describes the planned CLI service tree under `host::cli` and command changes.
 
 ### Artifact output
 

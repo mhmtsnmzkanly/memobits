@@ -357,57 +357,22 @@ pub(super) fn encode_frames_traced(
         types.ty().function(params, [ValType::I32, ValType::I32]);
         functions.function(adapter_type_start + index as u32);
     }
-    let component_owned_values = component_abi
-        && exports.values().any(|id| {
-            let signature = &program.functions[id.0 as usize].signature;
-            signature.parameters.iter().any(|parameter| {
-                parameter.ty == Type::String
-                    || component_list_supported(&parameter.ty)
-                    || component_array_supported(program, &parameter.ty)
-                    || matches!(parameter.ty, Type::Struct(_))
-                    || matches!(parameter.ty, Type::Enum(_))
-                        && component_enum_supported(program, &parameter.ty)
-            }) || *signature.result == Type::String
-                || component_list_supported(&signature.result)
-                || component_array_supported(program, &signature.result)
-                || matches!(signature.result.as_ref(), Type::Struct(_))
-                || matches!(signature.result.as_ref(), Type::Enum(_))
-                    && component_enum_supported(program, &signature.result)
-                || component_outcome_has_string_error(program, &signature.result)
-        });
+    let export_plans = || {
+        exports
+            .values()
+            .map(|id| abi::ExportPlan::new(&program.functions[id.0 as usize].signature))
+    };
+    let component_owned_values =
+        component_abi && export_plans().any(|plan| plan.component_hooks(program));
     const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
     const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
     const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
     let package_owned_values = package_abi
-        && (exports.values().any(|id| {
-            let signature = &program.functions[id.0 as usize].signature;
-            signature.parameters.iter().any(|parameter| {
-                parameter.ty == Type::String
-                    || parameter.access != memobits_ir::Access::Owned
-                    || component_list_supported(&parameter.ty)
-                    || package_record_supported(program, &parameter.ty)
-                    || package_enum_supported(program, &parameter.ty)
-                    || package_array_supported(program, &parameter.ty)
-            }) || *signature.result == Type::String
-                || component_list_supported(&signature.result)
-                || package_record_supported(program, &signature.result)
-                || package_enum_supported(program, &signature.result)
-                || package_array_supported(program, &signature.result)
-        }) || program.functions.iter().any(|function| {
-            host_import(function).is_some_and(|(module, _)| is_package_module(module))
-                && (function.signature.parameters.iter().any(|parameter| {
-                    parameter.ty == Type::String
-                        || parameter.access != memobits_ir::Access::Owned
-                        || component_list_supported(&parameter.ty)
-                        || package_record_supported(program, &parameter.ty)
-                        || package_enum_supported(program, &parameter.ty)
-                        || package_array_supported(program, &parameter.ty)
-                }) || *function.signature.result == Type::String
-                    || component_list_supported(&function.signature.result)
-                    || package_record_supported(program, &function.signature.result)
-                    || package_enum_supported(program, &function.signature.result)
-                    || package_array_supported(program, &function.signature.result))
-        }));
+        && (export_plans().any(|plan| plan.package_hooks(program))
+            || program.functions.iter().any(|function| {
+                host_import(function).is_some_and(|(module, _)| is_package_module(module))
+                    && abi::ExportPlan::new(&function.signature).package_hooks(program)
+            }));
     if package_owned_values {
         for reserved in [
             PACKAGE_MEMORY_EXPORT,

@@ -34,7 +34,7 @@ for commands that work today.
 - [x] M1 · [One Core Wasm emitter](compiler/architecture.md#shared-export-abi)
   takes application or library roots and an explicit export ABI. Share
   primitive mappings, error field types and enum case descriptions.
-- [ ] M2 · Extend that model to one export plan for strings, lists, records,
+- [x] M2 · Extend that model to one export plan for strings, lists, records,
   enums, arrays, options and outcomes. Include ownership, layout limits,
   required memory hooks and cleanup. Keep Core and Component layouts distinct.
 - [ ] M3 · Remove obsolete ABI readers, unversioned host imports and any
@@ -53,7 +53,7 @@ for commands that work today.
 
 ### O · Host profiles and capabilities
 
-- [ ] O1 · Expose all CLI services exclusively under `host::console`.
+- [ ] O1 · Expose all CLI services exclusively under `host::cli`.
   Keep `[host.cli]` as the manifest profile and `core` freestanding.
   Resolve services independently of output format and engine. Importing
   a module or selecting the profile grants no access.
@@ -65,12 +65,12 @@ for commands that work today.
     Existing create-only grants must never authorize destructive operations.
   - Group wall and monotonic clocks under `time`, keeping `unix_ms` and
     `elapsed_ns`. Retain the APIs of `env`, `http`, `random`, `args` and
-    `custom`. Test grouped imports such as `use host::console::{io, fs, args};`.
+    `custom`. Test grouped imports such as `use host::cli::{io, fs, args};`.
 - [ ] O2 · Complete Component adapters for console text, argument and
   environment values, file contents, HTTP bodies and registered callbacks.
   Check required, optional and denied calls before exposing resources.
 - [ ] O3 · Migrate examples, guide, Masterclass, templates and fixtures to
-  `host::console` submodule imports. Remove host `extern fn` declarations once every existing
+  `host::cli` submodule imports. Remove host `extern fn` declarations once every existing
   operation has an equivalent. Keep a diagnostic for obsolete syntax.
 
 ### P · Packaging
