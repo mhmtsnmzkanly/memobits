@@ -892,6 +892,39 @@ fn internal_string_results_match_in_place_through_a_borrow() {
 }
 
 #[test]
+fn core_string_entry_copies_owned_utf8_on_both_engines() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='text'\n[host.cli]\nentry='main::main'\n",
+    );
+    for (expression, expected) in [
+        (r#""""#, ""),
+        (r#""é""#, "é"),
+        (r#""世界".concat("!")"#, "世界!"),
+    ] {
+        f.write(
+            "src/main.mb",
+            &format!("pub fn main() -> string {{ let result := {expression}; result }}"),
+        );
+        let build = f.run(&["build", "--output", "text.wasm"]);
+        assert!(build.status.success(), "{build:?}");
+        for command in [
+            "run",
+            #[cfg(feature = "wasmtime")]
+            "exec",
+        ] {
+            let run = f.run(&[command, "text.wasm"]);
+            assert!(run.status.success(), "{run:?}");
+            assert_eq!(
+                String::from_utf8(run.stdout).unwrap(),
+                format!("Result: String({expected:?})\n")
+            );
+        }
+    }
+}
+
+#[test]
 fn wasm_gates_string_exports_and_nested_storage() {
     let f = Fixture::new("memobits-cli");
     f.write(
@@ -899,11 +932,6 @@ fn wasm_gates_string_exports_and_nested_storage() {
         "[package]\nname='strings'\n[host.cli]\nentry='main::main'\n[exports]\ncheck='main::main'\n",
     );
     for (source, args, message) in [
-        (
-            r#"pub fn main() -> string { "é" }"#,
-            &["build"][..],
-            "exported signatures cannot use String",
-        ),
         (
             r#"pub fn main() -> string ! Error { Ok("é") }"#,
             &["build"][..],

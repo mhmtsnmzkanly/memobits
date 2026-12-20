@@ -44,7 +44,7 @@ for commands that work today.
 
 ### N · Result transport
 
-- [ ] N1 · Add owned UTF-8 results to Core entries with range, encoding,
+- [x] N1 · Add owned UTF-8 results to Core entries with range, encoding,
   allocation and cleanup checks on Wasmi and Wasmtime.
 - [ ] N2 · Exercise supported lists, records, enums, tuples, fixed arrays,
   nested options and outcomes against the same type plan. Compare values,
@@ -58,7 +58,9 @@ for commands that work today.
   Resolve services independently of output format and engine. Importing
   a module or selecting the profile grants no access.
   - Group stream operations under `io`, including `write`, `writeln`,
-    `print` and `println`. Preserve input and sized buffer operations.
+    `print` and `println`. Preserve every signature in the [console table](../crates/memobits-core/src/host.rs),
+    including `flush(stream: u32)` (1 for stdout, 2 for stderr), terminal
+    queries, permission checks, raw bytes and sized buffer operations.
   - Group named file operations under `fs`. Map existing reads to `read`
     and creation to `create`. Add `delete`, `move` and `rename` with
     explicit grants. Test denied operations and both endpoints of transfers.

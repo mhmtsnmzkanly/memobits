@@ -193,7 +193,7 @@ pub enum RunValue {
     I64(i64),
     F32(f32),
     F64(f64),
-    /// A UTF-8 string returned by a Component export.
+    /// Owned UTF-8 text returned by a Core application or Component export.
     String(String),
     Outcome(EntryOutcome),
     /// A standalone primitive optional application entry.

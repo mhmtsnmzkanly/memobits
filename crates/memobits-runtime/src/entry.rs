@@ -120,6 +120,7 @@ pub(crate) fn decode(
         .ok_or_else(|| invalid("entry result is outside guest memory"))?;
     let payload = &result[usize::from(metadata.payload_offset)..];
     match (metadata.family, result[0]) {
+        (Family::OwnedString, _) => decode_string(memory, result).map(RunValue::String),
         (Family::Option, 0) => Ok(RunValue::Option(Some(read_success(
             metadata.success,
             payload,
@@ -374,6 +375,46 @@ fn read_error_list(
     Ok(EntrySuccess::List(values))
 }
 
+// The runner owns a fresh instance per invocation. Copy before dropping its store.
+fn decode_string(memory: &[u8], descriptor: &[u8]) -> Result<String, RunError> {
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
+    let pointer = word(&descriptor[..4]);
+    let length = word(&descriptor[4..8]);
+    let allocation = word(&descriptor[8..12]);
+    if allocation != 0 {
+        if !allocation.is_multiple_of(4) || allocation.checked_add(8) != Some(pointer) {
+            return Err(invalid("invalid String allocation address"));
+        }
+        let capacity = memory
+            .get(allocation as usize..pointer as usize)
+            .map(|header| word(&header[..4]))
+            .ok_or_else(|| invalid("missing String allocation header"))?;
+        if length > capacity
+            || pointer
+                .checked_add(capacity)
+                .is_none_or(|end| end as usize > memory.len())
+        {
+            return Err(invalid("invalid String allocation capacity"));
+        }
+    }
+    let end = pointer
+        .checked_add(length)
+        .ok_or_else(|| invalid("String range overflow"))?;
+    if pointer == 0 && length != 0 {
+        return Err(invalid("invalid String pointer"));
+    }
+    let bytes = memory
+        .get(pointer as usize..end as usize)
+        .ok_or_else(|| invalid("String outside guest memory"))?;
+    let value = std::str::from_utf8(bytes).map_err(|_| invalid("invalid String UTF-8"))?;
+    let mut result = String::new();
+    result
+        .try_reserve_exact(value.len())
+        .map_err(|_| invalid("String result allocation failed"))?;
+    result.push_str(value);
+    Ok(result)
+}
+
 fn read_error_string(memory: &[u8], descriptor: &[u8]) -> Result<String, RunError> {
     let pointer = u32::from_le_bytes(descriptor[..4].try_into().unwrap());
     let length = u32::from_le_bytes(descriptor[4..8].try_into().unwrap());
@@ -444,6 +485,28 @@ mod tests {
         CodeSection, ConstExpr, DataSection, ExportKind, ExportSection, Function, FunctionSection,
         Instruction, MemorySection, MemoryType, Module, TypeSection, ValType,
     };
+
+    #[test]
+    fn string_entries_check_ranges_utf8_and_heap_capacity() {
+        let mut memory = [0u8; 64];
+        let read = |bytes: &[u8]| decode(Metadata::owned_string(), bytes, 16, 12);
+        assert_eq!(read(&memory), Ok(RunValue::String(String::new())));
+        memory[16] = 40;
+        memory[20] = 2;
+        memory[24] = 32;
+        memory[32] = 2;
+        memory[40..42].copy_from_slice("é".as_bytes());
+        assert_eq!(read(&memory), Ok(RunValue::String("é".into())));
+        memory[32] = 1;
+        assert!(read(&memory).is_err());
+        memory[24] = 0;
+        memory[40] = 255;
+        assert!(read(&memory).is_err());
+        memory[16] = 63;
+        assert!(read(&memory).is_err());
+        memory[16..20].fill(255);
+        assert!(read(&memory).is_err());
+    }
 
     #[test]
     fn decodes_error_lists_from_guest_descriptors_and_checks_bounds() {
@@ -983,7 +1046,9 @@ mod tests {
                     Some(value) => Ok(crate::RunValue::Outcome(match family {
                         Family::Result => EntryOutcome::Ok(EntrySuccess::Char(value)),
                         Family::OptionalResult => EntryOutcome::OkSome(EntrySuccess::Char(value)),
-                        Family::Option | Family::NestedOption => unreachable!(),
+                        Family::Option | Family::NestedOption | Family::OwnedString => {
+                            unreachable!()
+                        }
                     })),
                     None => Err(invalid("invalid char success payload")),
                 };

@@ -492,6 +492,30 @@ pub fn compile_core(
     let mut library_adapters = Vec::new();
     for (alias, id) in exports {
         if let Some(function) = program.functions.get(id.0 as usize) {
+            if application
+                && !component_abi
+                && function.signature.parameters.is_empty()
+                && function.signature.borrowed_result_source.is_none()
+                && *function.signature.result == Type::String
+            {
+                let metadata = entry_abi::Metadata::owned_string();
+                let Ok(address) =
+                    static_layout.reserve_aligned(metadata.size, entry_abi::RESULT_ALIGNMENT)
+                else {
+                    errors.push(diagnostic(
+                        "String entry descriptor exceeds guest memory",
+                        Some(function.span),
+                    ));
+                    continue;
+                };
+                entry = Some(EntryAdapter {
+                    address,
+                    size: metadata.size,
+                    metadata: metadata.encode().expect("valid String entry"),
+                    static_layout,
+                });
+                continue;
+            }
             if !component_abi
                 && (!package_abi || application)
                 && (function

@@ -999,3 +999,17 @@ test fn byte_methods_borrow_fields_and_indexed_arrays() {
     let text := try rows[0].to_utf8_string(2) else { assert(false); return; };
     assert(text.len() == 2);
 }
+
+// A zero-argument application entry can return owned text directly.
+// Use this signature for main in a CLI project and run it with mb run.
+// The runner copies the UTF-8 bytes before releasing the instance.
+fn greeting_result() -> string {
+    let greeting := "世界";
+    let result := greeting.concat("!");
+    result
+}
+
+test fn owned_text_result() {
+    let greeting := greeting_result();
+    assert(greeting.len() == 7);
+}

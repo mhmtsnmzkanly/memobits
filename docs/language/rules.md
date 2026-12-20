@@ -767,6 +767,9 @@ setting, including operations that allocate. The alloc layer requires
 
 - `mb run` and `mb test` use Wasmi (fuel limits, detailed trap reports);
   `mb exec` runs source projects, built artifacts and Components with Wasmtime.
+- A zero-argument application entry can return an owned `string`. Core runners
+  check the descriptor range, allocation and UTF-8, copy the bytes into host
+  storage and release the instance. Borrowed entry results remain unsupported.
 - A trap discards the instance; it is never caught or resumed. Traps carry a
   reason code and, unless stripped, a source location.
 - The CLI host profile (`[host.cli]`) provides typed console

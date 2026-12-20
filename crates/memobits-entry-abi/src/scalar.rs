@@ -12,6 +12,7 @@ pub enum Family {
     Option,
     /// `(i32?)?`: outer and inner tags are each 0 = `Some`, 1 = `None`.
     NestedOption,
+    OwnedString,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

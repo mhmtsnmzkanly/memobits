@@ -378,8 +378,10 @@ direct share parameter can also be forwarded to another internal function.
 `text.push_str(suffix)` borrows a String suffix, appends it to a mutable
 whole local or direct `share String` parameter, and returns unit. It uses
 checked capacity growth and reuses available capacity.
-Some nested heap uses, share aliases, and exported String signatures remain
-gated. An internal
+An application can return owned text directly. For example,
+`pub fn main() -> string { "世界" }` prints `Result: String("世界")`.
+This applies to Wasmi and Wasmtime. Some nested heap uses and share aliases
+remain gated. An internal
 `String ! E` can return a static String to a consuming match.
 A heap-backed `Ok` is an ordinary owner (F2): it can be matched, bound, passed,
 returned, forwarded, stored in a field, element or tuple, and `try`-ed; an unused

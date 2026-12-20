@@ -21,6 +21,19 @@ pub struct Metadata<'a> {
 }
 
 impl<'a> Metadata<'a> {
+    pub fn owned_string() -> Self {
+        Self {
+            family: Family::OwnedString,
+            success: Scalar::String,
+            payload_offset: 0,
+            inner_offset: 0,
+            size: Scalar::String.width(),
+            error_id: 0,
+            error_name: "",
+            error_fields: "",
+        }
+    }
+
     pub fn encode(self) -> Option<Vec<u8>> {
         if !self.valid() {
             return None;
@@ -30,6 +43,7 @@ impl<'a> Metadata<'a> {
             Family::OptionalResult => 2,
             Family::Option => 3,
             Family::NestedOption => 4,
+            Family::OwnedString => 5,
         };
         let mut bytes = vec![
             VERSION,
@@ -72,6 +86,7 @@ impl<'a> Metadata<'a> {
                 2 => Family::OptionalResult,
                 3 => Family::Option,
                 4 => Family::NestedOption,
+                5 => Family::OwnedString,
                 _ => return None,
             },
             success: Scalar::from_tag(scalar)?,
@@ -87,7 +102,14 @@ impl<'a> Metadata<'a> {
 
     fn valid(self) -> bool {
         let offset = u32::from(self.payload_offset);
-        if self.success.list_element().is_some() {
+        if self.family == Family::OwnedString {
+            return self == Self::owned_string();
+        }
+        if self.success == Scalar::String
+            || self.success.is_unit_enum()
+            || self.success.is_payload_enum()
+            || self.success.list_element().is_some()
+        {
             return false;
         }
         if self.family == Family::NestedOption {
@@ -138,7 +160,9 @@ impl<'a> Metadata<'a> {
                     u32::from(self.inner_offset) == self.success.width()
                         && self.size >= offset + u32::from(self.inner_offset) + self.success.width()
                 }
-                Family::Option | Family::NestedOption => unreachable!("handled above"),
+                Family::OwnedString | Family::Option | Family::NestedOption => {
+                    unreachable!("handled above")
+                }
             }
             && self.size >= offset + ERROR_ID_BYTES + 4
             && self.size.is_multiple_of(offset)
