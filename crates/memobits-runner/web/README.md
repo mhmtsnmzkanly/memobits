@@ -1,0 +1,57 @@
+# Browser frame prototype
+
+From the workspace root, build the [pulse guest](pulse/src/main.mb) and
+serve just the generated directory on loopback.
+
+```sh
+sh crates/memobits-runner/web/build.sh
+python3 -m http.server --bind 127.0.0.1 --directory target/web 8000
+```
+
+Open [the probe](http://127.0.0.1:8000/) and expect three frames, each
+printing `Host i32: 42` and returning 42. Stop the server with Ctrl+C.
+For automation, install Playwright 1.65.1 and its Chromium, Firefox and
+WebKit browsers in the test environment. With `playwright` on Node's
+module path, run `node crates/memobits-runner/web/smoke.cjs` after the
+build. It serves only the fixture files through intercepted requests.
+
+## Shared semantics
+
+The [descriptor builder](../examples/web_descriptor.rs) uses the native
+loader to verify the application header and any locator. It projects the
+startup requests and Wasm digest into a separate trusted build file.
+The page supplies grants. The [adapter](host.mjs) snapshots the intersection
+and checks the bytes before instantiation. Only use files from a trusted
+build. A digest cannot authenticate a descriptor controlled by a guest.
+
+Run `target/debug/mb run target/web/pulse.wasm --allow monotonic` and
+add grants in order. Compare the native result to the browser test.
+
+| Grants | Result |
+| --- | --- |
+| Missing monotonic | Startup fails |
+| monotonic | 1 |
+| Add wall | 2 |
+| Add random | 4 |
+| Add console with a text sink | 42 |
+
+The DOM sink accepts scalar and integer writes, synchronous flush and
+nonterminal queries. Elapsed time starts at launch. Converting the browser
+clock to nanoseconds preserves the unit, with no guarantee of nanosecond
+precision. Unsupported imports fail before instantiation.
+
+## Browser limits
+
+Use trusted, bounded, dependency-free core Wasm applications with a
+zero-argument `main::main` returning a plain i32. This experiment reuses
+the CLI profile. It introduces no web target or general artifact portability
+guarantee. The JS adapter assumes the compiler's scalar signatures. It
+does not implement native fuel limits, component lifting or blocking stdin.
+
+The host keeps one instance. Each [animation frame](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame)
+calls a synchronous step. Return false from the receiver or call the
+returned cancellation function to stop scheduling. A thrown exception
+ends the loop. Background tabs may suspend frames. A long guest call
+blocks the UI and cannot be cancelled mid-step. Use a secure context
+for the digest and permit [Wasm compilation](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/instantiate_static)
+in the page policy.

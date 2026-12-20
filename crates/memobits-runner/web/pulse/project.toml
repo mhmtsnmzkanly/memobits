@@ -1,0 +1,8 @@
+[package]
+name = "pulse"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+permissions.required = ["monotonic"]
+permissions.optional = ["wall", "random", "console"]

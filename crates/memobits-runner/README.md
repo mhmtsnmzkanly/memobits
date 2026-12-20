@@ -88,3 +88,8 @@ not limit native callback work. Bound native work separately.
 return paths. An explicit registry clone retains the same callback state.
 See [lifetime tests](../memobits-cli/tests/custom_host.rs) and
 [dependency tests](tests/standalone.rs).
+
+## Browser experiment
+
+The [frame probe](web/README.md) compares native and browser startup grants
+for a bounded core Wasm guest. Run it separately from the native SDK tests.

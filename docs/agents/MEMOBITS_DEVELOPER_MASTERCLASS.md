@@ -463,6 +463,10 @@ Check the [host table](../language/component-model-contract.md#host-imports-v1)
 when porting another program. For example, counting arguments works in
 both formats, while reading argument text requires core Wasm.
 
+For browser experiments, use the [frame probe](../../crates/memobits-runner/web/README.md).
+Keep each call short and return control to the page after one step. Compare
+startup failures and optional grants against the same core Wasm on the CLI.
+
 ## 5. Diagnose failures
 
 Start at the first failing stage. Keep the smallest input that reproduces

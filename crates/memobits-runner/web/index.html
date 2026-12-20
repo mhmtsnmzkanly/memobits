@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Memobits frame probe</title>
+<h1>Memobits frame probe</h1>
+<p>Three browser frames, one guest call per frame.</p>
+<pre id="log"></pre>
+<script type="module">
+import {launch, frames} from "./host.mjs";
+const log = document.querySelector("#log");
+const write = text => log.append(text);
+const fail = error => { log.dataset.state = "error"; write(error.message); };
+try {
+    const bytes = await (await fetch("pulse.wasm")).arrayBuffer();
+    const descriptor = await (await fetch("pulse.web.json")).json();
+    const step = await launch(bytes, descriptor, {
+        allow: ["monotonic", "wall", "random", "console"], write
+    });
+    let count = 0;
+    frames(step, value => {
+        write(`Frame ${++count} returned ${value}\n`);
+        if (count === 3) {
+            log.dataset.state = "done";
+            return false;
+        }
+    }, fail);
+} catch (error) {
+    fail(error);
+}
+</script>
+</html>
