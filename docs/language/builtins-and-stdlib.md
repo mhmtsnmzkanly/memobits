@@ -537,6 +537,8 @@ When running or testing a prebuilt `.wasm` artifact that uses host imports, pass
 `--allow console` to `mb run`, `mb exec`, or `mb test`. See the
 [CLI reference](../../crates/memobits-cli/README.md) and
 [host capability example](../../examples/topics/host-capability/README.md).
+The [component host table](component-model-contract.md#host-imports-v1) lists
+which operations can cross the WIT boundary.
 
 ## Diagnostic code prefixes
 

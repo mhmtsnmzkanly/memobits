@@ -330,18 +330,24 @@ pub fn encode(
     } else {
         Vec::new()
     };
-    let mut console_imports = std::collections::BTreeSet::new();
+    use memobits_runner::wit::{self, Scalar};
+    let mut imports_by_module = BTreeMap::<&str, BTreeMap<&str, &wit::Operation>>::new();
     for payload in wasmparser::Parser::new(0).parse_all(core) {
         if let wasmparser::Payload::ImportSection(imports) = payload.map_err(|e| e.to_string())? {
             for import in imports.into_imports() {
                 let import = import.map_err(|e| e.to_string())?;
-                if import.module != "memobits:console"
-                    || !matches!(
-                        import.name,
-                        "write_i32" | "read_scalar" | "write_scalar" | "console_granted"
+                let op = wit::from_core(import.module, import.name).ok_or_else(|| {
+                    format!(
+                        "unsupported component host import '{}.{}'",
+                        import.module, import.name
                     )
-                    || !matches!(import.ty, wasmparser::TypeRef::Func(_))
-                    || !console_imports.insert(import.name.to_owned())
+                })?;
+                if !matches!(import.ty, wasmparser::TypeRef::Func(_))
+                    || imports_by_module
+                        .entry(op.module)
+                        .or_default()
+                        .insert(op.name, op)
+                        .is_some()
                 {
                     return Err(String::from("unsupported component host import").into());
                 }
@@ -670,75 +676,43 @@ pub fn encode(
         });
     }
     let module = component.core_module_raw(None, core);
-    let instance = if !console_imports.is_empty() {
-        let mut interface = InstanceType::new();
-        let mut core_host_exports = Vec::new();
-        for (function_index, import) in (0u32..).zip(&console_imports) {
-            match import.as_str() {
-                "write_i32" => {
-                    interface
-                        .ty()
-                        .function()
-                        .params([("value", PrimitiveValType::S32)])
-                        .result(None);
-                    interface.export("write-i32", ComponentTypeRef::Func(function_index));
-                    core_host_exports.push(("write_i32", function_index, import));
-                }
-                "read_scalar" | "console_granted" => {
-                    interface
-                        .ty()
-                        .function()
-                        .params([] as [(&str, ComponentValType); 0])
-                        .result(Some(ComponentValType::Primitive(PrimitiveValType::U32)));
-                    interface.export(
-                        if import == "read_scalar" {
-                            "read-scalar"
-                        } else {
-                            "console-granted"
-                        },
-                        ComponentTypeRef::Func(function_index),
-                    );
-                    core_host_exports.push((import.as_str(), function_index, import));
-                }
-                "write_scalar" => {
-                    interface
-                        .ty()
-                        .function()
-                        .params([("value", PrimitiveValType::U32)])
-                        .result(None);
-                    interface.export("write-scalar", ComponentTypeRef::Func(function_index));
-                    core_host_exports.push(("write_scalar", function_index, import));
-                }
-                _ => unreachable!("console imports were validated above"),
-            }
-        }
-        let interface_type = component.type_instance(None, &interface);
-        let host = component.import(
-            "memobits:console/console",
-            ComponentTypeRef::Instance(interface_type),
-        );
-        let mut lowered_exports = Vec::new();
-        for (core_name, _, wit_name) in core_host_exports {
-            let wit_name = match wit_name.as_str() {
-                "write_i32" => "write-i32",
-                "read_scalar" => "read-scalar",
-                "console_granted" => "console-granted",
-                "write_scalar" => "write-scalar",
-                _ => unreachable!(),
-            };
-            let function = component.alias_export(host, wit_name, ComponentExportKind::Func);
-            let lowered = component.lower_func(None, function, []);
-            lowered_exports.push((core_name, ExportKind::Func, lowered));
-        }
-        let core_host = component.core_instantiate_exports(None, lowered_exports);
-        component.core_instantiate(
-            None,
-            module,
-            [("memobits:console", ModuleArg::Instance(core_host))],
-        )
-    } else {
-        component.core_instantiate(None, module, [])
+    let host_scalar = |ty| match ty {
+        Scalar::U32 => PrimitiveValType::U32,
+        Scalar::S32 => PrimitiveValType::S32,
+        Scalar::S64 => PrimitiveValType::S64,
     };
+    let mut arguments = Vec::new();
+    for (module_name, imports) in imports_by_module {
+        let mut interface = InstanceType::new();
+        for (index, op) in (0u32..).zip(imports.values()) {
+            interface
+                .ty()
+                .function()
+                .params(op.param.into_iter().map(|ty| ("value", host_scalar(ty))))
+                .result(
+                    op.result
+                        .map(|ty| ComponentValType::Primitive(host_scalar(ty))),
+                );
+            interface.export(op.member, ComponentTypeRef::Func(index));
+        }
+        let ty = component.type_instance(None, &interface);
+        let interface_name = imports.first_key_value().unwrap().1.interface;
+        let host = component.import(interface_name, ComponentTypeRef::Instance(ty));
+        let mut lowered = Vec::new();
+        for op in imports.values() {
+            let func = component.alias_export(host, op.member, ComponentExportKind::Func);
+            lowered.push((
+                op.name,
+                ExportKind::Func,
+                component.lower_func(None, func, []),
+            ));
+        }
+        arguments.push((
+            module_name,
+            ModuleArg::Instance(component.core_instantiate_exports(None, lowered)),
+        ));
+    }
+    let instance = component.core_instantiate(None, module, arguments);
     let mut nominal_types = HashMap::new();
     let mut error_type_shapes: HashMap<String, ErrorTypeShape> = HashMap::new();
     if needs_error_type {

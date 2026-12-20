@@ -540,6 +540,7 @@ signature; undeclared and unsupported imports fail before guest execution. Both
 forms use the same fuel-limited Wasm runtime; source execution does not use a
 separate interpreter. See the
 [host capability example](../../examples/topics/host-capability/README.md).
+For `--component`, check the [WIT host subset](../../docs/language/component-model-contract.md#host-imports-v1).
 
 Both forms accept `--fuel N` to set the execution budget to `N` fuel units, a
 positive integer. The default is 10000000000 (ten billion), which ordinary

@@ -129,3 +129,35 @@ fn optional_http_without_transport_fails_before_host_io() {
         assert_eq!(out.stdout, b"Result: i32(1)\n", "{out:?}");
     }
 }
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn components_can_poll_and_release_a_granted_http_handle() {
+    let f = Fixture::new("component-http");
+    f.write("project.toml","[package]\nname='http-component'\n[host.cli]\nentry='main::main'\npermissions.required=['http']\n");
+    f.write(
+        "src/main.mb",
+        r#"use host::http; fn main() -> i32 {
+    let handle := http::start(7);
+    if http::poll(handle) != 0 {return 1;}
+    if http::close(handle) != 1 {return 2;}
+    42
+ }"#,
+    );
+    let build = f.run(&["build", "--component", "--output", "http.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let mut destinations = Destinations::default();
+    destinations
+        .grant(7, "https://service.example/report")
+        .unwrap();
+    let launch = Launch::default().with_http(destinations.bind(Script).unwrap());
+    let value = launch
+        .run(
+            &f.0.join("http.wasm"),
+            "main",
+            Engine::Wasmtime,
+            &RunOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(value, RunValue::I32(42));
+}

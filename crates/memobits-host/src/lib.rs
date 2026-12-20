@@ -5,6 +5,7 @@ pub mod files;
 pub mod http;
 pub mod inputs;
 pub mod samples;
+pub mod wit;
 
 /// Startup configuration shared by both engines.
 #[derive(Clone, Default)]

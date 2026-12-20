@@ -294,11 +294,29 @@ fn component_value_path<'a>(value: &'a Val, path: &str) -> Option<&'a Val> {
     component_value_path(value, rest)
 }
 
+#[cfg(test)]
 pub fn run(
     bytes: &[u8],
     export: &str,
     options: &RunOptions,
     capabilities: &[HostCapability],
+) -> Result<RunValue, RunError> {
+    run_with_host(
+        bytes,
+        export,
+        options,
+        &Host {
+            capabilities: capabilities.to_vec(),
+            ..Host::default()
+        },
+    )
+}
+
+pub fn run_with_host(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
 ) -> Result<RunValue, RunError> {
     let mut config = Config::new();
     config.consume_fuel(options.fuel.is_some());
@@ -306,30 +324,9 @@ pub fn run(
     let component =
         Component::new(&engine, bytes).map_err(|e| RunError::Validate(e.to_string()))?;
     let ty = component.component_type();
-    let denied = capabilities.contains(&HostCapability::ConsoleDenied);
-    let enabled = |capability| denied || capabilities.contains(&capability);
+    let mut imports = Vec::new();
     for (name, item) in ty.imports(&engine) {
-        let valid = name == "memobits:console/console"
-            && matches!(item, ComponentItem::ComponentInstance(ref interface) if {
-                let exports = interface.exports(&engine).collect::<Vec<_>>();
-                !exports.is_empty() && exports.iter().all(|(name, item)| match *name {
-                    "write-i32" => enabled(HostCapability::ConsoleWriteI32)
-                        && component_func_matches(item, &[Type::S32], &[]),
-                    "console-granted" => enabled(HostCapability::ConsoleGranted)
-                        && component_func_matches(item, &[], &[Type::U32]),
-                    "read-scalar" => enabled(HostCapability::ConsoleReadScalar)
-                        && component_func_matches(item, &[], &[Type::U32]),
-                    "write-scalar" => enabled(HostCapability::ConsoleWriteScalar)
-                        && component_func_matches(item, &[Type::U32], &[]),
-                    _ => false,
-                })
-            });
-        if !valid {
-            return Err(RunError::UnsupportedImport {
-                module: "component".into(),
-                name: name.into(),
-            });
-        }
+        imports.push((name, component_hosts::check(name, item, &engine, host)?));
     }
     let function = match ty.get_export(&engine, export) {
         Some(ComponentItem::ComponentFunc(ty)) => ty,
@@ -492,57 +489,20 @@ pub fn run(
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
     }
     let mut linker = Linker::new(&engine);
-    let mut console = linker
-        .instance("memobits:console/console")
-        .map_err(|error| RunError::Instantiate(error.to_string()))?;
-    if enabled(HostCapability::ConsoleGranted) {
-        console
-            .func_wrap("console-granted", move |_, (): ()| {
-                Ok((u32::from(!denied),))
-            })
+    let session = host.inputs.http_session();
+    for (name, ops) in imports {
+        let mut interface = linker
+            .instance(name)
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
-    }
-    if denied {
-        console
-            .func_wrap("write-i32", |_, _: (i32,)| -> wasmtime::Result<()> {
-                Err(wasmtime::Error::msg("console permission denied"))
-            })
-            .map_err(|e| RunError::Instantiate(e.to_string()))?;
-        console
-            .func_wrap("write-scalar", |_, _: (u32,)| -> wasmtime::Result<()> {
-                Err(wasmtime::Error::msg("console permission denied"))
-            })
-            .map_err(|e| RunError::Instantiate(e.to_string()))?;
-        console
-            .func_wrap("read-scalar", |_, (): ()| -> wasmtime::Result<(u32,)> {
-                Err(wasmtime::Error::msg("console permission denied"))
-            })
-            .map_err(|e| RunError::Instantiate(e.to_string()))?;
-    }
-    if capabilities.contains(&HostCapability::ConsoleWriteI32) {
-        console
-            .func_wrap("write-i32", |_, (value,): (i32,)| {
-                console::write_i32(value);
-                Ok(())
-            })
-            .map_err(|e| RunError::Instantiate(e.to_string()))?;
-    }
-    if capabilities.contains(&HostCapability::ConsoleReadScalar) {
-        console
-            .func_wrap("read-scalar", |_, (): ()| {
-                console::read_scalar()
-                    .map(|scalar| (scalar,))
-                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
-            })
-            .map_err(|error| RunError::Instantiate(error.to_string()))?;
-    }
-    if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
-        console
-            .func_wrap("write-scalar", |_, (value,): (u32,)| {
-                console::write_scalar(value)
-                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
-            })
-            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+        for op in ops {
+            let host = host.clone();
+            let session = session.clone();
+            interface
+                .func_new(op.member, move |_, args, results| {
+                    component_hosts::invoke(&host, session.as_ref(), op, args, results)
+                })
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        }
     }
     let instance = linker.instantiate(&mut store, &component).map_err(|e| {
         if e.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
@@ -724,17 +684,6 @@ pub fn run(
         }
         _ => unreachable!("validated scalar component result"),
     })
-}
-
-fn component_func_matches(item: &ComponentItem, params: &[Type], results: &[Type]) -> bool {
-    let ComponentItem::ComponentFunc(function) = item else {
-        return false;
-    };
-    function
-        .params()
-        .map(|(_, ty)| ty)
-        .eq(params.iter().cloned())
-        && function.results().eq(results.iter().cloned())
 }
 
 fn component_success(value: Val) -> Result<EntrySuccess, RunError> {
@@ -951,6 +900,54 @@ mod tests {
         let lift = component.lift_func(None, main, ty, []);
         component.export("main", ComponentExportKind::Func, lift, None);
         component.finish()
+    }
+
+    fn query_component(interface_name: &str) -> Vec<u8> {
+        use wasm_encoder::{ComponentTypeRef, InstanceType, PrimitiveValType};
+        let mut component = ComponentBuilder::default();
+        let mut interface = InstanceType::new();
+        let signature = |f: &mut wasm_encoder::ComponentFuncTypeEncoder<'_>| {
+            f.params([] as [(&str, ComponentValType); 0])
+                .result(Some(ComponentValType::Primitive(PrimitiveValType::U32)));
+        };
+        signature(&mut interface.ty().function());
+        interface.export("console-granted", ComponentTypeRef::Func(0));
+        let ty = component.type_instance(None, &interface);
+        let host = component.import(interface_name, ComponentTypeRef::Instance(ty));
+        let query = component.alias_export(host, "console-granted", ComponentExportKind::Func);
+        let core = component.lower_func(None, query, []);
+        let (ty, mut f) = component.type_function(None);
+        signature(&mut f);
+        let main = component.lift_func(None, core, ty, []);
+        component.export("main", ComponentExportKind::Func, main, None);
+        component.finish()
+    }
+
+    #[test]
+    fn legacy_console_still_runs_but_unknown_versions_are_rejected() {
+        let options = RunOptions::default();
+        for name in ["memobits:console/console", "memobits:host/console@1.0.0"] {
+            let bytes = query_component(name);
+            assert_eq!(
+                run(&bytes, "main", &options, &[HostCapability::ConsoleGranted]),
+                Ok(RunValue::I32(1))
+            );
+            assert_eq!(
+                run(&bytes, "main", &options, &[HostCapability::ConsoleDenied]),
+                Ok(RunValue::I32(0))
+            );
+            assert!(matches!(
+                run(&bytes, "main", &options, &[]),
+                Err(RunError::UnsupportedImport { .. })
+            ));
+        }
+        for version in ["1.0.1", "2.0.0"] {
+            let bad = query_component(&format!("memobits:host/console@{version}"));
+            assert!(matches!(
+                run(&bad, "main", &options, &[HostCapability::ConsoleGranted]),
+                Err(RunError::UnsupportedImport { .. })
+            ));
+        }
     }
 
     #[test]

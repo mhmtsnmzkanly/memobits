@@ -95,6 +95,8 @@ macro_rules! link_console_permission {
 #[cfg(feature = "wasmtime")]
 mod component_engine;
 #[cfg(feature = "wasmtime")]
+mod component_hosts;
+#[cfg(feature = "wasmtime")]
 mod wasmtime_engine;
 #[cfg(feature = "wasmtime")]
 pub fn exec_with_capabilities(
@@ -122,7 +124,7 @@ pub fn exec_with_host(
     host: &Host,
 ) -> Result<RunValue, RunError> {
     if bytes.starts_with(b"\0asm\x0d\0\x01\0") {
-        component_engine::run(bytes, export, options, &host.capabilities)
+        component_engine::run_with_host(bytes, export, options, host)
     } else {
         wasmtime_engine::run_with_host(bytes, export, options, host)
     }

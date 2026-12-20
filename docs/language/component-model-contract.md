@@ -207,36 +207,44 @@ storage. The adapter releases parameter allocations after the call. Indirect
 canonical results use temporary guest storage released by `post-return` after
 the host consumes the value. Owned and multi-field payload cases remain gated.
 
-The CLI console capabilities are represented by WIT interface
-`memobits:console/console`: `write-i32: func(value: s32)`,
-`read-scalar: func() -> u32`, and `write-scalar: func(value: u32)`. Scalar I/O
-transports Unicode scalar values; input uses `0x110000` as an EOF sentinel and
-traps on invalid or truncated UTF-8. CR and LF are passed through unchanged.
-When reachable core code imports these functions, the component lowers the WIT
-functions into the core imports. A guest checking console access adds
-`console-granted: func() -> u32` (0 or 1). The CLI requires an explicit
-runner grant for I/O. A missing required grant, unknown import or
-signature mismatch stops startup. Denied optional operations return a
-Permission error in guest code. The raw denied I/O paths trap. No other capability or WASI world
-is implied. Further host capabilities and profiles require separate contracts.
+## Host imports v1
 
-1. Pin the WIT/Component Model tooling and supported profile; validate the
-   proposed application world with that version. Implement deterministic WIT
-   generation for scalar and Unit application entries and reject everything
-   outside that slice. Test malformed names, unsupported entries, old-artifact
-   preservation and deterministic output.
-2. Emit and independently validate a component, inspect its world and export
-   signature, and exercise the same fixture through source, core Wasm and
-   component execution. Test explicit missing exports, invalid components,
-   fuel, traps and feature-disabled builds. Test the exact accepted and rejected
-   flat-parameter limits and preserve an existing artifact on rejection. Do not
-   claim components work until `mb exec` actually executes them.
-3. Add each aggregate mapping only with the necessary canonical ABI adapter,
-   ownership, failure and cleanup tests. Check nested values and returned
-   outcomes independently. Keep unsupported references, recursion, fixed arrays
-   and Error cases gated until their own contracts are settled.
-4. Extend WIT host imports beyond the CLI console as separate S5-2c slices and
-   implement package linking as S5-3; neither is required for scalar components.
+The builder imports only reachable members of the
+[WIT package](../../crates/memobits-host/wit/host.wit) `memobits:host@1.0.0`.
+The runner checks the exact interface version, member, scalar types and
+startup grant before instantiation. The older `memobits:console/console`
+accepts only write-i32, read-scalar, write-scalar and console-granted.
+Unknown versions fail even when only the patch number differs.
+
+| Interface | Operations in addition to the grant query |
+| --- | --- |
+| console | Write an integer, scalar or byte, read a scalar, flush and check a terminal |
+| args | Count arguments |
+| env, fs-read, fs-write | None |
+| wall, monotonic, random | Unix milliseconds, elapsed nanoseconds and a random u32 respectively |
+| http | Start, poll and close a request through an embedding transport |
+
+Console input preserves CR and LF, uses `0x110000` for EOF and traps on
+invalid or truncated UTF-8. Guest wrappers check optional grants. A denied
+raw I/O call traps before touching the provider. Imports that need guest
+memory (including argument text and HTTP bodies) and custom callbacks fail
+the build before output replacement. Export adapters have separate rules.
+
+### WASI comparison
+
+WIT describes the interface. A WASI 0.2.2 host would still need an adapter.
+
+- [CLI arguments and environment](https://raw.githubusercontent.com/WebAssembly/wasi-cli/v0.2.2/wit/environment.wit)
+  use lists. Filter names before exposing a snapshot. [Standard streams](https://raw.githubusercontent.com/WebAssembly/wasi-cli/v0.2.2/wit/stdio.wit)
+  use resources and require UTF-8 decoding for scalar reads.
+- Convert [wall time](https://raw.githubusercontent.com/WebAssembly/wasi-clocks/v0.2.2/wit/wall-clock.wit)
+  to checked milliseconds and subtract a launch reading from the
+  [monotonic clock](https://raw.githubusercontent.com/WebAssembly/wasi-clocks/v0.2.2/wit/monotonic-clock.wit).
+  Adapt [random bytes](https://raw.githubusercontent.com/WebAssembly/wasi-random/v0.2.2/wit/random.wit)
+  to one u32 per call.
+- [Preopened directories](https://raw.githubusercontent.com/WebAssembly/wasi-filesystem/v0.2.2/wit/preopens.wit)
+  need explicit file mappings. The [outgoing HTTP handler](https://raw.githubusercontent.com/WebAssembly/wasi-http/v0.2.2/wit/handler.wit)
+  needs destination checks and a resource table for polling and cancellation.
 
 The [WIT specification](https://github.com/WebAssembly/component-model/blob/main/design/mvp/WIT.md)
 defines worlds, functions, names and value types. WIT and the Component Model

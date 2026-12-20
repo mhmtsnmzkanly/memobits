@@ -19,7 +19,8 @@ target/debug/mb exec "$artifact_dir/host-component.wasm" --allow console
 ```
 
 Each run calls `write_i32` and returns a bare `i32`. In a Component the
-corresponding import is `write-i32(s32)` on `memobits:console/console`.
+entry imports `write-i32(s32)` and `flush(u32)` from
+`memobits:host/console@1.0.0`. Both share the startup grant.
 Without `--allow console`, the missing required permission prevents startup.
 
 ## Tests

@@ -455,6 +455,14 @@ permissions, follow [optional-console](../../examples/topics/optional-console/RE
 For a different host boundary, use the [Component example](../../examples/topics/component/README.md)
 and check the [supported ABI shapes](../language/component-model-contract.md).
 
+Build the [console example](../../examples/topics/host-capability/README.md)
+as a component. Its integer write and flush share one
+`memobits:host/console@1.0.0` import. Compare the output with the core run,
+then omit the console grant and check that execution stops before output.
+Check the [host table](../language/component-model-contract.md#host-imports-v1)
+when porting another program. For example, counting arguments works in
+both formats, while reading argument text requires core Wasm.
+
 ## 5. Diagnose failures
 
 Start at the first failing stage. Keep the smallest input that reproduces

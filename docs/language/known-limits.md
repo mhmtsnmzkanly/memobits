@@ -140,9 +140,9 @@ work around a reported gap.
   versioned source metadata and rehome nested Option descriptors to the
   caller's original String, including record fields, fixed arrays, and a
   selected custom enum payload. Untyped raw Wasm conventions remain open.
-- Additional WIT host capabilities and broader Component Model support remain
-  open beyond the shipped scalar, string, list, record, enum, array and outcome
-  slices.
+- [Component host imports](component-model-contract.md#host-imports-v1)
+  accept scalar operations only. Use core Wasm for argument text, file data,
+  HTTP bodies and custom callbacks.
 - The [MEM-01 acceptance review](../compiler/core.md#mem-01-acceptance-review)
   records the tested allocation and ownership boundaries. `KeyIdentity` uses
   a `u32` projection. Use `KeyEquality` for pairwise comparison. Neither API

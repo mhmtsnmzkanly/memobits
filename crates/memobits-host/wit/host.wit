@@ -1,0 +1,50 @@
+package memobits:host@1.0.0;
+
+interface console {
+    write-i32: func(value: s32);
+    read-scalar: func() -> u32;
+    write-scalar: func(value: u32);
+    console-granted: func() -> u32;
+    write-byte: func(value: u32);
+    flush: func(value: u32);
+    is-terminal: func(value: u32) -> u32;
+}
+
+interface args {
+    count: func() -> u32;
+    granted: func() -> u32;
+}
+
+interface wall {
+    unix-ms: func() -> s64;
+    granted: func() -> u32;
+}
+
+interface monotonic {
+    elapsed-ns: func() -> s64;
+    granted: func() -> u32;
+}
+
+interface random {
+    next-u32: func() -> u32;
+    granted: func() -> u32;
+}
+
+interface env {
+    granted: func() -> u32;
+}
+
+interface fs-read {
+    granted: func() -> u32;
+}
+
+interface fs-write {
+    granted: func() -> u32;
+}
+
+interface http {
+    start: func(value: u32) -> u32;
+    poll: func(value: u32) -> u32;
+    close: func(value: u32) -> u32;
+    granted: func() -> u32;
+}

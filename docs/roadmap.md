@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K9. A planned feature needs an
+Work in order from G through L. Start with K10. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -84,7 +84,7 @@ Request `wall` and `monotonic` independently for timestamps and elapsed time.
 | K6 ✓ | [Clocks and randomness](language/builtins-and-stdlib.md#clocks-and-randomness) have separate grants and reproducible scripted providers. |
 | K7 ✓ | [Embedding SDK](../crates/memobits-runner/README.md) registers typed callbacks, checks the entire dependency graph and releases launch resources. |
 | K8 ✓ | [Scoped HTTP](language/builtins-and-stdlib.md#scoped-http) supports bounded asynchronous GET through an embedding adapter. [Scripted requests](../crates/memobits-cli/tests/http_host.rs) exercise completion, cancellation and an in-memory router. |
-| K9 | Map supported imports to versioned WIT and evaluate WASI compatibility. Check older artifacts and rejected shapes. |
+| K9 ✓ | [Versioned WIT host imports](language/component-model-contract.md#host-imports-v1), legacy console compatibility, rejected signatures and a WASI comparison. |
 | K10 | Prototype a web host with a browser event loop. Check browser restrictions and shared API semantics before promising artifact portability. |
 | K11 | Investigate graphics, audio and input with a concrete consumer. |
 | K12 | Run conformance tests for each provider, covering denied access, unavailable optional services, EOF, invalid encoding, exhausted resources and repeated calls. |

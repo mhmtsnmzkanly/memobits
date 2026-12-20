@@ -1,7 +1,10 @@
+use host::console;
+
 extern fn write_i32(value: i32);
 
 fn main() -> i32 {
     write_i32(42);
+    console::flush(1);
     7
 }
 

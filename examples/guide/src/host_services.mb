@@ -15,6 +15,8 @@ test fn console_writes_follow_the_startup_grant() {
 
 // Streams are stdin (0), stdout (1) and stderr (2). A terminal query
 // describes the current connection, so a redirected run can also return 0.
+// The scalar stream operations also work in versioned Components. See
+// topics/host-capability for the build command and the required grant.
 test fn console_streams_respect_optional_access() {
     let granted := console::Permission::console();
     let terminal := try console::is_terminal(1) else err {
@@ -127,4 +129,10 @@ test fn http_requires_an_explicit_destination() {
     };
     assert(http::Permission::http());
     assert(id == 0);
+}
+
+// A denied optional call returns before the host attempts any output.
+// The Component adapter preserves the same permission query.
+test fn scalar_flush_uses_the_console_grant() {
+    assert(console::flush(1).is_ok() == console::Permission::console());
 }
