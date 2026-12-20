@@ -6,6 +6,8 @@ mod hosts;
 mod list_adapter;
 mod list_shape;
 mod outcome;
+mod package_bridge;
+mod package_values;
 mod packages;
 mod record_adapter;
 mod string_adapter;

@@ -3,10 +3,9 @@
 Use `mb build --lib --core` for an importable binary dependency.
 `mb build --lib` produces a Component for a WIT consumer.
 [Component package linking](component-model-contract.md#linking-local-packages)
-covers direct scalar signatures and startup permissions.
+covers direct scalars, owned transfers and startup permissions.
 
-
-Memobits supports local source and binary dependencies with lock format v1.
+Memobits supports local source and binary dependencies with lock format v2.
 Remote distribution is deferred. The linking contract is private to Memobits.
 
 ## Identity and references
@@ -118,7 +117,7 @@ through Wasmi and Wasmtime. Integration cases include borrowed String, scalar,
 fixed array, and record values plus a shared `List<String>`, and verify that the
 caller can still use every value after the call. Package ABI tests verify
 canonical aggregate layouts, active enum payload handling, allocator exports,
-copy rollback, and cleanup. External source dependencies are compiled bottom-up
+copy rollback, and cleanup. Isolated source dependencies are compiled bottom-up
 as local package artifacts, and nested sidecars are flattened into the root
 artifact set. Remote fetching remains outside this local dependency contract.
 
@@ -146,9 +145,9 @@ root sidecar manifest.
 
 Source packages inherit the root allocation policy. An explicit
 `allocator` conflict or a different explicit `fixed_heap_pages` under a
-root with an explicit page count is PE006. Inline source shares its
+root with an explicit page count is PE006. Internal source shares its
 enclosing module's pool. With `allocator = "fixed"` and an automatically
-sized root, each external source module has independent memory and
+sized root, each isolated source module has independent memory and
 can pin its own page count. A request for 20,000 `u32` elements fits an automatically
 sized pool but exhausts a single heap page in that separate module.
 See the [fixed memory tests](../../crates/memobits-cli/tests/fixed_memory_packages.rs).
@@ -219,9 +218,9 @@ version ranges and publisher signatures remain later distribution work.
    package identity. Loaded source module signatures are checked. Public
    extensions follow direct package-module imports; symbol imports alone do
    not activate them.
-3. Bundle source dependencies into one core Wasm artifact. Repeated builds are
+3. Compile internal source dependencies into their importing module. Repeated builds are
    byte-identical in integration tests, and dependency failures preserve prior
-   output. Source dependencies with `external = true` compile to local package
+   output. Isolated source dependencies compile to local package
    artifacts before the importer is resolved.
 4. Core library builds emit versioned binary interface metadata for supported
    scalar signatures, empty-tuple parameters, owned String parameters/results,
@@ -250,9 +249,9 @@ version ranges and publisher signatures remain later distribution work.
    owned elements, across source, bundled, and external sidecar calls. Binary
    dependencies support `external = true` sidecars, manifest
    validation, SHA-256 checks before execution, recursive closure flattening,
-   and rollback-aware replacement of the Wasm/sidecar artifact set. External
-source dependencies are compiled bottom-up and their transitive sidecars are
-flattened into the selected root artifact.
+   and rollback-aware replacement of the Wasm/sidecar artifact set. Isolated
+   source dependencies are compiled bottom-up and their transitive sidecars are
+   flattened into the selected root artifact.
 
 ## Dependency memory
 

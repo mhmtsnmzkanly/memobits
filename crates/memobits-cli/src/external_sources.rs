@@ -177,6 +177,12 @@ impl ExternalSourceBuilds {
             .validate_wasm(&bytes)
             .map_err(|error| CliError::export(error.to_string()))?;
 
+        bytes = super::publication::describe(
+            project,
+            memobits_package_abi::artifact::Kind::Library,
+            &bytes,
+            &compilation.binary_artifacts,
+        )?;
         let artifact_path = self
             .workspace
             .join(format!("source-package-{:04}.wasm", self.next_artifact));

@@ -36,7 +36,7 @@ run only as Wasm.
   `[prelude]` provides short names to every module.
 - `[dependencies.<alias>]` requires `type` (`source` or `binary`), `path`
   and `import`. Use `import = []` for all public exports or list internal
-  target paths. `external = true` keeps a separate artifact. Bundling is
+  target paths. In Core builds `external = true` keeps a separate artifact. Bundling is
   the default. Cycles are rejected. Dependency `memory` defaults to `"auto"`.
   Non-external source defaults to `"internal"` (same module). Binary and
   external dependencies require `"isolated"` (separate linear memory).
@@ -857,6 +857,10 @@ setting, including operations that allocate. The alloc layer requires
   [Component contract](component-model-contract.md) defines supported shapes.
   Use `mb build --core` for a Core module and `mb build --lib --core` for
   a binary dependency. Test artifacts are always Core.
+  [Isolated package calls](component-model-contract.md#linking-local-packages)
+  inside Components accept owned scalar, string, list, array, record and enum
+  values within the package ABI. Reference arguments and borrowed results
+  require internal source linking or a supported Core signature.
 - Warnings use a non-failing channel: they never change the exit status or
   hide errors.
 

@@ -282,9 +282,22 @@ Component before publication. A required library service must be required
 by the root. An optional service needs a root request. The runner still
 checks the grant at startup.
 
-Direct package calls pass owned scalar arguments and results. The same
-signature check selects a memory bridge for Core on both engines. Component
-linking rejects calls that would pass borrowed or aggregate addresses
-between independent memories. Use an ordinary source dependency for those
-calls, or select Core. This restriction applies to internal package links.
-The outer WIT interface supports the richer shapes described above.
+[Dependency memory](package-dependencies.md#dependency-memory) applies to
+each importer. Internal source compiles into that module. For isolated
+instances, scalar arguments and results pass directly. An owned string,
+list, fixed array, record or enum in the package ABI selects a generated
+adapter. A private function table connects it once both instances exist.
+Only the adapter imports both memories. This needs Core multi-memory support
+in the Component engine.
+
+The adapter validates ranges, allocation headers, UTF-8 and enum tags,
+copies live elements and active fields into the receiving heap, and
+releases moved allocations. The receiving module owns the new data.
+Results travel in reverse. Successful calls release temporary cells.
+Invalid descriptors and allocation failure trap. Discard a trapped instance.
+See the [fixed heap regressions](../../crates/memobits-cli/tests/fixed_memory_packages.rs)
+for repeated transfers, nested lists and invalid results.
+
+Isolated Component calls reject reference parameters and borrowed results
+before publication. Use internal source or a supported Core package call
+for those signatures. The outer WIT export contract is independent.

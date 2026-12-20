@@ -367,9 +367,10 @@ pub(super) fn encode_frames_traced(
     const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
     const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
     const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
-    let package_owned_values = package_abi
-        && (export_plans().any(|plan| plan.package_hooks(program))
-            || program.functions.iter().any(|function| {
+    let package_owned_values = (package_abi
+        && export_plans().any(|plan| plan.package_hooks(program)))
+        || ((component_abi || package_abi)
+            && program.functions.iter().any(|function| {
                 host_import(function).is_some_and(|(module, _)| is_package_module(module))
                     && abi::ExportPlan::new(&function.signature).package_hooks(program)
             }));

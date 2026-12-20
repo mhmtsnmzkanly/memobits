@@ -35,13 +35,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
         "src/main.mb",
         "use codec::echo;\nfn run() -> i32 { let text := echo(\"şeker 🌍\"); if text.len() == 11 && text.starts_with(\"şeker 🌍\") { 42 } else { 0 } }\n",
     );
-    let rejected = fixture.run(&["build", "--output", "unsupported.wasm"]);
-    assert!(
-        !rejected.status.success()
-            && String::from_utf8_lossy(&rejected.stderr).contains("cross-memory"),
-        "{rejected:?}"
-    );
-    assert!(!fixture.0.join("unsupported.wasm").exists());
+    check_component_echo(&fixture, b"Result: i32(42)\n");
     let source_run = fixture.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
@@ -458,6 +452,17 @@ fn nested_list_transfer_reports_direction_after_a_partial_copy() {
         )
         });
         check_echo_limits(&fixture, callee, caller, 70_000, error.as_deref());
+        if error.is_none() {
+            check_component_echo(&fixture, b"Result: i32(70000)\n");
+        } else if cfg!(feature = "wasmtime") {
+            let built = fixture.run(&["build", "--output", "limited.wasm"]);
+            assert!(built.status.success(), "{built:?}");
+            let run = fixture.run(&["run", "limited.wasm"]);
+            assert!(
+                !run.status.success() && String::from_utf8_lossy(&run.stderr).contains("RE007"),
+                "{run:?}"
+            );
+        }
     }
 }
 
@@ -486,6 +491,7 @@ fn primitive_array_round_trip_preserves_chunk_boundaries_in_fixed_memory() {
         }"#,
     );
     check_echo_limits(&fixture, 1, 1, 16_387, None);
+    check_component_echo(&fixture, b"Result: i32(16387)\n");
 }
 
 fn check_echo_limits(
@@ -570,6 +576,7 @@ fn primitive_list_round_trip_copies_only_live_elements_and_reuses_storage() {
         }"#,
     );
     check_echo_limits(&fixture, 1, 1, 16_388, None);
+    check_component_echo(&fixture, b"Result: i32(16388)\n");
 }
 
 #[test]
@@ -596,6 +603,7 @@ fn owned_utf8_round_trip_preserves_split_scalars_and_reuses_the_pool() {
         ),
     );
     check_echo_limits(&fixture, 1, 1, 8197, None);
+    check_component_echo(&fixture, b"Result: i32(8197)\n");
 }
 
 #[test]
@@ -621,6 +629,7 @@ fn imported_array_of_string_literals_releases_caller_copies() {
         }"#,
     );
     check_echo_limits(&fixture, 1, 1, 8194, None);
+    check_component_echo(&fixture, b"Result: i32(8194)\n");
 }
 
 fn check_owned_result(name: &str, api: &str, main: &str) {
@@ -640,6 +649,7 @@ fn check_owned_result(name: &str, api: &str, main: &str) {
     );
     fixture.write("src/main.mb", main);
     check_fixed_package(&fixture, 42, None);
+    check_component_echo(&fixture, b"Result: i32(42)\n");
 }
 
 #[test]
@@ -1201,4 +1211,111 @@ import=[]
         f.run(&["run", "component.wasm"]).stdout,
         b"Result: i32(42)\n"
     );
+}
+
+fn check_component_echo(fixture: &Fixture, expected: &[u8]) {
+    let built = fixture.run(&["build", "--output", "echo-component.wasm"]);
+    assert!(built.status.success(), "{built:?}");
+    if cfg!(feature = "wasmtime") {
+        let out = fixture.run(&["run", "echo-component.wasm"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected);
+    }
+}
+
+#[test]
+fn component_copies_strings_across_nested_isolated_packages() {
+    let f = Fixture::new("component-isolated-chain");
+    f.write("project.toml","[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='source'\nmemory='isolated'\npath='codec'\nimport=[]\n");
+    f.write("codec/project.toml","[package]\nname='codec'\n[exports]\nsize='api::size'\nanswer='api::answer'\n[dependencies.texts]\ntype='source'\nmemory='isolated'\npath='../texts'\nimport=[]\n");
+    f.write(
+        "texts/project.toml",
+        "[package]\nname='texts'\n[exports]\ncombine='api::combine'\n",
+    );
+    f.write("texts/src/api.mb",r#"pub fn combine(a: string, b: string) -> string { let joined := a.concat(b.borrow()); joined }"#);
+    f.write(
+        "codec/src/api.mb",
+        r#"use texts::combine;
+pub fn size(a: string, b: string) -> u32 { let text := combine(a, b); text.len() }
+pub fn answer() -> i32 { 42 }"#,
+    );
+    f.write(
+        "src/main.mb",
+        r#"use codec::{size, answer};
+fn run() -> i32 {
+    assert(size("", "") == 0);
+    assert(size("şeker", " 🌍") == 11);
+    answer()
+}"#,
+    );
+    check_component_echo(&f, b"Result: i32(42)\n");
+}
+
+#[test]
+fn component_rejects_reference_imports_before_publication() {
+    let f = Fixture::new("component-borrow");
+    f.write(
+        "lib/project.toml",
+        "[package]\nname='codec'\n[exports]\nsize='api::size'\n",
+    );
+    f.write(
+        "lib/src/api.mb",
+        "pub fn size(text: borrow string) -> u32 { text.len() }",
+    );
+    f.write("project.toml","[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='source'\npath='lib'\nmemory='isolated'\nimport=[]\n");
+    f.write(
+        "src/main.mb",
+        r#"use codec::size; fn run() -> u32 { let s := "abc"; size(s.borrow()) }"#,
+    );
+    let rejected = f.run(&["build", "--output", "unsupported.wasm"]);
+    assert!(
+        !rejected.status.success()
+            && String::from_utf8_lossy(&rejected.stderr).contains("cross-memory reference"),
+        "{rejected:?}"
+    );
+    assert!(!f.0.join("unsupported.wasm").exists());
+    let core = f.run(&["build", "--core", "--output", "ok.wasm"]);
+    assert!(core.status.success(), "{core:?}");
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_traps_on_unwritten_or_invalid_utf8_package_results() {
+    use memobits_package_abi::{
+        FunctionSignature, PackageExport, PackageIdentity, PackageInterface, ValueType,
+    };
+    let f = Fixture::new("component-invalid-string");
+    f.write("project.toml","[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=[]\n");
+    f.write(
+        "src/main.mb",
+        "use codec::text; fn run() -> u32 { let s := text(); s.len() }",
+    );
+    let interface = PackageInterface::new(
+        PackageIdentity {
+            name: "codec".into(),
+            version: None,
+        },
+        vec![PackageExport {
+            alias: "text".into(),
+            target: "api::text".into(),
+            signature: FunctionSignature {
+                parameters: vec![],
+                result: Some(ValueType::String),
+            },
+        }],
+    )
+    .unwrap();
+    for body in ["", "local.get 0 i32.const 16 i32.store local.get 0 i32.const 1 i32.store offset=4 local.get 0 i32.const 0 i32.store offset=8"] {
+        let wasm=wat::parse_str(format!(r#"(module
+            (memory (export "__memobits_package_memory_v1") 1 1)
+            (data (i32.const 16) "\ff")
+            (func (export "__memobits_package_reserve_v1") (param i32) (result i32) i32.const 128)
+            (func (export "__memobits_package_release_v1") (param i32))
+            (func (export "text") (param i32) {body}))"#)).unwrap();
+        f.write("codec.wasm",interface.append_to_wasm(&wasm).unwrap());
+        let build=f.run(&["build","--output","app.wasm"]);
+        assert!(build.status.success(),"{build:?}");
+        let run=f.run(&["run","app.wasm"]);
+        assert!(!run.status.success() && String::from_utf8_lossy(&run.stderr).contains("RE007"),"{run:?}");
+    }
 }

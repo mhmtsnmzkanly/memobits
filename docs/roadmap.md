@@ -79,8 +79,7 @@ for commands that work today.
 
 - [x] P1 · Bind package dependencies through the common plan. Validate
   identities, imports and permissions before instantiation. Component
-  package links use [direct signatures](language/component-model-contract.md#linking-local-packages).
-  Cross-memory package transfers require Core or a source dependency.
+  package links use [direct calls and owned transfers](language/component-model-contract.md#linking-local-packages).
 - [x] P2 · Emit a sibling `.wit` for Components from the same interface
   used for encoding. Decode and compare the world in tests. Publish Wasm,
   WIT and JSON together and preserve prior outputs on failure. Core builds
@@ -240,4 +239,4 @@ covers scoped services only.
 ## Dependency memory
 
 - [x] R1. Resolve each dependency to internal or isolated memory, independently of bundling. Check aliases, locks, JSON and both output formats.
-- [ ] R2. Generate Component adapters for owned string calls. Verify fixed and growable heaps, cleanup and unsupported signatures.
+- [x] R2. Generate Component adapters for owned strings, lists, arrays, records and enums. Verify nested packages, fixed and growable heaps, cleanup and unsupported signatures.

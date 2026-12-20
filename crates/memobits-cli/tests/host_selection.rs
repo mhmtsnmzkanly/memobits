@@ -1021,36 +1021,32 @@ fn component_package_permissions_must_be_covered_by_the_root() {
         "src/main.mb",
         "use logger::log; use host::cli::io; fn main() -> i32 { io::flush(1); log() }",
     );
-    for kind in ["optional", "required"] {
-        f.write("project.toml",format!("[package]\nname='app'\n[host.cli]\nentry='main::main'\npermissions.{kind}=['console']\n[dependencies.logger]\ntype='binary'\npath='log.wasm'\nimport=[]\n"));
-        let build = f.run(&["build", "--output", "linked.wasm"]);
-        if kind == "optional" {
-            assert!(
-                !build.status.success()
-                    && String::from_utf8_lossy(&build.stderr).contains("permissions"),
-                "{build:?}"
-            );
-            assert!(!f.0.join("linked.wasm").exists());
-        } else {
-            assert!(build.status.success(), "{build:?}");
-            #[cfg(feature = "wasmtime")]
-            {
-                assert!(!f
-                    .run(&["run", "--engine", "wasmtime", "linked.wasm"])
-                    .status
-                    .success());
-                assert_eq!(
-                    f.run(&[
-                        "run",
-                        "--engine",
-                        "wasmtime",
-                        "linked.wasm",
-                        "--allow",
-                        "console"
-                    ])
-                    .stdout,
-                    b"Host i32: 7\nResult: i32(42)\n"
+    for (ty, path) in [("source", "lib"), ("binary", "log.wasm")] {
+        let output = format!("{ty}-linked.wasm");
+        for kind in ["optional", "required"] {
+            f.write("project.toml",format!("[package]\nname='app'\n[host.cli]\nentry='main::main'\npermissions.{kind}=['console']\n[dependencies.logger]\ntype='{ty}'\npath='{path}'\nmemory='isolated'\nimport=[]\n"));
+            let build = f.run(&["build", "--output", &output]);
+            if kind == "optional" {
+                assert!(
+                    !build.status.success()
+                        && String::from_utf8_lossy(&build.stderr).contains("permissions"),
+                    "{build:?}"
                 );
+                assert!(!f.0.join(&output).exists());
+            } else {
+                assert!(build.status.success(), "{build:?}");
+                #[cfg(feature = "wasmtime")]
+                {
+                    assert!(!f
+                        .run(&["run", "--engine", "wasmtime", &output])
+                        .status
+                        .success());
+                    assert_eq!(
+                        f.run(&["run", "--engine", "wasmtime", &output, "--allow", "console"])
+                            .stdout,
+                        b"Host i32: 7\nResult: i32(42)\n"
+                    );
+                }
             }
         }
     }

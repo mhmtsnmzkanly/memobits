@@ -146,8 +146,9 @@ work around a reported gap.
   callbacks require an embedding application. A single sized console read
   is limited to 16 MiB in a Component.
 - [Component package links](component-model-contract.md#linking-local-packages)
-  accept direct scalar calls. Passing an address between independent package
-  memories requires a Core build or an ordinary source dependency.
+  pass scalars directly and copy owned strings, lists, arrays, records and
+  enum payloads between isolated packages. Use internal source or a Core
+  build for supported borrow, share and borrowed-result signatures.
 - The [MEM-01 acceptance review](../compiler/core.md#mem-01-acceptance-review)
   records the tested allocation and ownership boundaries. `KeyIdentity` uses
   a `u32` projection. Use `KeyEquality` for pairwise comparison. Neither API

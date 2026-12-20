@@ -18,6 +18,15 @@ refreshing that lock. The application imports selected exports through the
 `codec` alias. Its Wasm bundles the library and can run without the original
 `codec.wasm`. Setting `external = true` instead requires a hash-checked sidecar.
 
+The app selects `memory = "isolated"`, also the default for a binary.
+Use Core here because `prefix` and `nested_prefix` return borrowed views.
+Component package links accept owned strings and records such as `Point`.
+To compare [memory models](../../../docs/language/package-dependencies.md#dependency-memory)
+in a temporary copy, set `type = "source"` and `path = "../codec"`.
+Run the lock and source commands above with `memory = "isolated"` and then
+with `memory = "internal"`. Both print 42. Only the latter compiles the
+codec into the application module.
+
 The package interface records the source of a borrowed result and its Option
 depth separately from the artifact header. The bridge copies owned strings
 and record fields across memories. For a borrowed prefix it redirects the
