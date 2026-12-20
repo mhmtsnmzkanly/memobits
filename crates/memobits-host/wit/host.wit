@@ -1,6 +1,13 @@
 package memobits:host@1.0.0;
 
 interface console {
+    read-line-copy: func() -> string;
+    read-line-len: func() -> s32;
+    read-line-into: func(value: u32) -> option<list<u8>>;
+    read-into: func(value: u32) -> list<u8>;
+    write-bytes: func(value: list<u8>) -> u32;
+    write-error: func(value: string);
+    write-str: func(value: string);
     write-i32: func(value: s32);
     read-scalar: func() -> u32;
     write-scalar: func(value: u32);
@@ -11,6 +18,8 @@ interface console {
 }
 
 interface args {
+    get-copy: func(value: u32) -> string;
+    get-len: func(value: u32) -> s32;
     count: func() -> u32;
     granted: func() -> u32;
 }
@@ -31,20 +40,34 @@ interface random {
 }
 
 interface env {
+    get-copy: func(value: string) -> string;
+    get-len: func(value: string) -> s32;
     granted: func() -> u32;
 }
 
 interface fs-read {
+    get-copy: func(value: string) -> string;
+    get-len: func(value: string) -> s32;
     granted: func() -> u32;
 }
 
 interface fs-write {
+    rename: func(value: string, other: string) -> u32;
+    move: func(value: string, other: string) -> u32;
+    delete: func(value: string) -> u32;
+    create: func(value: string, other: string) -> u32;
     granted: func() -> u32;
 }
 
 interface http {
+    body-copy: func(value: u32) -> string;
+    body-len: func(value: u32) -> s32;
     start: func(value: u32) -> u32;
     poll: func(value: u32) -> u32;
     close: func(value: u32) -> u32;
+    granted: func() -> u32;
+}
+
+interface custom {
     granted: func() -> u32;
 }

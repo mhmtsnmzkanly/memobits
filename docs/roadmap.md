@@ -68,7 +68,7 @@ for commands that work today.
   - Group wall and monotonic clocks under `time`, keeping `unix_ms` and
     `elapsed_ns`. Retain the APIs of `env`, `http`, `random`, `args` and
     `custom`. Test grouped imports such as `use host::cli::{io, fs, args};`.
-- [ ] O2 · Complete Component adapters for console text, argument and
+- [x] O2 · Complete Component adapters for console text, argument and
   environment values, file contents, HTTP bodies and registered callbacks.
   Check required, optional and denied calls before exposing resources.
 - [ ] O3 · Migrate examples, guide, Masterclass, templates and fixtures to

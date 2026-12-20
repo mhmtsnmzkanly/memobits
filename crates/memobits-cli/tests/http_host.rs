@@ -56,10 +56,14 @@ fn main() -> i32 {
     let built = f.run(&["build"]);
     assert!(built.status.success(), "{built:?}");
     assert!(!f.run(&["run", "--allow", "all"]).status.success());
-    for engine in [
-        Engine::Interpreter,
+    let out = f.run(&["build", "--component", "--output", "body.wasm"]);
+    assert!(out.status.success(), "{out:?}");
+    for (engine, file) in [
+        (Engine::Interpreter, f.app_path()),
         #[cfg(feature = "wasmtime")]
-        Engine::Wasmtime,
+        (Engine::Wasmtime, f.app_path()),
+        #[cfg(feature = "wasmtime")]
+        (Engine::Wasmtime, "body.wasm".into()),
     ] {
         let mut destinations = Destinations::default();
         destinations
@@ -67,12 +71,7 @@ fn main() -> i32 {
             .unwrap();
         let launch = Launch::default().with_http(destinations.bind(Script).unwrap());
         let result = launch
-            .run(
-                &f.0.join(f.app_path()),
-                "main",
-                engine,
-                &RunOptions::default(),
-            )
+            .run(&f.0.join(file), "main", engine, &RunOptions::default())
             .unwrap();
         assert_eq!(result, RunValue::I32(42));
     }

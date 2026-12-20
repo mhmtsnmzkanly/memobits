@@ -9,23 +9,35 @@ fn checked_wit_contract_matches_every_operation() {
     let package = resolve.push_str("host.wit", wit::CONTRACT).unwrap();
     let package = &resolve.packages[package];
     assert_eq!(package.name.to_string(), "memobits:host@1.0.0");
-    let scalar = |ty| match ty {
-        wit::Scalar::S32 => wit_parser::Type::S32,
-        wit::Scalar::U32 => wit_parser::Type::U32,
-        wit::Scalar::S64 => wit_parser::Type::S64,
+    let matches = |expected, actual| {
+        use wit_parser::{Type, TypeDefKind};
+        match (expected, actual) {
+            (wit::ValueType::S32, Type::S32)
+            | (wit::ValueType::U32, Type::U32)
+            | (wit::ValueType::S64, Type::S64)
+            | (wit::ValueType::Text, Type::String) => true,
+            (wit::ValueType::Bytes, Type::Id(id)) => {
+                matches!(resolve.types[id].kind, TypeDefKind::List(Type::U8))
+            }
+            (wit::ValueType::Line, Type::Id(id)) => {
+                matches!(resolve.types[id].kind,TypeDefKind::Option(Type::Id(inner)) if matches!(resolve.types[inner].kind,TypeDefKind::List(Type::U8)))
+            }
+            _ => false,
+        }
     };
     let mut count = 0;
     for (name, id) in &package.interfaces {
         for (member, func) in &resolve.interfaces[*id].functions {
             let op = wit::from_component(&format!("memobits:host/{name}@1.0.0"), member).unwrap();
-            assert_eq!(
-                func.params,
-                op.param
-                    .into_iter()
-                    .map(|p| ("value".into(), scalar(p)))
-                    .collect::<Vec<_>>()
-            );
-            assert_eq!(func.result, op.result.map(scalar));
+            assert_eq!(func.params.len(), op.parameters().count());
+            for ((name, actual), (key, expected)) in func.params.iter().zip(op.parameters()) {
+                assert_eq!(name, key);
+                assert!(matches(expected, *actual));
+            }
+            assert_eq!(func.result.is_some(), op.result.is_some());
+            if let (Some(ty), Some(expected)) = (func.result, op.result) {
+                assert!(matches(expected, ty));
+            }
             assert_eq!(wit::from_core(op.module, op.name).unwrap().member, member);
             count += 1;
         }
@@ -96,20 +108,50 @@ fn main() -> i32 {
     }
 }
 
+#[cfg(feature = "wasmtime")]
 #[test]
-fn memory_dependent_imports_cannot_replace_component_artifacts() {
-    let f = Fixture::new("wit-shape");
-    f.write("project.toml","[package]\nname='wit-shape'\n[host.cli]\nentry='main::main'\npermissions.required=['args']\n");
+fn component_text_buffers_and_file_grants_round_trip() {
+    let f = Fixture::new("wit-transfer");
+    f.write("project.toml","[package]\nname='transfer'\n[host.cli]\nentry='main::main'\npermissions.required=['console','args','env','fs_read','fs_write']\n");
     f.write(
         "src/main.mb",
-        "use host::args; fn main() -> i32 { if args::get(0).is_some() {1} else {2} }",
+        r#"use host::cli::{io,fs,env,args};
+    fn main() -> i32 {
+        let argument := args::get(0) ?? "missing"; io::println(argument.borrow());
+        if env::get("PATH").is_none() {return 1;}
+        let input := fs::read("source") ?? "missing";
+        if fs::create("report",input.borrow()) != 1 {return 2;}
+        let line := io::read_line() ?? "missing"; io::print(line.borrow());
+        var data: array<u8, 2> = [0;2];
+        if io::read_into(data.share()) != 2 {return 3;}
+        io::write_bytes(data.borrow());
+        io::flush(1);
+        42
+    }"#,
     );
-    f.write("app.wasm", "existing");
-    let out = f.run(&["build", "--component", "--output", "app.wasm"]);
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("unsupported component host import"),
-        "{out:?}"
+    f.write("in", "héllo");
+    let build = f.run(&["build", "--component", "--output", "app.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    assert!(!f.run(&["exec", "app.wasm"]).status.success());
+    assert!(!f.0.join("out").exists());
+    let run = f.run_with_stdin(
+        &[
+            "exec",
+            "app.wasm",
+            "--allow",
+            "console,args",
+            "--allow-env",
+            "PATH",
+            "--allow-read",
+            "source=in",
+            "--allow-write",
+            "report=out",
+            "--",
+            "世界",
+        ],
+        b"line\nAB",
     );
-    assert_eq!(fs::read(f.0.join("app.wasm")).unwrap(), b"existing");
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, "世界\nlineABResult: i32(42)\n".as_bytes());
+    assert_eq!(fs::read_to_string(f.0.join("out")).unwrap(), "héllo");
 }

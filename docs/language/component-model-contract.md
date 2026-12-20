@@ -224,23 +224,32 @@ the host consumes the value. Owned and multi-field payload cases remain gated.
 
 The builder imports only reachable members of the
 [WIT package](../../crates/memobits-host/wit/host.wit) `memobits:host@1.0.0`.
-The runner checks the exact interface version, member, scalar types and
+The runner checks the exact interface version, member, parameter and result types and
 startup grant before instantiation. Unversioned interfaces are rejected.
 Unknown versions fail even when only the patch number differs.
 
 | Interface | Operations in addition to the grant query |
 | --- | --- |
-| console | Write an integer, scalar or byte, read a scalar, flush and check a terminal |
-| args | Count arguments |
-| env, fs-read, fs-write | None |
+| console | Text and byte streams, line and scalar reads, flush and terminal checks |
+| args | Count and read arguments |
+| env, fs-read | Read a named environment value or input snapshot |
+| fs-write | Create, delete, move or rename a granted file |
 | wall, monotonic, random | Unix milliseconds, elapsed nanoseconds and a random u32 respectively |
-| http | Start, poll and close a request through an embedding transport |
+| http | Start, poll, read a body and close a request through an embedding transport |
+| custom | Registered numeric functions with up to 16 parameters and one numeric or Unit result |
 
-Console input preserves CR and LF, uses `0x110000` for EOF and traps on
-invalid or truncated UTF-8. Guest wrappers check optional grants. A denied
-raw I/O call traps before touching the provider. Imports that need guest
-memory (including argument text and HTTP bodies) and custom callbacks fail
-the build before output replacement. Export adapters have separate rules.
+The [host adapter](../../crates/memobits-cli/src/component/hosts.rs) lowers
+strings and byte lists against guest memory. Text inputs use a length lookup
+followed by a copy. Missing values have negative length. The pending console
+line is scoped to the invocation. The guest supplies the destination and
+capacity for each transfer. Canonical return descriptors use the reserved
+prefix of linear memory. Sized console reads accept up to 16 MiB per call.
+Scalar reads preserve CR and LF and use `0x110000` for EOF.
+
+Callback members use `call-x` followed by the lowercase hexadecimal bytes
+of their exact registration name. The runner checks the registry and
+signature before instantiation. Guest wrappers check optional grants.
+Denied raw calls trap before invoking the provider.
 
 ### WASI comparison
 

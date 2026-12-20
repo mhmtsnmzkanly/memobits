@@ -2,6 +2,7 @@
 
 mod abi_helpers;
 mod adapter_emit;
+mod hosts;
 mod list_adapter;
 mod list_shape;
 mod outcome;
@@ -14,7 +15,7 @@ use memobits_resolve::Resolution;
 use std::collections::{BTreeMap, HashMap};
 use wasm_encoder::{
     ComponentBuilder, ComponentExportKind, ComponentTypeRef, ComponentValType, ExportKind,
-    InstanceType, ModuleArg, PrimitiveValType,
+    ModuleArg, PrimitiveValType,
 };
 
 pub struct ComponentError {
@@ -295,31 +296,7 @@ pub fn encode(
     } else {
         Vec::new()
     };
-    use memobits_runner::wit::{self, Scalar};
     use memobits_wasm::abi::ExportPlan;
-    let mut imports_by_module = BTreeMap::<&str, BTreeMap<&str, &wit::Operation>>::new();
-    for payload in wasmparser::Parser::new(0).parse_all(core) {
-        if let wasmparser::Payload::ImportSection(imports) = payload.map_err(|e| e.to_string())? {
-            for import in imports.into_imports() {
-                let import = import.map_err(|e| e.to_string())?;
-                let op = wit::from_core(import.module, import.name).ok_or_else(|| {
-                    format!(
-                        "unsupported component host import '{}.{}'",
-                        import.module, import.name
-                    )
-                })?;
-                if !matches!(import.ty, wasmparser::TypeRef::Func(_))
-                    || imports_by_module
-                        .entry(op.module)
-                        .or_default()
-                        .insert(op.name, op)
-                        .is_some()
-                {
-                    return Err(String::from("unsupported component host import").into());
-                }
-            }
-        }
-    }
     let mut seen = HashMap::new();
     let mut items = Vec::new();
     for (alias, id) in exports {
@@ -624,44 +601,7 @@ pub fn encode(
             data: outcome::marker_tag(adapter).into(),
         });
     }
-    let module = component.core_module_raw(None, core);
-    let host_scalar = |ty| match ty {
-        Scalar::U32 => PrimitiveValType::U32,
-        Scalar::S32 => PrimitiveValType::S32,
-        Scalar::S64 => PrimitiveValType::S64,
-    };
-    let mut arguments = Vec::new();
-    for (module_name, imports) in imports_by_module {
-        let mut interface = InstanceType::new();
-        for (index, op) in (0u32..).zip(imports.values()) {
-            interface
-                .ty()
-                .function()
-                .params(op.param.into_iter().map(|ty| ("value", host_scalar(ty))))
-                .result(
-                    op.result
-                        .map(|ty| ComponentValType::Primitive(host_scalar(ty))),
-                );
-            interface.export(op.member, ComponentTypeRef::Func(index));
-        }
-        let ty = component.type_instance(None, &interface);
-        let interface_name = imports.first_key_value().unwrap().1.interface;
-        let host = component.import(interface_name, ComponentTypeRef::Instance(ty));
-        let mut lowered = Vec::new();
-        for op in imports.values() {
-            let func = component.alias_export(host, op.member, ComponentExportKind::Func);
-            lowered.push((
-                op.name,
-                ExportKind::Func,
-                component.lower_func(None, func, []),
-            ));
-        }
-        arguments.push((
-            module_name,
-            ModuleArg::Instance(component.core_instantiate_exports(None, lowered)),
-        ));
-    }
-    let instance = component.core_instantiate(None, module, arguments);
+    let instance = hosts::instantiate(&mut component, core)?;
     let mut nominal_types = HashMap::new();
     let mut error_type_shapes: HashMap<String, ErrorTypeShape> = HashMap::new();
     if needs_error_type {

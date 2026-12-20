@@ -531,6 +531,7 @@ dependencies = [
  "wasmi",
  "wasmparser 0.263.0",
  "wasmtime",
+ "wat",
  "wit-parser",
 ]
 

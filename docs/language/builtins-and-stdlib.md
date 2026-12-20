@@ -468,8 +468,7 @@ The [guide](../../examples/guide/src/host_services.mb) shows both outcomes.
 Both getters return owned UTF-8 text and require growable allocation.
 An empty value is present. Optional calls add a permission error result
 (code 1). Check `args::Permission::args()` or `env::Permission::env()`
-to inspect the startup grant. Input services currently target native core
-Wasm modules on the CLI profile. See [runner flags](../../crates/memobits-cli/README.md#process-inputs).
+to inspect the startup grant. Input services support native Core and Component artifacts. See [runner flags](../../crates/memobits-cli/README.md#process-inputs).
 
 ### Supported CLI console capabilities (`memobits:console`)
 
@@ -482,7 +481,7 @@ outcome. See the [runnable example](../../examples/topics/optional-console/src/m
 The entry module can also declare the following signatures explicitly.
 Use this form to supply the array length for sized reads and writes.
 The other stream operations below work through `console::` as well.
-The new stream operations target core Wasm with the native CLI provider.
+The native CLI provider supports Core and Component streams.
 See the [Component import limits](component-model-contract.md).
 
 | Import name | `extern fn` declaration | Behavior |

@@ -1,4 +1,4 @@
-//! Wasmtime execution of scalar components with explicitly enabled host imports.
+//! Wasmtime execution of components with explicitly enabled host imports.
 use super::*;
 use wasmtime::component::{
     types::{ComponentItem, Type},
@@ -495,16 +495,29 @@ pub fn run_with_host(
     }
     let mut linker = Linker::new(&engine);
     let session = host.inputs.http_session();
+    let line = std::sync::Arc::new(std::sync::Mutex::new(None));
     for (name, ops) in imports {
         let mut interface = linker
             .instance(name)
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
-        for op in ops {
+        for binding in ops {
+            let op = match binding {
+                component_hosts::Binding::Builtin(op) => op,
+                component_hosts::Binding::Callback(name, function) => {
+                    interface
+                        .func_new(&name, move |_, args, results| {
+                            component_hosts::callback(function.as_ref(), args, results)
+                        })
+                        .map_err(|e| RunError::Instantiate(e.to_string()))?;
+                    continue;
+                }
+            };
+            let line = line.clone();
             let host = host.clone();
             let session = session.clone();
             interface
                 .func_new(op.member, move |_, args, results| {
-                    component_hosts::invoke(&host, session.as_ref(), op, args, results)
+                    component_hosts::invoke(&host, session.as_ref(), &line, op, args, results)
                 })
                 .map_err(|e| RunError::Instantiate(e.to_string()))?;
         }

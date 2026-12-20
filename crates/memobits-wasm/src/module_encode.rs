@@ -1123,6 +1123,8 @@ pub(super) fn encode_frames_traced(
         || file_output
         || console_text_output
         || has_string_input;
+    let import_memory = component_abi
+        && (file_output || console_text_output || has_string_input || console_buffer_io);
     let static_pages = static_layout.pages();
     let memory_pages = if heap_copy_index.is_some() {
         if let Some(heap_pages) = fixed_heap_pages {
@@ -1145,13 +1147,18 @@ pub(super) fn encode_frames_traced(
         } else {
             static_pages
         };
-        memories.memory(MemoryType {
+        let ty = MemoryType {
             minimum: initial_pages,
             maximum: Some(memory_pages),
             memory64: false,
             shared: false,
             page_size_log2: None,
-        });
+        };
+        if import_memory {
+            import_section.import("memobits:adapter", "memory", EntityType::Memory(ty));
+        } else {
+            memories.memory(ty);
+        }
     }
     if has_frames {
         globals.global(
@@ -1240,7 +1247,7 @@ pub(super) fn encode_frames_traced(
         });
         module.section(&tables);
     }
-    if has_memory {
+    if has_memory && !import_memory {
         module.section(&memories);
     }
     if has_frames || has_traps {

@@ -106,7 +106,7 @@ The [raw import matrix](tests/standalone.rs) distinguishes absent services
 from optional denials for all ten native services. Each denied query must
 stay false across calls. Direct calls must trap before accessing memory or
 performing I/O. The [component matrix](../memobits-runtime/src/component_hosts.rs)
-checks every member in the WIT registry. Custom callbacks are core-only.
+checks every member in the WIT registry. Registered numeric callbacks use the same signature checks on both formats.
 
 | Provider | Additional checks |
 | --- | --- |

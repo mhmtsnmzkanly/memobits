@@ -15,7 +15,7 @@ test fn console_writes_follow_the_startup_grant() {
 
 // Streams are stdin (0), stdout (1) and stderr (2). A terminal query
 // describes the current connection, so a redirected run can also return 0.
-// The scalar stream operations also work in versioned Components. See
+// Text, buffers and scalar operations also work in versioned Components. See
 // topics/host-capability for the build command and the required grant.
 test fn console_streams_respect_optional_access() {
     let granted := io::Permission::console();
