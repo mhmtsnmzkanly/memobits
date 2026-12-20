@@ -507,3 +507,31 @@ fn scalar_pass_cost() {
         measure_fuel(&bytes, 0, 6000, env::var_os("MEMOBITS_REVIEW").is_some());
     }
 }
+
+#[test]
+fn comparison_pass_cost() {
+    let project = make_fixture(
+        "stack_size=4096",
+        "fn below(a:i32,b:i32) -> bool { a < b }
+        fn main() -> i32 {
+            var n := 0;
+            loop i in 0..1000 { if below(i,42) { n += 1; } }
+            n
+        }",
+    );
+    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    for flags in [&[][..], &["--inline-comparisons"]] {
+        let bytes = build_with_flags(&project, cli, false, flags);
+        let component = build_with_flags(&project, cli, true, flags);
+        let layout = shape(&bytes);
+        assert!(!layout.grows && layout.memory.is_none());
+        println!(
+            "{flags:?} bytes={} component={} instructions={} functions={}",
+            bytes.len(),
+            component.len(),
+            layout.instructions,
+            layout.functions
+        );
+        measure_fuel(&bytes, 0, 42, env::var_os("MEMOBITS_REVIEW").is_some());
+    }
+}

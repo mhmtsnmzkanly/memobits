@@ -57,10 +57,30 @@ def pass_cost(binary, directory):
                      "--output", str(artifact)], directory, artifact)
 
 
+def comparison_cost(binary, directory):
+    manifest = directory / "project.toml"
+    manifest.write_text("[package]\nname='probe'\n[host.cli]\nentry='app::main'\nstack_size=4096\n")
+    source = directory / "src"
+    source.mkdir()
+    (source / "app.mb").write_text("""
+fn below(a:i32,b:i32) -> bool { a < b }
+fn main() -> i32 {
+    var n := 0;
+    loop i in 0..1000 { if below(i,42) { n += 1; } }
+    n
+}
+""")
+    artifact = directory / "loop.wasm"
+    for flags in ([], ["--inline-comparisons"]):
+        measure([binary, "build", "--project", str(manifest), "--strip", *flags,
+                 "--output", str(artifact)], directory, artifact)
+
+
 def main(binary):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         pass_cost(binary, directory)
+        comparison_cost(binary, directory)
         for project in ["topics/basics", "topics/arrays", "topics/generics-operators",
                         "topics/fixed-list", "topics/core-only", "apps/csv", "apps/regex-dfa"]:
             args = ["--project", f"examples/{project}/project.toml"]

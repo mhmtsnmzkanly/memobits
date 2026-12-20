@@ -353,6 +353,6 @@ pub(crate) fn is_console_read_line(function: &Function) -> bool {
         && function.path.name == "read_line"
 }
 
-pub(crate) fn is_host_import(function: &Function) -> bool {
+pub fn is_host_import(function: &Function) -> bool {
     function.path.module.len() == 2 && function.path.module[0] == HOST_IMPORT_MODULE
 }

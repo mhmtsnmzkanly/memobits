@@ -1,0 +1,143 @@
+//! Inline one non-trapping operation at a time. Never clone a body or
+//! remove a callee, which may also be exported or used as a function value.
+use memobits_ir::{
+    Access, BinaryOp, Function, InstructionKind as Inst, Primitive, Program, Source,
+    TerminatorKind, Type, UseMode,
+};
+
+fn comparison(f: &Function) -> Option<BinaryOp> {
+    if memobits_ir::is_host_import(f) {
+        return None;
+    }
+    let [block] = f.blocks.as_slice() else {
+        return None;
+    };
+    let [x, y] = f.parameter_locals.as_slice() else {
+        return None;
+    };
+    if f.signature.parameters.len() != 2
+        || f.signature
+            .parameters
+            .iter()
+            .any(|p| p.access != Access::Owned || p.ty != Type::Primitive(Primitive::I32))
+        || *f.signature.result != Type::Primitive(Primitive::Bool)
+    {
+        return None;
+    }
+    let [capture, result] = block.instructions.as_slice() else {
+        return None;
+    };
+    let Inst::Capture(input) = capture.kind else {
+        return None;
+    };
+    let Inst::Binary { op, left, right } = result.kind else {
+        return None;
+    };
+    let TerminatorKind::Return(Some(output)) = block.terminator.kind else {
+        return None;
+    };
+    if input.source != Source::Local(*x)
+        || left.source != Source::Value(capture.output?)
+        || right.source != Source::Local(*y)
+        || output.source != Source::Value(result.output?)
+    {
+        return None;
+    }
+    use BinaryOp::*;
+    matches!(
+        op,
+        Less | LessEqual | Greater | GreaterEqual | Equal | NotEqual
+    )
+    .then_some(op)
+}
+
+// A return path to this block is a static hint of repeated execution.
+// Give up on large cycles to bound compile time independently of CFG depth.
+fn in_loop(f: &Function, origin: usize) -> bool {
+    let mut seen = vec![origin];
+    let mut next = 0;
+    let mut budget = 64;
+    while next < seen.len() {
+        let Some(block) = f.blocks.get(seen[next]) else {
+            return false;
+        };
+        next += 1;
+        for edge in block.terminator.kind.edges() {
+            if budget == 0 {
+                return false;
+            }
+            budget -= 1;
+            let id = edge.target.0 as usize;
+            if id == origin {
+                return true;
+            }
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+    }
+    false
+}
+
+struct Site {
+    function: usize,
+    block: usize,
+    instruction: usize,
+    replacement: Inst,
+}
+
+fn candidates(program: &Program, limit: usize) -> Vec<Site> {
+    let mut sites = Vec::new();
+    for (function, f) in program.functions.iter().enumerate() {
+        for (block, b) in f.blocks.iter().enumerate() {
+            let mut repeated = false;
+            for (instruction, inst) in b.instructions.iter().enumerate() {
+                let Inst::Call { callee, arguments } = &inst.kind else {
+                    continue;
+                };
+                let Source::Function(id) = callee.source else {
+                    continue;
+                };
+                let [left, right] = arguments.as_slice() else {
+                    continue;
+                };
+                let Some(op) = program.functions.get(id.0 as usize).and_then(comparison) else {
+                    continue;
+                };
+                if !repeated && !in_loop(f, block) {
+                    break;
+                }
+                repeated = true;
+                // Argument evaluation and captures already precede the call.
+                let mut left = *left;
+                let mut right = *right;
+                left.mode = UseMode::Read;
+                right.mode = UseMode::Read;
+                sites.push(Site {
+                    function,
+                    block,
+                    instruction,
+                    replacement: Inst::Binary { op, left, right },
+                });
+                if sites.len() == limit {
+                    return sites;
+                }
+            }
+        }
+    }
+    sites
+}
+
+/// Test applicability without cloning or mutating the input.
+pub fn has_inline_candidate(program: &Program) -> bool {
+    !candidates(program, 1).is_empty()
+}
+
+/// Replace at most 32 calls with one comparison each. Requires verified IR.
+/// No new locals, stack frame, source spans or transitive calls are introduced.
+pub fn inline_comparisons(program: &mut Program) {
+    for site in candidates(program, 32) {
+        program.functions[site.function].blocks[site.block].instructions[site.instruction].kind =
+            site.replacement;
+    }
+}

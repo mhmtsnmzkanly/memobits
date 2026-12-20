@@ -10,6 +10,7 @@ mod program;
 mod type_queries;
 mod types;
 mod validate;
+pub use validate::is_host_import;
 
 pub use heap_strings::HeapStrings;
 pub use ids::{

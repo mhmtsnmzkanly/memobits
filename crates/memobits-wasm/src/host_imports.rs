@@ -10,7 +10,7 @@ pub(crate) const PACKAGE_MODULE_PREFIX: &str = "memobits:package:";
 /// The `(module, name)` of a host import function.
 pub(crate) fn host_import(function: &Function) -> Option<(&str, &str)> {
     let module = function.path.module.as_slice();
-    if module.len() == 2 && module[0] == memobits_ir::HOST_IMPORT_MODULE {
+    if memobits_ir::is_host_import(function) {
         Some((module[1].as_str(), function.path.name.as_str()))
     } else {
         None

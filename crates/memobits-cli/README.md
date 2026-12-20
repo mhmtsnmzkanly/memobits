@@ -67,12 +67,14 @@ report successful completion of their implemented subset, not a proof of safety
 for every possible language feature.
 The ownership commands check owned `String` transfers and internal loans.
 
-Two experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
+Experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
 `--fold-constants` evaluates safe operations on literal `i32` values.
 `--dead-code` prunes constant branches and unused literals in scalar
-functions. When both are selected, folding runs first regardless of flag
-order. Both default to off and are unavailable with `--tests`. Dependency
-artifacts retain their own build settings.
+functions. `--inline-comparisons` replaces direct calls to small `i32`
+comparison helpers in loops. The order is folding, pruning, then inlining
+regardless of flag order. All default to off and are unavailable with
+`--tests`. Dependency builds omit the flags. Optimized code can consume
+a different amount of fuel.
 
 `mb build [--project PATH] [--lib] [--output PATH]` lowers the selected
 application entry or library exports to WebAssembly. The implemented subset

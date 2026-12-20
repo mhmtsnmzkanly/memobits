@@ -370,3 +370,36 @@ clone and verification at every boundary. Median peak RSS stayed within
 basics and variable compiler cost do not justify a default change.
 Use the [quiet runner](../../.github/workflows/compiler-probes.yml) for
 raw compiler samples and warmed release execution measurements.
+
+## Direct loop comparisons
+
+`mb build --inline-comparisons` targets direct calls inside a small
+control-flow cycle. The [selector](../../crates/memobits-compiler/src/passes/inline.rs)
+looks for a path back to the call block within 64 edge visits. This
+approximates repeated execution without collecting a profile. Up to 32
+calls per program can become comparisons. Only single-block helpers that
+compare two owned `i32` parameters in order and return the boolean qualify.
+There is no body expansion, recursive application, new local or frame.
+The caller keeps argument evaluation, source spans and the result ID.
+Imports, indirect calls, recursive helpers and trapping bodies stay calls.
+The backend can omit a helper only when no other use or export needs it.
+
+The [comparison_pass_cost probe](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+counts indices below 42 over 1,000 iterations with a 4 KiB stack setting.
+Both engines returned 42 with zero linear memory. The two unused parameter
+locations disappear with the private helper. The [CLI test](../../crates/memobits-cli/tests/optimization.rs)
+checks the output order and the location of a division failure in a
+later argument.
+
+| Selection | Core / Component bytes | Instructions | Functions | Wasmi fuel | Wasmtime fuel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Disabled | 566 / 622 | 204 | 2 | 209248 | 153860 |
+| Inlining | 500 / 556 | 180 | 1 | 188842 | 135860 |
+
+The [debug compiler probe](tools/compiler_baseline.py) builds the same loop
+under a different package name. In ten local trials after three warmups on
+one Linux CPU, median time rose from 6.86 ms (6.30–7.59) to 8.51 ms
+(7.31–11.43), including the extra validation. Median peak RSS was
+27,408 and 27,468 KiB respectively. Keep this narrow pass opt-in. The
+cost of validating the entire program for a single replacement still
+matters for larger applications.

@@ -41,6 +41,7 @@ pub(super) fn project_command(
     let mut tests = false;
     let mut component_output = false;
     let mut strip = false;
+    let mut inline = false;
     let mut fold = false;
     let mut prune = false;
     let mut output = None;
@@ -77,6 +78,10 @@ pub(super) fn project_command(
             set_flag(&mut locked, "--locked")?;
             continue;
         }
+        if arg == "--inline-comparisons" && command == "build" {
+            set_flag(&mut inline, "--inline-comparisons")?;
+            continue;
+        }
         if arg == "--fold-constants" && command == "build" {
             set_flag(&mut fold, "--fold-constants")?;
             continue;
@@ -107,7 +112,7 @@ pub(super) fn project_command(
         }
         take_project(&mut selected, &mut args)?;
     }
-    if tests && (fold || prune) {
+    if tests && (fold || prune || inline) {
         return Err(CliError::usage(
             "compiler passes cannot be combined with --tests",
         ));
@@ -238,6 +243,10 @@ pub(super) fn project_command(
                 .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(project, &result, &program, library)?;
             let options = backend_options(project, &program, &exports)?;
+            let mut passes = memobits_compiler::passes::select_scalar(&program, fold, prune);
+            if inline && memobits_compiler::passes::has_inline_candidate(&program) {
+                passes.push(memobits_compiler::passes::inline_comparisons);
+            }
             let bytes = compile_with_locations(
                 &program,
                 &exports,
@@ -245,7 +254,7 @@ pub(super) fn project_command(
                 &result,
                 library,
                 component_output,
-                &memobits_compiler::passes::select_scalar(&program, fold, prune),
+                &passes,
             )?;
             // `--strip` drops the trap location table; traps then report
             // without a source location.

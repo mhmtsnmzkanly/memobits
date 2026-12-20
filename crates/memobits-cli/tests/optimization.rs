@@ -67,11 +67,50 @@ fn main() -> i32 { show("a".concat("b")) + show("c") }"#,
 #[test]
 fn pass_selection_rejects_duplicates_and_test_builds() {
     let f = Fixture::new("pass-options");
-    for flag in ["--fold-constants", "--dead-code"] {
+    for flag in ["--fold-constants", "--dead-code", "--inline-comparisons"] {
         for other in [flag, "--tests"] {
             let result = f.run(&["build", flag, other]);
             assert!(!result.status.success());
             assert!(String::from_utf8_lossy(&result.stderr).contains(other));
+        }
+    }
+}
+
+#[test]
+fn inlining_keeps_argument_order_and_failing_argument_location() {
+    let f = Fixture::new("inline-order");
+    f.write("project.toml", "[package]\nname='inline-order'\n[host.cli]\nentry='app::main'\npermissions.required=['console']\nstack_size=4096\n");
+    for divisor in [1, 0] {
+        f.write(
+            "src/app.mb",
+            format!(
+                r#"
+extern fn write_i32(n:i32);
+fn record(n:i32) -> i32 {{ write_i32(n); n }}
+fn below(n:i32,limit:i32) -> bool {{ n < limit }}
+fn main() -> i32 {{
+    let divisor := {divisor};
+    var n := 0;
+    loop i in 0..3 {{
+        if below(record(i),record(2) / divisor) {{ n += 21; }}
+    }}
+    n
+}}"#
+            ),
+        );
+        for engine in if cfg!(feature = "wasmtime") {
+            &["run", "exec"][..]
+        } else {
+            &["run"][..]
+        } {
+            let run = |flags: &[&str]| {
+                let build = f.run(flags);
+                assert!(build.status.success(), "{build:?}");
+                f.run(&[engine, &f.app_path(), "--allow", "console"])
+            };
+            let baseline = run(&["build"]);
+            assert_eq!(baseline.status.success(), divisor != 0, "{baseline:?}");
+            assert_eq!(baseline, run(&["build", "--inline-comparisons"]));
         }
     }
 }

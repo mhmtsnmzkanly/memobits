@@ -169,3 +169,35 @@ fn selecting_scalar_passes_skips_unchanged_programs() {
     assert_eq!(passes::select_scalar(&arithmetic, true, true).len(), 2);
     assert!(passes::select_scalar(&arithmetic, false, true).is_empty());
 }
+
+#[test]
+fn loop_comparisons_inline_without_duplicating_operands_or_changing_exports() {
+    let program = lower("fn main() -> i32 { var total := 0; loop i in 0..1000 { if below(i,42) { total += 1; } } total } fn below(x:i32,y:i32) -> bool { x < y }");
+    assert!(passes::has_inline_candidate(&program));
+    let mut imported = program.clone();
+    imported.functions[1].path.module = vec![
+        memobits_ir::HOST_IMPORT_MODULE.into(),
+        "memobits:package:comparison".into(),
+    ];
+    assert!(!passes::has_inline_candidate(&imported));
+    let baseline = emit(&program, &[]).unwrap();
+    let optimized = emit(&program, &[passes::inline_comparisons]).unwrap();
+    assert!(optimized.bytes.len() <= baseline.bytes.len());
+    // Reachability drops the now unused helper. Its two i32 parameters
+    // each reserve a location but neither needs a run-time guard.
+    let mut sites = optimized.trap_sites;
+    sites.extend([program.functions[1].span; 2]);
+    assert_eq!(sites, baseline.trap_sites);
+    let mut rewritten = program.clone();
+    passes::inline_comparisons(&mut rewritten);
+    assert!(!passes::has_inline_candidate(&rewritten));
+    assert_eq!(rewritten.functions[1], program.functions[1]);
+    assert_eq!(rewritten.functions[0].values, program.functions[0].values);
+    for source in [
+        "fn main() -> i32 { if below(1,2) { 42 } else { 0 } } fn below(x:i32,y:i32) -> bool { x < y }",
+        "fn main() -> i32 { loop i in 0..42 { if below(i,2) { return i; } } 0 } fn below(x:i32,y:i32) -> bool { below(x,y) }",
+        "fn main() -> i32 { loop i in 0..42 { if below(i,2) { return i; } } 0 } fn below(x:i32,y:i32) -> bool { x / y < 42 }",
+    ] {
+        assert!(!passes::has_inline_candidate(&lower(source)));
+    }
+}
