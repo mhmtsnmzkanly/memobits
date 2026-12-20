@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with G1. A planned feature needs an
+Work in order from G through L. Start with G2a. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -18,7 +18,7 @@ ships. Check the [inventory](language/feature-inventory.md) and
 
 ### G · Language gaps and ergonomics
 
-- [ ] G1 · Decide the [loop counter proposal](#loop-counter-proposal).
+- [x] G1 · Read-only `loop_counter` in [loop bodies](language/rules.md#6-control-flow-and-patterns).
 - [ ] G2 · Review limitations in aggregate moves, temporary loans, closures
   and generic inference against runnable applications. Separate bugs from
   intentional restrictions. Start with the [regression queue](#regression-queue).
@@ -69,56 +69,6 @@ validation. Never silence a validator failure by weakening ownership checks.
   ownership reviews for implicit copying, destructors, dereferencing and
   custom `?` propagation, including traps and host resource cleanup.
   No proposal here authorizes changes to assignment or short-circuiting.
-
-#### Loop counter proposal
-
-The proposed keyword `loop_counter` exposes a read-only iteration count
-inside a loop body. Use it when the source value and the iteration count
-differ, or when a loop has no collection index. Today a manual counter
-needs an update on every path, including paths with `continue`.
-The following details are proposed for G1 review.
-
-```memobits
-// Proposed syntax. This is not an executable guide test yet.
-loop value in 3..=9 step 3 reversed {
-    // (value, loop_counter) is (9, 0), (6, 1), (3, 2).
-    let ordinal := loop_counter;
-    if value == 6 { continue; }
-    assert(ordinal == loop_counter);
-}
-```
-
-- Start at zero on the first body entry. Advance once per subsequent
-  entry. Multiple reads, including reads in a call, see the same value.
-  A `continue` counts the current iteration. A failed condition, exhausted
-  input or failed binding never enters the body. A `break` has no extra step.
-- Apply the rule to unconditional, conditional, pattern, range and
-  collection loops and comprehensions. Count body entries independently
-  of the source index, step, direction and number of values emitted.
-- Resolve to the innermost enclosing loop body. A nested loop starts
-  fresh each time, and the outer counter is visible again after it.
-  A labelled jump advances only the loop whose body is entered next.
-- Each read produces a copyable unsigned scalar. Reading it creates no
-  loan on the loop, iterable or element. It may be passed, stored, compared
-  or returned even during an active loan. Existing loans on other values
-  still apply. Reject assignment, increment and taking a reference to the
-  counter itself. For a closure, bind a snapshot to an ordinary local first.
-- Reject use outside a loop body or across a function boundary. Preserve
-  existing uses of the spelling as an identifier until the compatibility
-  policy is decided. Compare a contextual keyword with reserving the name.
-- Proposed type is `u32`, matching indexed iteration. Decide whether long
-  running loops require `u64`. Use checked overflow on entry to the first
-  unrepresentable iteration. Emit no counter or overflow check for a loop
-  without reads. Test the boundary with a seeded lowering fixture.
-
-For a borrowing example, pass `loop_counter` as a second argument alongside
-`state.share()`. Only the first argument should create a loan. A caller
-can store the number after the iteration without extending the state loan.
-
-Test nested loops, labelled `continue`, early exit, empty input, repeated
-reads, active mutable loans, invalid writes and closure boundaries.
-Compare source and standalone runs on both engines. Keep
-`loop index, item in items` available for explicit source positions.
 
 ### H · Compiler, parser and IR architecture
 

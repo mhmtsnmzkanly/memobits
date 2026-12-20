@@ -567,6 +567,16 @@ impl Parser {
                     self.advance();
                     ExprKind::Bool(s == "true")
                 }
+                TokenKind::Word(s) if s == "loop_counter" => {
+                    if self.loop_labels.is_empty() {
+                        return self
+                            .fail("loop_counter requires an enclosing loop body in this function");
+                    }
+                    self.counter_used = true;
+                    let span = self.current().span;
+                    self.advance();
+                    super::counter::read(span, self.active_counter)
+                }
                 TokenKind::Word(_) => {
                     let (path, type_arguments) = if self.generic_struct_literal_ahead() {
                         let ty = self.ty()?;

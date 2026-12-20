@@ -616,3 +616,35 @@ test fn numeric_type_constants() {
     let full := match 255u8 { u8::MAX => true, _ => false };
     assert(full);
 }
+
+fn record_entry(total: share u32, entry: u32) {
+    total += entry;
+}
+
+test fn loop_counter_counts_body_entries() {
+    var total := 0u32;
+    loop outer: n in 3..=9 step 3 reversed {
+        let entry: u32 = loop_counter;
+        assert(entry == ((9 - n) as u32) / 3);
+        record_entry(total.share(), loop_counter);
+        loop {
+            assert(loop_counter == 0);
+            if n == 6 { continue outer; }
+            break;
+        }
+        assert(loop_counter == entry);
+    }
+    assert(total == 3);
+    loop if total > 0 {
+        assert(loop_counter == 3 - total);
+        total--;
+    }
+    var values: List<u32> = [loop n in 0..4 {
+        if n == 1 { continue; }
+        loop_counter
+    }];
+    assert(values.len() == 3);
+    loop let Some(value) := values.pop() {
+        if value == 0 { assert(loop_counter == 2); }
+    }
+}

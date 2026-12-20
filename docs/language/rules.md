@@ -322,6 +322,16 @@ and quoted strings to locals before interpolating them.
   iteration), `loop i in a..b` / `a..=b` (bounds evaluated once, in order),
   and `loop x in collection`. `break` and `continue` work in all forms.
   There is no `while`.
+- The reserved expression `loop_counter` reads the zero-based `u32` ordinal
+  of the innermost loop body in the current function, including pattern
+  loops and comprehensions. Each entry counts once, even on `continue`.
+  A failed test or binding never enters the body. A nested loop starts
+  fresh and leaves the outer ordinal unchanged. The header is outside
+  its own body. Direction, step and source index do not affect counting.
+  Reads produce independent values without borrowing the iterable or
+  element. Assignment, increment and direct borrowing are invalid.
+  Capture a local snapshot in a closure. When used, the counter traps
+  on entry after `u32::MAX`. Unused counters generate no instructions.
 - A bounded integer range is an inline value. `a..b` constructs
   `Range<T>` (exclusive end) and `a..=b` constructs `RangeInclusive<T>`
   (inclusive end). Each has public `start` and `end` fields of type `T`

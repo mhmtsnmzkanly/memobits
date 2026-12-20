@@ -1,3 +1,4 @@
+mod counter;
 mod exprs;
 mod lists;
 mod patterns;
@@ -39,6 +40,9 @@ fn parse_tokens(
         pos: 0,
         no_struct: false,
         loop_labels: Vec::new(),
+        counter_used: false,
+        next_counter: 0,
+        active_counter: 0,
         label_spans: Vec::new(),
         coalescing: Vec::new(),
         diagnostics: lexed.diagnostics,
@@ -50,6 +54,7 @@ fn parse_tokens(
     };
     let mut items = Vec::new();
     while !p.eof() {
+        p.next_counter = 0;
         let before = p.pos;
         let start = p.current().span;
         match p.item() {
@@ -123,6 +128,9 @@ pub(crate) struct Parser {
     /// A following brace starts a control-flow block. Struct literals need parentheses.
     pub(crate) no_struct: bool,
     loop_labels: Vec<Option<(String, Span)>>,
+    counter_used: bool,
+    next_counter: usize,
+    active_counter: usize,
     /// First token of each infix ?? for the formatter.
     coalescing: Vec<usize>,
     label_spans: Vec<(Span, Option<Span>)>,
@@ -228,6 +236,7 @@ impl Parser {
                 | "share"
                 | "return"
                 | "loop"
+                | "loop_counter"
                 | "break"
                 | "continue"
                 | "if"
@@ -389,6 +398,9 @@ mod warning_channel_tests {
             pos: 0,
             no_struct: false,
             loop_labels: Vec::new(),
+            counter_used: false,
+            next_counter: 0,
+            active_counter: 0,
             label_spans: Vec::new(),
             coalescing: Vec::new(),
             diagnostics: lexed.diagnostics,

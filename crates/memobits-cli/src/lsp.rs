@@ -1049,6 +1049,7 @@ impl Server {
             "else",
             "match",
             "loop",
+            "loop_counter",
             "for",
             "in",
             "return",

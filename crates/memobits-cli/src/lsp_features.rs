@@ -51,6 +51,7 @@ fn keyword(name: &str) -> bool {
             | "share"
             | "return"
             | "loop"
+            | "loop_counter"
             | "break"
             | "continue"
             | "if"

@@ -302,6 +302,12 @@ position it can use after the read ends. The list stays in the same order
 between lookup and update. Inserting or removing tasks here could invalidate
 that position. The `else` branch exits before indexing when the search fails.
 
+Use `loop_counter` when you need the number of previous body entries.
+For `loop n in 3..=9 step 3 reversed`, the values are 9, 6, 3 and the
+ordinals are 0, 1, 2. A skipped entry still counts. Read it alongside
+a shared argument without borrowing either the element or the collection.
+See the [tested example](../../examples/guide/src/numbers.mb).
+
 **Exercise after section 4.** Add an `undo` command that reopens the most
 recently completed task. Decide how to represent completion order if users
 can eventually choose a task by name. Test the empty history first.

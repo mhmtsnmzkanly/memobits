@@ -114,7 +114,8 @@ use super::{PResult, Parser};
 impl Parser {
     pub(super) fn comprehension(&mut self) -> PResult<ExprKind> {
         let start = self.current().span.start;
-        let (Some(mut statement), _) = self.statement(&mut Vec::new())? else {
+        let mut steps = Vec::new();
+        let (Some(mut statement), _) = self.statement(&mut steps)? else {
             return self.fail("expected a comprehension loop");
         };
         let body = match &mut statement.kind {
@@ -126,6 +127,9 @@ impl Parser {
         };
         body.statements.push(push(*value));
         self.expect("]")?;
-        Ok(builder(self.span(start), std::iter::once(statement)))
+        Ok(builder(
+            self.span(start),
+            steps.into_iter().chain([statement]),
+        ))
     }
 }

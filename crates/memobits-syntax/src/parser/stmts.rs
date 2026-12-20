@@ -182,11 +182,25 @@ impl Parser {
         self.expect(")")?;
         Ok(elements)
     }
-    fn loop_body(&mut self, label: Option<(String, Span)>) -> PResult<Block> {
+    fn loop_body(
+        &mut self,
+        statements: &mut Vec<Statement>,
+        label: Option<(String, Span)>,
+    ) -> PResult<Block> {
         self.loop_labels.push(label);
+        let outer = std::mem::take(&mut self.counter_used);
+        let id = self.next_counter;
+        self.next_counter += 1;
+        let previous = std::mem::replace(&mut self.active_counter, id);
         let body = self.block();
         self.loop_labels.pop();
-        body
+        self.active_counter = previous;
+        let used = std::mem::replace(&mut self.counter_used, outer);
+        let mut body = body?;
+        if used {
+            super::counter::instrument(statements, &mut body, id);
+        }
+        Ok(body)
     }
 
     fn jump_depth(&mut self) -> PResult<usize> {
@@ -375,10 +389,10 @@ impl Parser {
                 None
             };
             if self.at("{") {
-                StatementKind::Loop(self.loop_body(label)?)
+                StatementKind::Loop(self.loop_body(statements, label)?)
             } else if let Some((pattern, mutable)) = self.conditional_pattern()? {
                 let scrutinee = Box::new(self.before_block()?);
-                let success = self.loop_body(label)?;
+                let success = self.loop_body(statements, label)?;
                 let span = self.span(start);
                 // Match inside the loop so continue evaluates the next value
                 // and a failed pattern breaks only this loop.
@@ -409,7 +423,7 @@ impl Parser {
                 self.no_struct = saved;
                 StatementKind::LoopIf {
                     condition: condition?,
-                    body: self.loop_body(label)?,
+                    body: self.loop_body(statements, label)?,
                 }
             } else {
                 let first_span = self.current().span;
@@ -451,7 +465,7 @@ impl Parser {
                             inclusive,
                             step,
                             reversed,
-                            body: self.loop_body(label)?,
+                            body: self.loop_body(statements, label)?,
                         }
                     }
                     items => StatementKind::ForEach {
@@ -460,7 +474,7 @@ impl Parser {
                         items,
                         step,
                         reversed,
-                        body: self.loop_body(label)?,
+                        body: self.loop_body(statements, label)?,
                     },
                 }
             }
