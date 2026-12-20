@@ -4,12 +4,13 @@ use wasmtime::{
     Caller, Config, Engine, ExternType, Func, Linker, Memory, Module, Store, Trap, Val, ValType,
 };
 
-pub fn run_with_capabilities(
+pub fn run_with_host(
     bytes: &[u8],
     export: &str,
     options: &RunOptions,
-    capabilities: &[HostCapability],
+    host: &Host,
 ) -> Result<RunValue, RunError> {
+    let capabilities = &host.capabilities;
     let bundled = memobits_package_abi::bundled_dependencies(bytes)
         .map_err(|error| RunError::Validate(error.to_string()))?;
     let bundled_exports = bundled
@@ -30,7 +31,7 @@ pub fn run_with_capabilities(
     let engine = Engine::new(&config).map_err(|e| RunError::Instantiate(e.to_string()))?;
     let module = Module::new(&engine, bytes).map_err(|e| RunError::Validate(e.to_string()))?;
     for import in module.imports() {
-        let enabled = console_import_enabled(&import, capabilities)
+        let enabled = provider_import_enabled(&import, host)
             || (matches!(import.ty(), ExternType::Func(_))
                 && bundled_exports
                     .get(import.module())
@@ -89,6 +90,7 @@ pub fn run_with_capabilities(
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
     }
     let mut linker = Linker::new(&engine);
+    link_inputs!(linker, host, wasmtime::Error::msg, mut);
     link_console_permission!(
         linker,
         capabilities,
@@ -261,7 +263,7 @@ pub fn run_with_capabilities(
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, capabilities)?;
+    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, host)?;
     let instance = linker.instantiate(&mut store, &module).map_err(|e| {
         if e.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
             RunError::FuelExhausted
@@ -336,7 +338,7 @@ fn instantiate_package_dependencies(
     store: &mut Store<()>,
     linker: &mut Linker<()>,
     dependencies: &[memobits_package_abi::BundledDependency],
-    capabilities: &[HostCapability],
+    host: &Host,
 ) -> Result<(), RunError> {
     let mut pending = dependencies
         .iter()
@@ -347,12 +349,11 @@ fn instantiate_package_dependencies(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for (dependency, module) in &pending {
-        if module
-            .imports()
-            .any(|import| import.module() == console::MODULE)
-        {
-            check_dependency_console(dependency, capabilities)?;
-        }
+        check_dependency_policy(
+            dependency,
+            module.imports().map(|import| import.module()),
+            host,
+        )?;
     }
     let known_exports = dependencies
         .iter()
@@ -371,8 +372,8 @@ fn instantiate_package_dependencies(
     while !pending.is_empty() {
         let ready = pending.iter().position(|(dependency, module)| {
             module.imports().all(|import| {
-                if import.module() == console::MODULE {
-                    return console_import_enabled(&import, capabilities);
+                if is_provider(import.module()) {
+                    return provider_import_enabled(&import, host);
                 }
                 known_exports
                     .get(import.module())
@@ -384,7 +385,7 @@ fn instantiate_package_dependencies(
         let Some(index) = ready else {
             let (dependency, module) = &pending[0];
             if let Some(import) = module.imports().find(|import| {
-                import.module() != console::MODULE && !known_exports.contains_key(import.module())
+                !is_provider(import.module()) && !known_exports.contains_key(import.module())
             }) {
                 return Err(RunError::UnsupportedImport {
                     module: import.module().into(),
@@ -1802,20 +1803,18 @@ fn release_borrowed_package_inputs(
     Ok(())
 }
 
-fn console_import_enabled(
-    import: &wasmtime::ImportType<'_>,
-    capabilities: &[HostCapability],
-) -> bool {
+fn provider_import_enabled(import: &wasmtime::ImportType<'_>, host: &crate::Host) -> bool {
     let ExternType::Func(ty) = import.ty() else {
         return false;
     };
-    import.module() == console::MODULE
-        && console::accepts_import(
-            capabilities,
-            import.name(),
-            ty.params().len(),
-            ty.results().len(),
-        )
+    let shape = (ty.params().len(), ty.results().len());
+    let enabled = if import.module() == console::MODULE {
+        console::accepts_import(&host.capabilities, import.name(), shape.0, shape.1)
+    } else {
+        host.inputs
+            .accepts(import.module(), import.name(), shape.0, shape.1)
+    };
+    enabled
         && ty.params().all(|ty| matches!(ty, ValType::I32))
         && ty.results().all(|ty| matches!(ty, ValType::I32))
 }
@@ -1852,7 +1851,7 @@ mod tests {
     #[test]
     fn bundled_binary_function_imports_run_through_wasmtime() {
         assert_eq!(
-            run_with_capabilities(
+            crate::exec_with_capabilities(
                 &crate::tests::bundled_package_guest(),
                 "main",
                 &RunOptions::default(),
@@ -1866,15 +1865,15 @@ mod tests {
         let bytes = scalar_guest();
         let options = RunOptions::default();
         assert_eq!(
-            run_with_capabilities(&bytes, "main", &options, &[]),
+            crate::exec_with_capabilities(&bytes, "main", &options, &[]),
             super::super::run_with(&bytes, "main", &options)
         );
         assert_eq!(
-            run_with_capabilities(&bytes, "missing", &options, &[]),
+            crate::exec_with_capabilities(&bytes, "missing", &options, &[]),
             super::super::run_with(&bytes, "missing", &options)
         );
         assert!(matches!(
-            run_with_capabilities(b"not wasm", "main", &options, &[]),
+            crate::exec_with_capabilities(b"not wasm", "main", &options, &[]),
             Err(RunError::Validate(_))
         ));
         assert!(matches!(
@@ -1882,7 +1881,7 @@ mod tests {
             Err(RunError::Validate(_))
         ));
         assert_eq!(
-            run_with_capabilities(&bytes, "main", &RunOptions { fuel: None }, &[]),
+            crate::exec_with_capabilities(&bytes, "main", &RunOptions { fuel: None }, &[]),
             Ok(RunValue::I32(42))
         );
     }

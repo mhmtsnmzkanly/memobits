@@ -785,6 +785,13 @@ setting, including operations that allocate. The alloc layer requires
   `--allow all`. A required capability without a grant stops execution
   before the guest starts. The [header](artifact-header.md) carries requests.
   The JSON locator carries paths and hashes.
+- [Process inputs](builtins-and-stdlib.md#process-inputs) are immutable
+  UTF-8 snapshots for the CLI target. Request `args` and `env` separately.
+  Only tokens after `--` are guest arguments. Grant them with `--allow args`.
+  Each `--allow-env NAME` grants one exact key. Even `--allow all` requires
+  explicit environment names. Invalid UTF-8 in selected inputs stops startup.
+  A missing entry returns `None`, an empty entry returns `Some("")`, and an
+  ungranted optional service returns a permission error.
 - The [native console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole)
   writes UTF-8 to stdout with `write_str` and stderr with `write_error`.
   Both flush immediately. Raw stdout writes accept one byte with

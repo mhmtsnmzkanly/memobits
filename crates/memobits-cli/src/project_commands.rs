@@ -428,7 +428,7 @@ pub(super) fn project_command(
             output,
             "Host profile: {}{}",
             host.profile.as_deref().unwrap_or("<missing>"),
-            if host.imports().is_empty() {
+            if host.permissions.required.is_empty() && host.permissions.optional.is_empty() {
                 " (import-free)"
             } else {
                 ""

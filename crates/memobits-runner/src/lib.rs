@@ -1,4 +1,6 @@
 //! Artifact loading and startup policy shared by the compiler CLI and the standalone runner.
+mod launch;
+pub use launch::Launch;
 use memobits_host::HostCapability;
 use memobits_package_abi::artifact::{digest, Header, Kind, MAX_LOCATOR_BYTES};
 use serde::{Deserialize, Serialize};

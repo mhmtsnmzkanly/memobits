@@ -26,3 +26,7 @@ Run from the workspace root.
 cargo test --locked -p memobits-host
 cargo test --locked -p memobits-cli --test host_capability_cli --test host_text_io_cli
 ```
+
+The [input provider](src/inputs.rs) reads immutable argument and environment
+snapshots supplied by the [runner](../memobits-runner/src/launch.rs).
+Lookup and copy each take the key, so calls can interleave across modules.

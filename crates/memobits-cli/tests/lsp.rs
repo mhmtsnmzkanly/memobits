@@ -45,7 +45,7 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
         .contains("Start the Language Server Protocol over stdio"));
     fixture.write(
         "project.toml",
-        "[package]\nname='lsp-demo'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n\
+        "[package]\nname='lsp-demo'\n[host.cli]\nentry='main::main'\npermissions.required=['console','args']\n\
          [dependencies.geometry]\ntype='source'\npath='geometry'\nimport=['api::answer']\n",
     );
     fixture.write(
@@ -55,7 +55,7 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
     );
     fixture.write("geometry/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let module_only_source =
-        "use geometry; use host::console as io;\nfn call() -> i32 { geometry::answer() }\n";
+        "use geometry; use host::console as io; use host::args as argv;\nfn call() -> i32 { geometry::answer() }\n";
     fixture.write("src/module_only.mb", module_only_source);
     fixture.write("src/lib.mb", "pub fn answer() -> i32 { true }\n");
     fixture.write("src/other.mb", "pub fn answer() -> i32 { 7 }\n");
@@ -328,6 +328,9 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
         .iter()
         .any(|item| item["label"] == "answer"));
     let console_items = module_completion["result"]["items"].as_array().unwrap();
+    assert!(console_items
+        .iter()
+        .any(|item| item["label"] == "argv::get"));
     assert!(console_items
         .iter()
         .any(|item| item["label"] == "io::write_str"));

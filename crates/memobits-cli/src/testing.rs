@@ -8,7 +8,7 @@ use super::outcome::{CommandOutcome, CommandReport};
 use super::permissions::Grants;
 use super::test_report::TestReport;
 use memobits_project::{PackageGraph, Project};
-use memobits_runtime::HostCapability;
+use memobits_runtime::Host;
 use std::ffi::OsString;
 
 /// Run every test export of `bytes` whose qualified name contains `filter`,
@@ -17,7 +17,7 @@ fn run_test_artifact(
     bytes: &[u8],
     filter: Option<&str>,
     options: &memobits_runtime::RunOptions,
-    capabilities: &[HostCapability],
+    capabilities: &Host,
 ) -> CliResult<CommandReport> {
     let mut tests: Vec<(String, String)> = memobits_runtime::exported_functions(bytes)
         .map_err(runtime_error)?
@@ -33,8 +33,7 @@ fn run_test_artifact(
     tests.retain(|(name, _)| filter.is_none_or(|filter| name.contains(filter)));
     let mut report = TestReport::new(total - tests.len());
     for (name, export) in tests {
-        let failure =
-            memobits_runtime::run_with_capabilities(bytes, &export, options, capabilities).err();
+        let failure = memobits_runtime::run_with_host(bytes, &export, options, capabilities).err();
         report.record(name, failure);
     }
     Ok(CommandReport::Test(report))

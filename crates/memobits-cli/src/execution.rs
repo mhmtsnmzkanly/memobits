@@ -90,7 +90,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
             }
             if arg != "--entry" {
                 return Err(CliError::usage(format!(
-                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --exit-code, --fuel, and --no-fuel-limit",
+                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --allow-env, --, --exit-code, --fuel, and --no-fuel-limit",
                     arg.to_string_lossy()
                 )));
             }
@@ -109,13 +109,12 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         let capabilities = grants.resolve(project.as_ref(), header.as_ref())?;
         #[cfg(feature = "wasmtime")]
         let result = if exec {
-            memobits_runtime::exec_with_capabilities(&bytes, &entry, &run_options, &capabilities)
+            memobits_runtime::exec_with_host(&bytes, &entry, &run_options, &capabilities)
         } else {
-            memobits_runtime::run_with_capabilities(&bytes, &entry, &run_options, &capabilities)
+            memobits_runtime::run_with_host(&bytes, &entry, &run_options, &capabilities)
         };
         #[cfg(not(feature = "wasmtime"))]
-        let result =
-            memobits_runtime::run_with_capabilities(&bytes, &entry, &run_options, &capabilities);
+        let result = memobits_runtime::run_with_host(&bytes, &entry, &run_options, &capabilities);
         let value = result.map_err(runtime_error)?;
         if exit_code {
             return CommandOutcome::guest(value);
@@ -152,7 +151,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         }
         if arg != "--project" {
             return Err(CliError::usage(format!(
-                "source run accepts only --project, --host, --allow, --locked, --exit-code, --fuel, and --no-fuel-limit, found '{}'",
+                "source run accepts only --project, --host, --allow, --allow-env, --, --locked, --exit-code, --fuel, and --no-fuel-limit, found '{}'",
                 arg.to_string_lossy()
             )));
         }
@@ -203,13 +202,12 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
     let capabilities = grants.resolve(Some(project), None)?;
     #[cfg(feature = "wasmtime")]
     let result = if exec {
-        memobits_runtime::exec_with_capabilities(&bytes, "main", &run_options, &capabilities)
+        memobits_runtime::exec_with_host(&bytes, "main", &run_options, &capabilities)
     } else {
-        memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities)
+        memobits_runtime::run_with_host(&bytes, "main", &run_options, &capabilities)
     };
     #[cfg(not(feature = "wasmtime"))]
-    let result =
-        memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities);
+    let result = memobits_runtime::run_with_host(&bytes, "main", &run_options, &capabilities);
     let value = result.map_err(runtime_error)?;
     if exit_code {
         return CommandOutcome::guest(value);

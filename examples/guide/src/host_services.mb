@@ -1,7 +1,7 @@
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.
-use host::{console};
+use host::{console, args, env};
 
 test fn console_writes_follow_the_startup_grant() {
     let granted := console::Permission::console();
@@ -30,4 +30,29 @@ test fn console_streams_respect_optional_access() {
     assert(console::write_error("").is_ok());
     assert(console::flush(1).is_ok());
     assert(console::flush(2).is_ok());
+}
+
+test fn arguments_end_at_count() {
+    let count := try args::count() else err {
+        assert(!args::Permission::args());
+        assert(err.code == 1);
+        return;
+    };
+    assert(args::Permission::args());
+    let past := try args::get(count) else err {
+        assert(false);
+        return;
+    };
+    assert(past.is_none());
+}
+
+test fn environment_requires_named_access() {
+    // An empty name cannot appear in the runner's allowlist.
+    let missing := try env::get("") else err {
+        assert(!env::Permission::env());
+        assert(err.code == 1);
+        return;
+    };
+    assert(env::Permission::env());
+    assert(missing.is_none());
 }

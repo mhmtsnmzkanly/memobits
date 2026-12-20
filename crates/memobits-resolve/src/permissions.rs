@@ -7,14 +7,21 @@ use memobits_syntax::{
     core_body, Access, Block, Item, ItemKind, Module, Type, TypeArgument, TypeDefinition,
 };
 
-pub const RAW_CONSOLE: &str = "\0console:";
+pub const RAW_CONSOLE: &str = "\0host:";
+pub fn operation_name<'a>(module: &str, name: &'a str) -> &'a str {
+    if name == QUERY && crate::provider(module).is_none_or(|p| p.capability == "console") {
+        return "console_granted";
+    }
+    name.strip_prefix(RAW_CONSOLE).unwrap_or(name)
+}
 
 pub(crate) fn install(
     id: SourceId,
     module: &mut Module,
     optional: bool,
-    provider: bool,
+    service: Option<&str>,
 ) -> Result<(), Diagnostic> {
+    let provider = service.is_some();
     let original = module.items.len();
     let span = memobits_diagnostics::Span {
         source: id,
@@ -77,7 +84,7 @@ pub(crate) fn install(
             },
         });
         module.items.push(function(
-            "Permission::console",
+            &format!("Permission::{}", service.unwrap_or("console")),
             "bool",
             false,
             core_body(span, query()),
@@ -165,18 +172,19 @@ pub(crate) fn install(
 }
 
 /// Construct typed declarations directly from the same signatures as the ABI checker.
-pub(crate) fn console_module(
+pub(crate) fn provider_module(
+    service: &memobits_core::host::Provider,
     id: SourceId,
     alloc: bool,
     optional: bool,
 ) -> (String, memobits_syntax::ParseResult) {
-    use memobits_core::host::{console_api, HostValueType::*};
+    use memobits_core::host::HostValueType::*;
     use memobits_syntax::Parameter;
     let mut text = std::string::String::new();
     let mut items = Vec::new();
-    for sig in console_api(alloc) {
+    for (name, params, output) in service.api(alloc) {
         let start = text.len();
-        text.push_str(sig.name);
+        text.push_str(name);
         let span = memobits_diagnostics::Span {
             source: id,
             start,
@@ -189,8 +197,7 @@ pub(crate) fn console_module(
             arguments: args.into_iter().map(TypeArgument::Type).collect(),
         };
         let scalar = |name| ty(name, vec![]);
-        let parameters = sig
-            .params
+        let parameters = params
             .iter()
             .map(|param| Parameter {
                 span,
@@ -210,7 +217,7 @@ pub(crate) fn console_module(
                 }),
             })
             .collect();
-        let result = match sig.result {
+        let result = match output {
             Unit => None,
             U32 => Some(scalar("u32")),
             OptionString => Some(ty("?", vec![scalar("string")])),
@@ -234,7 +241,7 @@ pub(crate) fn console_module(
                 constant: false,
                 external: true,
                 test: false,
-                name: sig.name.into(),
+                name: name.into(),
                 generic_parameters: vec![],
                 bounds: vec![],
                 parameters,
@@ -251,7 +258,7 @@ pub(crate) fn console_module(
     }
     let mut module = Module { items };
     let mut diagnostics = vec![];
-    if let Err(d) = install(id, &mut module, optional, true) {
+    if let Err(d) = install(id, &mut module, optional, Some(service.capability)) {
         diagnostics.push(d);
     }
     (

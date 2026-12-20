@@ -341,20 +341,18 @@ pub(super) fn release_borrowed_package_inputs(
     Ok(())
 }
 
-pub(super) fn console_import_enabled(
-    import: &wasmi::ImportType<'_>,
-    capabilities: &[HostCapability],
-) -> bool {
+pub(super) fn provider_import_enabled(import: &wasmi::ImportType<'_>, host: &crate::Host) -> bool {
     let ExternType::Func(ty) = import.ty() else {
         return false;
     };
-    import.module() == console::MODULE
-        && console::accepts_import(
-            capabilities,
-            import.name(),
-            ty.params().len(),
-            ty.results().len(),
-        )
+    let shape = (ty.params().len(), ty.results().len());
+    let enabled = if import.module() == console::MODULE {
+        console::accepts_import(&host.capabilities, import.name(), shape.0, shape.1)
+    } else {
+        host.inputs
+            .accepts(import.module(), import.name(), shape.0, shape.1)
+    };
+    enabled
         && ty.params().iter().all(|ty| matches!(ty, ValType::I32))
         && ty.results().iter().all(|ty| matches!(ty, ValType::I32))
 }

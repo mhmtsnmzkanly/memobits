@@ -1,0 +1,198 @@
+//! Parse runner grants independently of the artifact's requests.
+use crate::{LoadError, LoadResult};
+use memobits_host::{inputs::Access, Host};
+use std::{
+    collections::BTreeSet,
+    ffi::{OsStr, OsString},
+    sync::Arc,
+};
+
+#[derive(Default)]
+pub struct Launch {
+    allow: Option<BTreeSet<String>>,
+    names: BTreeSet<String>,
+    arguments: Vec<OsString>,
+}
+
+impl Launch {
+    pub fn take(
+        &mut self,
+        arg: &OsStr,
+        args: &mut impl Iterator<Item = OsString>,
+    ) -> LoadResult<bool> {
+        match arg.to_str() {
+            Some("--") => self.arguments.extend(args),
+            Some("--allow") => {
+                if self.allow.is_some() {
+                    return Err(LoadError::usage("--allow may only be specified once"));
+                }
+                let value = args
+                    .next()
+                    .and_then(|a| a.into_string().ok())
+                    .ok_or_else(|| LoadError::usage("--allow requires a capability list or all"))?;
+                let mut names = BTreeSet::new();
+                for name in value.split(',') {
+                    if !matches!(name, "console" | "args" | "all")
+                        || !names.insert(name.to_owned())
+                        || (name == "all" && value != "all")
+                    {
+                        return Err(LoadError::usage(format!(
+                            "unsupported or duplicate capability in --allow '{value}'"
+                        )));
+                    }
+                }
+                self.allow = Some(names);
+            }
+            Some("--allow-env") => {
+                let name = args
+                    .next()
+                    .and_then(|a| a.into_string().ok())
+                    .ok_or_else(|| LoadError::usage("--allow-env requires a variable name"))?;
+                if name.is_empty()
+                    || !name.bytes().enumerate().all(|(i, c)| {
+                        c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
+                    })
+                    || !self.names.insert(name)
+                {
+                    return Err(LoadError::usage(
+                        "--allow-env requires a distinct portable variable name",
+                    ));
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub fn resolve(&self, required: &[String], optional: &[String]) -> LoadResult<Host> {
+        self.capture(required, optional, |name| std::env::var_os(name))
+    }
+
+    fn capture(
+        &self,
+        required: &[String],
+        optional: &[String],
+        mut read: impl FnMut(&str) -> Option<OsString>,
+    ) -> LoadResult<Host> {
+        let allowed = |name: &str| {
+            self.allow
+                .as_ref()
+                .is_some_and(|a| a.contains("all") || a.contains(name))
+        };
+        let requested = |name: &str| required.iter().chain(optional).any(|n| n == name);
+        for name in required {
+            if name == "env" && self.names.is_empty() {
+                return Err(LoadError::usage(
+                    "missing required capability 'env'; grant with --allow-env NAME",
+                ));
+            }
+            if name == "args" && !allowed("args") {
+                return Err(LoadError::usage(
+                    "missing required capability 'args'; grant with --allow args",
+                ));
+            }
+        }
+        let other = |names: &[String]| {
+            names
+                .iter()
+                .filter(|n| !matches!(n.as_str(), "args" | "env"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut host = Host {
+            capabilities: crate::resolve(&other(required), &other(optional), allowed("console"))?,
+            ..Host::default()
+        };
+        if requested("args") {
+            host.inputs.args = if allowed("args") {
+                let args = self
+                    .arguments
+                    .iter()
+                    .map(|s| {
+                        s.to_str()
+                            .map(Arc::from)
+                            .ok_or_else(|| LoadError::usage("guest argument is not valid UTF-8"))
+                    })
+                    .collect::<LoadResult<Vec<_>>>()?;
+                Access::Granted(args.into())
+            } else {
+                Access::Denied
+            };
+        }
+        if requested("env") {
+            host.inputs.env = if self.names.is_empty() {
+                Access::Denied
+            } else {
+                let mut values = std::collections::BTreeMap::new();
+                for name in &self.names {
+                    if let Some(value) = read(name) {
+                        let value = value.into_string().map_err(|_| {
+                            LoadError::usage(format!(
+                                "environment value for '{name}' is not valid UTF-8"
+                            ))
+                        })?;
+                        values.insert(name.clone(), Arc::from(value));
+                    }
+                }
+                Access::Granted(Arc::new(values))
+            };
+        }
+        Ok(host)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn launch(args: &[&str]) -> LoadResult<Launch> {
+        let mut policy = Launch::default();
+        let mut items = args.iter().map(OsString::from);
+        while let Some(arg) = items.next() {
+            assert!(policy.take(&arg, &mut items)?);
+        }
+        Ok(policy)
+    }
+    #[test]
+    fn capture_only_requested_names_once() {
+        let env = ["env".into()];
+        assert!(launch(&["--allow", "all"])
+            .unwrap()
+            .resolve(&env, &[])
+            .is_err());
+        let p = launch(&["--allow-env", "MISSING", "--allow-env", "KEY"]).unwrap();
+        p.capture(&[], &[], |_| panic!("unrequested read")).unwrap();
+        let mut reads = Vec::new();
+        let host = p
+            .capture(&env, &[], |name| {
+                reads.push(name.to_owned());
+                (name == "KEY").then(|| OsString::from("é"))
+            })
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                host.inputs.variable(b"KEY", 0, 3).unwrap().as_deref(),
+                Some("é")
+            );
+            assert_eq!(host.inputs.variable(b"MISSING", 0, 7).unwrap(), None);
+            assert_eq!(host.inputs.variable(b"OTHER", 0, 5).unwrap(), None);
+        }
+        assert_eq!(reads, ["KEY", "MISSING"]);
+    }
+    #[test]
+    fn flags_after_separator_are_data() {
+        let p = launch(&["--allow", "console,args", "--", "", "--allow-env", "KEY"]).unwrap();
+        let host = p.resolve(&["args".into()], &["env".into()]).unwrap();
+        assert_eq!(host.inputs.count(), Ok(3));
+        assert_eq!(host.inputs.argument(0).unwrap().as_deref(), Some(""));
+        assert_eq!(host.inputs.env.decision(), Some(false));
+        assert!(host.capabilities.is_empty());
+        for args in [
+            &["--allow", "args,args"][..],
+            &["--allow", "all,args"],
+            &["--allow-env", "A=B"],
+            &["--allow-env", "A", "--allow-env", "A"],
+        ] {
+            assert!(launch(args).is_err());
+        }
+    }
+}

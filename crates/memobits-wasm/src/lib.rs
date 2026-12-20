@@ -765,7 +765,7 @@ fn compile_target(
         }
     }
     for function in &program.functions {
-        if let Some((module, _)) = host_import(function) {
+        if let Some((module, operation)) = host_import(function) {
             let parameters = &function.signature.parameters;
             let owned = |index: usize, ty: Type| {
                 parameters.get(index).is_some_and(|parameter| {
@@ -830,7 +830,29 @@ fn compile_target(
                                 Type::Enum(id) if program.types.get(id.0 as usize)
                                     .is_some_and(|definition| definition.is_string_option()))
                 }
-                None => false,
+                None => {
+                    use memobits_core::host::{ARGS_MODULE, ENV_MODULE};
+                    let optional_text = matches!(function.signature.result.as_ref(),
+                        Type::Enum(id) if program.types.get(id.0 as usize).is_some_and(|d|d.is_string_option()));
+                    match (module, operation) {
+                        (ARGS_MODULE | ENV_MODULE, "granted") | (ARGS_MODULE, "count") => {
+                            parameters.is_empty()
+                                && *function.signature.result == Type::Primitive(Primitive::U32)
+                        }
+                        (ARGS_MODULE, "get") => {
+                            optional_text
+                                && parameters.len() == 1
+                                && owned(0, Type::Primitive(Primitive::U32))
+                        }
+                        (ENV_MODULE, "get") => {
+                            optional_text
+                                && parameters.len() == 1
+                                && parameters[0].ty == Type::String
+                                && parameters[0].access == memobits_ir::Access::Borrow
+                        }
+                        _ => false,
+                    }
+                }
             };
             let matches_binary_package = is_package_module(module)
                 && module.len() > host_imports::PACKAGE_MODULE_PREFIX.len()
@@ -856,7 +878,7 @@ fn compile_target(
                     || matches!(function.signature.result.as_ref(), Type::Primitive(primitive) if *primitive != Primitive::Unit));
             if !matches_capability && !matches_binary_package {
                 errors.push(diagnostic(
-                    "unsupported typed host import; expected a declared Memobits package function or a supported memobits:console capability",
+                    "unsupported typed host import; expected a declared Memobits package function or a supported provider operation",
                     Some(function.span),
                 ));
             }

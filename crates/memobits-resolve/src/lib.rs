@@ -16,7 +16,7 @@ pub use field_defaults::PREFIX as FIELD_DEFAULT_PREFIX;
 mod loader;
 mod names;
 mod permissions;
-pub use permissions::RAW_CONSOLE;
+pub use permissions::{operation_name, RAW_CONSOLE};
 mod symbols;
 use loader::{virtual_source, SourceLoader};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
@@ -28,7 +28,7 @@ use memobits_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolReference, SymbolTable};
 
-pub use memobits_core::host::{console_api, CONSOLE_PATH};
+pub use memobits_core::host::{console_api, provider, provider_path, CONSOLE_PATH, PROVIDERS};
 use memobits_core::library;
 pub use memobits_core::library::COLLECTIONS as CORE_COLLECTIONS_MODULE;
 
@@ -104,8 +104,8 @@ impl Resolution {
 
     pub fn package_for_module(&self, module: &str) -> &str {
         // Keep provider declarations distinct from legacy externs with the same ABI name.
-        if module == CONSOLE_PATH {
-            return CONSOLE_PATH;
+        if let Some(p) = provider(module) {
+            return p.path;
         }
         self.module_packages
             .get(module)
@@ -236,11 +236,8 @@ pub(crate) fn error(number: u16, message: String, span: Option<Span>) -> Diagnos
 }
 pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     let path = path.strip_prefix("self::").unwrap_or(path);
-    if path == CONSOLE_PATH {
-        return Some((path.into(), String::new()));
-    }
-    if let Some(member) = path.strip_prefix("host::console::") {
-        return Some((CONSOLE_PATH.into(), member.into()));
+    if let Some((p, member)) = provider_path(path) {
+        return Some((p.path.into(), member.into()));
     }
     if path == "core::ops" {
         return Some(("core::ops".into(), String::new()));
@@ -296,8 +293,7 @@ pub fn expand_package_path(
     packages: &PackageCompilation,
 ) -> Vec<String> {
     let joined = path.join("::");
-    if joined == CONSOLE_PATH
-        || joined.starts_with("host::console::")
+    if provider_path(&joined).is_some()
         || joined == "core::ops"
         || joined.starts_with("core::ops::")
         || library::split(&joined).is_some()
@@ -370,7 +366,7 @@ pub(crate) fn is_core_module(name: &str) -> bool {
     name == "core::ops" || library::lookup(name).is_some()
 }
 pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
-    name == CONSOLE_PATH
+    provider(name).is_some()
         || library::lookup(name).is_some()
         || virtual_source(name).is_some()
         || project.modules.iter().any(|item| item.name == name)
@@ -555,18 +551,23 @@ fn resolve_with_packages(
         module_imports: BTreeMap::new(),
         symbols: SymbolTable::default(),
     };
-    if project
-        .modules
-        .iter()
-        .any(|m| m.name == CONSOLE_PATH || m.name.starts_with("host::console::"))
-        || packages.is_some_and(|p| p.exports.contains_key(CONSOLE_PATH))
-    {
-        result.diagnostics.push(error(
-            11,
-            "module path `host::console` is reserved for the console provider".into(),
-            None,
-        ));
-        return result;
+    for p in PROVIDERS {
+        if project
+            .modules
+            .iter()
+            .any(|m| provider_path(&m.name).is_some_and(|(owner, _)| owner.path == p.path))
+            || packages.is_some_and(|packages| packages.exports.contains_key(p.path))
+        {
+            result.diagnostics.push(error(
+                11,
+                format!(
+                    "module path `{}` is reserved for the {} provider",
+                    p.path, p.capability
+                ),
+                None,
+            ));
+            return result;
+        }
     }
     if project
         .modules
@@ -652,8 +653,9 @@ fn resolve_with_packages(
     let mut missing_services = BTreeSet::new();
     while let Some(reference) = pending.pop() {
         if let Some(path) = reference.path.strip_prefix("host::").filter(|path| {
-            *path == "console"
-                || path.starts_with("console::")
+            PROVIDERS
+                .iter()
+                .any(|p| path.split("::").next() == Some(p.capability))
                 || (!project
                     .modules
                     .iter()
@@ -662,21 +664,20 @@ fn resolve_with_packages(
         }) {
             let service = path.split("::").next().unwrap();
             let target = project.manifest.host_name().unwrap_or("none");
-            let requested = project.manifest.host.as_ref().is_some_and(|h| {
-                h.permissions
-                    .required
-                    .iter()
-                    .chain(&h.permissions.optional)
-                    .any(|s| s == "console")
-            });
-            if service != "console" || target != "cli" || !requested {
+            let known = PROVIDERS.iter().any(|p| p.capability == service);
+            let requested = project
+                .manifest
+                .host
+                .as_ref()
+                .is_some_and(|h| h.requests(service));
+            if !known || target != "cli" || !requested {
                 if !missing_services.insert(service.to_owned()) {
                     continue;
                 }
-                let reason = if service == "console" && target == "cli" {
-                    "request console in permissions.required or permissions.optional"
+                let reason = if known && target == "cli" {
+                    format!("request {service} in permissions.required or permissions.optional")
                 } else {
-                    "this target has no provider for the service"
+                    "this target has no provider for the service".into()
                 };
                 result.diagnostics.push(error(
                     4,

@@ -568,6 +568,11 @@ holding one value at `CONTENT_OFFSET` (8), or 0 when empty.
 
 ### Host calls
 
+The same allocator serves `host::args::get` and `host::env::get`. The
+[input bridge](../../crates/memobits-runtime/src/inputs.rs) repeats each
+lookup against an immutable snapshot when copying. An intervening call
+from a dependency cannot replace a pending result.
+
 Follow `read_line` from the [text I/O example](../../examples/apps/text-io/README.md)
 through these boundaries.
 

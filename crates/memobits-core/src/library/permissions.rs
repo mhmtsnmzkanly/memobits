@@ -1,7 +1,7 @@
-//! Console policy expressed in the same checked operations as other Core methods.
+//! Provider policy expressed in the same checked operations as other Core methods.
 use super::*;
 
-pub const QUERY: &str = "\0console:console_granted";
+pub const QUERY: &str = "\0host:granted";
 
 pub fn query() -> Vec<Step> {
     vec![Result(Var(QUERY).invoke([]).binary("==", Number(1)))]
@@ -23,8 +23,8 @@ pub fn checked_call(raw: &str, argument: Option<(&str, bool)>, unit: bool) -> Ve
         body.push(Eval(call));
         Value::Unit
     } else {
-        body.push(bind("\0console:answer", call));
-        Var("\0console:answer")
+        body.push(bind("\0host:answer", call));
+        Var("\0host:answer")
     };
     body.push(Result(Var("\0prelude:Ok").invoke([result])));
     body

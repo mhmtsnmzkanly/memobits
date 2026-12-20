@@ -74,6 +74,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Repeated array | `let bytes: array<u8, 16> = [0; 16];` or `[value; N]` with a const generic length. |
 | Grouped imports | `pub use geometry::{Point as Pixel, Rect};` re-exports both names. Omit `pub` to keep imports local. |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
+| CLI inputs | Request [args and env](builtins-and-stdlib.md#process-inputs) under `[host.cli]`. Use `args::get(0)` and `env::get("MODE")` with `--allow args --allow-env MODE -- hello`. |
 | CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, import [console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `use host::{console};`, call `console::write_i32(42);` and run with `--allow console`. |
 | Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
 | CLI streams | `console::write_error("message");` writes stderr. `console::write_byte(255); console::flush(1);` writes raw stdout. Use `--exit-code` to omit the development result. |

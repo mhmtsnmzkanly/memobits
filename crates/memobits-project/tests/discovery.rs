@@ -93,6 +93,11 @@ fn host_permissions_control_the_available_console_signatures() {
             "console_granted",
             "write_scalar",
             "write_str",
+            "write_error",
+            "write_byte",
+            "write_bytes",
+            "flush",
+            "is_terminal",
             "read_line",
             "read_into",
             "read_line_into"

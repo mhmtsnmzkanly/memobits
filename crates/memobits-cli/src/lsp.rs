@@ -1226,15 +1226,23 @@ impl Server {
                 }
                 if let Some(compilation) = &imports.compilation {
                     let manifest = &compilation.project.manifest;
-                    if manifest.host.as_ref().is_some_and(|host| !host.imports().is_empty()) {
-                        let namespace = aliases.get(&("host".into(), "console".into()));
-                        for operation in memobits_resolve::console_api(manifest.alloc()) {
+                    for provider in memobits_resolve::PROVIDERS.iter().filter(|p| {
+                        manifest
+                            .host
+                            .as_ref()
+                            .is_some_and(|h| h.requests(p.capability))
+                    }) {
+                        let namespace = aliases.get(&("host".into(), provider.capability.into()));
+                        for (name, _, _) in provider.api(manifest.alloc()) {
                             if let Some(labels) = namespace {
                                 for label in labels {
-                                    items.push(json!({"label":format!("{label}::{}",operation.name),"kind":3}));
+                                    items.push(
+                                        json!({"label":format!("{label}::{}",name),"kind":3}),
+                                    );
                                 }
                             }
-                            if let Some(labels) = aliases.get(&(memobits_resolve::CONSOLE_PATH.into(),operation.name.into())) {
+                            if let Some(labels) = aliases.get(&(provider.path.into(), name.into()))
+                            {
                                 for label in labels {
                                     items.push(json!({"label":label,"kind":3}));
                                 }

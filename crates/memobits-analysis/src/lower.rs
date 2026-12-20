@@ -389,14 +389,13 @@ fn lower_checked_project(
                 continue;
             }
             let root_module = project.manifest.entry_module().unwrap_or("");
-            let name = name
-                .strip_prefix(memobits_resolve::RAW_CONSOLE)
-                .unwrap_or(name);
+            let name = memobits_resolve::operation_name(module_name, name);
             let declared = project
                 .manifest
                 .host
                 .as_ref()
-                .and_then(|host| host.imports().iter().find(|import| import.name == name));
+                .and_then(|host| host.operation(module_name, name));
+            let declared = declared.as_ref();
             let type_matches = |ty: &memobits_syntax::Type, expected: HostValueType| {
                 if expected == HostValueType::Bytes {
                     return ty.path.as_slice() == ["array"]
@@ -472,7 +471,7 @@ fn lower_checked_project(
                     format!("{name} returns an owned string and is unavailable: the project sets `allocator='fixed'`"),
                 )]);
             }
-            if (module_name != root_module && module_name != memobits_core::host::CONSOLE_PATH)
+            if (module_name != root_module && memobits_core::host::provider(module_name).is_none())
                 || !signature_matches
                 || declared.is_none()
             {
@@ -729,12 +728,10 @@ fn lower_checked_project(
             )
         } else if external {
             let Some(import) = project.manifest.host.as_ref().and_then(|host| {
-                host.imports().iter().find(|import| {
-                    import.name
-                        == ir_name
-                            .strip_prefix(memobits_resolve::RAW_CONSOLE)
-                            .unwrap_or(&ir_name)
-                })
+                host.operation(
+                    module_name,
+                    memobits_resolve::operation_name(module_name, &ir_name),
+                )
             }) else {
                 return Err(vec![error(
                     fact.span,
@@ -742,7 +739,7 @@ fn lower_checked_project(
                 )]);
             };
             if module_name != project.manifest.entry_module().unwrap_or("")
-                && module_name != memobits_core::host::CONSOLE_PATH
+                && memobits_core::host::provider(module_name).is_none()
             {
                 // User-written declarations still belong to the entry module.
                 return Err(vec![error(

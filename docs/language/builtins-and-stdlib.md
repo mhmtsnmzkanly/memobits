@@ -353,6 +353,24 @@ growable memory declaration or a `memory.grow` instruction, including
 embedded packages. A separately instantiated module has its own memory.
 The page count is per module, not a process-wide host limit.
 
+### Process inputs
+
+Under `[host.cli]` set `permissions.required = ["args", "env"]` and import
+`use host::{args, env};`. Use `permissions.optional` for recoverable denial.
+The [guide](../../examples/guide/src/host_services.mb) shows both outcomes.
+
+| Required call | Result | Meaning |
+| --- | --- | --- |
+| `args::count()` | `u32` | Number of tokens after `--`, excluding the executable |
+| `args::get(0)` | `string?` | First token, or None when out of range |
+| `env::get("MODE")` | `string?` | Value of the borrowed key, or None for an absent or unlisted name |
+
+Both getters return owned UTF-8 text and require growable allocation.
+An empty value is present. Optional calls add a permission error result
+(code 1). Check `args::Permission::args()` or `env::Permission::env()`
+to inspect the startup grant. Input services currently target native core
+Wasm modules on the CLI profile. See [runner flags](../../crates/memobits-cli/README.md#process-inputs).
+
 ### Supported CLI console capabilities (`memobits:console`)
 
 Request console in `project.toml`. Use `use host::{console};` to call

@@ -187,9 +187,14 @@ pub(super) fn encode_frames_traced(
         .iter()
         .map(|id| &program.functions[*id as usize])
         .collect::<Vec<_>>();
-    // `read_line` becomes two raw imports (length, then copy) behind one wrapper.
-    let is_read_line =
-        |function: &Function| console_import(function) == Some(ConsoleImport::ReadLine);
+    // Optional text uses a length probe followed by a guest-allocated copy.
+    use memobits_core::host::{ARGS_MODULE, ENV_MODULE};
+    let string_input = |function: &Function| match host_import(function) {
+        Some((ARGS_MODULE, "get")) => Some(1u32),
+        Some((ENV_MODULE, "get")) => Some(2),
+        _ if console_import(function) == Some(ConsoleImport::ReadLine) => Some(0),
+        _ => None,
+    };
     // `read_into`, `read_line_into` and `write_bytes`: the wrapper passes the array address and
     // its declared byte length to a `(ptr, len) -> i32` import.
     let is_buffer_io =
@@ -214,7 +219,11 @@ pub(super) fn encode_frames_traced(
         }
         emit_import.insert(id);
         indices.insert(id, import_count);
-        import_count += if is_read_line(function) { 2 } else { 1 };
+        import_count += if string_input(function).is_some() {
+            2
+        } else {
+            1
+        };
     }
     let mut adapter_base = import_count;
     for (&id, function) in reachable.iter().zip(&selected) {
@@ -415,14 +424,16 @@ pub(super) fn encode_frames_traced(
     let console_text_output = selected
         .iter()
         .any(|function| console_import(function).is_some_and(ConsoleImport::is_text_output));
-    let console_read_line = selected.iter().any(|function| is_read_line(function));
+    let has_string_input = selected
+        .iter()
+        .any(|function| string_input(function).is_some());
     let console_buffer_io = selected.iter().any(|function| is_buffer_io(function));
     if entry.is_some()
         || !library_adapters.is_empty()
         || component_owned_values
         || package_owned_values
         || console_text_output
-        || console_read_line
+        || has_string_input
         || console_buffer_io
     {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
@@ -475,7 +486,7 @@ pub(super) fn encode_frames_traced(
     });
     let use_heap = component_owned_values
         || package_owned_values
-        || console_read_line
+        || has_string_input
         || has_list_push
         || has_list_reserve
         || has_list_shrink
@@ -714,11 +725,11 @@ pub(super) fn encode_frames_traced(
     });
     let mut import_section = ImportSection::new();
     // Wrapper bodies must follow the order of their function-section entries:
-    // `WriteStr(raw import, owned)` or `ReadLine(length import, copy import,
-    // payload offset)`.
+    // `WriteStr(raw import, owned)` or `StringInput(length import, copy import,
+    // payload offset, probe arity)`.
     enum HostWrapper {
         WriteStr(u32, bool),
-        ReadLine(u32, u32, u32),
+        StringInput(u32, u32, u32, u32),
         BufferIo(u32, u32),
     }
     let buffer_io_type = console_buffer_io.then(|| {
@@ -729,13 +740,7 @@ pub(super) fn encode_frames_traced(
         index
     });
     let mut host_wrappers: Vec<HostWrapper> = Vec::new();
-    let read_line_types = console_read_line.then(|| {
-        let length = types.len();
-        types.ty().function([], [ValType::I32]);
-        let copy = types.len();
-        types.ty().function([ValType::I32, ValType::I32], []);
-        (length, copy)
-    });
+
     for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
         if let Some((module, name)) = host_import(function) {
             let emit = emit_import.contains(id);
@@ -760,23 +765,30 @@ pub(super) fn encode_frames_traced(
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
                 host_wrappers.push(HostWrapper::BufferIo(raw_import, *len));
-            } else if is_read_line(function) {
-                let (length_type, copy_type) = read_line_types.unwrap();
+            } else if let Some(arity) = string_input(function) {
+                let length_type = types.len();
+                types
+                    .ty()
+                    .function(vec![ValType::I32; arity as usize], [ValType::I32]);
+                let copy_type = types.len();
+                types
+                    .ty()
+                    .function(vec![ValType::I32; arity as usize + 2], []);
                 let raw_length = indices[id];
                 if emit {
                     import_section.import(
                         module,
-                        "read_line_len",
+                        &format!("{name}_len"),
                         EntityType::Function(length_type),
                     );
                     import_section.import(
                         module,
-                        "read_line_copy",
+                        &format!("{name}_copy"),
                         EntityType::Function(copy_type),
                     );
                 }
                 let Type::Enum(option) = function.signature.result.as_ref() else {
-                    return Err("read_line must return string?".into());
+                    return Err("host text input must return string?".into());
                 };
                 let payload = structs
                     .get(option.0 as usize)
@@ -788,7 +800,12 @@ pub(super) fn encode_frames_traced(
                 let wrapper_index = import_count + functions.len();
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
-                host_wrappers.push(HostWrapper::ReadLine(raw_length, raw_length + 1, payload));
+                host_wrappers.push(HostWrapper::StringInput(
+                    raw_length,
+                    raw_length + 1,
+                    payload,
+                    arity,
+                ));
             } else if console_import(function).is_some_and(ConsoleImport::is_text_output) {
                 let raw_import = indices[id];
                 if emit {
@@ -986,58 +1003,74 @@ pub(super) fn encode_frames_traced(
     }
     for host_wrapper in host_wrappers {
         match host_wrapper {
-            HostWrapper::ReadLine(raw_length, raw_copy, payload) => {
-                // Local 0 is the caller's hidden result pointer; 1 the line length;
-                // 2 the reserved block. `Some` is tag 0 and `None` is tag 1.
-                let reserve = heap_copy_index.ok_or("read_line requires the guest allocator")? + 2;
+            HostWrapper::StringInput(raw_length, raw_copy, payload, arity) => {
+                // args and env take a single logical parameter before the
+                // hidden result. The environment key is a borrowed descriptor.
+                let result = u32::from(arity != 0);
+                let length = result + 1;
+                let block = result + 2;
+                let reserve =
+                    heap_copy_index.ok_or("host text input requires the guest allocator")? + 2;
                 let mut wrapper = WasmFunction::new([(2, ValType::I32)]);
                 let tag_arg = memory_arg(Primitive::U8);
+                let push_key = |wrapper: &mut wasm_encoder::Function| {
+                    if arity != 0 {
+                        wrapper.instruction(&WasmInstruction::LocalGet(0));
+                        if arity == 2 {
+                            string_descriptor::load_address(wrapper);
+                            wrapper.instruction(&WasmInstruction::LocalGet(0));
+                            string_descriptor::load_length(wrapper);
+                        }
+                    }
+                };
+                push_key(&mut wrapper);
                 wrapper.instruction(&WasmInstruction::Call(raw_length));
-                wrapper.instruction(&WasmInstruction::LocalTee(1));
+                wrapper.instruction(&WasmInstruction::LocalTee(length));
                 wrapper.instruction(&WasmInstruction::I32Const(0));
                 wrapper.instruction(&WasmInstruction::I32LtS);
                 wrapper.instruction(&WasmInstruction::If(BlockType::Empty));
-                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::LocalGet(result));
                 wrapper.instruction(&WasmInstruction::I32Const(1));
                 wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
                 wrapper.instruction(&WasmInstruction::Else);
-                wrapper.instruction(&WasmInstruction::LocalGet(1));
+                wrapper.instruction(&WasmInstruction::LocalGet(length));
                 wrapper.instruction(&WasmInstruction::Call(reserve));
-                wrapper.instruction(&WasmInstruction::LocalTee(2));
+                wrapper.instruction(&WasmInstruction::LocalTee(block));
                 wrapper.instruction(&WasmInstruction::I32Eqz);
                 wrapper.instruction(&WasmInstruction::If(BlockType::Empty));
                 wrapper.instruction(&WasmInstruction::Unreachable);
                 wrapper.instruction(&WasmInstruction::End);
-                wrapper.instruction(&WasmInstruction::LocalGet(2));
+                push_key(&mut wrapper);
+                wrapper.instruction(&WasmInstruction::LocalGet(block));
                 wrapper.instruction(&WasmInstruction::I32Const(string_heap::HEADER_BYTES));
                 wrapper.instruction(&WasmInstruction::I32Add);
-                wrapper.instruction(&WasmInstruction::LocalGet(1));
+                wrapper.instruction(&WasmInstruction::LocalGet(length));
                 wrapper.instruction(&WasmInstruction::Call(raw_copy));
                 for (store, value) in [(0, 0u32), (1, 1), (2, 2)] {
                     // Descriptor fields: address, byte length, allocation (block header).
-                    wrapper.instruction(&WasmInstruction::LocalGet(0));
+                    wrapper.instruction(&WasmInstruction::LocalGet(result));
                     wrapper.instruction(&WasmInstruction::I32Const(payload as i32));
                     wrapper.instruction(&WasmInstruction::I32Add);
                     match value {
                         0 => {
-                            wrapper.instruction(&WasmInstruction::LocalGet(2));
+                            wrapper.instruction(&WasmInstruction::LocalGet(block));
                             wrapper
                                 .instruction(&WasmInstruction::I32Const(string_heap::HEADER_BYTES));
                             wrapper.instruction(&WasmInstruction::I32Add);
                             string_descriptor::store_address(&mut wrapper);
                         }
                         1 => {
-                            wrapper.instruction(&WasmInstruction::LocalGet(1));
+                            wrapper.instruction(&WasmInstruction::LocalGet(length));
                             string_descriptor::store_length(&mut wrapper);
                         }
                         _ => {
-                            wrapper.instruction(&WasmInstruction::LocalGet(2));
+                            wrapper.instruction(&WasmInstruction::LocalGet(block));
                             string_descriptor::store_allocation(&mut wrapper);
                         }
                     }
                     let _ = store;
                 }
-                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::LocalGet(result));
                 wrapper.instruction(&WasmInstruction::I32Const(0));
                 wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
                 wrapper.instruction(&WasmInstruction::End);
@@ -1084,7 +1117,7 @@ pub(super) fn encode_frames_traced(
         || !library_adapters.is_empty()
         || strings.start.is_some()
         || console_text_output
-        || console_read_line;
+        || has_string_input;
     let static_pages = static_layout.pages();
     let memory_pages = if heap_copy_index.is_some() {
         if let Some(heap_pages) = fixed_heap_pages {

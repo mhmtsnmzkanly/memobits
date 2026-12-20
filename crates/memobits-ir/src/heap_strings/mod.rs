@@ -6,7 +6,7 @@ use crate::ops::{ArrayInit, Constant, Operand, Source, UseMode};
 use crate::owner_model::{owns_list_aggregate, owns_string_aggregate, owns_string_storage};
 use crate::program::{Block, Function, Program};
 use crate::types::{Access, EntryOutcome, Type, TypeDefKind};
-use crate::validate::{is_console_read_line, is_host_import};
+use crate::validate::{is_host_import, is_host_string_input};
 use patterns::{
     array_binding, array_move_source, call_binding_result, call_targets, direct_share_owner,
     direct_string_tuple_return, enum_binding, immediate_result_match, is_cleanup,
@@ -127,10 +127,10 @@ impl<'a> HeapStringCollector<'a> {
     }
 
     fn seed_function(&mut self, index: usize, function: &Function) {
-        // `memobits:console.read_line` has no body: its wrapper hands the
+        // A host string input has no body. Its wrapper hands the
         // caller a freshly reserved heap block inside `Some`, so the host
         // import itself is the source of that heap ownership.
-        if is_console_read_line(function) {
+        if is_host_string_input(function) {
             self.pending.push(Slot::ResultReturn(index));
             self.pending.push(Slot::Return(index));
         }

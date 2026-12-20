@@ -361,11 +361,16 @@ pub(crate) fn output_type(function: &Function, output: Option<ValueId>) -> Optio
     output.and_then(|id| function.values.get(id.0 as usize))
 }
 
-/// The `memobits:console.read_line() -> string?` host import.
-pub(crate) fn is_console_read_line(function: &Function) -> bool {
+/// Each successful lookup creates a new owned string inside Some.
+pub(crate) fn is_host_string_input(function: &Function) -> bool {
     is_host_import(function)
-        && function.path.module.as_slice() == [HOST_IMPORT_MODULE, "memobits:console"]
-        && function.path.name == "read_line"
+        && matches!(
+            (
+                function.path.module[1].as_str(),
+                function.path.name.as_str()
+            ),
+            ("memobits:console", "read_line") | ("memobits:args" | "memobits:env", "get")
+        )
 }
 
 pub fn is_host_import(function: &Function) -> bool {

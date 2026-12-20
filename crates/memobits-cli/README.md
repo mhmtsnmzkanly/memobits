@@ -424,6 +424,21 @@ An unsupported result shape or out-of-range success reports an error
 after execution. This does not undo guest output. Traps and runner
 failures keep their diagnostics and status 1.
 
+### Process inputs
+
+For `mb run`, `mb exec`, `mb test` and the standalone runner, put options
+before `--`. Each token after it is data, including flags and empty strings.
+Use one `--allow` list such as `--allow console,args`. Passing tokens alone
+grants nothing. With no separator the argument list is empty.
+
+Repeat `--allow-env NAME` for distinct names matching `[A-Za-z_][A-Za-z0-9_]*`.
+Even `--allow all` leaves environment access disabled until a name is given.
+The runner reads selected names once when the target requests `env`.
+Guest lookups use the exact spelling supplied on the command line.
+
+From the repository root, exercise [both services](../../examples/guide/src/host_services.mb)
+with `mb test --project examples/guide/project.toml --allow args --allow-env MB_DEMO host_services -- hello`.
+
 ### Native console
 
 Use `console::write_error` for UTF-8 diagnostics and `console::write_str`

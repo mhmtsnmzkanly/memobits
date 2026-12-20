@@ -68,20 +68,30 @@ impl<'a> SourceLoader<'a> {
                             2 + library::MODULES
                                 .iter()
                                 .position(|m| m.path == module)
-                                .unwrap_or(library::MODULES.len())
-                                as u32
+                                .unwrap_or_else(|| {
+                                    library::MODULES.len()
+                                        + crate::PROVIDERS
+                                            .iter()
+                                            .position(|p| p.path == module)
+                                            .unwrap_or(crate::PROVIDERS.len())
+                                }) as u32
                         }
                     }
             },
         );
-        let (text, mut parsed) = if module == memobits_core::host::CONSOLE_PATH {
-            let optional = self
-                .project
-                .manifest
-                .host
-                .as_ref()
-                .is_some_and(|h| h.permissions.optional.iter().any(|s| s == "console"));
-            crate::permissions::console_module(id, self.project.manifest.alloc(), optional)
+        let (text, mut parsed) = if let Some(provider) = crate::provider(module) {
+            let optional = self.project.manifest.host.as_ref().is_some_and(|h| {
+                h.permissions
+                    .optional
+                    .iter()
+                    .any(|s| s == provider.capability)
+            });
+            crate::permissions::provider_module(
+                provider,
+                id,
+                self.project.manifest.alloc(),
+                optional,
+            )
         } else if let Some(lib) = library::lookup(module) {
             memobits_syntax::core_module(id, lib)
         } else {
@@ -119,12 +129,12 @@ impl<'a> SourceLoader<'a> {
         }
         if self.project.manifest.entry_module() == Some(module) {
             if let Some(host) = &self.project.manifest.host {
-                if !host.imports().is_empty() && parsed.diagnostics.is_empty() {
+                if host.requests("console") && parsed.diagnostics.is_empty() {
                     if let Err(error) = crate::permissions::install(
                         id,
                         &mut parsed.module,
                         host.permissions.optional.iter().any(|s| s == "console"),
-                        false,
+                        None,
                     ) {
                         parsed.diagnostics.push(error);
                     }

@@ -109,3 +109,69 @@ pub fn console_api(alloc: bool) -> impl Iterator<Item = &'static Signature> {
         !s.operation.is_buffer_io() && s.operation != Granted && (alloc || s.operation != ReadLine)
     })
 }
+
+/// A service's source namespace and the logical imports used before ABI adaptation.
+pub struct Provider {
+    pub path: &'static str,
+    pub capability: &'static str,
+    pub module: &'static str,
+    operations: &'static [(&'static str, &'static [HostValueType], HostValueType)],
+}
+
+pub const ARGS_MODULE: &str = "memobits:args";
+pub const ENV_MODULE: &str = "memobits:env";
+pub const PROVIDERS: &[Provider] = &[
+    Provider {
+        path: CONSOLE_PATH,
+        capability: "console",
+        module: CONSOLE_MODULE,
+        operations: &[],
+    },
+    Provider {
+        path: "host::args",
+        capability: "args",
+        module: ARGS_MODULE,
+        operations: &[("count", &[], U32), ("get", &[U32], OptionString)],
+    },
+    Provider {
+        path: "host::env",
+        capability: "env",
+        module: ENV_MODULE,
+        operations: &[("get", &[String], OptionString)],
+    },
+];
+
+impl Provider {
+    pub fn api(
+        &self,
+        alloc: bool,
+    ) -> impl Iterator<Item = (&'static str, &'static [HostValueType], HostValueType)> + '_ {
+        console_api(alloc)
+            .filter(|_| self.module == CONSOLE_MODULE)
+            .map(|sig| (sig.name, sig.params, sig.result))
+            .chain(
+                self.operations
+                    .iter()
+                    .copied()
+                    .filter(move |(_, _, ty)| alloc || *ty != OptionString),
+            )
+    }
+}
+
+pub fn provider(path: &str) -> Option<&'static Provider> {
+    PROVIDERS.iter().find(|p| p.path == path)
+}
+
+pub fn provider_path(path: &str) -> Option<(&'static Provider, &str)> {
+    PROVIDERS.iter().find_map(|p| {
+        let suffix = path.strip_prefix(p.path)?;
+        Some((
+            p,
+            if suffix.is_empty() {
+                ""
+            } else {
+                suffix.strip_prefix("::")?
+            },
+        ))
+    })
+}

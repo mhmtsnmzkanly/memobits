@@ -96,7 +96,11 @@ impl Host {
         let permissions = &self.permissions;
         let mut seen = std::collections::BTreeSet::new();
         for capability in permissions.required.iter().chain(&permissions.optional) {
-            if name != "cli" || capability != "console" {
+            if name != "cli"
+                || !memobits_core::host::PROVIDERS
+                    .iter()
+                    .any(|p| p.capability == capability)
+            {
                 return Err(invalid(format!(
                     "unsupported capability '{capability}' for host '{name}'"
                 )));
@@ -106,6 +110,37 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    pub fn requests(&self, service: &str) -> bool {
+        self.permissions
+            .required
+            .iter()
+            .chain(&self.permissions.optional)
+            .any(|s| s == service)
+    }
+
+    pub fn operation(&self, module: &str, name: &str) -> Option<HostImport> {
+        use memobits_core::host::{provider, HostValueType, CONSOLE_MODULE};
+        if let Some(p) = provider(module) {
+            if !self.requests(p.capability) {
+                return None;
+            }
+            if p.module != CONSOLE_MODULE {
+                let (name, params, result) = if name == "granted" {
+                    ("granted", &[][..], HostValueType::U32)
+                } else {
+                    p.api(true).find(|(n, _, _)| *n == name)?
+                };
+                return Some(HostImport {
+                    module: p.module.into(),
+                    name: name.into(),
+                    params: params.to_vec(),
+                    result,
+                });
+            }
+        }
+        self.imports().iter().find(|i| i.name == name).cloned()
     }
 
     pub fn imports(&self) -> &[HostImport] {

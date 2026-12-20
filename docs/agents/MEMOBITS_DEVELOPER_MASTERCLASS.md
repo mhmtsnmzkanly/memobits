@@ -403,6 +403,14 @@ The first command compiles source. The second runs the saved module with
 Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
 instance. The application build excludes the test functions.
 
+To accept configuration, request `args` and `env` under `[host.cli]`.
+With required access, `args::get(0) ?? "demo"` defaults only when the
+first argument is absent. An explicit empty string stays empty.
+Pass `--allow args --allow-env MODE -- demo` to expose one argument and
+the selected variable. Use `env::get("MODE")` to read it.
+For optional access, handle denial before choosing a default for a
+missing value. See the [executable checks](../../examples/guide/src/host_services.mb).
+
 For a script, run `mb run task-list.wasm --allow console --exit-code < session.txt`.
 The last prompt remains, the result line disappears and `Ok(0)` gives
 status 0. Keep diagnostics on `console::write_error` so stdout can feed

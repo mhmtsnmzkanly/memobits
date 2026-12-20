@@ -307,3 +307,40 @@ fn denied_raw_console_imports_trap_without_side_effects() {
         }
     }
 }
+
+#[test]
+fn raw_argument_reads_require_a_grant_even_with_guest_arguments() {
+    let path = std::env::temp_dir().join(format!("mb-args-{}.wasm", std::process::id()));
+    let mut h = library("inputs");
+    h.kind = Kind::Application;
+    h.entry = Some("main::main".into());
+    h.optional.push("args".into());
+    let wasm = wat::parse_str(
+        r#"(module
+        (import "memobits:args" "count" (func $count (result i32)))
+        (func (export "main") (result i32) call $count))"#,
+    )
+    .unwrap();
+    fs::write(&path, h.append(&wasm).unwrap()).unwrap();
+    for engine in [
+        "run",
+        #[cfg(feature = "wasmtime")]
+        "exec",
+    ] {
+        let run = |flags: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
+                .arg(engine)
+                .arg(&path)
+                .args(flags)
+                .args(["--", "--allow", "args", ""])
+                .output()
+                .unwrap()
+        };
+        let denied = run(&[]);
+        assert!(!denied.status.success());
+        assert!(denied.stdout.is_empty());
+        let allowed = run(&["--allow", "args"]);
+        assert_eq!(allowed.stdout, b"Result: i32(3)\n", "{allowed:?}");
+    }
+    fs::remove_file(path).unwrap();
+}

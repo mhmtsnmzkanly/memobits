@@ -1,5 +1,13 @@
 //! Engine-independent host capabilities for Memobits runners.
 pub mod console;
+pub mod inputs;
+
+/// Startup configuration shared by both engines.
+#[derive(Clone, Default)]
+pub struct Host {
+    pub capabilities: Vec<HostCapability>,
+    pub inputs: inputs::Inputs,
+}
 
 /// Typed host capabilities that a caller explicitly enables for one run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

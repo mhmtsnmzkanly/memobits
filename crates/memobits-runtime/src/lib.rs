@@ -6,6 +6,10 @@
 // add indirection without clarifying the code, so the lint is allowed here.
 #![allow(clippy::too_many_arguments)]
 
+#[macro_use]
+mod inputs;
+pub use memobits_host::Host;
+
 // Both core engines use the same typed imports for a denied optional
 // console. Even a guest that skips its permission check cannot invoke I/O.
 macro_rules! link_console_permission {
@@ -65,10 +69,28 @@ pub fn exec_with_capabilities(
     options: &RunOptions,
     capabilities: &[HostCapability],
 ) -> Result<RunValue, RunError> {
+    exec_with_host(
+        bytes,
+        export,
+        options,
+        &Host {
+            capabilities: capabilities.to_vec(),
+            ..Host::default()
+        },
+    )
+}
+
+#[cfg(feature = "wasmtime")]
+pub fn exec_with_host(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
+) -> Result<RunValue, RunError> {
     if bytes.starts_with(b"\0asm\x0d\0\x01\0") {
-        component_engine::run(bytes, export, options, capabilities)
+        component_engine::run(bytes, export, options, &host.capabilities)
     } else {
-        wasmtime_engine::run_with_capabilities(bytes, export, options, capabilities)
+        wasmtime_engine::run_with_host(bytes, export, options, host)
     }
 }
 
@@ -250,6 +272,24 @@ pub fn run_with_capabilities(
     options: &RunOptions,
     capabilities: &[HostCapability],
 ) -> Result<RunValue, RunError> {
+    run_with_host(
+        bytes,
+        export,
+        options,
+        &Host {
+            capabilities: capabilities.to_vec(),
+            ..Host::default()
+        },
+    )
+}
+
+pub fn run_with_host(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
+) -> Result<RunValue, RunError> {
+    let capabilities = &host.capabilities;
     let bundled = memobits_package_abi::bundled_dependencies(bytes)
         .map_err(|error| RunError::Validate(error.to_string()))?;
     let bundled_exports = bundled
@@ -273,7 +313,7 @@ pub fn run_with_capabilities(
         Module::new(&engine, bytes).map_err(|error| RunError::Validate(error.to_string()))?;
 
     for import in module.imports() {
-        let enabled = console_import_enabled(&import, capabilities)
+        let enabled = provider_import_enabled(&import, host)
             || (matches!(import.ty(), ExternType::Func(_))
                 && bundled_exports
                     .get(import.module())
@@ -339,6 +379,7 @@ pub fn run_with_capabilities(
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     let mut linker = Linker::new(&engine);
+    link_inputs!(linker, host, WasmiError::new,);
     link_console_permission!(
         linker,
         capabilities,
@@ -511,7 +552,7 @@ pub fn run_with_capabilities(
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, capabilities)?;
+    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, host)?;
     let instance = linker
         .instantiate_and_start(&mut store, &module)
         .map_err(classify_instantiation)?;
@@ -566,29 +607,53 @@ pub fn run_with_capabilities(
 
 // Check the whole linked set before any package start function can run.
 // A library built from an application can carry unused application requests.
-fn check_dependency_console(
+fn check_dependency_policy<'a>(
     dependency: &memobits_package_abi::BundledDependency,
-    capabilities: &[HostCapability],
+    modules: impl Iterator<Item = &'a str>,
+    host: &Host,
 ) -> Result<(), RunError> {
     use memobits_package_abi::artifact::{Header, Kind};
+    let services = modules
+        .filter(|name| is_provider(name))
+        .collect::<std::collections::BTreeSet<_>>();
+    if services.is_empty() {
+        return Ok(());
+    }
     let header =
         Header::read(&dependency.wasm).map_err(|error| RunError::Validate(error.to_string()))?;
-    if let Some(h) = header {
-        let required = h.required.iter().any(|name| name == "console");
-        let optional = h.optional.iter().any(|name| name == "console");
-        let granted = capabilities.contains(&HostCapability::ConsoleGranted);
-        let denied = capabilities.contains(&HostCapability::ConsoleDenied);
-        if h.kind == Kind::Library
-            && h.host == "cli"
-            && ((required && granted) || (optional && (granted || denied)))
-        {
-            return Ok(());
+    for module in services {
+        let (name, decision) = match module {
+            memobits_host::inputs::ARGS => ("args", host.inputs.args.decision()),
+            memobits_host::inputs::ENV => ("env", host.inputs.env.decision()),
+            _ => {
+                let granted = host.capabilities.contains(&HostCapability::ConsoleGranted);
+                (
+                    "console",
+                    (granted || host.capabilities.contains(&HostCapability::ConsoleDenied))
+                        .then_some(granted),
+                )
+            }
+        };
+        if !header.as_ref().is_some_and(|h| {
+            h.kind == Kind::Library
+                && h.host == "cli"
+                && ((h.required.iter().any(|s| s == name) && decision == Some(true))
+                    || (h.optional.iter().any(|s| s == name) && decision.is_some()))
+        }) {
+            return Err(RunError::Validate(format!(
+                "{name} import in '{}' requires a matching library request and root {name} policy",
+                dependency.module
+            )));
         }
     }
-    Err(RunError::Validate(format!(
-        "console import in '{}' requires a matching library request and root console policy",
-        dependency.module
-    )))
+    Ok(())
+}
+
+fn is_provider(module: &str) -> bool {
+    matches!(
+        module,
+        console::MODULE | memobits_host::inputs::ARGS | memobits_host::inputs::ENV
+    )
 }
 
 fn instantiate_package_dependencies(
@@ -596,7 +661,7 @@ fn instantiate_package_dependencies(
     store: &mut Store<()>,
     linker: &mut Linker<()>,
     dependencies: &[memobits_package_abi::BundledDependency],
-    capabilities: &[HostCapability],
+    host: &Host,
 ) -> Result<(), RunError> {
     let mut pending = dependencies
         .iter()
@@ -607,12 +672,11 @@ fn instantiate_package_dependencies(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for (dependency, module) in &pending {
-        if module
-            .imports()
-            .any(|import| import.module() == console::MODULE)
-        {
-            check_dependency_console(dependency, capabilities)?;
-        }
+        check_dependency_policy(
+            dependency,
+            module.imports().map(|import| import.module()),
+            host,
+        )?;
     }
     let known_exports = dependencies
         .iter()
@@ -631,8 +695,8 @@ fn instantiate_package_dependencies(
     while !pending.is_empty() {
         let ready = pending.iter().position(|(_, module)| {
             module.imports().all(|import| {
-                if import.module() == console::MODULE {
-                    return console_import_enabled(&import, capabilities);
+                if is_provider(import.module()) {
+                    return provider_import_enabled(&import, host);
                 }
                 known_exports
                     .get(import.module())
@@ -643,7 +707,7 @@ fn instantiate_package_dependencies(
         let Some(index) = ready else {
             let (_, module) = &pending[0];
             if let Some(import) = module.imports().find(|import| {
-                import.module() != console::MODULE && !known_exports.contains_key(import.module())
+                !is_provider(import.module()) && !known_exports.contains_key(import.module())
             }) {
                 return Err(RunError::UnsupportedImport {
                     module: import.module().into(),

@@ -95,13 +95,20 @@ The runner keeps the negotiated snapshot for one execution. A read-only
 typed query so a program cannot enumerate unrelated provider configuration.
 Generated optional wrappers return a permission error before attempting I/O.
 
+The `args` and `env` requests carry no values or names. The runner builds
+the snapshot at launch. Both modules expose `granted`, `get_len` and
+`get_copy`. Only `memobits:args` exposes `count`. Length uses an index
+or a UTF-8 key pointer and byte length. A missing value returns -1.
+Copy repeats the lookup with the same inputs followed by destination
+pointer and exact length. Nested calls have no shared pending result.
+
 Check each linked record against the dependency bytes. A library header,
 when present, must agree with its package identity and kind. A dual-purpose
 project can carry application requests even when the library has no host
 imports. Those requests grant nothing. Before any linked module starts,
-both engines check every dependency importing console against its own CLI
+both engines check every dependency importing a native service against its own CLI
 library header and the root's effective policy. Missing declarations and
 missing required grants fail. An optional import can use the root's denied
-stubs only when the root requested console. Older libraries without headers
+stubs only when the root requested that service. Older libraries without headers
 remain usable for host-independent code. See the
 [runner tests](../../crates/memobits-runner/tests/standalone.rs).

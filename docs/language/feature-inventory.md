@@ -174,6 +174,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | ENG-04 | Shipped | Wasmi for `run` and `test`, Wasmtime for `exec` with default features. Execution supports fuel limits. | [tests](../../crates/memobits-cli/tests/cli_cases/exec.rs), [tests](../../crates/memobits-cli/tests/trap_reports_cli.rs) |
 | ENG-05 | Shipped | Diagnostics identify source spans and controlled traps include execution context where available. | [tests](../../crates/memobits-cli/tests/trap_reports_cli.rs) |
 | ENG-06 | Deferred | Incremental compilation, caching and the optimization pipeline require separate evidence and decisions. | [work packages](../roadmap.md#compiler-decision-gates) |
+| HOST-04 | Shipped | Native CLI arguments and named environment values. | [tests](../../crates/memobits-cli/tests/process_inputs.rs), [environment_requires_named_access](../../examples/guide/src/host_services.mb) |
 | HOST-02 | Shipped | Selected targets, `host::console` imports and startup grants with optional denial. | [tests](../../crates/memobits-cli/tests/host_selection.rs), [example](../../examples/topics/optional-console/README.md) |
 | HOST-03 | Shipped | Header, verified JSON locator and runtime-only execution. | [tests](../../crates/memobits-runner/tests/standalone.rs) |
 | HOST-01 | Partial | Native streams, terminal checks, raw byte I/O and optional guest exit status. Components support a subset of console imports. | [tests](../../crates/memobits-cli/tests/host_capability_cli.rs), [host-capability](../../examples/topics/host-capability/README.md) |
