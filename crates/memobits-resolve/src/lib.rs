@@ -299,6 +299,12 @@ pub fn expand_package_path(
         .get(module)
         .map(String::as_str)
         .unwrap_or("");
+    // Binary stubs already use fully qualified paths for their ABI types.
+    if packages.binary_module_sources.contains_key(module)
+        && joined.starts_with(&format!("{namespace}::"))
+    {
+        return path.to_vec();
+    }
     let candidate = if namespace.is_empty() {
         joined.clone()
     } else {

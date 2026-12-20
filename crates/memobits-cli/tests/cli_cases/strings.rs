@@ -351,7 +351,7 @@ fn share_string_replacement_rejects_aliases_and_conflicting_loans() {
         ("two(text.share(), text.share());", "already shares it"),
         (
             "let view := text.share(); replace(view);",
-            "requires a direct share of a whole mutable caller local",
+            "requires a shared mutable local or forwarded share parameter",
         ),
     ] {
         f.write(
@@ -953,6 +953,17 @@ fn wasm_gates_unsupported_string_struct_uses() {
         "project.toml",
         "[package]\nname='labels'\n[host.cli]\nentry='main::main'\n",
     );
+    f.write(
+        "src/main.mb",
+        r#"type Label { text: string }
+        fn main() -> i32 {
+            let c := true;
+            let label := Label { text: if c { "a" } else { "bb" } };
+            label.text.len() as i32
+        }"#,
+    );
+    let result = f.run(&["run"]);
+    assert_eq!(result.stdout, b"Result: i32(1)\n", "{result:?}");
     for (source, code, message) in [
         (
             include_str!(
@@ -960,11 +971,6 @@ fn wasm_gates_unsupported_string_struct_uses() {
             ),
             "TE018",
             "heap String call result must be assigned directly",
-        ),
-        (
-            r#"fn main() { let c := true; let label := Label { text: if c { "a" } else { "b" } }; }"#,
-            "LE900",
-            "requires a String literal, a move of a named String",
         ),
         (
             r#"fn replace(var label: Label) { label.text = label.text.concat("!"); } fn main() {}"#,

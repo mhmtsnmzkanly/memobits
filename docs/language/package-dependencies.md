@@ -25,6 +25,8 @@ as `geometry::make_point()` or import it with `use geometry::make_point;`
 and call `make_point()`. Use the exported name even if the declaration has
 a different internal name. A module inside the dependency can have the same
 name as the consumer's alias. Its paths remain relative to its own package.
+Generated binary package declarations already carry fully qualified type
+paths. The resolver preserves their package prefix exactly once.
 
 Run `mb test` separately for each source package. The consumer's test
 artifact contains its own tests only. A dependency's tests are excluded

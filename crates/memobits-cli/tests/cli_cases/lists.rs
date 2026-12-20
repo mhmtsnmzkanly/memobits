@@ -312,13 +312,15 @@ fn owned_list_arguments_run_from_source_and_wasm() {
 #[test]
 fn owned_list_arguments_keep_move_loan_rules_and_export_metadata() {
     let f = Fixture::new("memobits-cli");
+    f.write("empty.mb", "use alloc::List; fn take(items: List<u8>, later: u32) -> u32 { items.len() + later } fn main() -> i32 { take([], 42) as i32 }");
+    let empty = f.run(&["ownership", "empty.mb"]);
+    assert!(empty.status.success(), "{empty:?}");
     for (body, code) in [
         (
             "let view := items.borrow(); take(items, 0); view.len();",
             "BE005",
         ),
         ("take(items, items.len());", "BE001"),
-        ("take([], 0);", "TE017"),
         ("take({ items }, 0);", "TE017"),
         ("take({ make() }, 0);", "TE017"),
         ("let indirect := make; take(indirect(), 0);", "TE017"),
