@@ -706,3 +706,87 @@ fn map_index_cost() {
         }
     }
 }
+
+const SERIES: &str = include_str!("../fixtures/alloc_layer/series.mb");
+
+#[test]
+fn shared_series_cost() {
+    for grow in [false, true] {
+        let policy = if grow {
+            "allocator='growable'\nstack_size=10240"
+        } else {
+            "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240"
+        };
+        for window in [false, true] {
+            for shared in [false, true] {
+                let source = if shared {
+                    let init = if window {
+                        "var items := Window {data:[4,7,99,10,7]};"
+                    } else {
+                        "var items: List<i32> = [4,7,99,10,7];"
+                    };
+                    format!("{SERIES}\nfn main() -> i32 {{ {init} exercise(items.share()) }}")
+                } else {
+                    let direct = include_str!("../fixtures/alloc_layer/series_loop.mb");
+                    if window {
+                        direct.replace("items: List<i32>", "items: array<i32, 5>")
+                    } else {
+                        direct.into()
+                    }
+                };
+                let f = make_fixture(policy, &source);
+                let bytes = build(&f, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+                let layout = shape(&bytes);
+                let (initial, max) = layout.memory.unwrap();
+                assert_eq!(layout.grows, grow);
+                assert_eq!(max == Some(initial), !grow);
+                let cap = initial + u64::from(grow);
+                println!("series grow={grow} window={window} shared={shared} bytes={} initial={initial} cap={cap}",bytes.len());
+                measure_fuel(
+                    &bytes,
+                    cap as usize * 65536,
+                    42,
+                    env::var_os("MEMOBITS_REVIEW").is_some(),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_series_refuses_before_callbacks() {
+    let source = format!(
+        "{SERIES}\n{}",
+        r#"
+type Zeros { length:u32 } extend {
+    fn Series::count(borrow self) -> u32 { self.length }
+    fn Series::room(borrow self) -> u32 { self.length }
+    fn Series::read_at(borrow self,i:u32) -> i32 { assert(false); 0 }
+    fn Series::set_at(share self,i:u32,value:i32) { assert(false); }
+}
+fn main() -> i32 {
+    var empty: List<i32> = [];
+    assert(find(empty.borrow(),first_hit).is_none());
+    sort(empty.share());
+    assert(fold(empty.borrow(),42,fn(a:i32,b:i32) => a+b)==42);
+    let zeros := Zeros {length:65536};
+    var out: List<i32> = [42];
+    let before := out.capacity();
+    assert(!out.try_reserve(65536));
+    assert(out.capacity()==before);
+    assert(out.len()==1);
+    assert(!filter_map(zeros.borrow(),out.share(),fn(x:i32) => true,fn(x:i32) => x));
+    assert(out.capacity()==before);
+    assert(out.len()==1);
+    out[0]
+}"#
+    );
+    let f = make_fixture(
+        "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
+        &source,
+    );
+    let bytes = build(&f, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+    let (pages, maximum) = shape(&bytes).memory.unwrap();
+    assert_eq!(Some(pages), maximum);
+    fuel(&bytes, pages as usize * 65536, 42);
+}

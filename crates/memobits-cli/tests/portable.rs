@@ -125,3 +125,13 @@ fn main() -> i32 {
         false,
     );
 }
+
+#[test]
+fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
+    compare(
+        "decimal",
+        include_str!("fixtures/portable/decimal.mb"),
+        &[],
+        false,
+    );
+}

@@ -1,0 +1,43 @@
+// The same workload using direct List or array indexing.
+fn main() -> i32 {
+    var items: List<i32> = [4, 7, 99, 10, 7];
+    var found := 9u32;
+    loop i in 0u32..5u32 {
+        let x := items[i];
+        assert(x != 99);
+        if x == 7 {
+            found = i;
+            break;
+        }
+    }
+    assert(found == 1);
+    var out: List<i32> = [];
+    assert(out.try_reserve(5));
+    loop i in 0u32..5u32 {
+        let x := items[i];
+        if x < 10 { out.push(x * 2); }
+    }
+    assert(out.len() == 3);
+    assert(out[0] == 8);
+    assert(out[1] == 14);
+    assert(out[2] == 14);
+    loop i in 1u32..5u32 {
+        let x := items[i];
+        var j := i;
+        loop if j > 0 {
+            let prev := items[j - 1];
+            if prev <= x { break; }
+            items[j] = prev;
+            j -= 1;
+        }
+        items[j] = x;
+    }
+    assert(items[0] == 4);
+    assert(items[1] == 7);
+    assert(items[2] == 7);
+    assert(items[3] == 10);
+    assert(items[4] == 99);
+    var total := 6;
+    loop i in 0u32..out.len() { total += out[i]; }
+    total
+}

@@ -1,0 +1,88 @@
+// Test-only contract. Indices are internal and must be less than count().
+interface Series {
+    fn count(borrow self) -> u32;
+    fn room(borrow self) -> u32;
+    fn read_at(borrow self, i: u32) -> i32;
+    fn set_at(share self, i: u32, value: i32);
+}
+
+extend List<i32> of Series {
+    fn count(borrow self) -> u32 { self.len() }
+    fn room(borrow self) -> u32 { self.capacity() }
+    fn read_at(borrow self, i: u32) -> i32 { self[i] }
+    fn set_at(share self, i: u32, value: i32) { self[i] = value; }
+}
+
+type Window { data: array<i32, 5> } extend {
+    fn Series::count(borrow self) -> u32 { 5 }
+    fn Series::room(borrow self) -> u32 { 5 }
+    fn Series::read_at(borrow self, i: u32) -> i32 { self.data[i] }
+    fn Series::set_at(share self, i: u32, value: i32) { self.data[i] = value; }
+}
+
+fn find<T>(s: borrow T, accept: borrow fn(i32) -> bool) -> u32? where T: Series {
+    loop i in 0u32..s.Series::count() {
+        if accept(s.Series::read_at(i)) { return Some(i); }
+    }
+    None
+}
+
+fn fold<T>(s: borrow T, initial: i32, step: borrow fn(i32, i32) -> i32) -> i32 where T: Series {
+    var acc := initial;
+    loop i in 0u32..s.Series::count() { acc = step(acc, s.Series::read_at(i)); }
+    acc
+}
+
+// Reserve the worst-case output before invoking either callback.
+fn filter_map<T>(
+    s: borrow T,
+    out: share List<i32>,
+    keep: borrow fn(i32) -> bool,
+    transform: borrow fn(i32) -> i32,
+) -> bool
+    where T: Series {
+    let n := s.Series::count();
+    if !out.try_reserve(n) { return false; }
+    loop i in 0u32..n {
+        let x := s.Series::read_at(i);
+        if keep(x) { out.push(transform(x)); }
+    }
+    true
+}
+
+fn sort<T>(s: share T) where T: Series {
+    loop i in 1u32..s.Series::count() {
+        let x := s.Series::read_at(i);
+        var j := i;
+        loop if j > 0 {
+            let prev := s.Series::read_at(j - 1);
+            if prev <= x { break; }
+            s.Series::set_at(j, prev);
+            j -= 1;
+        }
+        s.Series::set_at(j, x);
+    }
+}
+
+fn first_hit(x: i32) -> bool {
+    assert(x != 99);
+    x == 7
+}
+
+fn exercise<T>(s: share T) -> i32 where T: Series {
+    assert(s.Series::room() >= s.Series::count());
+    assert((find(s.borrow(), first_hit) ?? 9) == 1);
+    var out: List<i32> = [];
+    assert(filter_map(s.borrow(), out.share(), fn(x: i32) => x < 10, fn(x: i32) => x * 2));
+    assert(out.len() == 3);
+    assert(out[0] == 8);
+    assert(out[1] == 14);
+    assert(out[2] == 14);
+    sort(s.share());
+    assert(s.Series::read_at(0) == 4);
+    assert(s.Series::read_at(1) == 7);
+    assert(s.Series::read_at(2) == 7);
+    assert(s.Series::read_at(3) == 10);
+    assert(s.Series::read_at(4) == 99);
+    fold(out.borrow(), 6, fn(a: i32, b: i32) => a + b)
+}

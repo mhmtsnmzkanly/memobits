@@ -293,3 +293,40 @@ a response field only. A document parser would also need depth, number,
 duplicate-key and malformed-input contracts. Keep these application
 choices outside compiler-owned Core until another caller can share the
 same semantics and resource limits.
+
+## Shared algorithms
+
+The [Series prototype](../../crates/memobits-cli/tests/fixtures/alloc_layer/series.mb)
+shares search, fused filter/map, fold and stable insertion sort across
+`List<i32>` and a fixed-array window. Compare the
+[direct loops](../../crates/memobits-cli/tests/fixtures/alloc_layer/series_loop.mb)
+with the same assertions. Each pair below gives direct then shared results
+for the whole checked program with a two-page fixed memory.
+
+| Input | Wasm bytes | Wasmtime fuel | wasmi fuel |
+| --- | ---: | ---: | ---: |
+| List | 4478 / 5847 | 7898 / 6733 | 40560 / 46128 |
+| Array / Window | 4181 / 5845 | 7141 / 6150 | 37698 / 45392 |
+
+Starting with one page and allowing two adds 26 bytes and 182 wasmi fuel
+in each case. Wasmtime fuel stays unchanged. Compare fuel only within an
+engine. The measurements include checks and cannot isolate callback time.
+
+Search stops before a deliberately trapping later item. Fold and sort
+need no intermediate list. Fusing the callbacks requires one destination
+and reserves the full input length even if most elements will be discarded.
+The fixed-pool test rejects 65536 elements before reading any item and
+preserves the destination length, capacity and contents. This policy can
+refuse a sparse result that would fit. Keep length and capacity queries
+and these algorithms as application interfaces until callers agree on
+that tradeoff.
+
+The [decimal fixture](../../crates/memobits-cli/tests/fixtures/portable/decimal.mb)
+uses ordinary interfaces for parsing, canonical formatting and checked
+addition. It rejects empty and overflowing inputs and preserves the
+accumulator on overflow. Construction already supplies an initial value
+through `Construct`. Protocol-specific defaults belong to callers.
+Key identity and equality alone give no hash distribution guarantee.
+Scalar copies into reserved storage are sufficient here. Fallible cloning
+of nested owners would need cleanup for partial copies and a decision on
+destination rollback. These probes introduce no new Core requirements.

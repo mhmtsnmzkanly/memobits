@@ -501,3 +501,23 @@ and fuel contract before changing its lowering.
 The same resource tests run the combined flags against named library
 exports and a Component, including the normalized entry name and both
 Core engine paths. All passes remain opt-in.
+
+### Warm execution sensitivity
+
+Two release measurements of the same revision with three warmups and
+ten trials each gave these medians in microseconds. Each pair compares
+disabled and enabled on the same runner. Raw samples and ranges are in
+the [first run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50622029950/attempts/1)
+and [repeat](https://github.com/mhmtsnmzkanly/memobits/actions/runs/50622029950/attempts/2).
+
+| Pass | Wasmi first | Wasmi repeat | Wasmtime first | Wasmtime repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Loop comparisons | 63.95 → 49.74 | 64.45 → 49.76 | 9.23 → 6.30 | 9.59 → 6.81 |
+| Fixed indices | 38.11 → 37.07 | 39.10 → 37.09 | 2.63 → 3.10 | 3.33 → 3.17 |
+| Return copies | 41.86 → 40.25 | 42.30 → 40.77 | 5.68 → 5.25 | 5.28 → 5.94 |
+
+The Wasmtime timing changes for fixed indices and return forwarding
+reverse direction across runs. For example, the first fixed-index
+baseline spans 2.06–4.20 µs and the candidate spans 2.04–3.91 µs.
+This does not establish a repeatable wall-time improvement. Size and
+fuel savings justify continued explicit selection only.

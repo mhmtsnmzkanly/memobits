@@ -1,0 +1,59 @@
+// Test-only policies for a decimal byte field.
+use core::ops::Construct;
+
+interface ByteCodec {
+    fn decode(borrow self, text: borrow string) -> u8?;
+    fn encode(borrow self, value: u8) -> string;
+}
+
+interface CheckedTotal {
+    fn add(share self, value: u8) -> bool;
+}
+
+type Total { value: u8 } extend {
+    fn CheckedTotal::add(share self, value: u8) -> bool {
+        let next := try self.value.checked_add(value) else { return false; };
+        self.value = next;
+        true
+    }
+}
+
+extend Total of Construct {
+    fn construct() -> Self { Total { value: 0 } }
+}
+
+type Decimal {}
+
+extend Decimal of ByteCodec {
+    fn decode(borrow self, text: borrow string) -> u8? {
+        if text.len() == 0 { return None; }
+        var n := 0u8;
+        loop i in 0u32..text.len() {
+            let b := text.byte_at(i)?;
+            if b < 48 || b > 57 { return None; }
+            n = n.checked_mul(10)?.checked_add(b - 48)?;
+        }
+        Some(n)
+    }
+    fn encode(borrow self, value: u8) -> string { "{value}" }
+}
+
+fn parse_into<C, T>(codec: borrow C, out: share T, input: borrow string) -> bool
+    where C: ByteCodec, T: CheckedTotal {
+    let n := try codec.ByteCodec::decode(input) else { return false; };
+    out.CheckedTotal::add(n)
+}
+
+fn main() -> i32 {
+    let codec := Decimal {};
+    var total := Total();
+    assert(parse_into(codec.borrow(), total.share(), "0042"));
+    assert(!parse_into(codec.borrow(), total.share(), "214"));
+    assert(!parse_into(codec.borrow(), total.share(), "256"));
+    assert(!parse_into(codec.borrow(), total.share(), ""));
+    assert(!parse_into(codec.borrow(), total.share(), "1x"));
+    let rendered := codec.ByteCodec::encode(total.value);
+    assert(rendered.len() == 2);
+    assert(rendered.starts_with("42"));
+    total.value as i32
+}
