@@ -103,10 +103,7 @@ pub fn resolve(compilation: &PackageCompilation, target: Target) -> Resolution {
     .resolve()
 }
 
-pub enum Output<'a> {
-    Application(FunctionId),
-    Library(&'a BTreeMap<String, FunctionId>),
-}
+pub use memobits_wasm::Output;
 
 /// Emit Wasm and trap spans without attaching paths or starting a runtime.
 pub fn emit(
@@ -115,20 +112,13 @@ pub fn emit(
     options: &memobits_wasm::CompileOptions,
     component: bool,
 ) -> Result<memobits_wasm::Compiled, Vec<Diagnostic>> {
-    match (output, component) {
-        (Output::Library(exports), true) => {
-            memobits_wasm::compile_component_traced(program, exports, options)
-        }
-        (Output::Application(entry), true) => {
-            memobits_wasm::compile_component_application_traced(program, entry, options)
-        }
-        (Output::Library(exports), false) => {
-            memobits_wasm::compile_package_traced(program, exports, options)
-        }
-        (Output::Application(entry), false) => {
-            memobits_wasm::compile_package_application_traced(program, entry, options)
-        }
-    }
+    use memobits_wasm::ExportAbi;
+    let abi = if component {
+        ExportAbi::Component
+    } else {
+        ExportAbi::Package
+    };
+    memobits_wasm::compile_core(program, output, options, abi)
 }
 
 /// Apply the project stack and allocation policy to the selected exports.

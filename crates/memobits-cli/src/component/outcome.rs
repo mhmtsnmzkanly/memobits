@@ -1,6 +1,7 @@
 //! Bounded canonical adapter for primitive root `Error` application outcomes.
 use memobits_entry_abi::{Family, Metadata, Scalar};
 use memobits_ir::{ParameterType, Primitive, Program, Type, TypeDefKind, TypeId};
+use memobits_wasm::abi::{outcome_enum_cases, outcome_field_scalar, primitive_abi};
 use std::collections::HashSet;
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection, ImportSection,
@@ -180,8 +181,8 @@ fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<Ty
     match ty {
         Type::String => true,
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
-        Type::Enum(_) => error_field_scalar(program, ty).is_some(),
-        Type::List(_) => error_field_scalar(program, ty).is_some(),
+        Type::Enum(_) => outcome_field_scalar(&program.types, ty).is_some(),
+        Type::List(_) => outcome_field_scalar(&program.types, ty).is_some(),
         Type::Array { element, len } => {
             *len != 0 && supported_error_field(program, element, visiting)
         }
@@ -203,74 +204,6 @@ fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<Ty
     }
 }
 
-fn primitive_scalar(ty: &Type) -> Option<Scalar> {
-    let Type::Primitive(primitive) = ty else {
-        return None;
-    };
-    Some(match primitive {
-        Primitive::Bool => Scalar::Bool,
-        Primitive::Char => Scalar::Char,
-        Primitive::I8 => Scalar::I8,
-        Primitive::I16 => Scalar::I16,
-        Primitive::I32 => Scalar::I32,
-        Primitive::I64 => Scalar::I64,
-        Primitive::U8 => Scalar::U8,
-        Primitive::U16 => Scalar::U16,
-        Primitive::U32 => Scalar::U32,
-        Primitive::U64 => Scalar::U64,
-        Primitive::F32 => Scalar::F32,
-        Primitive::F64 => Scalar::F64,
-        Primitive::Unit => return None,
-    })
-}
-
-fn error_field_scalar(program: &Program, ty: &Type) -> Option<Scalar> {
-    if let Type::List(element) = ty {
-        error_field_scalar(program, element)?.as_list()
-    } else if *ty == Type::String {
-        Some(Scalar::String)
-    } else if let Type::Enum(id) = ty {
-        let TypeDefKind::Enum { variants } = &program.types.get(id.0 as usize)?.kind else {
-            return None;
-        };
-        if variants.is_empty() {
-            return None;
-        }
-        let has_payload = variants.iter().any(|variant| !variant.payload.is_empty());
-        let mut payload = None;
-        if has_payload
-            && !variants
-                .iter()
-                .all(|variant| match variant.payload.as_slice() {
-                    [] => true,
-                    [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
-                        let Some(scalar) = primitive_scalar(&Type::Primitive(*primitive)) else {
-                            return false;
-                        };
-                        if payload.is_some_and(|known| known != scalar) {
-                            return false;
-                        }
-                        payload = Some(scalar);
-                        true
-                    }
-                    _ => false,
-                })
-        {
-            return None;
-        }
-        Some(match (has_payload, variants.len()) {
-            (false, 0..=256) => Scalar::Enum8,
-            (false, 257..=65_536) => Scalar::Enum16,
-            (false, _) => Scalar::Enum32,
-            (true, 0..=256) => Scalar::Variant8,
-            (true, 257..=65_536) => Scalar::Variant16,
-            (true, _) => Scalar::Variant32,
-        })
-    } else {
-        primitive_scalar(ty)
-    }
-}
-
 fn expected_error_fields(
     program: &Program,
     error_id: TypeId,
@@ -280,7 +213,7 @@ fn expected_error_fields(
         fields: &[super::record_adapter::Field],
         prefix: &str,
         canonical_base: u32,
-        output: &mut Vec<(String, Scalar, u32, Option<Vec<String>>)>,
+        output: &mut Vec<ExpectedErrorField>,
     ) -> Result<(), String> {
         for field in fields {
             let path = if prefix.is_empty() {
@@ -292,28 +225,9 @@ fn expected_error_fields(
                 .checked_add(field.canonical_offset)
                 .ok_or("canonical Error field offset overflow")?;
             if field.children.is_empty() {
-                let scalar = error_field_scalar(program, &field.ty)
+                let scalar = outcome_field_scalar(&program.types, &field.ty)
                     .ok_or("unsupported nested Error field type")?;
-                let cases = match &field.ty {
-                    Type::Enum(id) => match &program.types[id.0 as usize].kind {
-                        TypeDefKind::Enum { variants } => Some(
-                            variants
-                                .iter()
-                                .map(|variant| match variant.payload.as_slice() {
-                                    [Type::Primitive(primitive)] => format!(
-                                        "{}:{}",
-                                        variant.name,
-                                        primitive_scalar(&Type::Primitive(*primitive)).unwrap()
-                                            as u8
-                                    ),
-                                    _ => variant.name.clone(),
-                                })
-                                .collect::<Vec<_>>(),
-                        ),
-                        _ => None,
-                    },
-                    _ => None,
-                };
+                let cases = outcome_enum_cases(&program.types, &field.ty);
                 output.push((path, scalar, canonical_offset, cases));
             } else {
                 walk(program, &field.children, &path, canonical_offset, output)?;
@@ -429,7 +343,7 @@ fn prepare_from_metadata(
                 source.0 != adapter.name
                     || source.1 != adapter.scalar
                     || source.2 != adapter.canonical_offset
-                    || source.3.as_ref().map(|cases| cases.join("|")) != adapter.enum_cases
+                    || source.3 != adapter.enum_cases
             })
         {
             return Err("outcome metadata Error fields do not match its source type".into());
@@ -499,20 +413,11 @@ fn prepare_from_metadata(
         let Type::Primitive(primitive) = &parameter.ty else {
             return Err("component outcome adapters support only scalar parameters".into());
         };
-        core_parameters.push(match primitive {
-            Primitive::Unit => return Err("component parameters cannot use Unit".into()),
-            Primitive::Bool
-            | Primitive::Char
-            | Primitive::I8
-            | Primitive::I16
-            | Primitive::I32
-            | Primitive::U8
-            | Primitive::U16
-            | Primitive::U32 => ValType::I32,
-            Primitive::I64 | Primitive::U64 => ValType::I64,
-            Primitive::F32 => ValType::F32,
-            Primitive::F64 => ValType::F64,
-        });
+        core_parameters.push(
+            primitive_abi(*primitive)
+                .core
+                .ok_or("component parameters cannot use Unit")?,
+        );
     }
     let address_local = parameters.len() as u32;
     let size_local = address_local + 1;
@@ -1567,7 +1472,7 @@ fn cleanup_canonical_error_list(depth: u8, helper_start: u32) -> Function {
 }
 
 /// `(name, scalar, offset, nested path)` of one expected error field.
-type ExpectedErrorField = (String, Scalar, u32, Option<Vec<String>>);
+type ExpectedErrorField = (String, Scalar, u32, Option<String>);
 
 /// Load and store constructors and the alignment exponent of one scalar.
 type ScalarAccess = (

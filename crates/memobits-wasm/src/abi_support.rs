@@ -150,20 +150,9 @@ pub(super) fn component_enum_supported(program: &Program, ty: &Type) -> bool {
                     return false;
                 }
                 payload_shape = Some(3);
-                let ty = match primitive {
-                    Primitive::Bool
-                    | Primitive::Char
-                    | Primitive::I8
-                    | Primitive::I16
-                    | Primitive::I32
-                    | Primitive::U8
-                    | Primitive::U16
-                    | Primitive::U32 => ValType::I32,
-                    Primitive::I64 | Primitive::U64 => ValType::I64,
-                    Primitive::F32 => ValType::F32,
-                    Primitive::F64 => ValType::F64,
-                    Primitive::Unit => unreachable!(),
-                };
+                let ty = abi::primitive_abi(*primitive)
+                    .core
+                    .expect("non-Unit payload");
                 if flat_type.is_some_and(|previous| previous != ty) {
                     return false;
                 }

@@ -312,3 +312,30 @@ fn scalar_return_copy_preserves_traps_and_excludes_owners() {
         );
     }
 }
+
+#[test]
+fn both_export_plans_emit_core_modules_before_packaging() {
+    use memobits_wasm::{compile_core, ExportAbi};
+    let program = lower("fn main() -> i32 { let divisor := 0; 42 / divisor }");
+    let entry = FunctionId(0);
+    let exports = std::collections::BTreeMap::from([("answer".to_owned(), entry)]);
+    let options = Default::default();
+    for library in [false, true] {
+        let roots = || {
+            if library {
+                Output::Library(&exports)
+            } else {
+                Output::Application(entry)
+            }
+        };
+        let baseline = compile_core(&program, roots(), &options, ExportAbi::Bare).unwrap();
+        assert!(!baseline.trap_sites.is_empty());
+        for (component, abi) in [(false, ExportAbi::Package), (true, ExportAbi::Component)] {
+            let planned = compile_core(&program, roots(), &options, abi).unwrap();
+            let emitted = memobits_compiler::emit(&program, roots(), &options, component).unwrap();
+            assert!(emitted.bytes.starts_with(b"\0asm\x01\0\0\0"));
+            assert_eq!(planned.bytes, emitted.bytes);
+            assert_eq!(baseline.trap_sites, emitted.trap_sites);
+        }
+    }
+}

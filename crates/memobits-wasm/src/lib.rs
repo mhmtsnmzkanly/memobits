@@ -25,6 +25,7 @@ use wasm_encoder::{
     MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
 };
 
+pub mod abi;
 mod abi_support;
 mod arrays;
 mod box_cell;
@@ -358,60 +359,35 @@ pub fn compile_traced(
     exports: &BTreeMap<String, FunctionId>,
     options: &CompileOptions,
 ) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_target(program, exports, options, false, false, false)
+    compile_core(program, Output::Library(exports), options, ExportAbi::Bare)
 }
 
-/// Compile a core Wasm package library. Owned heap values expose private
-/// memory and allocator hooks for the package runtime bridge.
-pub fn compile_package_traced(
-    program: &Program,
-    exports: &BTreeMap<String, FunctionId>,
-    options: &CompileOptions,
-) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_target(program, exports, options, false, false, true)
-}
-
-/// Compile an application that may call binary package exports. Private
-/// allocator hooks are emitted only when a package signature needs them.
-pub fn compile_package_application_traced(
-    program: &Program,
-    entry: FunctionId,
-    options: &CompileOptions,
-) -> Result<Compiled, Vec<Diagnostic>> {
-    let exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
-    compile_target(program, &exports, options, true, false, true)
-}
-
-/// Compile a library artifact whose selected exports are adapted for the
-/// Component Model. The private component helpers are emitted only when an
-/// exported signature contains `String`.
-pub fn compile_component_traced(
-    program: &Program,
-    exports: &BTreeMap<String, FunctionId>,
-    options: &CompileOptions,
-) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_target(program, exports, options, false, true, false)
-}
-
-/// Compile the project's application entry. A supported outcome result uses
-/// the private versioned application runner adapter.
+/// Compile an application entry without package or Component adapters.
 pub fn compile_application_traced(
     program: &Program,
     entry: FunctionId,
     options: &CompileOptions,
 ) -> Result<Compiled, Vec<Diagnostic>> {
-    let exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
-    compile_target(program, &exports, options, true, false, false)
+    compile_core(
+        program,
+        Output::Application(entry),
+        options,
+        ExportAbi::Bare,
+    )
 }
 
-/// Compile an application artifact for Component Model export adaptation.
-pub fn compile_component_application_traced(
-    program: &Program,
-    entry: FunctionId,
-    options: &CompileOptions,
-) -> Result<Compiled, Vec<Diagnostic>> {
-    let exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
-    compile_target(program, &exports, options, true, true, false)
+/// Select the public roots independently of their external representation.
+pub enum Output<'a> {
+    Application(FunctionId),
+    Library(&'a BTreeMap<String, FunctionId>),
+}
+
+/// Decide which hooks the core module must expose before encoding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportAbi {
+    Bare,
+    Package,
+    Component,
 }
 
 /// Apply the same structural and ownership gates before and after IR passes.
@@ -435,14 +411,24 @@ pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
     Ok(())
 }
 
-fn compile_target(
+/// Emit one validated core module and its trap spans. A Component builder
+/// can wrap these bytes using the selected canonical adapter hooks.
+pub fn compile_core(
     program: &Program,
-    exports: &BTreeMap<String, FunctionId>,
+    output: Output<'_>,
     options: &CompileOptions,
-    application: bool,
-    component_abi: bool,
-    package_abi: bool,
+    abi: ExportAbi,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    let entry_exports;
+    let (exports, application) = match output {
+        Output::Application(entry) => {
+            entry_exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
+            (&entry_exports, true)
+        }
+        Output::Library(exports) => (exports, false),
+    };
+    let component_abi = abi == ExportAbi::Component;
+    let package_abi = abi == ExportAbi::Package;
     let stack_size = options.stack_size;
     let Some(mut static_layout) = StaticLayout::new(stack_size) else {
         return Err(vec![diagnostic(
@@ -1199,20 +1185,8 @@ fn align_up(value: u32, align: u32) -> Option<u32> {
 
 fn wasm_type(ty: &Type) -> ValType {
     match ty {
-        Type::Primitive(
-            Primitive::Unit
-            | Primitive::Bool
-            | Primitive::I8
-            | Primitive::I16
-            | Primitive::I32
-            | Primitive::Char
-            | Primitive::U8
-            | Primitive::U16
-            | Primitive::U32,
-        ) => ValType::I32,
-        Type::Primitive(Primitive::I64 | Primitive::U64) => ValType::I64,
-        Type::Primitive(Primitive::F32) => ValType::F32,
-        Type::Primitive(Primitive::F64) => ValType::F64,
+        // Unit has no exported slot but occupies an internal i32 sentinel.
+        Type::Primitive(p) => abi::primitive_abi(*p).core.unwrap_or(ValType::I32),
         Type::Function(_) => unreachable!("unsupported function type checked before encoding"),
         Type::Reference { .. } => ValType::I32,
         // Array slots keep an unused Wasm local; their authoritative storage is

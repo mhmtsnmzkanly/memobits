@@ -516,6 +516,12 @@ Imagine an editor checking an unsaved change to `todo.mb`.
    at runtime, inspect [heap cleanup](../compiler/architecture.md#owner-cleanup)
    around the transfer and the next read.
 
+For an export mismatch, inspect the [shared ABI](../compiler/architecture.md#shared-export-abi).
+Both packaging paths first emit a Core module. A `u8` and an `i32` both
+occupy one i32 slot there. The Component wrapper needs their original types
+to publish distinct WIT signatures. For an owned string, also check the
+memory exports and cleanup after the host reads the result.
+
 For a regression, test the narrowest failing layer first. Add a neighboring
 success case and check the diagnostic location for invalid input. For an
 ownership change, exercise early return, allocation refusal and repeated

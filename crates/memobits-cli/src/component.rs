@@ -45,22 +45,11 @@ fn scalar(ty: &Type, unit_result: bool) -> Result<Option<PrimitiveValType>, Stri
     let Type::Primitive(ty) = ty else {
         return Err("component signatures support only scalar or Unit results".into());
     };
-    Ok(Some(match ty {
-        Primitive::Unit if unit_result => return Ok(None),
-        Primitive::Unit => return Err("component parameters cannot use Unit".into()),
-        Primitive::Bool => PrimitiveValType::Bool,
-        Primitive::Char => PrimitiveValType::Char,
-        Primitive::I8 => PrimitiveValType::S8,
-        Primitive::I16 => PrimitiveValType::S16,
-        Primitive::I32 => PrimitiveValType::S32,
-        Primitive::I64 => PrimitiveValType::S64,
-        Primitive::U8 => PrimitiveValType::U8,
-        Primitive::U16 => PrimitiveValType::U16,
-        Primitive::U32 => PrimitiveValType::U32,
-        Primitive::U64 => PrimitiveValType::U64,
-        Primitive::F32 => PrimitiveValType::F32,
-        Primitive::F64 => PrimitiveValType::F64,
-    }))
+    let wit = memobits_wasm::abi::primitive_abi(*ty).wit;
+    if wit.is_none() && !unit_result {
+        return Err("component parameters cannot use Unit".into());
+    }
+    Ok(wit)
 }
 
 fn outcome_error_type(program: &Program, result: &Type) -> Option<TypeId> {

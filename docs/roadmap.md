@@ -2,7 +2,7 @@
 
 ## Work list
 
-The approved work in phases G through L is complete. The
+Phases G through L are complete. Continue with [M through Q](#core-and-component-delivery). The
 [decision gates](#compiler-decision-gates) and [deferred work](#on-hold)
 remain in effect. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
@@ -17,6 +17,77 @@ ships. Check the [inventory](language/feature-inventory.md) and
 | J | Core and standard library | Real applications exercise the APIs under both memory policies. |
 | K | [Host capabilities](#host-capabilities) | Every provider passes the grant, denial and compatibility tests for its target. |
 | L | Stability and 1.0 readiness | Compatibility, release and upgrade checks pass on supported platforms. |
+| M | Shared ABI | A single emitter produces Core Wasm for both packaging paths. |
+| N | Core and Component results | Supported values round-trip with explicit ownership and cleanup. |
+| O | Host profiles and capabilities | The same program observes the same grants across supported formats. |
+| P | Component packaging | WIT and executable exports agree, including package imports. |
+| Q | CLI and runtime selection | Source runs stay on Wasmi. Artifact runs choose the engine by format. |
+
+## Core and Component delivery
+
+The following decisions guide migration. Only checked items describe
+completed changes. See the [current CLI](../crates/memobits-cli/README.md)
+for commands that work today.
+
+### M · Shared ABI
+
+- [x] M1 · [One Core Wasm emitter](compiler/architecture.md#shared-export-abi)
+  takes application or library roots and an explicit export ABI. Share
+  primitive mappings, error field types and enum case descriptions.
+- [ ] M2 · Extend that model to one export plan for strings, lists, records,
+  enums, arrays, options and outcomes. Include ownership, layout limits,
+  required memory hooks and cleanup. Keep Core and Component layouts distinct.
+- [ ] M3 · Remove obsolete ABI readers, unversioned host imports and any
+  remaining legacy manifest paths. Keep current-version checks, malformed
+  data tests and explicit rejection of unsupported versions. Replace
+  compatibility fixtures with current contract tests in the same change.
+
+### N · Result transport
+
+- [ ] N1 · Add owned UTF-8 results to Core entries with range, encoding,
+  allocation and cleanup checks on Wasmi and Wasmtime.
+- [ ] N2 · Exercise supported lists, records, enums, tuples, fixed arrays,
+  nested options and outcomes against the same type plan. Compare values,
+  traps and bounded memory behavior. Keep unsupported borrowed results,
+  closures and recursive shapes gated pending an explicit contract.
+
+### O · Host profiles and capabilities
+
+- [ ] O1 · Use `host:cli` for the console environment and reserve `host:web`
+  for the browser. These are profile labels. Keep `[host.cli]` in TOML
+  and `host::console` in source. A profile grants no permission by itself.
+  Preserve the freestanding `core` profile. Resolve host services
+  independently of output format and engine. The browser adapter is deferred.
+- [ ] O2 · Complete Component adapters for console text, argument and
+  environment values, file contents, HTTP bodies and registered callbacks.
+  Check required, optional and denied calls before exposing resources.
+- [ ] O3 · Migrate examples, guide, Masterclass, templates and fixtures to
+  `host::` imports. Remove host `extern fn` declarations once every existing
+  operation has an equivalent. Keep a diagnostic for obsolete syntax.
+
+### P · Packaging
+
+- [ ] P1 · Bind package dependencies through the common plan. Validate
+  identities, imports and permissions before instantiation.
+- [ ] P2 · Emit a sibling `.wit` for Components from the same interface
+  used for encoding. Decode and compare the world in tests. Publish Wasm,
+  WIT and JSON together and preserve prior outputs on failure. Core builds
+  emit Wasm and JSON. Avoid stale generated WIT when switching formats.
+
+### Q · Commands and engines
+
+- [ ] Q1 · Make `mb build` produce a Component and WIT. Use `mb build --core`
+  for a standalone module. Remove `--component`. Keep test modules on Core.
+- [ ] Q2 · Keep source `mb run` and `mb test` on Wasmi by default. For
+  `mb run FILE.wasm`, inspect the binary encoding. Use Wasmi for Core
+  and Wasmtime for Components. Preserve explicit Wasmtime selection for
+  Core. Remove `exec` from both command surfaces and migrate all callers.
+  A light runner must diagnose an unavailable Component engine before
+  execution. Never retry a failed invocation on another engine.
+- [ ] Q3 · Recheck clean installs, examples, language guide, Masterclass,
+  CI scripts and release smoke tests on both feature configurations.
+
+## Completed phases
 
 ### G · Language gaps and ergonomics
 
@@ -134,6 +205,7 @@ shadowing, allocation behavior, diagnostics and artifact compatibility.
 
 ## On hold
 
+New browser adapter work and optimization defaults are on hold.
 Remote package distribution, unrestricted networking, tasks and parallel
 execution need separate consumer and safety requirements. The K work list
 covers scoped services only.

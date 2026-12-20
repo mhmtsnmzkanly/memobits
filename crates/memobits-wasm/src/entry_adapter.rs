@@ -1,5 +1,6 @@
 //! Entry and library outcome layout planning and metadata encoding.
 use super::*;
+use crate::abi::{outcome_enum_cases, outcome_field_scalar, primitive_abi};
 
 pub(super) struct EntryAdapter {
     pub(super) address: u32,
@@ -34,108 +35,6 @@ pub(super) fn component_outcome_has_string_error(program: &Program, ty: &Type) -
                 .iter()
                 .any(|field| type_has_string_storage(&program.types, &field.ty))
     )
-}
-
-fn outcome_field_scalar(types: &[TypeDef], ty: &Type) -> Option<entry_abi::Scalar> {
-    use entry_abi::Scalar;
-    if let Type::List(element) = ty {
-        return outcome_field_scalar(types, element)?.as_list();
-    }
-    if let Type::Enum(id) = ty {
-        let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
-            return None;
-        };
-        if variants.is_empty() {
-            return None;
-        }
-        let has_payload = variants.iter().any(|variant| !variant.payload.is_empty());
-        if has_payload && outcome_enum_cases(types, ty).is_none() {
-            return None;
-        }
-        return Some(match (has_payload, variants.len()) {
-            (false, 0..=256) => Scalar::Enum8,
-            (false, 257..=65_536) => Scalar::Enum16,
-            (false, _) => Scalar::Enum32,
-            (true, 0..=256) => Scalar::Variant8,
-            (true, 257..=65_536) => Scalar::Variant16,
-            (true, _) => Scalar::Variant32,
-        });
-    }
-    let Type::Primitive(primitive) = ty else {
-        return (*ty == Type::String).then_some(Scalar::String);
-    };
-    Some(match primitive {
-        Primitive::Bool => Scalar::Bool,
-        Primitive::Char => Scalar::Char,
-        Primitive::I8 => Scalar::I8,
-        Primitive::I16 => Scalar::I16,
-        Primitive::I32 => Scalar::I32,
-        Primitive::I64 => Scalar::I64,
-        Primitive::U8 => Scalar::U8,
-        Primitive::U16 => Scalar::U16,
-        Primitive::U32 => Scalar::U32,
-        Primitive::U64 => Scalar::U64,
-        Primitive::F32 => Scalar::F32,
-        Primitive::F64 => Scalar::F64,
-        Primitive::Unit => return None,
-    })
-}
-
-fn outcome_enum_cases(types: &[TypeDef], ty: &Type) -> Option<String> {
-    let Type::Enum(id) = ty else { return None };
-    let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
-        return None;
-    };
-    if variants.is_empty() {
-        return None;
-    }
-    let mut shared_payload = None;
-    let mut has_payload = false;
-    let mut cases = Vec::with_capacity(variants.len());
-    for variant in variants {
-        let descriptor = match variant.payload.as_slice() {
-            [] => variant.name.clone(),
-            [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
-                let scalar = primitive_outcome_scalar(*primitive)?;
-                if shared_payload.is_some_and(|known| known != scalar) {
-                    return None;
-                }
-                shared_payload = Some(scalar);
-                has_payload = true;
-                format!("{}:{}", variant.name, scalar as u8)
-            }
-            _ => return None,
-        };
-        cases.push(descriptor);
-    }
-    has_payload.then(|| cases.join("|")).or_else(|| {
-        Some(
-            cases
-                .iter()
-                .map(|case| case.split(':').next().unwrap())
-                .collect::<Vec<_>>()
-                .join("|"),
-        )
-    })
-}
-
-fn primitive_outcome_scalar(primitive: Primitive) -> Option<entry_abi::Scalar> {
-    use entry_abi::Scalar;
-    Some(match primitive {
-        Primitive::Bool => Scalar::Bool,
-        Primitive::Char => Scalar::Char,
-        Primitive::I8 => Scalar::I8,
-        Primitive::I16 => Scalar::I16,
-        Primitive::I32 => Scalar::I32,
-        Primitive::I64 => Scalar::I64,
-        Primitive::U8 => Scalar::U8,
-        Primitive::U16 => Scalar::U16,
-        Primitive::U32 => Scalar::U32,
-        Primitive::U64 => Scalar::U64,
-        Primitive::F32 => Scalar::F32,
-        Primitive::F64 => Scalar::F64,
-        Primitive::Unit => return None,
-    })
 }
 
 fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, u32), String> {
@@ -392,32 +291,13 @@ pub(super) fn outcome_entry(
     let TypeDefKind::Enum { variants } = &definition.kind else {
         unreachable!("validated outcome definition");
     };
-    let scalar = |kind: &Primitive| match kind {
-        Primitive::Bool => Some(entry_abi::Scalar::Bool),
-        Primitive::I8 => Some(entry_abi::Scalar::I8),
-        Primitive::I16 => Some(entry_abi::Scalar::I16),
-        Primitive::I32 => Some(entry_abi::Scalar::I32),
-        Primitive::I64 => Some(entry_abi::Scalar::I64),
-        Primitive::U8 => Some(entry_abi::Scalar::U8),
-        Primitive::U16 => Some(entry_abi::Scalar::U16),
-        Primitive::U32 => Some(entry_abi::Scalar::U32),
-        Primitive::U64 => Some(entry_abi::Scalar::U64),
-        Primitive::F32 => Some(entry_abi::Scalar::F32),
-        Primitive::F64 => Some(entry_abi::Scalar::F64),
-        Primitive::Char => Some(entry_abi::Scalar::Char),
-        Primitive::Unit => Some(entry_abi::Scalar::Unit),
-    };
     if outcome == memobits_ir::EntryOutcome::Option {
         let layout = &layouts[id.0 as usize];
         let payload_offset =
             layout.enum_layout.as_ref().expect("laid out enum").variants[0].offsets[0];
         let size = layout.size;
         let (success, family, inner_offset) = match variants[0].payload.as_slice() {
-            [Type::Primitive(kind)] => (
-                scalar(kind).ok_or_else(|| format!("{boundary} option requires a primitive payload (bool, char, integer, or float)"))?,
-                entry_abi::Family::Option,
-                0,
-            ),
+            [Type::Primitive(kind)] => (primitive_abi(*kind).scalar, entry_abi::Family::Option, 0),
             [Type::Enum(_)] if !application => {
                 return Err("nested options are not supported in library exports".into());
             }
@@ -431,10 +311,15 @@ pub(super) fn outcome_entry(
                         variants: option_variants,
                     } = &definition.kind
                     else {
-                        return Err("nested application entry options require scalar payloads".into());
+                        return Err(
+                            "nested application entry options require scalar payloads".into()
+                        );
                     };
                     let [some, none] = option_variants.as_slice() else {
-                        return Err("nested application entry options require standard Some/None variants".into());
+                        return Err(
+                            "nested application entry options require standard Some/None variants"
+                                .into(),
+                        );
                     };
                     if definition.entry_outcome != Some(memobits_ir::EntryOutcome::Option)
                         || definition.error_ancestry.is_some()
@@ -442,7 +327,10 @@ pub(super) fn outcome_entry(
                             != memobits_ir::EntryOutcome::Option.variants()
                         || !none.payload.is_empty()
                     {
-                        return Err("nested application entry options require standard scalar options".into());
+                        return Err(
+                            "nested application entry options require standard scalar options"
+                                .into(),
+                        );
                     }
                     leaf_offset += layouts[current.0 as usize]
                         .enum_layout
@@ -452,7 +340,7 @@ pub(super) fn outcome_entry(
                         .offsets[0];
                     match some.payload.as_slice() {
                         [Type::Primitive(kind)] if *kind != Primitive::Unit => {
-                            break scalar(kind).expect("non-Unit primitive has a scalar ABI");
+                            break primitive_abi(*kind).scalar;
                         }
                         [Type::Enum(next)] if depth < entry_abi::MAX_NESTED_OPTION_DEPTH => {
                             current = *next;
@@ -465,7 +353,9 @@ pub(super) fn outcome_entry(
                             ));
                         }
                         _ => {
-                            return Err("nested application entry options require scalar payloads".into());
+                            return Err(
+                                "nested application entry options require scalar payloads".into()
+                            );
                         }
                     }
                 };
@@ -479,8 +369,14 @@ pub(super) fn outcome_entry(
                 )
             }
             _ => {
-                let extra = if application { " or exactly `(T?)?` for a scalar `T`" } else { "" };
-                return Err(format!("{boundary} option requires a primitive payload{extra}"));
+                let extra = if application {
+                    " or exactly `(T?)?` for a scalar `T`"
+                } else {
+                    ""
+                };
+                return Err(format!(
+                    "{boundary} option requires a primitive payload{extra}"
+                ));
             }
         };
         let metadata = entry_abi::Metadata {
@@ -522,7 +418,11 @@ pub(super) fn outcome_entry(
         [Type::Struct(unit)] if matches!(&program.types[unit.0 as usize].kind, TypeDefKind::Struct { fields } if fields.is_empty()) => {
             (Some(entry_abi::Scalar::Unit), 0, entry_abi::Family::Result)
         }
-        [Type::Primitive(kind)] => (scalar(kind), 0, entry_abi::Family::Result),
+        [Type::Primitive(kind)] => (
+            Some(primitive_abi(*kind).scalar),
+            0,
+            entry_abi::Family::Result,
+        ),
         [Type::Enum(option)] => {
             let definition = &program.types[option.0 as usize];
             let optional = match &definition.kind {
@@ -535,7 +435,7 @@ pub(super) fn outcome_entry(
                             && definition.error_ancestry.is_none() =>
                     {
                         match some.payload.as_slice() {
-                            [Type::Primitive(kind)] => scalar(kind),
+                            [Type::Primitive(kind)] => Some(primitive_abi(*kind).scalar),
                             _ => None,
                         }
                     }

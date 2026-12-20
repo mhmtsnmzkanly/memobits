@@ -20,7 +20,8 @@ engine. See the [in-memory client](tests/snapshot.rs) for a complete example.
 4. Builds use `lower` after resolution and pass the resulting IR through
    `backend_options` and `emit`. The backend runs its own ownership gate.
    `Output` distinguishes an application entry from library exports.
-   The component setting selects component-compatible core Wasm. The
+   Both packaging modes use the [shared Core emitter](../../docs/compiler/architecture.md#shared-export-abi).
+   The component setting requests its required adapter hooks. The
    caller maps trap spans, builds the final Component or package, writes
    artifacts and decides whether to execute them.
 

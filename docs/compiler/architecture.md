@@ -598,6 +598,36 @@ through these boundaries.
 The standalone runner does not link the compiler. The compiler does not
 embed Memobits source files for host operations.
 
+### Shared export ABI
+
+The [compiler](../../crates/memobits-compiler/src/lib.rs) sends an
+application entry or library export table to
+[`compile_core`](../../crates/memobits-wasm/src/lib.rs). The selected
+`ExportAbi` determines which helpers the module must expose. Bare
+emission, package transport and Component wrapping share validation,
+ownership checks, function emission and trap-site tracking.
+
+The [ABI module](../../crates/memobits-wasm/src/abi.rs) maps each primitive
+to its metadata tag, Core slot and WIT type. For example, `i8` and `u32`
+share an i32 slot while retaining distinct tags and interface types. Unit
+has no exported result slot. The entry writer and Component verifier also
+share error field classification and ordered enum descriptors. Physical
+offsets and canonical cleanup remain the responsibility of each adapter.
+
+The [packager](../../crates/memobits-cli/src/project_commands.rs) either
+finishes the standalone module or passes its Core bytes to the
+[Component encoder](../../crates/memobits-cli/src/component.rs). The
+encoder lowers imports, instantiates modules and lifts exports. WIT text
+alone cannot do this. Select memory and allocator exports before Core
+emission so that the wrapper has the hooks it needs. The two paths may
+therefore produce different embedded Core bytes for the same source.
+
+Host profiles select available services. The `cli` profile supplies the
+console service via `host::console`. The freestanding `core` profile
+disallows host calls. Selecting a Core Wasm file format does not remove
+a CLI application's permissions. The [migration plan](../roadmap.md#core-and-component-delivery)
+reserves the browser profile and describes the intended command changes.
+
 ### Artifact output
 
 The [artifact header](../language/artifact-header.md) encodes the selected
