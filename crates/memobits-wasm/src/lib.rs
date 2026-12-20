@@ -831,11 +831,12 @@ fn compile_target(
                                     .is_some_and(|definition| definition.is_string_option()))
                 }
                 None => {
-                    use memobits_core::host::{ARGS_MODULE, ENV_MODULE};
+                    use memobits_core::host::{ARGS_MODULE, ENV_MODULE, READ_MODULE, WRITE_MODULE};
                     let optional_text = matches!(function.signature.result.as_ref(),
                         Type::Enum(id) if program.types.get(id.0 as usize).is_some_and(|d|d.is_string_option()));
                     match (module, operation) {
-                        (ARGS_MODULE | ENV_MODULE, "granted") | (ARGS_MODULE, "count") => {
+                        (ARGS_MODULE | ENV_MODULE | READ_MODULE | WRITE_MODULE, "granted")
+                        | (ARGS_MODULE, "count") => {
                             parameters.is_empty()
                                 && *function.signature.result == Type::Primitive(Primitive::U32)
                         }
@@ -844,7 +845,14 @@ fn compile_target(
                                 && parameters.len() == 1
                                 && owned(0, Type::Primitive(Primitive::U32))
                         }
-                        (ENV_MODULE, "get") => {
+                        (WRITE_MODULE, "create") => {
+                            parameters.len() == 2
+                                && parameters.iter().all(|p| {
+                                    p.ty == Type::String && p.access == memobits_ir::Access::Borrow
+                                })
+                                && *function.signature.result == Type::Primitive(Primitive::U32)
+                        }
+                        (ENV_MODULE | READ_MODULE, "get") => {
                             optional_text
                                 && parameters.len() == 1
                                 && parameters[0].ty == Type::String

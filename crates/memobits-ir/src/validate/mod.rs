@@ -369,7 +369,8 @@ pub(crate) fn is_host_string_input(function: &Function) -> bool {
                 function.path.module[1].as_str(),
                 function.path.name.as_str()
             ),
-            ("memobits:console", "read_line") | ("memobits:args" | "memobits:env", "get")
+            ("memobits:console", "read_line")
+                | ("memobits:args" | "memobits:env" | "memobits:fs_read", "get")
         )
 }
 

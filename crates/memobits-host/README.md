@@ -1,7 +1,7 @@
 # memobits-host
 
 Native host operations for [the runner](../memobits-runner/src/lib.rs).
-This crate uses only the Rust standard library. It has no compiler or
+This crate uses rustix for descriptor-relative file access on Unix. It has no compiler or
 engine dependency and contains no embedded guest source.
 
 The runner selects grants once at startup. The [runtime](../memobits-runtime/README.md)
@@ -19,6 +19,12 @@ independently. Text output validates the entire slice before writing.
 Raw output preserves byte values and can be buffered. Use redirected
 stdout for binary data, since a native terminal may reject non-UTF-8
 sequences. A failed write may already have delivered a prefix.
+
+The [file provider](src/files.rs) separates named input snapshots from
+one-shot output targets. On Unix it opens the trusted parent directory and
+uses its descriptor with `NOFOLLOW`. On Windows it uses the canonical
+parent, rejects input reparse points and requires exclusive creation.
+Other platforms reject file grants. Cloned hosts share the output budget.
 
 Run from the workspace root.
 

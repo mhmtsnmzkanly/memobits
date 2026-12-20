@@ -1,5 +1,6 @@
 //! Process inputs are immutable snapshots. Guest keys never reach the OS.
-use std::{collections::BTreeMap, sync::Arc};
+use crate::files::{Outputs, Snapshot, READ, WRITE};
+use std::sync::Arc;
 
 pub const ARGS: &str = "memobits:args";
 pub const ENV: &str = "memobits:env";
@@ -21,7 +22,7 @@ impl<T> Access<T> {
         }
     }
 
-    fn get(&self) -> Result<&T, &'static str> {
+    pub(crate) fn get(&self) -> Result<&T, &'static str> {
         match self {
             Self::Granted(value) => Ok(value),
             _ => Err("process input permission denied"),
@@ -32,22 +33,36 @@ impl<T> Access<T> {
 #[derive(Clone, Default)]
 pub struct Inputs {
     pub args: Access<Arc<[Arc<str>]>>,
-    pub env: Access<Arc<BTreeMap<String, Arc<str>>>>,
+    pub env: Access<Snapshot>,
+    pub reads: Access<Snapshot>,
+    pub writes: Access<Arc<Outputs>>,
 }
 
 impl Inputs {
-    pub fn accepts(&self, module: &str, name: &str, params: usize, results: usize) -> bool {
+    pub fn decision(&self, module: &str) -> Option<bool> {
         match module {
-            ARGS if self.args.decision().is_some() => matches!(
-                (name, params, results),
-                ("granted" | "count", 0, 1) | ("get_len", 1, 1) | ("get_copy", 3, 0)
-            ),
-            ENV if self.env.decision().is_some() => matches!(
-                (name, params, results),
-                ("granted", 0, 1) | ("get_len", 2, 1) | ("get_copy", 4, 0)
-            ),
-            _ => false,
+            ARGS => self.args.decision(),
+            ENV => self.env.decision(),
+            READ => self.reads.decision(),
+            WRITE => self.writes.decision(),
+            _ => None,
         }
+    }
+
+    pub fn accepts(&self, module: &str, name: &str, params: usize, results: usize) -> bool {
+        if self.decision(module).is_none() {
+            return false;
+        }
+        matches!(
+            (module, name, params, results),
+            (_, "granted", 0, 1)
+                | (ARGS, "count", 0, 1)
+                | (ARGS, "get_len", 1, 1)
+                | (ARGS, "get_copy", 3, 0)
+                | (ENV | READ, "get_len", 2, 1)
+                | (ENV | READ, "get_copy", 4, 0)
+                | (WRITE, "create", 4, 1)
+        )
     }
 
     pub fn count(&self) -> Result<i32, &'static str> {
@@ -64,16 +79,35 @@ impl Inputs {
         ptr: i32,
         len: i32,
     ) -> Result<Option<Arc<str>>, &'static str> {
-        let values = self.env.get()?;
-        let end = (ptr as u32)
-            .checked_add(len as u32)
-            .ok_or("environment key range overflow")?;
-        let key = memory
-            .get(ptr as u32 as usize..end as usize)
-            .ok_or("environment key out of bounds")?;
-        let key = std::str::from_utf8(key).map_err(|_| "invalid UTF-8 environment key")?;
-        Ok(values.get(key).cloned())
+        self.lookup(ENV, memory, ptr, len)
     }
+
+    pub fn lookup(
+        &self,
+        module: &str,
+        memory: &[u8],
+        ptr: i32,
+        len: i32,
+    ) -> Result<Option<Arc<str>>, &'static str> {
+        let values = match module {
+            READ => self.reads.get()?,
+            ENV => self.env.get()?,
+            _ => return Err("unknown input module"),
+        };
+        if module == READ && len as u32 as usize > crate::files::MAX_KEY {
+            return Ok(None);
+        }
+        Ok(values.get(text(memory, ptr, len)?).cloned())
+    }
+}
+pub(crate) fn text(memory: &[u8], ptr: i32, len: i32) -> Result<&str, &'static str> {
+    let end = (ptr as u32)
+        .checked_add(len as u32)
+        .ok_or("input text range overflow")?;
+    let key = memory
+        .get(ptr as u32 as usize..end as usize)
+        .ok_or("input text out of bounds")?;
+    std::str::from_utf8(key).map_err(|_| "invalid UTF-8 input text")
 }
 
 /// Repeating the lookup keeps nested calls independent across linked modules.
@@ -106,26 +140,28 @@ pub fn copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     #[test]
     fn empty_missing_and_unauthorized_inputs_are_distinct() {
         let mut inputs = Inputs {
             args: Access::Granted(vec![Arc::from("")].into()),
             env: Access::Denied,
+            ..Inputs::default()
         };
         assert_eq!(inputs.argument(0).unwrap().as_deref(), Some(""));
         assert_eq!(inputs.argument(-1).unwrap(), None);
         assert_eq!(
-            inputs.variable(&[], -1, 1).unwrap_err(),
+            inputs.lookup(ENV, &[], -1, 1).unwrap_err(),
             "process input permission denied"
         );
         inputs.env = Access::Granted(Arc::new(BTreeMap::from([("KEY".into(), Arc::from("é"))])));
         assert_eq!(
-            inputs.variable(b"_KEY", 1, 3).unwrap().as_deref(),
+            inputs.lookup(ENV, b"_KEY", 1, 3).unwrap().as_deref(),
             Some("é")
         );
-        assert_eq!(inputs.variable(b"key", 0, 3).unwrap(), None);
-        assert!(inputs.variable(&[255], 0, 1).is_err());
-        assert!(inputs.variable(&[], -1, 2).is_err());
+        assert_eq!(inputs.lookup(ENV, b"key", 0, 3).unwrap(), None);
+        assert!(inputs.lookup(ENV, &[255], 0, 1).is_err());
+        assert!(inputs.lookup(ENV, &[], -1, 2).is_err());
     }
 
     #[test]

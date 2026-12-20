@@ -785,6 +785,12 @@ setting, including operations that allocate. The alloc layer requires
   `--allow all`. A required capability without a grant stops execution
   before the guest starts. The [header](artifact-header.md) carries requests.
   The JSON locator carries paths and hashes.
+- [Named files](builtins-and-stdlib.md#named-files) use separate CLI services
+  `fs_read` and `fs_write`. A grant binds a logical name to one runner-selected
+  file. Guest text never supplies a filesystem path. Input is a startup UTF-8
+  snapshot. Output can create a new file once per name. The runner grants
+  neither service through `--allow all`. Optional denial returns the usual
+  permission error before lookup or creation.
 - [Process inputs](builtins-and-stdlib.md#process-inputs) are immutable
   UTF-8 snapshots for the CLI target. Request `args` and `env` separately.
   Only tokens after `--` are guest arguments. Grant them with `--allow args`.

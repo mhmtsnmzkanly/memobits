@@ -72,7 +72,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
         let text = arg.to_string_lossy().into_owned();
         if text.starts_with('-') && text != "-" {
             return Err(CliError::usage(format!(
-                "unexpected test argument '{text}'; test accepts --project, --host, --allow, --locked, --fuel, --no-fuel-limit and a FILTER"
+                "unexpected test argument '{text}'; test accepts --project, --host, --allow, --allow-env, --allow-read, --allow-write, --, --locked, --fuel, --no-fuel-limit and a FILTER"
             )));
         }
         positional.push(text);

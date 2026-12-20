@@ -1,7 +1,7 @@
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.
-use host::{console, args, env};
+use host::{console, args, env, fs_read, fs_write};
 
 test fn console_writes_follow_the_startup_grant() {
     let granted := console::Permission::console();
@@ -55,4 +55,26 @@ test fn environment_requires_named_access() {
     };
     assert(env::Permission::env());
     assert(missing.is_none());
+}
+
+// The runner binds simple names to individual files. A guest path cannot
+// escape the mapping, even if the runner granted access to another file.
+test fn file_input_uses_only_mapped_names() {
+    let missing := try fs_read::get("../input") else err {
+        assert(!fs_read::Permission::fs_read());
+        assert(err.code == 1);
+        return;
+    };
+    assert(fs_read::Permission::fs_read());
+    assert(missing.is_none());
+}
+
+test fn file_creation_never_accepts_a_guest_path() {
+    let created := try fs_write::create("../report", "test") else err {
+        assert(!fs_write::Permission::fs_write());
+        assert(err.code == 1);
+        return;
+    };
+    assert(fs_write::Permission::fs_write());
+    assert(created == 0);
 }

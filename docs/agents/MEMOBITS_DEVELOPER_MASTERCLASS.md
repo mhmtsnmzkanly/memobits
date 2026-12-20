@@ -403,6 +403,14 @@ The first command compiles source. The second runs the saved module with
 Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
 instance. The application build excludes the test functions.
 
+For a file conversion tool, use `host::fs_read` for input and
+`host::fs_write` for output. Bind `source` and `report` separately with
+[runner grants](../../crates/memobits-cli/README.md#file-grants).
+Handle a missing `fs_read::get("source")` before processing the text.
+If `fs_write::create("report", text.borrow())` returns 0, report the
+failure. A second run needs a fresh output path. Never assume the file
+is complete after a failed write.
+
 To accept configuration, request `args` and `env` under `[host.cli]`.
 With required access, `args::get(0) ?? "demo"` defaults only when the
 first argument is absent. An explicit empty string stays empty.

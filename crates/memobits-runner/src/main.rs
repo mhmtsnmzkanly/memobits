@@ -4,9 +4,9 @@ use memobits_runtime::{run_with_host, RunOptions};
 use std::{env, path::PathBuf, process::ExitCode};
 
 #[cfg(not(feature = "wasmtime"))]
-const HELP: &str = "Usage: mb-runtime run FILE.wasm [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--fuel N | --no-fuel-limit] [-- ARG...]";
+const HELP: &str = "Usage: mb-runtime run FILE.wasm [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
 #[cfg(feature = "wasmtime")]
-const HELP: &str = "Usage: mb-runtime run|exec FILE.wasm [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--fuel N | --no-fuel-limit] [-- ARG...]";
+const HELP: &str = "Usage: mb-runtime run|exec FILE.wasm [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
 
 fn execute() -> Result<u8, String> {
     let mut args = env::args_os().skip(1);

@@ -344,3 +344,43 @@ fn raw_argument_reads_require_a_grant_even_with_guest_arguments() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn raw_file_creation_needs_an_explicit_target_and_valid_memory() {
+    let dir = std::env::temp_dir().join(format!("mb-files-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let mut header = library("files");
+    header.kind = Kind::Application;
+    header.entry = Some("main::main".into());
+    header.optional.push("fs_write".into());
+    for engine in [
+        "run",
+        #[cfg(feature = "wasmtime")]
+        "exec",
+    ] {
+        for (ptr, grant, expected) in [(3, false, false), (65535, true, false), (3, true, true)] {
+            let wasm=wat::parse_str(format!(r#"(module
+                (import "memobits:fs_write" "create" (func $create (param i32 i32 i32 i32) (result i32)))
+                (memory (export "__mb_entry_memory_v1") 1)
+                (data (i32.const 0) "outhello")
+                (func (export "main") (result i32)
+                   i32.const 0 i32.const 3 i32.const {ptr} i32.const 5 call $create))"#)).unwrap();
+            fs::write(dir.join("app.wasm"), header.append(&wasm).unwrap()).unwrap();
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mb-runtime"));
+            cmd.current_dir(&dir)
+                .args([engine, "app.wasm", "--allow", "all"]);
+            if grant {
+                cmd.args(["--allow-write", "out=target.txt"]);
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.success(), expected, "{out:?}");
+            let target = dir.join("target.txt");
+            assert_eq!(target.exists(), expected);
+            if expected {
+                assert_eq!(fs::read(&target).unwrap(), b"hello");
+                fs::remove_file(target).unwrap();
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -137,7 +137,10 @@ pub(crate) fn install(
             else {
                 return Err(invalid());
             };
-            if error.path != ["Permission"] || !error.arguments.is_empty() || parameters.len() > 1 {
+            if error.path != ["Permission"]
+                || !error.arguments.is_empty()
+                || (service.is_none() && parameters.len() > 1)
+            {
                 return Err(invalid());
             }
             let unit = value.path == ["\0tuple"] && value.arguments.is_empty();
@@ -154,7 +157,7 @@ pub(crate) fn install(
             *raw_name = format!("{RAW_CONSOLE}{name}");
             *raw_result = (!unit).then(|| value.clone());
             let arg = parameters
-                .first()
+                .iter()
                 .map(|p| (p.name.as_str(), p.access == Access::Share));
             let checked = core_body(item.span, checked_call(raw_name, arg, unit));
             wrappers.push((index, checked, raw));
@@ -199,10 +202,15 @@ pub(crate) fn provider_module(
         let scalar = |name| ty(name, vec![]);
         let parameters = params
             .iter()
-            .map(|param| Parameter {
+            .enumerate()
+            .map(|(index, param)| Parameter {
                 span,
                 mutable: false,
-                name: "value".into(),
+                name: if params.len() == 1 {
+                    "value".into()
+                } else {
+                    format!("value{index}")
+                },
                 default: None,
                 access: if *param == String {
                     Access::Borrow

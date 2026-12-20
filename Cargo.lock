@@ -556,6 +556,9 @@ version = "0.1.0"
 [[package]]
 name = "memobits-host"
 version = "0.1.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "memobits-ir"

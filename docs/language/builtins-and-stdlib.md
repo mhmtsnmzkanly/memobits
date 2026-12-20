@@ -353,6 +353,24 @@ growable memory declaration or a `memory.grow` instruction, including
 embedded packages. A separately instantiated module has its own memory.
 The page count is per module, not a process-wide host limit.
 
+### Named files
+
+Request `permissions.required = ["fs_read", "fs_write"]` under `[host.cli]`
+and import `use host::{fs_read, fs_write};`. Request only the services
+you need. For example, bind `source` to an input and `report` to a new
+output with `--allow-read source=input.txt --allow-write report=output.txt`.
+
+| Call with required access | Result |
+| --- | --- |
+| `fs_read::get("source")` | Owned `string?`. Missing names yield None. Empty files yield Some(""). Requires growable allocation. |
+| `fs_write::create("report", "hello")` | `u32` equal to 1 on success or 0 for an unlisted name, a spent grant, exhausted quota or failed creation or write. Both arguments are borrowed. |
+
+Optional requests add `! Permission`. Check the service with
+`fs_read::Permission::fs_read()` or `fs_write::Permission::fs_write()`.
+An individual name can still be absent. See the
+[guide](../../examples/guide/src/host_services.mb) and
+[runner limits](../../crates/memobits-cli/README.md#file-grants).
+
 ### Process inputs
 
 Under `[host.cli]` set `permissions.required = ["args", "env"]` and import

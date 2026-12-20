@@ -120,12 +120,26 @@ pub struct Provider {
 
 pub const ARGS_MODULE: &str = "memobits:args";
 pub const ENV_MODULE: &str = "memobits:env";
+pub const READ_MODULE: &str = "memobits:fs_read";
+pub const WRITE_MODULE: &str = "memobits:fs_write";
 pub const PROVIDERS: &[Provider] = &[
     Provider {
         path: CONSOLE_PATH,
         capability: "console",
         module: CONSOLE_MODULE,
         operations: &[],
+    },
+    Provider {
+        path: "host::fs_read",
+        capability: "fs_read",
+        module: READ_MODULE,
+        operations: &[("get", &[String], OptionString)],
+    },
+    Provider {
+        path: "host::fs_write",
+        capability: "fs_write",
+        module: WRITE_MODULE,
+        operations: &[("create", &[String, String], U32)],
     },
     Provider {
         path: "host::args",

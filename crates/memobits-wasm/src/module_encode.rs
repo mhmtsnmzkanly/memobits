@@ -188,10 +188,10 @@ pub(super) fn encode_frames_traced(
         .map(|id| &program.functions[*id as usize])
         .collect::<Vec<_>>();
     // Optional text uses a length probe followed by a guest-allocated copy.
-    use memobits_core::host::{ARGS_MODULE, ENV_MODULE};
+    use memobits_core::host::{ARGS_MODULE, ENV_MODULE, READ_MODULE};
     let string_input = |function: &Function| match host_import(function) {
         Some((ARGS_MODULE, "get")) => Some(1u32),
-        Some((ENV_MODULE, "get")) => Some(2),
+        Some((ENV_MODULE | READ_MODULE, "get")) => Some(2),
         _ if console_import(function) == Some(ConsoleImport::ReadLine) => Some(0),
         _ => None,
     };
@@ -421,6 +421,9 @@ pub(super) fn encode_frames_traced(
             }
         }
     }
+    let file_output = selected
+        .iter()
+        .any(|f| host_import(f) == Some((memobits_core::host::WRITE_MODULE, "create")));
     let console_text_output = selected
         .iter()
         .any(|function| console_import(function).is_some_and(ConsoleImport::is_text_output));
@@ -432,6 +435,7 @@ pub(super) fn encode_frames_traced(
         || !library_adapters.is_empty()
         || component_owned_values
         || package_owned_values
+        || file_output
         || console_text_output
         || has_string_input
         || console_buffer_io
@@ -729,6 +733,7 @@ pub(super) fn encode_frames_traced(
     // payload offset, probe arity)`.
     enum HostWrapper {
         WriteStr(u32, bool),
+        CreateFile(u32),
         StringInput(u32, u32, u32, u32),
         BufferIo(u32, u32),
     }
@@ -806,6 +811,17 @@ pub(super) fn encode_frames_traced(
                     payload,
                     arity,
                 ));
+            } else if module == memobits_core::host::WRITE_MODULE && name == "create" {
+                let raw = indices[id];
+                if emit {
+                    let physical = types.len();
+                    types.ty().function([ValType::I32; 4], [ValType::I32]);
+                    import_section.import(module, name, EntityType::Function(physical));
+                }
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                host_wrappers.push(HostWrapper::CreateFile(raw));
             } else if console_import(function).is_some_and(ConsoleImport::is_text_output) {
                 let raw_import = indices[id];
                 if emit {
@@ -1085,6 +1101,18 @@ pub(super) fn encode_frames_traced(
                 wrapper.instruction(&WasmInstruction::End);
                 code.function(&wrapper);
             }
+            HostWrapper::CreateFile(raw) => {
+                let mut wrapper = WasmFunction::new([]);
+                for i in 0..2 {
+                    wrapper.instruction(&WasmInstruction::LocalGet(i));
+                    string_descriptor::load_address(&mut wrapper);
+                    wrapper.instruction(&WasmInstruction::LocalGet(i));
+                    string_descriptor::load_length(&mut wrapper);
+                }
+                wrapper.instruction(&WasmInstruction::Call(raw));
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
+            }
             HostWrapper::WriteStr(raw_import, owned_param) => {
                 let mut wrapper = WasmFunction::new([]);
                 wrapper.instruction(&WasmInstruction::LocalGet(0));
@@ -1116,6 +1144,7 @@ pub(super) fn encode_frames_traced(
         || entry.is_some()
         || !library_adapters.is_empty()
         || strings.start.is_some()
+        || file_output
         || console_text_output
         || has_string_input;
     let static_pages = static_layout.pages();

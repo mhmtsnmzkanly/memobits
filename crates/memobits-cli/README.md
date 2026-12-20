@@ -424,6 +424,29 @@ An unsupported result shape or out-of-range success reports an error
 after execution. This does not undo guest output. Traps and runner
 failures keep their diagnostics and status 1.
 
+### File grants
+
+Use `--allow-read NAME=PATH` and `--allow-write NAME=PATH` on native
+`run`, `exec` and `test` commands. Repeat each flag for distinct names.
+The runner resolves UTF-8 paths from its working directory. Choose trusted
+parent directories and keep them stable during execution. Names match
+`[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}` and are case-sensitive. The guest
+cannot enumerate the directory or submit a path. Even `--allow all` needs
+explicit file mappings.
+
+Each direction allows up to 64 names and 1 MiB in total per snapshot.
+Input must be regular UTF-8 files. Missing files, leaf symlinks and excess
+input stop startup. Each output allows one creation attempt. Existing
+files and symlinks are never replaced. A failed write may leave a partial
+new file. An over-budget request creates nothing and leaves its grant
+available. See [named files](../../docs/language/builtins-and-stdlib.md#named-files).
+
+From the repository root, check guest path rejection without creating a file.
+
+```sh
+mb test --project examples/guide/project.toml --allow-read source=README.md --allow-write report=report.txt host_services
+```
+
 ### Process inputs
 
 For `mb run`, `mb exec`, `mb test` and the standalone runner, put options

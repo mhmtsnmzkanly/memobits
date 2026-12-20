@@ -1,5 +1,6 @@
 //! Engine-independent host capabilities for Memobits runners.
 pub mod console;
+pub mod files;
 pub mod inputs;
 
 /// Startup configuration shared by both engines.

@@ -623,6 +623,8 @@ fn check_dependency_policy<'a>(
         Header::read(&dependency.wasm).map_err(|error| RunError::Validate(error.to_string()))?;
     for module in services {
         let (name, decision) = match module {
+            memobits_host::files::READ => ("fs_read", host.inputs.reads.decision()),
+            memobits_host::files::WRITE => ("fs_write", host.inputs.writes.decision()),
             memobits_host::inputs::ARGS => ("args", host.inputs.args.decision()),
             memobits_host::inputs::ENV => ("env", host.inputs.env.decision()),
             _ => {
@@ -652,7 +654,11 @@ fn check_dependency_policy<'a>(
 fn is_provider(module: &str) -> bool {
     matches!(
         module,
-        console::MODULE | memobits_host::inputs::ARGS | memobits_host::inputs::ENV
+        memobits_host::files::READ
+            | memobits_host::files::WRITE
+            | console::MODULE
+            | memobits_host::inputs::ARGS
+            | memobits_host::inputs::ENV
     )
 }
 

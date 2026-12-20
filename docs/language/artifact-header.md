@@ -102,6 +102,12 @@ or a UTF-8 key pointer and byte length. A missing value returns -1.
 Copy repeats the lookup with the same inputs followed by destination
 pointer and exact length. Nested calls have no shared pending result.
 
+File headers carry only `fs_read` and `fs_write` requests. The former
+uses the same key-based length and copy ABI as `env`. The latter exposes
+`granted` and `create` with four i32 parameters for the name and text
+pointer-length pairs and one i32 success flag. See the
+[raw import tests](../../crates/memobits-runner/tests/standalone.rs).
+
 Check each linked record against the dependency bytes. A library header,
 when present, must agree with its package identity and kind. A dual-purpose
 project can carry application requests even when the library has no host

@@ -1,6 +1,6 @@
 //! Parse runner grants independently of the artifact's requests.
 use crate::{LoadError, LoadResult};
-use memobits_host::{inputs::Access, Host};
+use memobits_host::{files, inputs::Access, Host};
 use std::{
     collections::BTreeSet,
     ffi::{OsStr, OsString},
@@ -12,6 +12,8 @@ pub struct Launch {
     allow: Option<BTreeSet<String>>,
     names: BTreeSet<String>,
     arguments: Vec<OsString>,
+    reads: files::Paths,
+    writes: files::Paths,
 }
 
 impl Launch {
@@ -42,6 +44,30 @@ impl Launch {
                     }
                 }
                 self.allow = Some(names);
+            }
+            Some(flag @ ("--allow-read" | "--allow-write")) => {
+                let value = args
+                    .next()
+                    .and_then(|a| a.into_string().ok())
+                    .ok_or_else(|| LoadError::usage(format!("{flag} requires NAME=PATH")))?;
+                let (key, path) = value
+                    .split_once('=')
+                    .ok_or_else(|| LoadError::usage(format!("{flag} requires NAME=PATH")))?;
+                let paths = if flag == "--allow-read" {
+                    &mut self.reads
+                } else {
+                    &mut self.writes
+                };
+                if !files::valid_key(key)
+                    || path.is_empty()
+                    || paths.len() >= files::MAX_FILES
+                    || paths.contains_key(key)
+                {
+                    return Err(LoadError::usage(format!(
+                        "invalid, duplicate or excessive file grant for {flag}"
+                    )));
+                }
+                paths.insert(key.to_owned(), path.into());
             }
             Some("--allow-env") => {
                 let name = args
@@ -81,6 +107,16 @@ impl Launch {
         };
         let requested = |name: &str| required.iter().chain(optional).any(|n| n == name);
         for name in required {
+            if name == "fs_read" && self.reads.is_empty() {
+                return Err(LoadError::usage(
+                    "missing required capability 'fs_read'; grant with --allow-read NAME=PATH",
+                ));
+            }
+            if name == "fs_write" && self.writes.is_empty() {
+                return Err(LoadError::usage(
+                    "missing required capability 'fs_write'; grant with --allow-write NAME=PATH",
+                ));
+            }
             if name == "env" && self.names.is_empty() {
                 return Err(LoadError::usage(
                     "missing required capability 'env'; grant with --allow-env NAME",
@@ -95,7 +131,7 @@ impl Launch {
         let other = |names: &[String]| {
             names
                 .iter()
-                .filter(|n| !matches!(n.as_str(), "args" | "env"))
+                .filter(|n| !matches!(n.as_str(), "args" | "env" | "fs_read" | "fs_write"))
                 .cloned()
                 .collect::<Vec<_>>()
         };
@@ -135,6 +171,20 @@ impl Launch {
                     }
                 }
                 Access::Granted(Arc::new(values))
+            };
+        }
+        if requested("fs_read") {
+            host.inputs.reads = if self.reads.is_empty() {
+                Access::Denied
+            } else {
+                Access::Granted(files::snapshot(&self.reads).map_err(LoadError::usage)?)
+            };
+        }
+        if requested("fs_write") {
+            host.inputs.writes = if self.writes.is_empty() {
+                Access::Denied
+            } else {
+                Access::Granted(files::Outputs::prepare(&self.writes).map_err(LoadError::usage)?)
             };
         }
         Ok(host)

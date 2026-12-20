@@ -167,7 +167,7 @@ fn build_flags_and_command_specific_options_keep_their_rules() {
     usage_error(
         &f,
         &["run", "--entry", "main"],
-        "source run accepts only --project, --host, --allow, --allow-env, --, --locked, --exit-code, --fuel, and --no-fuel-limit",
+        "source run accepts only --project, --host, --allow, --allow-env, --allow-read, --allow-write, --, --locked, --exit-code, --fuel, and --no-fuel-limit",
     );
     usage_error(
         &f,
