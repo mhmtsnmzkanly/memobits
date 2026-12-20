@@ -286,3 +286,59 @@ pub fn answer() -> i32 {
         }
     }
 }
+
+#[test]
+fn core_integer_folding_matches_both_engines_at_every_width() {
+    let project = Fixture::new("pass-width");
+    project.write(
+        "project.toml",
+        "[package]\nname='width'\n[host.cli]\nentry='app::main'\n",
+    );
+    for (ty, max) in [
+        ("i8", "127"),
+        ("i16", "32767"),
+        ("i32", "2147483647"),
+        ("i64", "9223372036854775807"),
+        ("u8", "255"),
+        ("u16", "65535"),
+        ("u32", "4294967295"),
+        ("u64", "18446744073709551615"),
+    ] {
+        project.write(
+            "src/app.mb",
+            format!(
+                r#"
+fn main() -> i32 {{
+    assert(({max}{ty} / {max}{ty}) == 1{ty});
+    assert(({max}{ty} % 2{ty}) == 1{ty});
+    assert(({max}{ty} - 1{ty}) < {max}{ty});
+    (6{ty} * 7{ty}) as i32
+}}"#
+            ),
+        );
+        let mut size = None;
+        for flags in [
+            &["build", "--strip"][..],
+            &["build", "--strip", "--fold-constants", "--dead-code"],
+        ] {
+            let build = project.run(flags);
+            assert!(build.status.success(), "{ty} {build:?}");
+            let bytes = std::fs::metadata(project.0.join(project.app_path()))
+                .unwrap()
+                .len();
+            if let Some(original) = size {
+                assert!(bytes < original, "{ty}: {bytes} vs {original}");
+            } else {
+                size = Some(bytes);
+            }
+            for &engine in ENGINES {
+                let result = project.run(&[engine, &project.app_path()]);
+                assert!(result.status.success(), "{ty} {result:?}");
+                assert!(
+                    String::from_utf8_lossy(&result.stdout).contains("i32(42)"),
+                    "{ty} {result:?}"
+                );
+            }
+        }
+    }
+}

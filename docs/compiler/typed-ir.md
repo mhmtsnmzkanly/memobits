@@ -171,7 +171,10 @@ Short-circuit right operands remain in conditional control flow.
 
 The [scalar implementation](../../crates/memobits-compiler/src/passes/scalar.rs)
 runs only on request. Folding scans SSA definitions once in storage order.
-It accepts decimal `i32` operands, checked arithmetic and comparisons.
+It accepts matching decimal integer operands at all eight widths and
+signs. Checked arithmetic uses [Core](../../crates/memobits-core/src/integer.rs).
+Comparisons use the represented numeric value. Signed `MIN % -1` is zero,
+and signed `MIN / -1` stays checked.
 Overflow, zero divisors, unsupported operations and unknown inputs keep the
 original instruction and span. It never propagates through a mutable local.
 

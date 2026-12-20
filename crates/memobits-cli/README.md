@@ -68,7 +68,7 @@ for every possible language feature.
 The ownership commands check owned `String` transfers and internal loans.
 
 Experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
-`--fold-constants` evaluates safe operations on literal `i32` values.
+`--fold-constants` evaluates safe operations on integer literals of the same type.
 `--dead-code` prunes constant branches and unused literals in scalar
 functions. `--inline-comparisons` replaces direct calls to small `i32`
 comparison helpers in loops. `--fixed-indices` omits bounds checks only

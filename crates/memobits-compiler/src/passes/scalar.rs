@@ -1,3 +1,7 @@
+use memobits_core::{
+    integer::{self, Arith},
+    IntKind,
+};
 use memobits_ir::{
     BinaryOp, BlockId, Constant, Function, InstructionKind as Inst, Operand, Primitive, Program,
     Source, TerminatorKind as Term, Type, ValueId,
@@ -5,7 +9,7 @@ use memobits_ir::{
 
 #[derive(Clone, Copy)]
 enum Literal {
-    Int(i32),
+    Int(IntKind, i128),
     Bool(bool),
 }
 
@@ -18,15 +22,18 @@ fn literal(values: &[Option<Literal>], operand: Operand) -> Option<Literal> {
 
 fn fold(op: BinaryOp, left: Literal, right: Literal) -> Option<Constant> {
     use BinaryOp::*;
-    let (Literal::Int(a), Literal::Int(b)) = (left, right) else {
+    let (Literal::Int(kind, a), Literal::Int(other, b)) = (left, right) else {
         return None;
     };
-    let n = match op {
-        Add => a.checked_add(b)?,
-        Subtract => a.checked_sub(b)?,
-        Multiply => a.checked_mul(b)?,
-        Divide => a.checked_div(b)?,
-        Remainder => a.checked_rem(b)?,
+    if kind != other {
+        return None;
+    }
+    let arithmetic = match op {
+        Add => Arith::Add,
+        Subtract => Arith::Sub,
+        Multiply => Arith::Mul,
+        Divide => Arith::Div,
+        Remainder => Arith::Rem,
         Equal => return Some(Constant::Bool(a == b)),
         NotEqual => return Some(Constant::Bool(a != b)),
         Less => return Some(Constant::Bool(a < b)),
@@ -35,6 +42,7 @@ fn fold(op: BinaryOp, left: Literal, right: Literal) -> Option<Constant> {
         GreaterEqual => return Some(Constant::Bool(a >= b)),
         _ => return None,
     };
+    let n = integer::checked(kind, arithmetic, a, b)?;
     Some(Constant::Integer(n.to_string()))
 }
 
@@ -69,9 +77,10 @@ fn scan(function: &Function, rewrite: bool) -> Facts {
                 _ => continue,
             };
             known[index] = match (ty, value) {
-                (Type::Primitive(Primitive::I32), Constant::Integer(n)) => {
-                    n.parse().ok().map(Literal::Int)
-                }
+                (Type::Primitive(ty), Constant::Integer(n)) => ty.integer_kind().and_then(|kind| {
+                    let value = n.parse().ok()?;
+                    kind.contains(value).then_some(Literal::Int(kind, value))
+                }),
                 (Type::Primitive(Primitive::Bool), Constant::Bool(b)) => Some(Literal::Bool(*b)),
                 _ => None,
             };
@@ -154,7 +163,7 @@ pub fn select_scalar(program: &Program, folding: bool, pruning: bool) -> Vec<sup
     passes
 }
 
-/// Fold only proven, non-trapping i32 operations on SSA literals.
+/// Fold only proven, non-trapping integer operations on SSA literals.
 /// Requires verified IR. Select this pass through [super::emit].
 pub fn constants(program: &mut Program) {
     for function in &mut program.functions {
@@ -270,16 +279,27 @@ fn prune(f: &mut Function) {
 #[test]
 fn failed_checked_arithmetic_stays_in_the_guest() {
     use BinaryOp::*;
-    use Literal::Int;
-    for (op, a, b) in [
-        (Add, i32::MAX, 1),
-        (Subtract, i32::MIN, 1),
-        (Multiply, i32::MAX, 2),
-        (Divide, i32::MIN, -1),
-        (Divide, 1, 0),
-        (Remainder, 1, 0),
-    ] {
-        assert!(fold(op, Int(a), Int(b)).is_none());
+    for bits in [8, 16, 32, 64] {
+        for signed in [false, true] {
+            let kind = IntKind { bits, signed };
+            let int = |n| Literal::Int(kind, n);
+            for (op, a, b) in [
+                (Add, kind.max(), 1),
+                (Subtract, kind.min(), 1),
+                (Multiply, kind.max(), kind.max()),
+                (Divide, 1, 0),
+                (Remainder, 1, 0),
+            ] {
+                assert!(fold(op, int(a), int(b)).is_none());
+            }
+            if signed {
+                assert!(fold(Divide, int(kind.min()), int(-1)).is_none());
+                assert_eq!(
+                    fold(Remainder, int(kind.min()), int(-1)),
+                    Some(Constant::Integer("0".into()))
+                );
+            }
+        }
     }
 }
 

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 memobits-analysis = { path = "../memobits-analysis" }
+memobits-core = { path = "../memobits-core" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
 memobits-ir = { path = "../memobits-ir" }
 memobits-ownership = { path = "../memobits-ownership" }

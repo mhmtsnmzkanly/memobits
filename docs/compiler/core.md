@@ -46,8 +46,26 @@ They do not add names to the prelude.
 Identify a concrete consumer before extending Rust Core. Compare the example
 and the shared version on identical inputs, and record size, time and
 allocation costs under the [verification contract](verification.md).
-A change to language semantics needs an owner decision. Physical library
-layering remains subject to [DG-2](../roadmap.md#compiler-decision-gates).
+A change to language semantics needs an owner decision. A physical library loader needs
+a [separate owner decision](../roadmap.md#compiler-decision-gates).
+
+The first shared consumer is [integer folding](../../crates/memobits-compiler/src/passes/scalar.rs).
+It uses the same checked Core evaluator as source constants for addition,
+subtraction, multiplication, division and remainder. Validate both operands
+against their declared integer kind before evaluation. Mixed types,
+floating point and user operators stay outside this path. The optional
+pass requires no guest allocator or host import. [Width tests](../../crates/memobits-cli/tests/optimization.rs)
+compare default and optimized Wasm with maximum literals at every width.
+For a size check, use `fn main() -> i32 { (6u8 * 7u8) as i32 }`,
+substituting each integer suffix on both operands. With `mb build --strip`,
+the disabled artifacts ranged from 183 to 238 bytes. Adding
+`--fold-constants --dead-code` produced 126 bytes through 32 bits
+and 127 for the two 64-bit types. Wasmi and Wasmtime returned 42 for all
+sixteen artifacts. This measures output size only.
+
+Prioritize other candidates only where a caller shows a concrete gap.
+The [portable APIs](#algorithms-and-data-structures) still need agreement
+on ordering, capacity and error handling before registration.
 
 ### Hashing demand decision
 

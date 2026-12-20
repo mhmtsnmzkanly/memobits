@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with J1. A planned feature needs an
+Work in order from G through L. Start with J2. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -56,8 +56,8 @@ independently switchable and measure compilation cost as well as execution.
 
 ### J · Core and standard library
 
-- [ ] J1 · Keep compiler-owned operations in Rust `memobits-core`. Use the
-  [Core criteria](compiler/core.md#follow-up-criteria) to prioritize gaps.
+- [x] J1 · [Core integer evaluation](compiler/core.md#follow-up-criteria)
+  now serves source constants and optional IR folding at all eight widths.
 - [ ] J2 · Evaluate portable algorithms, encoding, JSON and date arithmetic
   against concrete callers. Keep external I/O in the host layer.
 - [ ] J3 · Measure indexing, collision costs, memory ceilings and allocation
