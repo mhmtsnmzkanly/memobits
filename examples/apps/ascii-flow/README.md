@@ -36,7 +36,7 @@ of statements, one per line:
 
 ```sh
 printf 'A[Start] --> B[Process]\nB[Process] --> C[Done]\nexit\n' | cargo run -p memobits-cli -- run --project examples/apps/ascii-flow/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/ascii-flow/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/ascii-flow/project.toml
 cargo run -p memobits-cli -- run examples/apps/ascii-flow/target/cli/ascii-flow.wasm --allow console < statements.txt
 ```
 

@@ -66,17 +66,17 @@ export and naming rule exists. Unsupported type combinations must fail with a
 source-located diagnostic; do not emit a lossy interface or fall back to the
 private core ABI.
 
-## World and export proposal
+## World and exports
 
-Start with an import-free application world whose single function corresponds
-to the configured application entry, with the external name `main`. It is a
-plain WIT function, not an implied `wasi:cli/run` world or a promise of WASI
-imports. A scalar example is:
+The default build exports the configured application entry as `main`.
+The generated WIT describes a plain function. The CLI profile imports
+only services the program uses. For the [scalar example](../../examples/topics/component/README.md)
+the sibling WIT contains the following world.
 
 ```wit
-package memobits:generated;
+package root:component;
 
-world application {
+world root {
     export main: func() -> s32;
 }
 ```
@@ -244,6 +244,9 @@ followed by a copy. Missing values have negative length. The pending console
 line is scoped to the invocation. The guest supplies the destination and
 capacity for each transfer. Canonical return descriptors use the reserved
 prefix of linear memory. Sized console reads accept up to 16 MiB per call.
+When a Component uses host text or buffers, its outcome adapter reads the
+same imported memory as the guest. Modules without those imports use
+their own memory.
 Scalar reads preserve CR and LF and use `0x110000` for EOF.
 
 Callback members use `call-x` followed by the lowercase hexadecimal bytes

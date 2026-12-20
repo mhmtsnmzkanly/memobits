@@ -39,7 +39,7 @@ Run from the repository root:
 
 ```sh
 printf '\n5\nq\n' | cargo run -p memobits-cli -- run --project examples/apps/boids/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/boids/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/boids/project.toml
 cargo run -p memobits-cli -- run examples/apps/boids/target/cli/boids.wasm --allow console < steps.txt
 ```
 

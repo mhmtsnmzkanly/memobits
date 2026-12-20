@@ -459,7 +459,7 @@ fn check_type<T: Int>() {
     );
     assert_eq!(text(&source_run.stdout), "Result: Ok(i32(42))\n", "{name}");
 
-    let build = f.run(&["build", "--output", "g6.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "g6.wasm"]);
     assert!(build.status.success(), "{name}: {}", text(&build.stderr));
     let wasm = f.run(&["run", "g6.wasm"]);
     assert!(
@@ -1095,7 +1095,7 @@ fn main() -> i32 {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "overflowing.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "overflowing.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let wasm_run = f.run(&["run", "overflowing.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
@@ -1188,7 +1188,7 @@ fn main() -> i32 {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "overflowing-mul.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "overflowing-mul.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let wasm_run = f.run(&["run", "overflowing-mul.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
@@ -1234,7 +1234,7 @@ fn main() -> i32 {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "pow.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "pow.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     #[cfg(feature = "wasmtime")]
     {
@@ -1256,7 +1256,7 @@ fn main() -> i32 {
         "{}",
         text(&run.stderr)
     );
-    let build = overflow.run(&["build", "--output", "pow-overflow.wasm"]);
+    let build = overflow.run(&["build", "--core", "--output", "pow-overflow.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let artifact_run = overflow.run(&["run", "pow-overflow.wasm"]);
     assert!(!artifact_run.status.success());
@@ -1299,7 +1299,7 @@ fn main() -> i32 {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "abs.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "abs.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     #[cfg(feature = "wasmtime")]
     {
@@ -1326,7 +1326,7 @@ fn main() -> i32 {
         "{}",
         text(&run.stderr)
     );
-    let build = dynamic_overflow.run(&["build", "--output", "abs-overflow.wasm"]);
+    let build = dynamic_overflow.run(&["build", "--core", "--output", "abs-overflow.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let artifact_run = dynamic_overflow.run(&["run", "abs-overflow.wasm"]);
     assert!(!artifact_run.status.success());
@@ -1379,7 +1379,7 @@ fn main() -> i32 {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "rotations.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "rotations.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     #[cfg(feature = "wasmtime")]
     {
@@ -1438,7 +1438,7 @@ fn main() -> i32 {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "bit-counts.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bit-counts.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     #[cfg(feature = "wasmtime")]
     {

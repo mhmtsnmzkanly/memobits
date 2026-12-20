@@ -99,7 +99,7 @@ fn main() -> i32 {{ let p := P {{ {fields} }}; p.x }}
 "#
             ),
         );
-        let built = f.run(&["build"]);
+        let built = f.run(&["build", "--core"]);
         assert!(
             built.status.success(),
             "{}",

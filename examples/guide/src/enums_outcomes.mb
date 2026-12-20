@@ -78,7 +78,7 @@ test fn optional_sugar() {
 
 // A zero-argument application entry may return `T?` for a primitive T.
 // For the Component setup, see ../topics/component/README.md and use
-// `mb build --component`; a primitive entry option is WIT `option<T>`. The
+// `mb build`; a primitive entry option is WIT `option<T>`. The
 // application entry `(i32?)?` is also supported as `option<option<s32>>`;
 // options deeper than thirty-two levels and aggregate payloads remain gated. Library option
 // and outcome exports with owned scalar parameters are checked below.
@@ -342,7 +342,7 @@ test fn optional_borrow() {
 // borrowed views, including nested Option results tied to a named source.
 //
 // Root Error outcomes can also cross an application Component Model boundary.
-// See ../topics/component/README.md and build this guide with `--component`;
+// See ../topics/component/README.md and build this guide with `mb build`;
 // this outcome adapter supports bool, char, integer or float successes and exact
 // root Error for both `T ! Error` and `T ?! Error`.
 fn root_error_result(ok: bool) -> i32 ! Error {

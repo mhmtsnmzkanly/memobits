@@ -19,7 +19,7 @@ fn assert_source_and_wasm(source_text: &str, expected: u32) {
         source.stdout,
         format!("Result: u32({expected})\n").as_bytes()
     );
-    let build = fixture.run(&["build", "--output", "nested.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "nested.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "nested.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");

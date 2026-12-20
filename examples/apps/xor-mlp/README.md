@@ -11,7 +11,7 @@ Run from the repository root:
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/xor-mlp/project.toml
-cargo run -p memobits-cli -- build --project examples/apps/xor-mlp/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/xor-mlp/project.toml
 cargo run -p memobits-cli -- run examples/apps/xor-mlp/target/cli/xor-mlp.wasm
 ```
 

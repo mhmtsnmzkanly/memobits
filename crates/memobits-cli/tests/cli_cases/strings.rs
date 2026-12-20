@@ -34,7 +34,7 @@ fn nested_borrowed_string_option_results_keep_the_source_alive() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "nested.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "nested.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "nested.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -72,7 +72,7 @@ fn borrowed_string_option_results_inside_records_keep_the_source_alive() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "record.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "record.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "record.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -173,7 +173,7 @@ fn borrowed_string_options_in_custom_enum_branches_keep_the_source_alive() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "enum.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "enum.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "enum.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -194,7 +194,7 @@ fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "concat.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "concat.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "concat.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -276,7 +276,7 @@ fn string_push_str_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "append.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "append.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "append.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -333,7 +333,7 @@ fn share_string_replacement_preserves_caller_owned_storage() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "share.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "share.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "share.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -385,7 +385,7 @@ fn heap_string_replacement_preserves_rhs_reads_and_handles_mixed_moves() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "replacement.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "replacement.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "replacement.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -406,7 +406,7 @@ fn multiple_heap_arguments_keep_order_and_can_return_an_owner() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(u32(5))\n");
-    let build = f.run(&["build", "--output", "arguments.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "arguments.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "arguments.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -431,7 +431,7 @@ fn heap_returns_chain_through_immutable_locals_and_preserve_static_paths() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "returns.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "returns.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "returns.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -452,7 +452,7 @@ fn discarded_heap_results_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "discard.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "discard.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "discard.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -472,7 +472,7 @@ fn discarded_heap_call_preserves_trap_diagnostics() {
     );
     let source = err(f.run(&["run"]), "RE007");
     assert!(source.contains("division by zero"), "{source}");
-    let build = f.run(&["build", "--output", "discard-trap.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "discard-trap.wasm"]);
     assert!(build.status.success(), "{build:?}");
     assert_eq!(err(f.run(&["run", "discard-trap.wasm"]), "RE007"), source);
 }
@@ -491,7 +491,7 @@ fn immediate_heap_string_reads_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "read.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "read.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "read.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -512,7 +512,7 @@ fn temporary_string_borrows_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "borrow.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "borrow.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "borrow.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -562,7 +562,7 @@ fn temporary_owned_string_arguments_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "owned-argument.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "owned-argument.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "owned-argument.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -610,7 +610,7 @@ fn owned_heap_arguments_forward_and_leave_literal_only_calls_available() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(u32(10))\n");
-    let build = f.run(&["build", "--output", "calls.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "calls.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "calls.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -631,7 +631,7 @@ fn concat_moves_across_nested_scopes_release_once_on_either_branch() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "moves.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "moves.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "moves.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -663,7 +663,7 @@ fn string_scope_exits_preserve_values_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(u32(7))\n");
-    let build = f.run(&["build", "--output", "scope.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "scope.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "scope.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -689,7 +689,7 @@ fn strings_execute_from_source_and_artifact_with_private_utf8_data() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected);
-    let build = f.run(&["build", "--output", "strings.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "strings.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("strings.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -751,7 +751,7 @@ fn internal_static_string_results_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "result.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "result.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "result.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -772,7 +772,7 @@ fn immediately_matched_heap_string_results_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "owned-result.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "owned-result.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "owned-result.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -793,7 +793,7 @@ fn returned_heap_string_results_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "returned-result.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "returned-result.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "returned-result.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -907,7 +907,7 @@ fn core_string_entry_copies_owned_utf8_on_both_engines() {
             "src/main.mb",
             format!("pub fn main() -> string {{ let result := {expression}; result }}"),
         );
-        let build = f.run(&["build", "--output", "text.wasm"]);
+        let build = f.run(&["build", "--core", "--output", "text.wasm"]);
         assert!(build.status.success(), "{build:?}");
         for command in [
             "run",
@@ -934,27 +934,27 @@ fn wasm_gates_string_exports_and_nested_storage() {
     for (source, args, message) in [
         (
             r#"pub fn main() -> string ! Error { Ok("é") }"#,
-            &["build"][..],
+            &["build", "--core"][..],
             "primitive success payload",
         ),
         (
             r#"pub fn main() -> string ! Error { Ok("é") }"#,
-            &["build", "--lib"][..],
+            &["build", "--core", "--lib"][..],
             "primitive success payload",
         ),
         (
             r#"pub fn main() -> string ! Error { let text := "é".concat("!"); Ok(text) }"#,
-            &["build"][..],
+            &["build", "--core"][..],
             "primitive success payload",
         ),
         (
             r#"pub fn main() -> string ! Error { let text := "é".concat("!"); Ok(text) }"#,
-            &["build", "--lib"][..],
+            &["build", "--core", "--lib"][..],
             "primitive success payload",
         ),
         (
             r#"pub fn main() -> string ! Utf8Error { let input: array<u8, 1> = [65]; input.to_utf8_string(1) }"#,
-            &["build"][..],
+            &["build", "--core"][..],
             "primitive success payload",
         ),
     ] {
@@ -964,7 +964,7 @@ fn wasm_gates_string_exports_and_nested_storage() {
         assert!(!f.0.join(f.app_path()).exists());
     }
     f.write("src/main.mb", "pub fn main(s: borrow string) {}\n");
-    let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "borrowed.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("borrowed.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
@@ -1015,7 +1015,7 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "src/main.mb",
             format!("type Label {{ text: string }} {source}"),
         );
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let diagnostic = String::from_utf8(output.stderr).unwrap();
         assert!(diagnostic.contains(code), "{source}: {diagnostic}");
@@ -1068,7 +1068,7 @@ fn main() -> i32 ! Error {
         String::from_utf8_lossy(&run.stdout).contains("Result: Ok(i32(16))"),
         "{run:?}"
     );
-    let build = f.run(&["build", "--output", "labels.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "labels.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "labels.wasm"]);
     assert!(
@@ -1110,7 +1110,7 @@ fn string_struct_share_reads_keep_caller_ownership_and_artifact_parity() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "share.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "share.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "share.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1131,7 +1131,7 @@ fn string_struct_share_replaces_fields_with_caller_cleanup_and_parity() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "share-write.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "share-write.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "share-write.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1190,7 +1190,7 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let diagnostic = String::from_utf8(output.stderr).unwrap();
         assert!(diagnostic.contains(code), "{source}: {diagnostic}");
@@ -1248,7 +1248,7 @@ fn main() -> u32 {
         String::from_utf8_lossy(&run.stdout).contains("Result: u32(26)"),
         "{run:?}"
     );
-    let build = f.run(&["build", "--output", "labels.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "labels.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "labels.wasm"]);
     assert!(
@@ -1268,7 +1268,7 @@ fn string_struct_reference_is_exported_with_canonical_record_layout() {
         "src/main.mb",
         "pub type Label { text: string } pub fn inspect(label: share Label) -> u32 { label.text.len() }",
     );
-    let build = f.run(&["build", "--lib", "--output", "labels.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "labels.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("labels.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
@@ -1538,7 +1538,7 @@ fn strict_utf8_construction_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "utf8.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "utf8.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "utf8.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -1611,7 +1611,7 @@ fn scalar_traversal_counts_scalars_separately_from_utf8_bytes_in_source_and_wasm
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "scalar-traversal.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "scalar-traversal.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "scalar-traversal.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");

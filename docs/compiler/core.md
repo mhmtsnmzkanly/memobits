@@ -57,7 +57,7 @@ floating point and user operators stay outside this path. The optional
 pass requires no guest allocator or host import. [Width tests](../../crates/memobits-cli/tests/optimization.rs)
 compare default and optimized Wasm with maximum literals at every width.
 For a size check, use `fn main() -> i32 { (6u8 * 7u8) as i32 }`,
-substituting each integer suffix on both operands. With `mb build --strip`,
+substituting each integer suffix on both operands. With `mb build --core --strip`,
 the disabled artifacts ranged from 183 to 238 bytes. Adding
 `--fold-constants --dead-code` produced 126 bytes through 32 bits
 and 127 for the two 64-bit types. Wasmi and Wasmtime returned 42 for all

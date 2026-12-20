@@ -85,7 +85,7 @@ fn source_extern_declaration_calls_typed_import_in_run_build_and_artifact_run() 
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Host i32: 42\nResult: i32(7)\n");
 
-    let build = fixture.run(&["build", "--output", "host-guest.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "host-guest.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = fixture.run(&[
         "run",
@@ -239,7 +239,7 @@ fn main() -> i32 {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
-    let build = fixture.run(&["build", "--output", "write-str.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "write-str.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
     let wasmi = fixture.run(&[
@@ -318,7 +318,7 @@ fn main() -> i32 {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
-    let build = fixture.run(&["build", "--output", "no-alloc-borrow.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "no-alloc-borrow.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = fs::read(fixture.0.join("no-alloc-borrow.wasm")).unwrap();
     assert!(
@@ -366,7 +366,7 @@ fn write_str_owned_static_literal_works_with_alloc_false() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
-    let build = fixture.run(&["build", "--output", "no-alloc-owned.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "no-alloc-owned.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = fs::read(fixture.0.join("no-alloc-owned.wasm")).unwrap();
     assert!(
@@ -488,7 +488,7 @@ fn main() -> i32 {
         .as_bytes(),
     );
 
-    let build = fixture.run(&["build", "--output", "no-leak.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "no-leak.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm_path = fixture.0.join("no-leak.wasm");
     let capped = cap_memory(&fs::read(&wasm_path).unwrap());
@@ -589,7 +589,7 @@ fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
-    let build = fixture.run(&["build", "--output", "read-line.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "read-line.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
     let wasmi = fixture.run_with_stdin(
@@ -652,7 +652,7 @@ fn read_line_rejects_invalid_utf8_and_requires_the_alloc_layer() {
         "src/main.mb",
         b"use host::cli::io::read_line;\nfn main() -> u32 {\n    match read_line() { Some(line) => line.len(), None => 0 }\n}\n",
     );
-    let rejected = fixture.run(&["build", "--output", "no-alloc.wasm"]);
+    let rejected = fixture.run(&["build", "--core", "--output", "no-alloc.wasm"]);
     assert!(!rejected.status.success(), "{rejected:?}");
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("read_line"));
 }
@@ -710,7 +710,7 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
         "Result: u32(26503)\n"
     );
 
-    let build = fixture.run(&["build", "--output", "sized.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "sized.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = fs::read(fixture.0.join("sized.wasm")).unwrap();
     assert!(
@@ -823,7 +823,7 @@ fn view_str_processes_alloc_free_input_across_engines() {
         (b"\xff\xfe\n", "3"),
         (b"", "1"),
     ];
-    let build = fixture.run(&["build", "--output", "view.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "view.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = fs::read(fixture.0.join("view.wasm")).unwrap();
     assert!(
@@ -936,7 +936,7 @@ fn main() -> i32 {
 }
 "#,
     );
-    let build = f.run(&["build", "--output", "streams.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "streams.wasm"]);
     assert!(build.status.success(), "{build:?}");
     for &engine in engines() {
         for mut args in [vec![engine], vec![engine, "streams.wasm"]] {

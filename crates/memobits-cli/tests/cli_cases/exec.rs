@@ -35,7 +35,10 @@ fn exec_matches_run_for_the_same_outcome_artifact() {
         "[package]\nname='exec-parity'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", "fn main() -> i32 ! Error { Ok(42) }");
-    assert!(f.run(&["build", "--output", "app.wasm"]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--output", "app.wasm"])
+        .status
+        .success());
     let run = f.run(&["run", "app.wasm"]);
     let exec = f.run(&["exec", "app.wasm"]);
     assert!(exec.status.success(), "{exec:?}");
@@ -71,7 +74,9 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
     ] {
         f.write("src/main.mb", source);
         assert!(
-            f.run(&["build", "--output", "app.wasm"]).status.success(),
+            f.run(&["build", "--core", "--output", "app.wasm"])
+                .status
+                .success(),
             "{source}"
         );
         let run = f.run(&["run", "app.wasm"]);
@@ -87,7 +92,10 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
         );
     }
     f.write("src/main.mb", "fn main() { assert(false); }");
-    assert!(f.run(&["build", "--output", "trap.wasm"]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--output", "trap.wasm"])
+        .status
+        .success());
     let run = f.run(&["run", "trap.wasm"]);
     let exec = f.run(&["exec", "trap.wasm"]);
     assert_eq!(exec.status.code(), run.status.code());
@@ -95,7 +103,10 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
     assert_eq!(exec.stderr, run.stderr);
     assert!(String::from_utf8_lossy(&exec.stderr).contains("assertion failed"));
     f.write("src/main.mb", "fn main() { loop {} }");
-    assert!(f.run(&["build", "--output", "loop.wasm"]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--output", "loop.wasm"])
+        .status
+        .success());
     let run = f.run(&["run", "loop.wasm", "--fuel", "100"]);
     let exec = f.run(&["exec", "loop.wasm", "--fuel", "100"]);
     assert_eq!(exec.status.code(), run.status.code());
@@ -117,7 +128,7 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
             "../fixtures/cli/remaining/exec_parity_for_export_selection_invalid_input_and_stack_overflow/case_01.mb"
         ),
     );
-    let build = f.run(&["build", "--output", "stack.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "stack.wasm"]);
     assert!(build.status.success(), "{build:?}");
     for args in [
         vec!["stack.wasm", "--entry", "main"],
@@ -150,7 +161,7 @@ fn exec_parity_for_typed_host_import() {
         "src/main.mb",
         "use host::cli::io::write_i32; fn main() -> i32 { write_i32(42); 7 }",
     );
-    let build = f.run(&["build", "--output", "host.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "host.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let run = f.run(&[
         "run",

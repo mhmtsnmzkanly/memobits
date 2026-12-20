@@ -53,7 +53,7 @@ def validate(root, artifact):
     tests = run("test", "--project", project, "--allow", "console")
     if summary not in tests.splitlines():
         raise ValueError(f"{root}: expected test summary {summary!r}, got {tests!r}")
-    run("build", "--project", project, "--output", artifact)
+    run("build", "--core", "--project", project, "--output", artifact)
     for label, args in (
         ("source", ("run", "--project", project)),
         ("Wasmi", ("run", artifact)),

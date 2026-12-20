@@ -82,7 +82,7 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 }
 
 fn build_wasm(f: &Fixture, name: &str) -> PathBuf {
-    let build = f.run(&["build", "--output", name]);
+    let build = f.run(&["build", "--core", "--output", name]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -224,7 +224,7 @@ fn owned_string_struct_transport_keeps_neighbouring_shapes_rejected() {
                 "type Label {{ text: string, n: u32 }}\nfn take(label: Label) -> u32 {{ label.text.len() }}\n{source}"
             ),
         );
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let diagnostic = String::from_utf8(output.stderr).unwrap();
         assert!(diagnostic.contains(code), "{source}: {diagnostic}");
@@ -243,13 +243,13 @@ fn owned_string_struct_exported_signatures_and_plain_structs_are_supported() {
         "src/main.mb",
         "pub type Label { text: string, n: u32 }\nfn main() {}\npub fn check(l: Label) -> u32 { 1 }\n",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert!(output.status.success(), "{output:?}");
     f.write(
         "src/main.mb",
         "pub type Label { text: string, n: u32 }\nfn main() {}\npub fn check() -> Label { Label { text: \"a\", n: 1 } }\n",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert!(output.status.success(), "{output:?}");
 
     // A struct without String fields keeps its existing by-value behaviour.
@@ -317,7 +317,7 @@ fn borrowed_heap_payload_enum_across_blocks_is_rejected_before_extraction() {
             "src/main.mb",
             format!("type E [ S(string), N ]\n{body}\nfn main() {{}}\n"),
         );
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{body}: {output:?}");
         let diagnostic = String::from_utf8(output.stderr).unwrap();
         assert!(diagnostic.contains(code), "{body}: {diagnostic}");
@@ -441,7 +441,7 @@ fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
         "reference values cannot escape",
     );
     f.write("src/main.mb", format!("{RESULT_HEADER}{source}\n"));
-    let output = f.run(&["build"]);
+    let output = f.run(&["build", "--core"]);
     assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
     let diagnostic = String::from_utf8(output.stderr).unwrap();
     assert!(diagnostic.contains(code), "{source}: {diagnostic}");

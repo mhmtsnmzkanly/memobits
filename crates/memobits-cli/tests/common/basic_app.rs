@@ -20,7 +20,7 @@ impl Fixture {
             "{source}: {}",
             String::from_utf8_lossy(&from_source.stderr)
         );
-        let built = self.run(&["build"]);
+        let built = self.run(&["build", "--core"]);
         assert!(
             built.status.success(),
             "{source}: {}",

@@ -42,7 +42,7 @@ def measure(root, size, chained):
               .replace("LOOKUP", lookup).replace("SIZE", str(size)))
     (root / "src/main.mb").write_text(source)
     wasm = root / "map.wasm"
-    subprocess.run([MB, "build", "--strip", "--output", wasm], cwd=root,
+    subprocess.run([MB, "build", "--core", "--strip", "--output", wasm], cwd=root,
                    check=True, stdout=subprocess.DEVNULL)
     samples = []
     for _ in range(13):

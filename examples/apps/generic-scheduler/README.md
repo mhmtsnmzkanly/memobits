@@ -36,7 +36,7 @@ Run from the repository root:
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/generic-scheduler/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/generic-scheduler/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/generic-scheduler/project.toml
 cargo run -p memobits-cli -- run examples/apps/generic-scheduler/target/cli/generic-scheduler.wasm --allow console
 ```
 

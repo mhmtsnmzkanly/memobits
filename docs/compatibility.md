@@ -86,7 +86,7 @@ bash .github/scripts/cli-smoke.sh release default
 mkdir -p "$HOME/.local/bin"
 install -m755 target/release/mb target/release/mb-runtime "$HOME/.local/bin/"
 export PATH="$HOME/.local/bin:$PATH"
-mb build --project examples/topics/numeric/project.toml --output target/numeric.wasm
+mb build --core --project examples/topics/numeric/project.toml --output target/numeric.wasm
 mb-runtime run target/numeric.wasm
 mb-runtime exec target/numeric.wasm
 ```

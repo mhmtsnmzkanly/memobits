@@ -32,7 +32,7 @@ fn run_source_and_wasm(f: &Fixture) {
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&source.stdout), OK);
-    let build = f.run(&["build", "--output", "g5.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "g5.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",

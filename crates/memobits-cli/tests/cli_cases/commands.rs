@@ -31,9 +31,9 @@ fn help_usage_and_unsupported_commands_are_truthful() {
         &["resolve", "--project"],
         &["resolve", "--lib", "--lib"],
         &["resolve", "--project", "a", "--project", "b"],
-        &["build", "--output"],
-        &["build", "--output", "a", "--output", "b"],
-        &["build", "--lib", "--lib"],
+        &["build", "--core", "--output"],
+        &["build", "--core", "--output", "a", "--output", "b"],
+        &["build", "--core", "--lib", "--lib"],
         &["run", "app.wasm", "--entry"],
         &["run", "app.wasm", "--entry", "a", "--entry", "b"],
         &["run", "app.wasm", "--unexpected"],
@@ -52,14 +52,14 @@ fn build_writes_valid_application_and_library_wasm_exports() {
         "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write("src/app.mb", "fn main() -> i32 { 42 }");
-    let output = f.run(&["build", "--output", "app.wasm"]);
+    let output = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(wasm_exports(&fs::read(f.0.join("app.wasm")).unwrap()).contains(&"main".into()));
-    let output = f.run(&["build"]);
+    let output = f.run(&["build", "--core"]);
     assert!(
         output.status.success(),
         "{}",
@@ -77,6 +77,7 @@ fn build_writes_valid_application_and_library_wasm_exports() {
     );
     let output = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "library/project.toml",
@@ -105,7 +106,10 @@ fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
         "fn main() { let x := [1]; let y := x; let z := x; }",
     );
     f.write("previous.wasm", "previous artifact");
-    let message = err(f.run(&["build", "--output", "previous.wasm"]), "BE001");
+    let message = err(
+        f.run(&["build", "--core", "--output", "previous.wasm"]),
+        "BE001",
+    );
     assert!(message.contains("app.mb:1:"), "{message}");
     assert_eq!(
         fs::read(f.0.join("previous.wasm")).unwrap(),
@@ -120,6 +124,7 @@ fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
     let message = err(
         f.run(&[
             "build",
+            "--core",
             "--lib",
             "--project",
             "library/project.toml",
@@ -154,7 +159,7 @@ fn source_and_artifact_run_use_the_same_wasm_runtime() {
         "Result: i32(42)\n"
     );
 
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(
         build.status.success(),
         "{}",
@@ -190,7 +195,7 @@ fn source_and_artifact_run_use_the_same_wasm_runtime() {
         String::from_utf8(unit_source.stdout).unwrap(),
         "Result: Unit\n"
     );
-    let unit_build = f.run(&["build", "--output", "unit.wasm"]);
+    let unit_build = f.run(&["build", "--core", "--output", "unit.wasm"]);
     assert!(unit_build.status.success());
     let unit_artifact = f.run(&["run", "unit.wasm"]);
     assert!(unit_artifact.status.success());
@@ -223,7 +228,7 @@ fn run_reports_runtime_and_compile_failures_with_nonzero_status() {
 
     f.write("bad.wasm", "not a wasm module");
     assert!(err(f.run(&["run", "bad.wasm"]), "RE001").contains("invalid WebAssembly"));
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(
         build.status.success(),
         "{}",
@@ -258,7 +263,7 @@ fn library_build_excludes_same_module_entry_and_unrelated_bodies() {
             "../fixtures/cli/remaining/library_build_excludes_same_module_entry_and_unrelated_bodies/case_01.mb"
         ),
     );
-    let output = f.run(&["build", "--lib", "--output", "library.wasm"]);
+    let output = f.run(&["build", "--core", "--lib", "--output", "library.wasm"]);
     assert!(
         output.status.success(),
         "{}",

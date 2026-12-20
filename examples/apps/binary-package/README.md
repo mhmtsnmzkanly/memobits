@@ -6,10 +6,10 @@ the JSON sidecars, stay in `app/target/`.
 
 ```sh
 base=examples/apps/binary-package
-mb build --lib --project "$base/codec/project.toml" --output "$base/app/target/codec.wasm"
+mb build --core --lib --project "$base/codec/project.toml" --output "$base/app/target/codec.wasm"
 mb lock --project "$base/app/project.toml"
 mb run --locked --project "$base/app/project.toml"
-mb build --locked --project "$base/app/project.toml" --output "$base/app/target/app.wasm"
+mb build --core --locked --project "$base/app/project.toml" --output "$base/app/target/app.wasm"
 mb run "$base/app/target/app.wasm"
 ```
 

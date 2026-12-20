@@ -104,7 +104,7 @@ fn repeated_multi_string_tuple_destructuring_runs_within_wasm_memory_cap() {
     );
     assert_eq!(source.stdout, b"Result: u32(167755776)\n");
 
-    let build = f.run(&["build", "--output", "tuple-memory-stress.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "tuple-memory-stress.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -160,7 +160,12 @@ fn repeated_owned_string_tuple_temporaries_transfer_and_release_within_wasm_cap(
     );
     assert_eq!(source.stdout, b"Result: u32(67108864)\n");
 
-    let build = f.run(&["build", "--output", "tuple-temporary-memory-stress.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-temporary-memory-stress.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -215,7 +220,12 @@ fn repeated_string_owning_tuple_enum_payloads_release_on_normal_and_early_exit()
     );
     assert_eq!(source.stdout, b"Result: u32(67117056)\n");
 
-    let build = f.run(&["build", "--output", "tuple-enum-memory-stress.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-enum-memory-stress.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -268,7 +278,7 @@ fn ignored_string_owning_enum_tuple_payloads_are_released_under_wasm_cap() {
     );
     assert_eq!(source.stdout, b"Result: u32(67108864)\n");
 
-    let build = f.run(&["build", "--output", "ignored-enum-tuples.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "ignored-enum-tuples.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -321,7 +331,7 @@ fn unused_string_result_payloads_are_released_under_wasm_cap() {
     );
     assert_eq!(source.stdout, b"Result: u32(8192)\n");
 
-    let build = f.run(&["build", "--output", "unused-result-string.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "unused-result-string.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -375,7 +385,12 @@ fn enum_arrays_with_nested_string_tuple_arrays_release_on_normal_and_early_retur
     );
     assert_eq!(source.stdout, b"Result: u32(176128)\n");
 
-    let build = f.run(&["build", "--output", "enum-nested-string-tuple-array.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "enum-nested-string-tuple-array.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -428,7 +443,12 @@ fn unused_heap_string_parameters_release_on_normal_and_early_returns_under_wasm_
     );
     assert_eq!(source.stdout, b"Result: u32(8192)\n");
 
-    let build = f.run(&["build", "--output", "unused-string-parameter.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "unused-string-parameter.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -481,7 +501,12 @@ fn repeated_later_argument_returns_release_staged_tuple_temporaries_under_wasm_c
     );
     assert_eq!(source.stdout, b"Result: u32(8192)\n");
 
-    let build = f.run(&["build", "--output", "tuple-temporary-early-stress.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-temporary-early-stress.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -536,7 +561,12 @@ fn repeated_nested_string_tuple_calls_release_all_owners_under_wasm_cap() {
     );
     assert_eq!(source.stdout, b"Result: u32(67108864)\n");
 
-    let build = f.run(&["build", "--output", "nested-tuple-memory-stress.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "nested-tuple-memory-stress.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -591,7 +621,7 @@ fn unused_nested_string_tuple_parameters_release_on_normal_and_early_returns() {
     );
     assert_eq!(source.stdout, b"Result: u32(8192)\n");
 
-    let build = f.run(&["build", "--output", "unused-tuple-parameter.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "unused-tuple-parameter.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -646,7 +676,12 @@ fn nested_string_tuple_fields_in_local_records_release_under_wasm_cap() {
     );
     assert_eq!(source.stdout, b"Result: u32(67108864)\n");
 
-    let build = f.run(&["build", "--output", "tuple-record-memory-stress.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-record-memory-stress.wasm",
+    ]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -702,7 +737,7 @@ fn nested_literal_results_in_owned_aggregates_coexist_with_released_heap_strings
     // Per iteration: 4096 heap bytes, boxed.n = 1, and 1 (early) or 9 (normal).
     assert_eq!(source.stdout, b"Result: u32(33603584)\n");
 
-    let build = f.run(&["build", "--output", "nested-result.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "nested-result.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -780,7 +815,7 @@ fn main() -> u32 {{
     );
 
     let artifact = "tuple-destructure-result.wasm";
-    let build = f.run(&["build", "--output", artifact]);
+    let build = f.run(&["build", "--core", "--output", artifact]);
     assert!(build.status.success(), "{build:?}");
     let path = f.0.join(artifact);
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());

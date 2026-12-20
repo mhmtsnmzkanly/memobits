@@ -28,11 +28,11 @@ fn scalar_application_components_validate_and_execute() {
         ("fn main() {}", "Result: Unit\n"),
     ] {
         f.write("src/main.mb", source);
-        let build = f.run(&["build", "--component", "--output", "component.wasm"]);
+        let build = f.run(&["build", "--output", "component.wasm"]);
         assert!(build.status.success(), "{source}: {build:?}");
         let bytes = fs::read(f.0.join("component.wasm")).unwrap();
         wasmparser::Validator::new().validate_all(&bytes).unwrap();
-        let second_build = f.run(&["build", "--component", "--output", "component-again.wasm"]);
+        let second_build = f.run(&["build", "--output", "component-again.wasm"]);
         assert!(second_build.status.success(), "{source}: {second_build:?}");
         assert_eq!(
             bytes,
@@ -73,7 +73,7 @@ fn scalar_application_components_validate_and_execute() {
         assert!(component.status.success(), "{source}: {component:?}");
         assert_eq!(component.stdout, expected.as_bytes(), "{source}");
         assert!(component.stderr.is_empty());
-        let core_build = f.run(&["build", "--output", "core.wasm"]);
+        let core_build = f.run(&["build", "--core", "--output", "core.wasm"]);
         assert!(core_build.status.success(), "{source}: {core_build:?}");
         let core = f.run(&["run", "core.wasm"]);
         assert!(core.status.success(), "{source}: {core:?}");
@@ -94,7 +94,7 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/gates/derived_error.mb"),
     );
-    let result = f.run(&["build", "--component", "--output", "component.wasm"]);
+    let result = f.run(&["build", "--output", "component.wasm"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr)
         .contains("Error types and all their fields must be public"));
@@ -105,7 +105,7 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
         fs::read(f.0.join("component.wasm")).unwrap(),
         b"preserve this artifact"
     );
-    let result = f.run(&["build", "--component", "--tests"]);
+    let result = f.run(&["build", "--core", "--tests"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("cannot be combined with --tests"));
 }
@@ -118,7 +118,7 @@ fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/host/write_i32.mb"),
     );
-    let output = f.run(&["build", "--component", "--output", "component.wasm"]);
+    let output = f.run(&["build", "--output", "component.wasm"]);
     assert!(output.status.success(), "{output:?}");
     let bytes = fs::read(f.0.join("component.wasm")).unwrap();
     let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
@@ -163,7 +163,7 @@ fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/scalar/answer.mb"),
     );
-    let build = f.run(&["build", "--component", "--output", "component.wasm"]);
+    let build = f.run(&["build", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
     let bytes = fs::read(f.0.join("component.wasm")).unwrap();
@@ -195,7 +195,7 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/traps/assertion.mb"),
     );
-    let build = f.run(&["build", "--component", "--output", "component.wasm"]);
+    let build = f.run(&["build", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let missing = f.run(&["exec", "component.wasm", "--entry", "missing"]);
     assert!(!missing.status.success());
@@ -206,7 +206,7 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
         String::from_utf8_lossy(&trap.stderr).contains("assertion failed"),
         "{trap:?}"
     );
-    let build_core = f.run(&["build", "--output", "core.wasm"]);
+    let build_core = f.run(&["build", "--core", "--output", "core.wasm"]);
     assert!(build_core.status.success());
     let core_trap = f.run(&["run", "core.wasm"]);
     assert_eq!(trap.status.code(), core_trap.status.code());
@@ -215,7 +215,7 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/traps/fuel_exhaustion.mb"),
     );
-    let build = f.run(&["build", "--component", "--output", "loop.wasm"]);
+    let build = f.run(&["build", "--output", "loop.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let fuel = f.run(&["exec", "loop.wasm", "--fuel", "100"]);
     assert!(!fuel.status.success());
@@ -246,8 +246,8 @@ fn component_checked_traps_and_stack_overflow_match_core() {
     ] {
         f.write("src/main.mb", source);
         for args in [
-            &["build", "--output", "core.wasm"][..],
-            &["build", "--component", "--output", "component.wasm"][..],
+            &["build", "--core", "--output", "core.wasm"][..],
+            &["build", "--output", "component.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -274,7 +274,7 @@ fn component_build_remains_available_without_wasmtime_execution() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/scalar/answer.mb"),
     );
-    let build = f.run(&["build", "--component", "--output", "component.wasm"]);
+    let build = f.run(&["build", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
     wasmparser::Validator::new()
         .validate_all(&fs::read(f.0.join("component.wasm")).unwrap())
@@ -293,7 +293,7 @@ fn scalar_library_component_exports_selected_functions_with_wit_names() {
         "src/math.mb",
         include_str!("../fixtures/cli/components/library/scalar_exports.mb"),
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "library.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("library.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -354,7 +354,7 @@ fn library_string_component_uses_canonical_abi_and_cleans_results_after_repeated
         "src/text.mb",
         "pub fn round_trip(input_value: string) -> string { input_value } pub fn welcome() -> string { \"hello, 世界 👋\" } pub fn length_plus(input_value: string, extra_bytes: u32) -> u32 { input_value.len() + extra_bytes }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "strings.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "strings.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("strings.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -450,7 +450,7 @@ fn library_component_copies_borrowed_string_results_into_owned_wit_options() {
         "src/text.mb",
         "pub fn prefix(text: borrow string, end: u32) -> (borrow string)? from text { text.view(0, end) }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "borrowed.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("borrowed.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -497,7 +497,7 @@ fn library_component_copies_nested_borrowed_string_results_into_wit_option_chain
         "src/text.mb",
         "pub fn nested(text: borrow string, end: u32, include: bool) -> ((borrow string)?)? from text { if include { Some(text.view(0, end)) } else { None } }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "nested.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "nested.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("nested.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -555,7 +555,7 @@ fn application_string_component_exec_returns_utf8() {
         "src/main.mb",
         "pub fn main() -> string { \"hello, 世界 👋\" }",
     );
-    let build = f.run(&["build", "--component", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let run = f.run(&["exec", "app.wasm"]);
     assert!(run.status.success(), "{run:?}");
@@ -577,7 +577,7 @@ fn csv_example_scans_host_supplied_text_through_wit_string() {
         "src/main.mb",
         include_str!("../../../../examples/apps/csv/src/main.mb"),
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "csv.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "csv.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("csv.wasm")).unwrap();
     let engine = wasmtime::Engine::default();
@@ -615,7 +615,7 @@ fn library_component_round_trips_owned_primitive_lists() {
         "src/main.mb",
         "use alloc::List; pub fn round_trip(values: List<u32>) -> List<u32> { values } pub fn wide_values(values: List<i64>) -> List<i64> { values } pub fn short_values(values: List<i16>) -> List<i16> { values } pub fn flags(values: List<bool>) -> List<bool> { values } pub fn sum_values(values: List<i32>, bias: i32) -> i32 { var total := bias; loop value in values { total += value; } total } fn main() -> List<u32> { var values: List<u32> = []; values.push(7); values.push(8); values }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -692,7 +692,7 @@ fn library_component_round_trips_owned_primitive_lists() {
         sum_values.post_return(&mut store).unwrap();
     }
 
-    let app_build = f.run(&["build", "--component", "--output", "app-list.wasm"]);
+    let app_build = f.run(&["build", "--output", "app-list.wasm"]);
     assert!(app_build.status.success(), "{app_build:?}");
     let app_bytes = fs::read(f.0.join("app-list.wasm")).unwrap();
     let app_component = wasmtime::component::Component::new(&engine, &app_bytes).unwrap();
@@ -720,7 +720,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
         "src/main.mb",
         "use alloc::List; pub type Point { pub label: string, pub x: i32, pub y: i64 } pub type Payload { pub label: string, pub count: u32, pub values: List<u32> } pub type Packet [Empty, Data(Payload)] pub type State [Idle, Busy, Done] pub type Signal [Off, On(i8), Wide(u32)] pub type Notice [None, Text(string)] pub type ListNotice [Empty, Values(List<u32>)] pub type NestedNotice [Empty, Rows(List<List<string>>)] pub fn round_trip(values: array<i32, 3>) -> array<i32, 3> { values } pub fn round_trip_nested(values: array<array<u16, 2>, 2>) -> array<array<u16, 2>, 2> { values } pub fn round_trip_strings(values: array<string, 2>) -> array<string, 2> { values } pub fn round_trip_lists(values: array<List<u32>, 2>) -> array<List<u32>, 2> { values } pub fn round_trip_points(values: array<Point, 2>) -> array<Point, 2> { values } pub fn round_trip_states(values: array<State, 3>) -> array<State, 3> { values } pub fn round_trip_signals(values: array<Signal, 3>) -> array<Signal, 3> { values } pub fn round_trip_notices(values: array<Notice, 3>) -> array<Notice, 3> { values } pub fn round_trip_list_notices(values: array<ListNotice, 2>) -> array<ListNotice, 2> { values } pub fn round_trip_nested_notices(values: array<NestedNotice, 2>) -> array<NestedNotice, 2> { values } pub fn round_trip_packets(values: array<Packet, 2>) -> array<Packet, 2> { values }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "array.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "array.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("array.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1064,7 +1064,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
         "src/main.mb",
         "fn main() -> array<i32, 3> { [-2147483648, 0, 2147483647] }",
     );
-    let app_build = f.run(&["build", "--component", "--output", "array-app.wasm"]);
+    let app_build = f.run(&["build", "--output", "array-app.wasm"]);
     assert!(app_build.status.success(), "{app_build:?}");
     let app_bytes = fs::read(f.0.join("array-app.wasm")).unwrap();
     let app_component = wasmtime::component::Component::new(&engine, &app_bytes).unwrap();
@@ -1090,7 +1090,7 @@ fn component_fixed_arrays_reject_zero_length_arrays() {
         "src/main.mb",
         "pub fn round_trip(values: array<u32, 0>) -> i32 { 0 }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "array.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "array.wasm"]);
     assert!(!build.status.success(), "{build:?}");
     assert!(String::from_utf8_lossy(&build.stderr).contains(
         "Component fixed arrays currently support non-empty primitive, String, supported List, unit, primitive-, String-, supported List- or supported record-payload enum, supported record, and nested fixed array elements"
@@ -1111,7 +1111,7 @@ fn library_component_round_trips_three_nested_string_lists_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub fn round_trip(values: List<List<List<string>>>) -> List<List<List<string>>> { values }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1171,7 +1171,7 @@ fn library_component_round_trips_four_nested_lists_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub fn round_primitive(values: List<List<List<List<u32>>>>) -> List<List<List<List<u32>>>> { values } pub fn round_string(values: List<List<List<List<string>>>>) -> List<List<List<List<string>>>> { values }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1297,7 +1297,7 @@ fn library_component_round_trips_sixteen_nested_primitive_lists_with_cleanup() {
         "src/main.mb",
         format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }} pub fn round_string(values: {string_ty}) -> {string_ty} {{ values }}"),
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1342,7 +1342,7 @@ fn component_list_adapter_rejects_nesting_beyond_sixteen_levels_without_replacin
         format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }}"),
     );
     f.write("list.wasm", b"preserve existing output");
-    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "list.wasm"]);
     assert!(!build.status.success(), "{build:?}");
     assert_eq!(
         fs::read(f.0.join("list.wasm")).unwrap(),
@@ -1364,7 +1364,7 @@ fn library_component_round_trips_three_nested_primitive_lists_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub fn round_trip(values: List<List<List<u32>>>) -> List<List<List<u32>>> { values }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1417,13 +1417,7 @@ fn library_component_round_trips_owned_string_lists_with_post_return_cleanup() {
         "src/main.mb",
         "use alloc::List; pub fn echo(values: List<string>) -> List<string> { values }",
     );
-    let build = f.run(&[
-        "build",
-        "--lib",
-        "--component",
-        "--output",
-        "string-list.wasm",
-    ]);
+    let build = f.run(&["build", "--lib", "--output", "string-list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("string-list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1464,13 +1458,7 @@ fn library_component_round_trips_nested_primitive_lists_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub fn echo(rows: List<List<u32>>) -> List<List<u32>> { rows } pub fn echo_wide(rows: List<List<i64>>) -> List<List<i64>> { rows } pub fn echo_flags(rows: List<List<bool>>) -> List<List<bool>> { rows } pub fn echo_names(rows: List<List<string>>) -> List<List<string>> { rows } pub fn main() -> List<List<string>> { var rows: List<List<string>> = []; var row: List<string> = []; row.push(\"app 🌍\"); rows.push(row); rows }",
     );
-    let build = f.run(&[
-        "build",
-        "--lib",
-        "--component",
-        "--output",
-        "nested-list.wasm",
-    ]);
+    let build = f.run(&["build", "--lib", "--output", "nested-list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("nested-list.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1535,7 +1523,7 @@ fn library_component_round_trips_nested_primitive_lists_with_cleanup() {
         echo_names.post_return(&mut store).unwrap();
     }
 
-    let app_build = f.run(&["build", "--component", "--output", "nested-app.wasm"]);
+    let app_build = f.run(&["build", "--output", "nested-app.wasm"]);
     assert!(app_build.status.success(), "{app_build:?}");
     let app_bytes = fs::read(f.0.join("nested-app.wasm")).unwrap();
     let app_component = wasmtime::component::Component::new(&engine, &app_bytes).unwrap();
@@ -1566,7 +1554,7 @@ fn library_component_round_trips_public_primitive_records_with_cleanup() {
         "src/main.mb",
         "pub type Point { pub x: i32, pub y: i64 } pub fn echo(value: Point) -> Point { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("records.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1635,7 +1623,7 @@ fn library_component_copies_borrowed_string_fields_in_record_results() {
         }
         "#,
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "view.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "view.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("view.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1756,12 +1744,12 @@ fn library_component_copies_multiple_borrowed_strings_in_array_results() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let core_build = f.run(&["build", "--output", "core.wasm"]);
+    let core_build = f.run(&["build", "--core", "--output", "core.wasm"]);
     assert!(core_build.status.success(), "{core_build:?}");
     let core_run = f.run(&["run", "core.wasm"]);
     assert!(core_run.status.success(), "{core_run:?}");
     assert_eq!(core_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--lib", "--component", "--output", "view.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "view.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("view.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1814,7 +1802,7 @@ fn library_component_round_trips_public_string_records_with_cleanup() {
         "src/main.mb",
         "pub type Person { pub name: string, pub alias: string, pub score: i64 } pub fn echo(value: Person) -> Person { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("records.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1858,7 +1846,7 @@ fn library_component_round_trips_primitive_list_record_fields_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub type Scores { pub values: List<i64>, pub backup: List<u32> } pub fn echo(value: Scores) -> Scores { value } pub fn first(value: Scores) -> i64 { match value.values.get(0) { Some(first) => first, None => 0 } } pub fn list_len(value: Scores) -> u32 { value.values.len() } pub fn list_len2(value: Scores) -> u32 { value.backup.len() }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "lists.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "lists.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("lists.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -1936,7 +1924,7 @@ fn library_component_round_trips_mixed_string_and_list_record_fields_with_cleanu
         "src/main.mb",
         "use alloc::List; pub type Mixed { pub values: List<i64>, pub name: string } pub fn echo(value: Mixed) -> Mixed { value } pub fn list_len(value: Mixed) -> u32 { value.values.len() } pub fn name_len(value: Mixed) -> u32 { value.name.len() }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "mixed.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "mixed.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("mixed.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2008,7 +1996,7 @@ fn library_component_round_trips_string_lists_in_public_records_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub type Labels { pub names: List<string>, pub id: u32 } pub fn echo(value: Labels) -> Labels { value } pub fn list_len(value: Labels) -> u32 { value.names.len() }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "labels.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "labels.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("labels.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2074,7 +2062,7 @@ fn library_component_accepts_nested_primitive_list_record_inputs() {
             "use alloc::List; pub type Rows {{ pub values: List<List<u32>>, pub labels: List<List<string>>, pub deep: {deep_type}, pub id: u32 }} pub fn count(value: Rows) -> u32 {{ value.values.len() }} pub fn echo(value: Rows) -> Rows {{ value }}"
         ),
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "rows.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "rows.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("rows.wasm")).unwrap();
     let engine = wasmtime::Engine::default();
@@ -2182,7 +2170,7 @@ fn library_component_round_trips_nested_records_with_owned_fields() {
         "src/main.mb",
         "use alloc::List; pub type Meta { pub labels: List<List<string>>, pub score: i64 } pub type User { pub meta: Meta, pub id: u32 } pub type Directory { pub owner: User, pub generation: u32 } pub fn echo(value: Directory) -> Directory { value } pub fn score(value: Directory) -> i64 { value.owner.meta.score }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "users.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "users.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("users.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2267,7 +2255,7 @@ fn component_records_reject_private_fields_without_replacing_output() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+        let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
         assert!(!build.status.success(), "{build:?}");
         assert!(
             String::from_utf8_lossy(&build.stderr).contains(expected),
@@ -2298,7 +2286,7 @@ fn component_record_lists_reject_nesting_beyond_sixteen_without_replacing_output
             "use alloc::List; pub type Values {{ pub items: {nested} }} pub fn echo(value: Values) -> Values {{ value }}"
         ),
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
     assert!(!build.status.success(), "{build:?}");
     assert!(
         String::from_utf8_lossy(&build.stderr)
@@ -2325,7 +2313,7 @@ fn library_component_round_trips_public_unit_enums() {
         "src/main.mb",
         "pub type Color [ Red, Green, Blue ] pub fn echo(value: Color) -> Color { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "enums.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "enums.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("enums.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2378,7 +2366,7 @@ fn library_component_round_trips_primitive_enum_payloads() {
         "src/main.mb",
         "pub type Token [ Empty, Small(u8), Large(u32) ] pub fn echo(value: Token) -> Token { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "payloads.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "payloads.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("payloads.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2417,7 +2405,7 @@ fn library_component_round_trips_string_enum_payloads_with_cleanup() {
         "src/main.mb",
         "pub type Label [ Empty, Name(string) ] pub fn echo(value: Label) -> Label { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "strings.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "strings.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("strings.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2472,7 +2460,7 @@ fn library_component_returns_borrowed_options_in_custom_enum_branches() {
         }
         "#,
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "enum.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "enum.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("enum.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2538,7 +2526,7 @@ fn library_component_round_trips_owned_list_enum_payloads_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub type Values [ Empty, Items(List<u32>) ] pub type Rows [ Empty, Items(List<List<u16>>) ] pub type Names [ Empty, Items(List<List<string>>) ] pub fn echo(value: Values) -> Values { value } pub fn echo_rows(value: Rows) -> Rows { value } pub fn echo_names(value: Names) -> Names { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "lists.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "lists.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("lists.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2621,7 +2609,7 @@ fn library_component_round_trips_primitive_record_enum_payloads() {
         "src/main.mb",
         "pub type Point { pub x: u32, pub y: i64 } pub type Item [ Empty, At(Point) ] pub fn echo(value: Item) -> Item { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("records.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2665,7 +2653,7 @@ fn library_component_round_trips_owned_record_enum_payloads_with_cleanup() {
         "src/main.mb",
         "use alloc::List; pub type Meta { pub label: string } pub type Point { pub meta: Meta, pub values: List<u32> } pub type Item [ Empty, At(Point) ] pub fn echo(value: Item) -> Item { value }",
     );
-    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("records.wasm")).unwrap();
     wasmparser::Validator::new().validate_all(&bytes).unwrap();
@@ -2734,7 +2722,7 @@ fn component_enum_exports_reject_payload_cases_without_replacing_output() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let build = f.run(&["build", "--lib", "--component", "--output", "enums.wasm"]);
+        let build = f.run(&["build", "--lib", "--output", "enums.wasm"]);
         assert!(!build.status.success(), "{build:?}");
         assert!(
             String::from_utf8_lossy(&build.stderr).contains(expected),
@@ -2808,25 +2796,13 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
     f.write("project.toml", format!("{manifest}main='main::some'\n"));
     f.write("src/main.mb", format!("{library}fn main() {{}}"));
     for args in [
-        &["build", "--lib", "--output", "core.wasm"][..],
-        &[
-            "build",
-            "--lib",
-            "--component",
-            "--output",
-            "component.wasm",
-        ][..],
+        &["build", "--core", "--lib", "--output", "core.wasm"][..],
+        &["build", "--lib", "--output", "component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
-    let repeated_build = f.run(&[
-        "build",
-        "--lib",
-        "--component",
-        "--output",
-        "component-again.wasm",
-    ]);
+    let repeated_build = f.run(&["build", "--lib", "--output", "component-again.wasm"]);
     assert!(repeated_build.status.success(), "{repeated_build:?}");
     assert_eq!(
         fs::read(f.0.join("component.wasm")).unwrap(),
@@ -3052,8 +3028,8 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
     ] {
         f.write("src/main.mb", source);
         for args in [
+            &["build", "--core", "--lib", "--output", "library.wasm"][..],
             &["build", "--lib", "--output", "library.wasm"][..],
-            &["build", "--lib", "--component", "--output", "library.wasm"][..],
         ] {
             f.write("library.wasm", "existing artifact");
             let diagnostic = err(f.run(args), "LE900");
@@ -3078,10 +3054,10 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         "src/main.mb",
         format!("pub fn work({parameters}) -> i32? {{ Some(value0) }}"),
     );
-    let core = f.run(&["build", "--lib", "--output", "core.wasm"]);
+    let core = f.run(&["build", "--core", "--lib", "--output", "core.wasm"]);
     assert!(core.status.success(), "{core:?}");
     let diagnostic = err(
-        f.run(&["build", "--lib", "--component", "--output", "library.wasm"]),
+        f.run(&["build", "--lib", "--output", "library.wasm"]),
         "PE006",
     );
     assert!(
@@ -3124,14 +3100,8 @@ fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
     );
 
     for args in [
-        &["build", "--lib", "--output", "library.wasm"][..],
-        &[
-            "build",
-            "--lib",
-            "--component",
-            "--output",
-            "component.wasm",
-        ][..],
+        &["build", "--core", "--lib", "--output", "library.wasm"][..],
+        &["build", "--lib", "--output", "component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -3186,7 +3156,7 @@ fn library_component_rejects_normalized_name_collisions_without_overwrite() {
         include_str!("../fixtures/cli/components/library/normalized_export_collision.mb"),
     );
     f.write("library.wasm", "preserve");
-    let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+    let output = f.run(&["build", "--lib", "--output", "library.wasm"]);
     assert!(!output.status.success(), "{output:?}");
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -3217,7 +3187,7 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
             ),
         );
         f.write("library.wasm", "previous artifact");
-        let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+        let output = f.run(&["build", "--lib", "--output", "library.wasm"]);
         assert!(!output.status.success(), "{output:?}");
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(
@@ -3249,7 +3219,7 @@ fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
     );
     f.write("library.wasm", "previous artifact");
 
-    let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+    let output = f.run(&["build", "--lib", "--output", "library.wasm"]);
     assert!(!output.status.success(), "{output:?}");
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -3280,7 +3250,7 @@ fn outcome_types_export_collision_does_not_replace_component_output() {
     );
     f.write("library.wasm", "previous artifact");
 
-    let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+    let output = f.run(&["build", "--lib", "--output", "library.wasm"]);
     assert!(!output.status.success(), "{output:?}");
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -3303,8 +3273,8 @@ fn component_host_then_trap_preserves_core_output_and_diagnostic() {
         include_str!("../fixtures/cli/components/host/write_then_trap.mb"),
     );
     for args in [
-        &["build", "--output", "core.wasm"][..],
-        &["build", "--component", "--output", "component.wasm"][..],
+        &["build", "--core", "--output", "core.wasm"][..],
+        &["build", "--output", "component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{build:?}");
@@ -3387,12 +3357,12 @@ fn component_standalone_options_match_source_and_core() {
         f.write("src/main.mb", source);
         let source_run = f.run(&["run"]);
         for args in [
-            &["build", "--output", "core.wasm"][..],
-            &["build", "--component", "--output", "component.wasm"][..],
+            &["build", "--core", "--output", "core.wasm"][..],
+            &["build", "--output", "component.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
-            if args.contains(&"--component") {
+            if !args.contains(&"--core") {
                 assert!(String::from_utf8_lossy(&build.stdout).contains("1 export(s)"));
             }
         }
@@ -3450,8 +3420,8 @@ fn component_nested_scalar_options_match_source_core_and_component() {
         f.write("src/main.mb", source);
         let source_run = f.run(&["run"]);
         for args in [
-            &["build", "--output", "nested-core.wasm"][..],
-            &["build", "--component", "--output", "nested-component.wasm"][..],
+            &["build", "--core", "--output", "nested-core.wasm"][..],
+            &["build", "--output", "nested-component.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -3501,8 +3471,8 @@ fn component_nested_scalar_options_match_source_core_and_component() {
         let expected = format!("Result: Some(Some({expected_value}))\n");
         f.write("src/main.mb", &source);
         for args in [
-            &["build", "--output", "nested-core.wasm"][..],
-            &["build", "--component", "--output", "nested-component.wasm"][..],
+            &["build", "--core", "--output", "nested-core.wasm"][..],
+            &["build", "--output", "nested-component.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -3545,8 +3515,8 @@ fn component_three_level_scalar_options_match_all_execution_modes() {
         f.write("src/main.mb", source);
         let source_run = f.run(&["run"]);
         for args in [
-            &["build", "--output", "deep-core.wasm"][..],
-            &["build", "--component", "--output", "deep-component.wasm"][..],
+            &["build", "--core", "--output", "deep-core.wasm"][..],
+            &["build", "--output", "deep-component.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -3625,13 +3595,8 @@ fn component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_t
         let accepted = format!("fn main() -> {} {{ {value} }}", nested_type(32));
         f.write("src/main.mb", &accepted);
         for arguments in [
-            &["build", "--output", "accepted-core.wasm"][..],
-            &[
-                "build",
-                "--component",
-                "--output",
-                "accepted-component.wasm",
-            ][..],
+            &["build", "--core", "--output", "accepted-core.wasm"][..],
+            &["build", "--output", "accepted-component.wasm"][..],
         ] {
             let build = f.run(arguments);
             assert!(build.status.success(), "{accepted}: {build:?}");
@@ -3653,10 +3618,7 @@ fn component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_t
         format!("fn main() -> {} {{ None }}", nested_type(33)),
     );
     f.write("rejected.wasm", "existing artifact");
-    let diagnostic = err(
-        f.run(&["build", "--component", "--output", "rejected.wasm"]),
-        "LE900",
-    );
+    let diagnostic = err(f.run(&["build", "--output", "rejected.wasm"]), "LE900");
     assert!(diagnostic.contains("at most 32 levels"), "{diagnostic}");
     assert_eq!(
         fs::read(f.0.join("rejected.wasm")).unwrap(),
@@ -3738,8 +3700,8 @@ fn component_root_outcomes_match_source_and_core() {
         let source_run = f.run(&["run"]);
         assert!(source_run.status.success(), "{source}: {source_run:?}");
         for args in [
-            &["build", "--output", "outcome-core.wasm"][..],
-            &["build", "--component", "--output", "outcome.wasm"][..],
+            &["build", "--core", "--output", "outcome-core.wasm"][..],
+            &["build", "--output", "outcome.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -3833,8 +3795,8 @@ fn component_outcomes_preserve_derived_error_fields_and_identity() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected.as_bytes());
     for args in [
-        &["build", "--output", "derived-core.wasm"][..],
-        &["build", "--component", "--output", "derived-component.wasm"][..],
+        &["build", "--core", "--output", "derived-core.wasm"][..],
+        &["build", "--output", "derived-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -3903,13 +3865,8 @@ fn component_outcomes_preserve_unit_enum_error_fields() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected.as_bytes());
     for args in [
-        &["build", "--output", "enum-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "enum-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "enum-error-core.wasm"][..],
+        &["build", "--output", "enum-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -3985,13 +3942,8 @@ fn component_outcomes_preserve_primitive_payload_enum_error_fields() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected.as_bytes());
     for args in [
-        &["build", "--output", "variant-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "variant-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "variant-error-core.wasm"][..],
+        &["build", "--output", "variant-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4072,13 +4024,8 @@ fn component_outcomes_transfer_string_error_fields_and_clean_them_in_post_return
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected.as_bytes());
     for args in [
-        &["build", "--output", "string-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "string-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "string-error-core.wasm"][..],
+        &["build", "--output", "string-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4164,13 +4111,8 @@ fn component_outcomes_transfer_nested_record_error_fields_and_clean_them_in_post
         "pub type Detail { pub label: string, pub count: u16 }\npub type Derived: Error { pub detail: Detail, pub context: string }\nfn main() -> i32 ! Derived { let detail := Detail { label: \"Zoë 東京 🌍\".concat(\"\"), count: 4 }; Err(Derived { code: 17, detail: detail, context: \"context\".concat(\"\") }) }\n",
     );
     for args in [
-        &["build", "--output", "nested-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "nested-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "nested-error-core.wasm"][..],
+        &["build", "--output", "nested-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4224,13 +4166,8 @@ fn component_outcomes_transfer_fixed_array_error_fields_and_clean_them_in_post_r
         "pub type Detail { pub label: string, pub count: u16 }\npub type Derived: Error { pub items: array<Detail, 2>, pub context: string }\nfn main() -> i32 ! Derived { let first := Detail { label: \"Zoë 東京 🌍\".concat(\"\"), count: 4 }; let second := Detail { label: \"again\".concat(\"\"), count: 5 }; let items := [first, second]; Err(Derived { code: 18, items: items, context: \"context\".concat(\"\") }) }\n",
     );
     for args in [
-        &["build", "--output", "array-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "array-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "array-error-core.wasm"][..],
+        &["build", "--output", "array-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4286,13 +4223,8 @@ fn component_outcomes_transfer_primitive_list_error_fields_and_clean_them_in_pos
         "use alloc::List;\npub type Detail { pub values: List<u32> }\npub type Derived: Error { pub detail: Detail }\nfn make_values() -> List<u32> { var values: List<u32> = []; values.push(10); values.push(20); values }\nfn main() -> i32 ! Derived { let values := make_values(); let detail := Detail { values: values }; Err(Derived { code: 12, detail: detail }) }\n",
     );
     for args in [
-        &["build", "--output", "list-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "list-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "list-error-core.wasm"][..],
+        &["build", "--output", "list-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4345,13 +4277,8 @@ fn component_outcomes_transfer_string_list_error_fields_and_clean_them_in_post_r
         "use alloc::List;\npub type Detail { pub labels: List<string> }\npub type Derived: Error { pub detail: Detail }\nfn make_labels() -> List<string> { var labels: List<string> = []; labels.push(\"Zoë 東京 🌍\"); labels.push(\"second\"); labels }\nfn main() -> i32 ! Derived { let labels := make_labels(); let detail := Detail { labels: labels }; Err(Derived { code: 19, detail: detail }) }\n",
     );
     for args in [
-        &["build", "--output", "string-list-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "string-list-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "string-list-error-core.wasm"][..],
+        &["build", "--output", "string-list-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4409,13 +4336,8 @@ fn component_outcomes_transfer_nested_string_lists_and_clean_them_in_post_return
         "use alloc::List;\npub type Detail { pub rows: List<List<string>> }\npub type Derived: Error { pub detail: Detail }\nfn make_rows() -> List<List<string>> { var row: List<string> = []; row.push(\"nested 🌍\"); var rows: List<List<string>> = []; rows.push(row); rows }\nfn main() -> i32 ! Derived { let rows := make_rows(); let detail := Detail { rows: rows }; Err(Derived { code: 29, detail: detail }) }\n",
     );
     for args in [
-        &["build", "--output", "nested-list-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "nested-list-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "nested-list-error-core.wasm"][..],
+        &["build", "--output", "nested-list-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4484,13 +4406,8 @@ fn component_error_lists_support_sixteen_levels_and_clean_recursive_storage() {
     );
     f.write("src/main.mb", &source);
     for args in [
-        &["build", "--output", "deep-list-error-core.wasm"][..],
-        &[
-            "build",
-            "--component",
-            "--output",
-            "deep-list-error-component.wasm",
-        ][..],
+        &["build", "--core", "--output", "deep-list-error-core.wasm"][..],
+        &["build", "--output", "deep-list-error-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4541,14 +4458,8 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         "use alloc::List;\npub type Phase [ Waiting, Running(i64), Finished(i64) ]\npub type Derived: Error { pub stage: u16, pub observed: i64, pub phase: Phase, pub message: string, pub labels: List<string>, pub nested: List<List<string>> }\npub fn checked() -> i32 ! Derived { var labels: List<string> = []; labels.push(\"library 🌍\"); var row: List<string> = []; row.push(\"nested library\"); var nested: List<List<string>> = []; nested.push(row); Err(Derived { code: 23, stage: 5, observed: 8589934593, phase: Phase::Running(4294967297), message: \"checked 🌍\".concat(\"\"), labels: labels, nested: nested }) }\nfn main() {}\n",
     );
     for args in [
-        &["build", "--lib", "--output", "derived-core.wasm"][..],
-        &[
-            "build",
-            "--lib",
-            "--component",
-            "--output",
-            "derived-component.wasm",
-        ][..],
+        &["build", "--core", "--lib", "--output", "derived-core.wasm"][..],
+        &["build", "--lib", "--output", "derived-component.wasm"][..],
     ] {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
@@ -4652,8 +4563,8 @@ fn component_optional_root_outcomes_match_source_and_core() {
         let source_run = f.run(&["run"]);
         assert!(source_run.status.success(), "{source}: {source_run:?}");
         for args in [
-            &["build", "--output", "core.wasm"][..],
-            &["build", "--component", "--output", "optional.wasm"][..],
+            &["build", "--core", "--output", "core.wasm"][..],
+            &["build", "--output", "optional.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -4741,8 +4652,8 @@ fn component_char_outcomes_match_source_and_core() {
         let source_run = f.run(&["run"]);
         assert!(source_run.status.success(), "{source}: {source_run:?}");
         for args in [
-            &["build", "--output", "core.wasm"][..],
-            &["build", "--component", "--output", "component.wasm"][..],
+            &["build", "--core", "--output", "core.wasm"][..],
+            &["build", "--output", "component.wasm"][..],
         ] {
             let build = f.run(args);
             assert!(build.status.success(), "{source}: {build:?}");
@@ -4815,8 +4726,8 @@ fn component_root_outcome_checked_traps_match_core() {
     ] {
         f.write("src/main.mb", source);
         for args in [
-            &["build", "--output", "core.wasm"][..],
-            &["build", "--component", "--output", "component.wasm"][..],
+            &["build", "--core", "--output", "core.wasm"][..],
+            &["build", "--output", "component.wasm"][..],
         ] {
             let out = f.run(args);
             assert!(out.status.success(), "{source}: {out:?}");
@@ -4842,7 +4753,7 @@ fn component_root_outcome_reuses_instance_and_rejects_duplicate_metadata() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/outcome/i32_err.mb"),
     );
-    let build = f.run(&["build", "--component", "--output", "outcome.wasm"]);
+    let build = f.run(&["build", "--output", "outcome.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("outcome.wasm")).unwrap();
     let engine = wasmtime::Engine::default();
@@ -4891,7 +4802,7 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
     ] {
         f.write("src/main.mb", source);
         f.write("component.wasm", "preserve this artifact");
-        let result = f.run(&["build", "--component", "--output", "component.wasm"]);
+        let result = f.run(&["build", "--output", "component.wasm"]);
         assert!(!result.status.success(), "{source}: {result:?}");
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -4911,7 +4822,7 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
     let source = format!("fn main() -> {over_depth} {{ None }}");
     f.write("src/main.mb", &source);
     f.write("component.wasm", "preserve this artifact");
-    let result = f.run(&["build", "--component", "--output", "component.wasm"]);
+    let result = f.run(&["build", "--output", "component.wasm"]);
     assert!(!result.status.success(), "{source}: {result:?}");
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("at most 32 levels"), "{stderr}");
@@ -4938,7 +4849,7 @@ fn component_standalone_option_reuses_result_cell_on_one_instance() {
         "src/main.mb",
         include_str!("../fixtures/cli/components/option/i32_some.mb"),
     );
-    let build = f.run(&["build", "--component", "--output", "option.wasm"]);
+    let build = f.run(&["build", "--output", "option.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("option.wasm")).unwrap();
     let engine = wasmtime::Engine::default();
@@ -5006,7 +4917,7 @@ fn aggregate_application_results_agree_across_engines() {
         }
         #[cfg(feature = "wasmtime")]
         {
-            let build = f.run(&["build", "--component", "--output", "values.wasm"]);
+            let build = f.run(&["build", "--output", "values.wasm"]);
             assert!(build.status.success(), "{source}: {build:?}");
             let out = f.run(&["exec", "values.wasm"]);
             assert!(out.status.success(), "{source}: {out:?}");

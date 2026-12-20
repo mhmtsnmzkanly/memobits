@@ -13,7 +13,7 @@ module and run the [embedding application](examples/embed.rs) from the
 repository root.
 
 ```sh
-mb build --project examples/topics/optional-console/project.toml --output target/report.wasm
+mb build --core --project examples/topics/optional-console/project.toml --output target/report.wasm
 cargo run --locked -p memobits-runner --example embed -- target/report.wasm
 ```
 

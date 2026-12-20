@@ -163,7 +163,7 @@ output-only examples such as [args](apps/args/README.md). Grant the requested pe
 A standalone artifact carries its own host requirements.
 
 ```sh
-cargo run -p memobits-cli -- build --project examples/apps/args/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/args/project.toml
 cargo run -p memobits-cli -- run examples/apps/args/target/cli/args.wasm --allow console
 ```
 

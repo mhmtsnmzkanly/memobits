@@ -109,7 +109,7 @@ fn assert_bounded(name: &str, source: &str, expected: u32) {
         format!("Result: u32({expected})\n"),
         "{name} source"
     );
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(
         build.status.success(),
         "{name} build failed: {}",

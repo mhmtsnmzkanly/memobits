@@ -8,7 +8,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/fs-tree/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/fs-tree/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/fs-tree/project.toml
 cargo run -p memobits-cli -- run examples/apps/fs-tree/target/cli/fs-tree.wasm --allow console
 ```
 

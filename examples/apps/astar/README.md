@@ -14,7 +14,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/astar/project.toml
-cargo run -p memobits-cli -- build --project examples/apps/astar/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/astar/project.toml
 cargo run -p memobits-cli -- run examples/apps/astar/target/cli/astar-demo.wasm
 ```
 

@@ -21,10 +21,10 @@ a temporary directory:
 ```sh
 cargo run -p memobits-cli -- run --project examples/guide/project.toml
 artifact_dir=$(mktemp -d)
-cargo run -p memobits-cli -- build --project examples/guide/project.toml --output "$artifact_dir/guide.wasm"
+cargo run -p memobits-cli -- build --core --project examples/guide/project.toml --output "$artifact_dir/guide.wasm"
 cargo run -p memobits-cli -- run "$artifact_dir/guide.wasm"
 cargo run -p memobits-cli -- exec "$artifact_dir/guide.wasm"
-cargo run -p memobits-cli -- build --component --project examples/guide/project.toml --output "$artifact_dir/guide-component.wasm"
+cargo run -p memobits-cli -- build --project examples/guide/project.toml --output "$artifact_dir/guide-component.wasm"
 cargo run -p memobits-cli -- exec "$artifact_dir/guide-component.wasm"
 ```
 

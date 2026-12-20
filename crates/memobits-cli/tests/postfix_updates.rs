@@ -65,7 +65,7 @@ fn checked_updates_trap_in_source_and_wasm() {
             "src/app.mb",
             format!("fn main() -> u8 {{ var n: u8 = {initial}; n{update}; n }}"),
         );
-        assert!(f.run(&["build"]).status.success());
+        assert!(f.run(&["build", "--core"]).status.success());
         for args in [&["run"][..], &["run", "target/cli/overflow.wasm"]] {
             let output = f.run(args);
             assert!(!output.status.success());

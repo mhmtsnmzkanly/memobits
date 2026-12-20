@@ -12,7 +12,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/pid-robot/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/pid-robot/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/pid-robot/project.toml
 cargo run -p memobits-cli -- run examples/apps/pid-robot/target/cli/pid-robot.wasm --allow console
 ```
 

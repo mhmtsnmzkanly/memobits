@@ -33,7 +33,7 @@ fn expect_u32(source: &str, expected: u32) {
     assert!(run.status.success(), "source failed: {}", text(&run.stderr));
     assert_eq!(text(&run.stdout), format!("Result: u32({expected})\n"));
     assert_eq!(text(&run.stderr), "");
-    let build = f.run(&["build", "--output", "out.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "out.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -217,7 +217,7 @@ fn early_exits_with_heap_text_release_it_under_a_capped_wasm_memory() {
     );
     assert_eq!(text(&source.stdout), format!("Result: u32({expected})\n"));
 
-    let build = f.run(&["build", "--output", "c1.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "c1.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -360,7 +360,7 @@ fn language_guide_uses_current_spellings_and_runs_with_empty_stderr() {
     let out = f.0.join("guide.wasm");
     let build = Command::new(env!("CARGO_BIN_EXE_mb"))
         .current_dir(&guide)
-        .args(["build", "--output"])
+        .args(["build", "--core", "--output"])
         .arg(&out)
         .output()
         .unwrap();

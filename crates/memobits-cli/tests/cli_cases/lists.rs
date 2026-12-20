@@ -15,7 +15,7 @@ fn list_replacement_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "replace.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "replace.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "replace.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -63,7 +63,7 @@ fn owned_list_returns_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "return-list.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "return-list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "return-list.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -84,7 +84,7 @@ fn discarded_list_returns_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "discard-list.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "discard-list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "discard-list.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -105,7 +105,7 @@ fn collection_contains_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "contains.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "contains.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "contains.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -126,7 +126,7 @@ fn collection_index_of_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "index-of.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "index-of.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "index-of.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -176,7 +176,7 @@ fn temporary_list_reads_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "list-read.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "list-read.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "list-read.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -197,7 +197,7 @@ fn temporary_list_borrows_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "list-borrow.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "list-borrow.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "list-borrow.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -276,7 +276,7 @@ fn list_returns_keep_temporary_gates_and_export_owned_list_results() {
         "src/main.mb",
         "use alloc::List; pub fn make() -> List<u8> { let items: List<u8> = []; items } fn main() {}",
     );
-    let built = f.run(&["build", "--lib", "--output", "list.wasm"]);
+    let built = f.run(&["build", "--core", "--lib", "--output", "list.wasm"]);
     assert!(built.status.success(), "{built:?}");
     let wasm = std::fs::read(f.0.join("list.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
@@ -302,7 +302,7 @@ fn owned_list_arguments_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "owned.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "owned.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "owned.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -340,7 +340,7 @@ fn owned_list_arguments_keep_move_loan_rules_and_export_metadata() {
         "src/main.mb",
         "use alloc::List; pub fn take(items: List<u8>) { items.len(); } fn main() {}",
     );
-    let built = f.run(&["build", "--lib", "--output", "list.wasm"]);
+    let built = f.run(&["build", "--core", "--lib", "--output", "list.wasm"]);
     assert!(built.status.success(), "{built:?}");
     let wasm = std::fs::read(f.0.join("list.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
@@ -364,7 +364,7 @@ fn shared_list_push_updates_caller_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "shared.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shared.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "shared.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -385,7 +385,7 @@ fn shared_list_replacement_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "replace-share.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "replace-share.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "replace-share.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -406,7 +406,7 @@ fn list_clear_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "clear.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "clear.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "clear.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -457,7 +457,7 @@ fn list_pop_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "pop.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "pop.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "pop.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -511,7 +511,7 @@ fn stored_list_share_updates_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "stored-share.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "stored-share.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "stored-share.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -585,7 +585,7 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
         "src/main.mb",
         "use alloc::List; pub fn add(items: share List<u8>) { items.push(1); } fn main() {}",
     );
-    let build = f.run(&["build", "--lib", "--output", "shared-list.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "shared-list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("shared-list.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
@@ -609,7 +609,7 @@ fn borrowed_list_reads_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "borrow.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "borrow.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "borrow.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -667,7 +667,7 @@ fn list_borrow_conflicts_and_call_boundaries_are_checked() {
         "src/main.mb",
         "use alloc::List; pub fn inspect(view: borrow List<u8>) -> u32 { view.len() } fn main() {}",
     );
-    let build = f.run(&["build", "--lib", "--output", "borrowed-list.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "borrowed-list.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("borrowed-list.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
@@ -691,7 +691,7 @@ fn list_get_reads_copied_values_after_growth_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "get.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "get.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "get.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -727,7 +727,7 @@ fn list_push_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "lists.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "lists.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "lists.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -764,7 +764,7 @@ fn empty_lists_and_local_moves_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "lists.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "lists.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "lists.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -830,7 +830,7 @@ fn list_iteration_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "list-iteration.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "list-iteration.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "list-iteration.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -955,7 +955,7 @@ fn main() -> i32 {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "insert-remove.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "insert-remove.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
     let bytes = fs::read(f.0.join("insert-remove.wasm")).unwrap();
@@ -1007,7 +1007,7 @@ fn list_insert_and_remove_bounds_traps_on_both_engines() {
         assert!(stderr.contains("RE007"), "{name}: {stderr}");
 
         let wasm_name = format!("{name}.wasm");
-        let build = f.run(&["build", "--output", &wasm_name]);
+        let build = f.run(&["build", "--core", "--output", &wasm_name]);
         assert!(build.status.success(), "{name}: {build:?}");
         let wasm = f.run(&["run", &wasm_name]);
         assert!(!wasm.status.success(), "{name}: expected Wasmi trap");

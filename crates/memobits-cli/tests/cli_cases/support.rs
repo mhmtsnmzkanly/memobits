@@ -13,7 +13,14 @@ pub(super) fn assert_example_runs_in_both_modes(project: &str, expected: &[u8]) 
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected);
 
-    let build = f.run(&["build", "--project", manifest, "--output", "example.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--project",
+        manifest,
+        "--output",
+        "example.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "example.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -49,7 +56,7 @@ pub(super) fn run_both(f: &Fixture, source: &str) -> String {
         "{}",
         String::from_utf8_lossy(&direct.stderr)
     );
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(
         built.status.success(),
         "{}",

@@ -11,7 +11,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/nagel-schreckenberg/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/nagel-schreckenberg/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/nagel-schreckenberg/project.toml
 cargo run -p memobits-cli -- run examples/apps/nagel-schreckenberg/target/cli/nagel-schreckenberg.wasm --allow console
 ```
 

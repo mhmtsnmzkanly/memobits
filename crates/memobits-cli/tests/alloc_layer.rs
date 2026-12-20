@@ -41,7 +41,7 @@ impl Fixture {
     }
 
     fn artifact(&self, name: &str) -> Vec<u8> {
-        let built = self.run(&["build", "--output", name]);
+        let built = self.run(&["build", "--core", "--output", name]);
         assert!(built.status.success(), "{built:?}");
         fs::read(self.0.join(name)).unwrap()
     }
@@ -122,7 +122,7 @@ fn fixed_pool_works_in_source_standalone_tests_and_components() {
         succeeds(&tests);
         assert_eq!(stdout(&tests).lines().last(), Some(summary), "{args:?}");
     }
-    succeeds(&project.run(&["build", "--component", "--output", "component.wasm"]));
+    succeeds(&project.run(&["build", "--output", "component.wasm"]));
     let component = shape(&fs::read(project.0.join("component.wasm")).unwrap());
     assert!(!component.grows);
     assert_eq!(component.memory, fixed.memory);

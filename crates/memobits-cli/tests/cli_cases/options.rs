@@ -15,7 +15,7 @@ fn postfix_optional_type_runs_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "optional-sugar.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "optional-sugar.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "optional-sugar.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -61,7 +61,7 @@ fn postfix_optional_some_evaluates_its_payload_once_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "optional-once.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "optional-once.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "optional-once.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -129,7 +129,7 @@ fn inferred_options_execute_payload_once_in_source_and_artifact() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{:?}", source);
     assert_eq!(source.stdout, b"Result: i32(11)\n");
-    let build = f.run(&["build", "--output", "option.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "option.wasm"]);
     assert!(build.status.success(), "{:?}", build);
     let bytes = fs::read(f.0.join("option.wasm")).unwrap();
     assert!(wasm_exports(&bytes).contains(&"main".to_owned()));
@@ -149,7 +149,10 @@ fn unresolved_none_preserves_previous_artifact() {
     );
     f.write("src/main.mb", "fn main() { let value := None; }");
     f.write("option.wasm", "existing artifact");
-    let message = err(f.run(&["build", "--output", "option.wasm"]), "TE002");
+    let message = err(
+        f.run(&["build", "--core", "--output", "option.wasm"]),
+        "TE002",
+    );
     assert!(message.contains("'T?' annotation"), "{message}");
     assert_eq!(
         fs::read(f.0.join("option.wasm")).unwrap(),

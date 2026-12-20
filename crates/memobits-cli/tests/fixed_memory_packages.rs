@@ -18,6 +18,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
     );
     let library = fixture.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -34,7 +35,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
         "src/main.mb",
         "use codec::echo;\nfn run() -> i32 { let text := echo(\"şeker 🌍\"); if text.len() == 11 && text.starts_with(\"şeker 🌍\") { 42 } else { 0 } }\n",
     );
-    let rejected = fixture.run(&["build", "--component", "--output", "unsupported.wasm"]);
+    let rejected = fixture.run(&["build", "--output", "unsupported.wasm"]);
     assert!(
         !rejected.status.success()
             && String::from_utf8_lossy(&rejected.stderr).contains("cross-memory"),
@@ -45,7 +46,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
 
-    let build = fixture.run(&["build", "--output", "app.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact_run = fixture.run(&["run", "app.wasm"]);
     assert!(artifact_run.status.success(), "{artifact_run:?}");
@@ -90,7 +91,7 @@ fn assert_artifact_result(fixture: &Fixture, command: &str, expected: i32) {
 }
 
 fn check_fixed_sidecar(fixture: &Fixture, expected: i32, root_memories: usize) {
-    let built = fixture.run(&["build", "--output", "app.wasm"]);
+    let built = fixture.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(built.status.success(), "{built:?}");
     for (file, memories) in [
         ("app.wasm", root_memories),
@@ -116,6 +117,7 @@ fn fixed_root_rejects_growable_binary_package() {
     );
     let library = fixture.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -152,6 +154,7 @@ fn fixed_root_accepts_heap_free_binary_with_default_alloc_setting() {
     fixture.write("codec/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let library = fixture.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -296,6 +299,7 @@ fn fixed_root_checks_growable_modules_nested_in_bundled_packages() {
     );
     let inner = fixture.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "inner/project.toml",
@@ -313,6 +317,7 @@ fn fixed_root_checks_growable_modules_nested_in_bundled_packages() {
     fixture.write("outer/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let outer = fixture.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "outer/project.toml",
@@ -504,6 +509,7 @@ fn check_echo_limits(
 fn check_fixed_package(fixture: &Fixture, expected: usize, refused: Option<&str>) {
     let library = fixture.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -511,7 +517,7 @@ fn check_fixed_package(fixture: &Fixture, expected: usize, refused: Option<&str>
         "codec.wasm",
     ]);
     assert!(library.status.success(), "{library:?}");
-    let build = fixture.run(&["build", "--output", "app.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     for file in ["codec.wasm", "app.wasm"] {
         assert!(!has_memory_grow(&fs::read(fixture.0.join(file)).unwrap()));

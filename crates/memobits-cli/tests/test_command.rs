@@ -140,7 +140,7 @@ fn tests_in_every_module_run_including_modules_main_does_not_import() {
         stdout(&output)
     );
     // The normal artifact still does not load the unreachable module.
-    let build = f.run(&["build"]);
+    let build = f.run(&["build", "--core"]);
     assert!(build.status.success(), "{build:?}");
 }
 
@@ -189,7 +189,10 @@ fn assert_in_ordinary_code_traps_with_its_location_in_source_and_wasm() {
     );
     assert!(text.contains("assert(value == 2);"), "{text}");
     let artifact = artifact_path(&f, "app.wasm");
-    assert!(f.run(&["build", "--output", &artifact]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--output", &artifact])
+        .status
+        .success());
     let wasm = f.run(&["run", &artifact]);
     assert_eq!(stderr(&wasm), text);
 
@@ -290,7 +293,7 @@ fn check_and_test_fail_on_a_broken_test_but_build_and_run_ignore_tests() {
             stderr(&output)
         );
     }
-    let build = f.run(&["build"]);
+    let build = f.run(&["build", "--core"]);
     assert_eq!(build.status.code(), Some(0), "{build:?}");
     let run = f.run(&["run"]);
     assert_eq!(stdout(&run), "Result: i32(42)\n", "{run:?}");
@@ -306,7 +309,7 @@ fn check_covers_unreachable_modules_but_build_and_run_do_not() {
         "{}",
         stderr(&check)
     );
-    let build = f.run(&["build"]);
+    let build = f.run(&["build", "--core"]);
     assert_eq!(build.status.code(), Some(0), "{build:?}");
     let run = f.run(&["run"]);
     assert_eq!(stdout(&run), "Result: i32(42)\n", "{run:?}");
@@ -322,7 +325,7 @@ fn tests_are_excluded_from_normal_artifacts() {
         &format!("{MAIN}fn unused() -> i32 {{ 1 }}\ntest fn t() {{ assert(true); }}\n"),
     )]);
     let app = |f: &Fixture| {
-        let out = f.run(&["build"]);
+        let out = f.run(&["build", "--core"]);
         assert!(out.status.success(), "{out:?}");
         assert!(stdout(&out).contains("1 export(s)"), "{}", stdout(&out));
         fs::read(f.0.join("target/cli/tested.wasm")).unwrap()
@@ -353,7 +356,7 @@ fn tests_are_excluded_from_normal_artifacts() {
         "[package]\nname='lib'\n[exports]\none='lib::one'\n",
     )
     .unwrap();
-    let out = library.run(&["build", "--lib"]);
+    let out = library.run(&["build", "--core", "--lib"]);
     assert!(out.status.success(), "{out:?}{}", stderr(&out));
     assert!(stdout(&out).contains("1 export(s)"));
     let bytes = fs::read(library.0.join("target/cli/lib.lib.wasm")).unwrap();
@@ -391,12 +394,16 @@ fn the_documented_example_artifact_is_unchanged_by_an_added_test() {
         fs::copy(&path, copy.join("src").join(path.file_name().unwrap())).unwrap();
     }
     let mb = |args: &[&str]| fixture.run(args);
-    assert!(mb(&["build", "--output", "before.wasm"]).status.success());
+    assert!(mb(&["build", "--core", "--output", "before.wasm"])
+        .status
+        .success());
     let main = copy.join("src/main.mb");
     let mut text = fs::read_to_string(&main).unwrap();
     text.push_str("\ntest fn added_by_the_test() {\n    assert(1 + 1 == 2);\n}\n");
     fs::write(&main, text).unwrap();
-    assert!(mb(&["build", "--output", "after.wasm"]).status.success());
+    assert!(mb(&["build", "--core", "--output", "after.wasm"])
+        .status
+        .success());
     assert_eq!(
         fs::read(copy.join("before.wasm")).unwrap(),
         fs::read(copy.join("after.wasm")).unwrap()

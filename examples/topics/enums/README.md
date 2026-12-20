@@ -39,7 +39,7 @@ for the separate rules on types that can cross an application boundary.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/enums/project.toml
-cargo run -p memobits-cli -- build --project examples/topics/enums/project.toml
+cargo run -p memobits-cli -- build --core --project examples/topics/enums/project.toml
 cargo run -p memobits-cli -- run examples/topics/enums/target/cli/enums-demo.wasm
 ```
 

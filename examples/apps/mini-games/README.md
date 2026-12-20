@@ -13,7 +13,7 @@ From the repository root:
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/mini-games/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/mini-games/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/mini-games/project.toml
 cargo run -p memobits-cli -- run examples/apps/mini-games/target/cli/mini-games.wasm --allow console
 ```
 

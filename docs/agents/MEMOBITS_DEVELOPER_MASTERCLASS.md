@@ -361,7 +361,8 @@ mb fmt
 mb fmt --check
 mb check
 mb test --allow console
-mb build --output task-list.wasm
+mb build --core --output task-list.wasm
+mb build --output task-list.component.wasm
 ```
 
 ### Replay the task list
@@ -383,6 +384,7 @@ quit
 mb run --allow console < session.txt
 mb run task-list.wasm --allow console < session.txt
 mb exec task-list.wasm --allow console < session.txt
+mb exec task-list.component.wasm --allow console < session.txt
 ```
 
 Compare each run with this transcript. The second listing shows that

@@ -86,7 +86,7 @@ for commands that work today.
 
 ### Q · Commands and engines
 
-- [ ] Q1 · Make `mb build` produce a Component and WIT. Use `mb build --core`
+- [x] Q1 · Make `mb build` produce a Component and WIT. Use `mb build --core`
   for a standalone module. Remove `--component`. Keep test modules on Core.
 - [ ] Q2 · Keep source `mb run` and `mb test` on Wasmi by default. For
   `mb run FILE.wasm`, inspect the binary encoding. Use Wasmi for Core

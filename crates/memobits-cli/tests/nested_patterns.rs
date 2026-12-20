@@ -29,7 +29,7 @@ impl Fixture {
             "{source}: {}",
             String::from_utf8_lossy(&from_source.stderr)
         );
-        let built = self.run(&["build"]);
+        let built = self.run(&["build", "--core"]);
         assert!(
             built.status.success(),
             "{source}: {}",
@@ -284,7 +284,7 @@ fn assert_capped_result(source: &str, expected: &str) {
         String::from_utf8_lossy(&from_source.stdout).trim(),
         expected
     );
-    let build = f.run(&["build", "--output", "capped.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "capped.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",

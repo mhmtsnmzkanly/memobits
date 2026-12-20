@@ -5,7 +5,14 @@ use std::fs;
 
 fn compare(f: &Fixture, project: &str, expected: u32, fixed: bool) {
     let artifact = project.replace("project.toml", "guest.wasm");
-    let build = f.run(&["build", "--project", project, "--output", &artifact]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--project",
+        project,
+        "--output",
+        &artifact,
+    ]);
     assert!(build.status.success(), "{build:?}");
     if fixed {
         let bytes = fs::read(f.0.join(&artifact)).unwrap();

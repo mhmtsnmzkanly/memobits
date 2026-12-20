@@ -22,7 +22,7 @@ fn anonymous_records_and_contextual_inline_enum_variants_run_in_source_and_wasm(
     );
     assert_eq!(source.stdout, b"Result: i32(67)\n");
 
-    let build = f.run(&["build", "--output", "d1-shapes.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "d1-shapes.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -96,7 +96,7 @@ fn local_inline_enum_annotation_resolves_without_module_variant_declarations() {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-local-enum.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "d1-local-enum.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -131,7 +131,7 @@ fn field_bearing_nominal_with_trailing_extension_runs_in_source_and_wasm() {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-field-extension.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "d1-field-extension.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -166,7 +166,7 @@ fn payload_anonymous_enums_construct_and_extract_multi_field_payloads_in_source_
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-anonymous-payloads.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "d1-anonymous-payloads.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -253,7 +253,7 @@ fn anonymous_payload_enum_identity_and_payload_types_are_checked() {
     );
     assert_eq!(source.stdout, b"Result: u32(5)\n");
 
-    let output = f.run(&["build", "--output", "owned-payload.wasm"]);
+    let output = f.run(&["build", "--core", "--output", "owned-payload.wasm"]);
     assert!(output.status.success(), "{output:?}");
     let wasm = f.run(&["run", "owned-payload.wasm"]);
     assert!(
@@ -284,7 +284,7 @@ fn generic_nominal_trailing_methods_specialize_for_each_receiver_type() {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-generic-inherent.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "d1-generic-inherent.wasm"]);
     assert!(
         build.status.success(),
         "{}",
@@ -319,7 +319,12 @@ fn generic_nominal_method_specialization_reaches_mutual_method_calls() {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-generic-mutual-methods.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "d1-generic-mutual-methods.wasm",
+    ]);
     assert!(
         build.status.success(),
         "{}",
@@ -354,7 +359,12 @@ fn generic_nominal_method_can_instantiate_a_generic_free_function() {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-generic-method-function.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "d1-generic-method-function.wasm",
+    ]);
     assert!(
         build.status.success(),
         "{}",
@@ -392,7 +402,12 @@ fn generic_nominal_method_visibility_crosses_only_public_direct_imports() {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "d1-generic-method-visibility.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "d1-generic-method-visibility.wasm",
+    ]);
     assert!(
         build.status.success(),
         "{}",
@@ -560,7 +575,7 @@ fn main() -> i32 {
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = f.run(&["build", "--output", "cross-anon-enum.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "cross-anon-enum.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",

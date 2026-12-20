@@ -21,7 +21,7 @@ fn main() -> u32 { make().x + tuple().0 - 20 }
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "f04.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -79,7 +79,7 @@ fn main() -> u32 { make().read() + make().take() + make().update() }
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(126)\n");
-    let build = f.run(&["build", "--output", "f04-method.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-method.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-method.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -109,7 +109,7 @@ fn main() -> u32 { make().read() + make().update() + make().take() }
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(126)\n");
-    let build = f.run(&["build", "--output", "f04-box.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-box.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-box.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -140,7 +140,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(28)\n");
-    let build = f.run(&["build", "--output", "f04-box-builtins.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-box-builtins.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-box-builtins.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -196,7 +196,7 @@ fn main() -> u32 { inspect(make().borrow()) }
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "f04-borrow.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-borrow.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-borrow.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -227,7 +227,7 @@ fn main() -> u32 { tuple_sum(tuple().borrow()) + array_sum(array().borrow()) + s
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(128)\n");
-    let build = f.run(&["build", "--output", "f04-borrow-kinds.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-borrow-kinds.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-borrow-kinds.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -290,7 +290,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "f04-projections.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-projections.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-projections.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -326,7 +326,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "f04-projection-loans.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-projection-loans.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-projection-loans.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -354,7 +354,7 @@ fn main() -> u32 { values()[1] + numbers()[1] + boxed()[1] }
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "f04-index.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-index.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-index.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -377,7 +377,7 @@ fn main() -> u32 { var calls: u32 = 0; let value := values(calls.share())[index(
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(22)\n");
-    let build = f.run(&["build", "--output", "f04-index-rules.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-index-rules.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-index-rules.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -430,7 +430,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(44)\n");
-    let build = f.run(&["build", "--output", "f04-list-mutation.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "f04-list-mutation.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "f04-list-mutation.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -461,7 +461,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "literal.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "literal.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "literal.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -485,7 +485,7 @@ fn main() -> u32 { [text(), text()][0].len() + [20u32, 22u32][0] + [20u32; 2][1]
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "literal-index.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "literal-index.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "literal-index.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -521,7 +521,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "conditional.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "conditional.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "conditional.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -562,7 +562,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "move-field.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "move-field.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "move-field.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -592,7 +592,7 @@ fn main() -> u32 { let text := get(); let list := make().inner.others; text.len(
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "nested-move.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "nested-move.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "nested-move.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -619,7 +619,7 @@ fn main() -> u32 { let right := make().right; let left := (if true { make() } el
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "box-move.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "box-move.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "box-move.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -651,7 +651,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "list-move.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "list-move.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "list-move.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -683,7 +683,7 @@ fn main() -> u32 { width(make().text.borrow()) + width(make().values[0].borrow()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "borrow-projection.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "borrow-projection.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "borrow-projection.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -713,7 +713,7 @@ fn main() -> u32 { edit(make().share()) + push(values().share()) + push(make().v
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "share-temporary.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "share-temporary.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "share-temporary.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -757,7 +757,7 @@ fn main() -> u32 {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "share-string-field.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "share-string-field.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "share-string-field.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -812,7 +812,7 @@ fn main() -> u32 {{
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(38)\n");
-    let build = f.run(&["build", "--output", "chains.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "chains.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "chains.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -877,7 +877,7 @@ fn make() -> Box<Box<Point>> { Box(Box(Point { x: 42 })) }";
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "nested-box.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "nested-box.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "nested-box.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");

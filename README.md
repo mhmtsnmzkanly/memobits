@@ -23,7 +23,7 @@ engine. The default CLI includes Wasmi (`run` and `test`) and Wasmtime
 (`exec`). A light build with `--no-default-features` omits Wasmtime.
 
 ```sh
-target/debug/mb build --project examples/topics/numeric/project.toml --output target/numeric.wasm
+target/debug/mb build --core --project examples/topics/numeric/project.toml --output target/numeric.wasm
 target/debug/mb run target/numeric.wasm
 target/debug/mb exec target/numeric.wasm
 ```

@@ -5,7 +5,7 @@ with Wasmtime from the repository root:
 
 ```sh
 artifact_dir=$(mktemp -d)
-target/debug/mb build --component --project examples/topics/component/project.toml --output "$artifact_dir/component.wasm"
+target/debug/mb build --project examples/topics/component/project.toml --output "$artifact_dir/component.wasm"
 target/debug/mb exec "$artifact_dir/component.wasm"
 ```
 
@@ -14,7 +14,7 @@ and three parameterized library outcome functions. Build the library component
 and select the normalized WIT export:
 
 ```sh
-target/debug/mb build --lib --component --project examples/topics/component/project.toml --output "$artifact_dir/library.wasm"
+target/debug/mb build --lib --project examples/topics/component/project.toml --output "$artifact_dir/library.wasm"
 target/debug/mb exec "$artifact_dir/library.wasm" --entry library-answer
 ```
 

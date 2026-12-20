@@ -79,7 +79,7 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 }
 
 fn build_wasm(f: &Fixture, name: &str) -> PathBuf {
-    let build = f.run(&["build", "--output", name]);
+    let build = f.run(&["build", "--core", "--output", name]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -351,7 +351,7 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
         // `string_struct_with_plain_nested_struct` in the guide.
     ] {
         f.write("src/main.mb", &source);
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(code), "{source}: {stderr}");
@@ -370,6 +370,6 @@ fn nested_string_owner_exported_signatures_build() {
         "src/main.mb",
         "pub type Label { text: string }\npub type Outer { inner: Label }\nfn main() {}\npub fn check(o: Outer) -> u32 { 1 }\n",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert!(output.status.success(), "{output:?}");
 }

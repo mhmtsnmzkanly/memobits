@@ -23,7 +23,7 @@ impl Fixture {
             String::from_utf8_lossy(&source_run.stderr)
         );
 
-        let build = self.run(&["build"]);
+        let build = self.run(&["build", "--core"]);
         assert!(
             build.status.success(),
             "{source}: {}",
@@ -319,7 +319,7 @@ fn primitive_shifts_accept_signed_values_and_require_u32_counts() {
                 "fn main() -> i32 {{ let value: i32 = 1; let count: u32 = 1; value {shift} count }}"
             ),
         );
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert!(output.status.success(), "{shift}: {output:?}");
         f.write(
             "src/app.mb",
@@ -327,7 +327,7 @@ fn primitive_shifts_accept_signed_values_and_require_u32_counts() {
                 "fn main() -> i32 {{ let value: i32 = 1; let count: i32 = 1; value {shift} count }}"
             ),
         );
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert!(!output.status.success(), "{shift}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("TE002"), "{shift}: {stderr}");
@@ -359,7 +359,7 @@ fn assignment_and_short_circuit_operators_resist_user_overloads() {
                  fn main() -> bool {{ Left {{}} {operator} Right {{}} }}"
             ),
         );
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert!(!output.status.success(), "{operator}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("TE002"), "{operator}: {stderr}");

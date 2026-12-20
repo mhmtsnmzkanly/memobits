@@ -68,7 +68,7 @@ fn verify(f: &Fixture, tests: usize, label: &str) {
         text(&source_run.stderr)
     );
     assert_eq!(text(&source_run.stdout), "Result: Ok(i32(42))\n", "{label}");
-    let build = f.run(&["build", "--output", "g8.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "g8.wasm"]);
     assert!(build.status.success(), "{label}: {}", text(&build.stderr));
     let wasm = f.run(&["run", "g8.wasm"]);
     assert!(

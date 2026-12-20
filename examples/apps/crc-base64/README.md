@@ -22,7 +22,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/crc-base64/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/crc-base64/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/crc-base64/project.toml
 cargo run -p memobits-cli -- run examples/apps/crc-base64/target/cli/crc-base64.wasm --allow console
 ```
 

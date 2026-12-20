@@ -31,14 +31,14 @@ a temporary directory:
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/csv/project.toml
 artifact_dir=$(mktemp -d)
-cargo run -p memobits-cli -- build --project examples/apps/csv/project.toml --output "$artifact_dir/csv.wasm"
+cargo run -p memobits-cli -- build --core --project examples/apps/csv/project.toml --output "$artifact_dir/csv.wasm"
 cargo run -p memobits-cli -- run "$artifact_dir/csv.wasm"
 ```
 
 The project also exports `countFields` in its Component build. It accepts a
 host-supplied WIT `string`, scans it with the same `count_fields` function, and
 returns the field count; malformed CSV returns `-1`. Build it with
-`cargo run -p memobits-cli -- build --lib --component --project
+`cargo run -p memobits-cli -- build --lib --project
 examples/apps/csv/project.toml --output csv-component.wasm`. A Component host
 can call `count-fields` with its own UTF-8 text. The host must call the
 function's `post_return` hook after each call. The CLI runner still accepts no

@@ -37,7 +37,7 @@ fn owned_outcomes_execute_once_through_imported_aliases_in_source_and_artifact()
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(30)\n");
 
-    let build = f.run(&["build", "--output", "outcomes.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "outcomes.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("outcomes.wasm")).unwrap();
     assert!(wasm_exports(&bytes).contains(&"main".to_owned()));
@@ -90,7 +90,7 @@ fn derived_errors_execute_across_modules_in_source_and_artifact() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(332)\n");
-    let build = f.run(&["build", "--output", "errors.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "errors.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bare = Fixture::new("memobits-cli");
     fs::copy(f.0.join("errors.wasm"), bare.0.join("errors.wasm")).unwrap();
@@ -232,7 +232,7 @@ fn outcome_entries_report_every_variant_from_source_and_standalone_artifacts() {
         let output = f.run(&["run"]);
         assert!(output.status.success(), "{source}: {output:?}");
         assert_eq!(output.stdout, format!("Result: {expected}\n").as_bytes());
-        let build = f.run(&["build", "--output", "entry.wasm"]);
+        let build = f.run(&["build", "--core", "--output", "entry.wasm"]);
         assert!(build.status.success(), "{source}: {build:?}");
         fs::copy(f.0.join("entry.wasm"), bare.0.join("entry.wasm")).unwrap();
         let artifact = bare.run(&["run", "entry.wasm", "--entry", "main"]);
@@ -263,7 +263,7 @@ fn whole_ancestor_share_stores_keep_the_leaf_identity_and_fields() {
         source.stdout,
         b"Result: Err(outcomes::errors::Leaf, code=17, stage=u8(3), line=u16(500))\n"
     );
-    let build = f.run(&["build", "--output", "entry.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "entry.wasm"]);
     assert!(build.status.success(), "{build:?}");
     fs::copy(f.0.join("entry.wasm"), bare.0.join("entry.wasm")).unwrap();
     let artifact = bare.run(&["run", "entry.wasm"]);
@@ -287,7 +287,7 @@ fn outcome_entry_traps_keep_runtime_diagnostics() {
         source.contains("division by zero") && source.contains("main.mb"),
         "{source}"
     );
-    let build = f.run(&["build", "--output", "entry.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "entry.wasm"]);
     assert!(build.status.success(), "{build:?}");
     assert_eq!(source, err(f.run(&["run", "entry.wasm"]), "RE007"));
 }
@@ -304,7 +304,7 @@ fn outcome_entry_stack_overflow_is_a_trap() {
         include_str!("../fixtures/cli/outcomes/stack_overflow.mb"),
     );
     let source = err(f.run(&["run"]), "RE008");
-    let build = f.run(&["build", "--output", "entry.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "entry.wasm"]);
     assert!(build.status.success(), "{build:?}");
     assert_eq!(source, err(f.run(&["run", "entry.wasm"]), "RE008"));
 }
@@ -331,7 +331,7 @@ fn outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let message = err(f.run(&["build"]), "LE900");
+        let message = err(f.run(&["build", "--core"]), "LE900");
         assert!(message.contains(expected), "{source}: {message}");
     }
     f.write(
@@ -340,7 +340,7 @@ fn outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums() {
             "../fixtures/cli/remaining/outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums/case_01.mb"
         ),
     );
-    let package = f.run(&["build", "--lib", "--output", "lookalike.wasm"]);
+    let package = f.run(&["build", "--core", "--lib", "--output", "lookalike.wasm"]);
     assert!(package.status.success(), "{package:?}");
     let bytes = fs::read(f.0.join("lookalike.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();

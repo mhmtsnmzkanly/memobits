@@ -126,7 +126,8 @@ fn fuel_errors_are_consistent_across_source_and_artifact_modes() {
 #[test]
 fn build_flags_and_command_specific_options_keep_their_rules() {
     let f = Fixture::new("memobits-cli");
-    for flag in ["--lib", "--tests", "--component"] {
+    usage_error(&f, &["build", "--component"], "unexpected argument");
+    for flag in ["--lib", "--tests", "--core"] {
         let message = format!("{flag} may only be specified once");
         usage_error(&f, &["build", flag, flag], &message);
     }
@@ -156,8 +157,8 @@ fn build_flags_and_command_specific_options_keep_their_rules() {
     );
     usage_error(
         &f,
-        &["build", "--component", "--tests"],
-        "--component cannot be combined with --tests",
+        &["build", "--core", "--tests"],
+        "--core cannot be combined with --tests",
     );
     usage_error(
         &f,
@@ -252,7 +253,12 @@ fn build_and_run_accept_native_output_paths_without_lossy_conversion() {
     let name = OsString::from("output ü with spaces.wasm");
     let output = Command::new(env!("CARGO_BIN_EXE_mb"))
         .current_dir(&f.0)
-        .args(["build", "--project", "project with spaces/project.toml"])
+        .args([
+            "build",
+            "--core",
+            "--project",
+            "project with spaces/project.toml",
+        ])
         .arg("--output")
         .arg(&name)
         .output()

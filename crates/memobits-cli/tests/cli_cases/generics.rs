@@ -14,7 +14,7 @@ fn generic_nominal_structs_specialize_types_and_const_lengths_in_source_and_wasm
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "generic-structs.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-structs.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-structs.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -60,7 +60,7 @@ fn generic_nominal_enums_construct_and_match_contextual_instances() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "generic-enums.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-enums.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-enums.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -81,7 +81,7 @@ fn generic_nominal_enums_substitute_const_array_payloads_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(43)\n");
-    let build = f.run(&["build", "--output", "generic-enum-arrays.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-enum-arrays.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-enum-arrays.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -158,7 +158,12 @@ entry='main::main'\n",
         "Result: i32(42)\n"
     );
     assert!(f
-        .run(&["build", "--output", "memobits-generic-identity.wasm"])
+        .run(&[
+            "build",
+            "--core",
+            "--output",
+            "memobits-generic-identity.wasm"
+        ])
         .status
         .success());
     assert_eq!(
@@ -185,7 +190,12 @@ fn generic_functions_forward_array_type_and_const_arguments_in_source_and_wasm()
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "memobits-generic-array-function.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "memobits-generic-array-function.wasm",
+    ]);
     assert!(
         build.status.success(),
         "{}",
@@ -220,6 +230,7 @@ fn generic_functions_forward_caller_selected_interface_evidence() {
     assert_eq!(source.stdout, b"Result: i32(42)\n");
     let build = f.run(&[
         "build",
+        "--core",
         "--output",
         "memobits-generic-interface-evidence.wasm",
     ]);
@@ -273,6 +284,7 @@ fn generic_interface_evidence_specializations_keep_caller_selections_distinct() 
     assert_eq!(source.stdout, b"Result: i32(42)\n");
     let build = f.run(&[
         "build",
+        "--core",
         "--output",
         "memobits-generic-interface-specializations.wasm",
     ]);
@@ -332,7 +344,12 @@ fn generic_array_call_checks_written_order_and_keeps_ownership_diagnostics() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "memobits-generic-array-order.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "memobits-generic-array-order.wasm",
+    ]);
     assert!(
         build.status.success(),
         "{}",
@@ -392,7 +409,12 @@ fn generic_call_preserves_diverging_inference_argument_semantics() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "memobits-generic-divergence.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "memobits-generic-divergence.wasm",
+    ]);
     assert!(
         build.status.success(),
         "{}",
@@ -485,7 +507,7 @@ fn generic_functions_reject_conflicting_types_and_preserve_owned_moves() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(5)\n");
-    let build = f.run(&["build", "--output", "generic-owned.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-owned.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-owned.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -511,7 +533,7 @@ fn generic_functions_reject_conflicting_types_and_preserve_owned_moves() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "generic-import.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-import.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-import.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -540,7 +562,7 @@ fn generic_specialization_keeps_declaring_module_imports_and_prelude_in_source_a
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "generic-import-env.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-import-env.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-import-env.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -569,7 +591,7 @@ fn generic_specialization_uses_declaring_module_extensions_in_source_and_wasm() 
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "generic-extension-env.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-extension-env.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-extension-env.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");

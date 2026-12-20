@@ -126,7 +126,7 @@ fn qualified_source_package_export_folds_without_a_runtime_call() {
         "use geometry; const SIZE: u32 = geometry::bytes(21); fn main() -> i32 { SIZE as i32 }",
     );
     assert!(f.run(&["lock"]).status.success());
-    let output = f.run(&["build", "--output", "folded.wasm"]);
+    let output = f.run(&["build", "--core", "--output", "folded.wasm"]);
     assert!(output.status.success(), "{output:?}");
     let bytes = std::fs::read(f.0.join("folded.wasm")).unwrap();
     for part in wasmparser::Parser::new(0).parse_all(&bytes) {

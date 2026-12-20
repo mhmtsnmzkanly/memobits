@@ -19,7 +19,7 @@ fn verify(f: &Fixture) {
         vec!["check"],
         vec!["test"],
         vec!["run"],
-        vec!["build", "--output", "consumer.wasm"],
+        vec!["build", "--core", "--output", "consumer.wasm"],
         vec!["run", "consumer.wasm"],
     ] {
         let result = f.run(&args);

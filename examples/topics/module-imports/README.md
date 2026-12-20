@@ -9,7 +9,7 @@ artifact:
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/module-imports/project.toml
-cargo run -p memobits-cli -- build --project examples/topics/module-imports/project.toml --output /tmp/module-imports.wasm
+cargo run -p memobits-cli -- build --core --project examples/topics/module-imports/project.toml --output /tmp/module-imports.wasm
 cargo run -p memobits-cli -- run /tmp/module-imports.wasm
 ```
 

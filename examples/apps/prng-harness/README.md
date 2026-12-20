@@ -12,7 +12,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/prng-harness/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/prng-harness/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/prng-harness/project.toml
 cargo run -p memobits-cli -- run examples/apps/prng-harness/target/cli/prng-harness.wasm --allow console
 ```
 

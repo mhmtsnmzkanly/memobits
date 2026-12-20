@@ -18,7 +18,7 @@ fn compare(name: &str, source: &str, modules: &[(&str, &str)], json: bool) {
             ""
         };
         f.write("project.toml",format!("[package]\nname='portable'\n[host.cli]\nentry='app::main'\n{policy}\n{permissions}\n"));
-        let build = f.run(&["build", "--output", "probe.wasm"]);
+        let build = f.run(&["build", "--core", "--output", "probe.wasm"]);
         assert!(build.status.success(), "{name} {policy} {build:?}");
         println!(
             "{name} {policy} bytes={}",

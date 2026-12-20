@@ -50,13 +50,13 @@ fn main() -> i32 { show("a".concat("b")) + show("c") }"#,
         for &engine in ENGINES {
             let mut reference = None;
             for flags in [
-                &["build"][..],
-                &["build", "--fold-constants"],
-                &["build", "--dead-code"],
-                &["build", "--fixed-indices"],
-                &["build","--return-copies"],
-                &["build", "--fold-constants","--dead-code","--inline-comparisons","--fixed-indices","--return-copies"],
-                &["build", "--dead-code", "--fold-constants"],
+                &["build", "--core"][..],
+                &["build", "--core", "--fold-constants"],
+                &["build", "--core", "--dead-code"],
+                &["build", "--core", "--fixed-indices"],
+                &["build", "--core","--return-copies"],
+                &["build", "--core", "--fold-constants","--dead-code","--inline-comparisons","--fixed-indices","--return-copies"],
+                &["build", "--core", "--dead-code", "--fold-constants"],
             ] {
                 let build = f.run(flags);
                 assert!(
@@ -87,7 +87,7 @@ fn pass_selection_rejects_duplicates_and_test_builds() {
         "--return-copies",
     ] {
         for other in [flag, "--tests"] {
-            let result = f.run(&["build", flag, other]);
+            let result = f.run(&["build", "--core", flag, other]);
             assert!(!result.status.success());
             assert!(String::from_utf8_lossy(&result.stderr).contains(other));
         }
@@ -122,9 +122,9 @@ fn main() -> i32 {{
                 assert!(build.status.success(), "{build:?}");
                 f.run(&[engine, &f.app_path(), "--allow", "console"])
             };
-            let baseline = run(&["build"]);
+            let baseline = run(&["build", "--core"]);
             assert_eq!(baseline.status.success(), divisor != 0, "{baseline:?}");
-            assert_eq!(baseline, run(&["build", "--inline-comparisons"]));
+            assert_eq!(baseline, run(&["build", "--core", "--inline-comparisons"]));
         }
     }
 }
@@ -160,7 +160,7 @@ fn main() -> i32 {
                 assert!(build.status.success(), "{build:?}");
                 f.run(&[engine, &f.app_path()])
             };
-            let before = run(&["build"]);
+            let before = run(&["build", "--core"]);
             if policy.ends_with('1') {
                 assert!(!before.status.success());
                 assert!(
@@ -172,7 +172,7 @@ fn main() -> i32 {
                 assert!(before.status.success(), "{before:?}");
                 assert!(String::from_utf8_lossy(&before.stdout).contains("i32(42)"));
             }
-            assert_eq!(before, run(&["build", "--return-copies"]));
+            assert_eq!(before, run(&["build", "--core", "--return-copies"]));
         }
     }
 }
@@ -204,7 +204,7 @@ fn main() -> i32 {{ descend({depth}) }}
                 assert!(build.status.success(), "{build:?}");
                 f.run(&[engine, &f.app_path()])
             };
-            let before = run(&["build"]);
+            let before = run(&["build", "--core"]);
             if depth == 2 {
                 assert!(before.status.success(), "{before:?}");
                 assert!(String::from_utf8_lossy(&before.stdout).contains("i32(42)"));
@@ -217,7 +217,7 @@ fn main() -> i32 {{ descend({depth}) }}
             }
             assert_eq!(
                 before,
-                run(&["build", "--return-copies", "--fixed-indices"])
+                run(&["build", "--core", "--return-copies", "--fixed-indices"])
             );
         }
     }
@@ -241,8 +241,8 @@ pub fn answer() -> i32 {
     );
     for component in [false, true] {
         let mut base = vec!["build", "--lib", "--output", "lib.wasm"];
-        if component {
-            base.push("--component");
+        if !component {
+            base.push("--core");
         }
         for optimized in [false, true] {
             let mut args = base.clone();
@@ -318,8 +318,14 @@ fn main() -> i32 {{
         );
         let mut size = None;
         for flags in [
-            &["build", "--strip"][..],
-            &["build", "--strip", "--fold-constants", "--dead-code"],
+            &["build", "--core", "--strip"][..],
+            &[
+                "build",
+                "--core",
+                "--strip",
+                "--fold-constants",
+                "--dead-code",
+            ],
         ] {
             let build = project.run(flags);
             assert!(build.status.success(), "{ty} {build:?}");

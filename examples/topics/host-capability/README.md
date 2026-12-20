@@ -10,11 +10,11 @@ the same profile:
 
 ```sh
 target/debug/mb run --project examples/topics/host-capability/project.toml --allow console
-target/debug/mb build --project examples/topics/host-capability/project.toml --output target/host-capability.wasm
+target/debug/mb build --core --project examples/topics/host-capability/project.toml --output target/host-capability.wasm
 target/debug/mb run target/host-capability.wasm --allow console
 target/debug/mb exec target/host-capability.wasm --allow console
 artifact_dir=$(mktemp -d)
-target/debug/mb build --component --project examples/topics/host-capability/project.toml --output "$artifact_dir/host-component.wasm"
+target/debug/mb build --project examples/topics/host-capability/project.toml --output "$artifact_dir/host-component.wasm"
 target/debug/mb exec "$artifact_dir/host-component.wasm" --allow console
 ```
 

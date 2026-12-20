@@ -13,7 +13,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/lru-cache/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/lru-cache/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/lru-cache/project.toml
 cargo run -p memobits-cli -- run examples/apps/lru-cache/target/cli/lru-cache.wasm --allow console
 ```
 

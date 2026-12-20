@@ -22,7 +22,7 @@ fn u8_to_u32_cast_and_method_run_from_source_and_standalone_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(u32(510))\n");
-    let build = f.run(&["build", "--output", "widen.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "widen.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "widen.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -59,7 +59,7 @@ fn numeric_casts_reject_nonnumeric_types_and_to_u32_stays_u8_only() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let diagnostic = err(f.run(&["build"]), code);
+        let diagnostic = err(f.run(&["build", "--core"]), code);
         assert!(diagnostic.contains(message), "{source}: {diagnostic}");
     }
 }
@@ -91,7 +91,7 @@ fn numeric_casts_participate_in_constant_checks() {
     let static_cast = f.run(&["run"]);
     assert!(static_cast.status.success(), "{static_cast:?}");
     assert_eq!(static_cast.stdout, b"Result: i8(0)\n");
-    let static_build = f.run(&["build", "--output", "constant-cast.wasm"]);
+    let static_build = f.run(&["build", "--core", "--output", "constant-cast.wasm"]);
     assert!(static_build.status.success(), "{static_build:?}");
     let static_artifact = f.run(&["run", "constant-cast.wasm"]);
     assert_eq!(static_artifact.stdout, b"Result: i32(0)\n");
@@ -103,13 +103,13 @@ fn numeric_casts_participate_in_constant_checks() {
     let dynamic_cast = f.run(&["run"]);
     assert!(dynamic_cast.status.success(), "{dynamic_cast:?}");
     assert_eq!(dynamic_cast.stdout, static_cast.stdout);
-    let dynamic_build = f.run(&["build", "--output", "dynamic-cast.wasm"]);
+    let dynamic_build = f.run(&["build", "--core", "--output", "dynamic-cast.wasm"]);
     assert!(dynamic_build.status.success(), "{dynamic_build:?}");
     let dynamic_artifact = f.run(&["run", "dynamic-cast.wasm"]);
     assert_eq!(dynamic_artifact.stdout, b"Result: i32(0)\n");
 
     f.write("src/main.mb", "fn main() -> i8 { 127 as i8 + 1 }");
-    let overflow = err(f.run(&["build"]), "LE001");
+    let overflow = err(f.run(&["build", "--core"]), "LE001");
     assert!(
         overflow.contains("integer overflow in statically known expression"),
         "{overflow}"
@@ -275,7 +275,7 @@ fn numeric_cast_matrix_and_rust_boundaries_match_source_and_wasm() {
     let run = f.run(&["run"]);
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "casts.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "casts.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "casts.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -296,14 +296,14 @@ fn u32_wrapping_add_and_mul_match_source_and_standalone_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(u32(0))\n");
-    let build = f.run(&["build", "--output", "wrapping.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "wrapping.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "wrapping.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, source.stdout);
 
     f.write("src/main.mb", "fn main() -> u32 { 4294967295 + 1 }");
-    let static_overflow = err(f.run(&["build"]), "LE001");
+    let static_overflow = err(f.run(&["build", "--core"]), "LE001");
     assert!(
         static_overflow.contains("integer overflow in statically known expression"),
         "{static_overflow}"
@@ -338,7 +338,7 @@ fn u32_wrapping_methods_reject_wrong_types_and_arity() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let diagnostic = err(f.run(&["build"]), code);
+        let diagnostic = err(f.run(&["build", "--core"]), code);
         assert!(diagnostic.contains("wrapping"), "{diagnostic}");
     }
 }
@@ -357,7 +357,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(u32(42))\n");
-    let build = f.run(&["build", "--output", "bits.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bits.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bits.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -368,7 +368,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
             "src/main.mb",
             format!("fn main() -> u32 {{ 1 << {count} }}"),
         );
-        let static_shift = err(f.run(&["build"]), "LE003");
+        let static_shift = err(f.run(&["build", "--core"]), "LE003");
         assert!(
             static_shift.contains("shift count must be less than 32"),
             "{static_shift}"
@@ -403,7 +403,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
         ),
     ] {
         f.write("src/main.mb", source);
-        let diagnostic = err(f.run(&["build"]), diagnostic_code);
+        let diagnostic = err(f.run(&["build", "--core"]), diagnostic_code);
         assert!(diagnostic.contains(message), "{source}: {diagnostic}");
     }
 }

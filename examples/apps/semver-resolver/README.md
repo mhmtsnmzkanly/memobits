@@ -15,7 +15,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/semver-resolver/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/semver-resolver/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/semver-resolver/project.toml
 cargo run -p memobits-cli -- run examples/apps/semver-resolver/target/cli/semver-resolver.wasm --allow console
 ```
 

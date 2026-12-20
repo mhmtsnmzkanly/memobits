@@ -45,7 +45,7 @@ fn assert_source_and_wasm_output(
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, source_expected);
 
-    let build = fixture.run(&["build", "--output", artifact]);
+    let build = fixture.run(&["build", "--core", "--output", artifact]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", artifact]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -99,7 +99,7 @@ fn tuple_array_elements_keep_the_reference_gate() {
             "tuple elements cannot contain direct or nested references",
         );
         fixture.source(source);
-        let output = fixture.run(&["build"]);
+        let output = fixture.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("TE017"), "{name}: {stderr}");

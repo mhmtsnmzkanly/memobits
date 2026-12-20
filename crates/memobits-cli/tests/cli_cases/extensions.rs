@@ -14,7 +14,7 @@ fn inherent_extension_methods_run_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "inherent-extension.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "inherent-extension.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "inherent-extension.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -39,7 +39,7 @@ fn directly_imported_public_inherent_extension_runs_from_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "inherent-module.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "inherent-module.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "inherent-module.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -184,7 +184,7 @@ fn explicit_interface_selector_resolves_a_unique_candidate() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -351,7 +351,7 @@ fn selected_extension_calls_preserve_receiver_access_modes() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(126)\n");
-    let build = f.run(&["build", "--output", "receivers.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "receivers.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "receivers.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -420,7 +420,7 @@ fn directly_imported_public_extension_runs_from_another_module() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "graphics.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "graphics.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "graphics.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -449,7 +449,7 @@ fn cross_module_extension_accepts_lowercase_string_in_source_and_wasm() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains("Result: i32(5)"));
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
     let artifact = f.run(&["run", &f.app_path()]);
     assert!(
         artifact.status.success(),

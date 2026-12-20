@@ -102,7 +102,7 @@ fn array_mutation_repetition_and_moves_run_from_source_and_artifact() {
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
     let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(artifact.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
@@ -147,7 +147,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains('4'));
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(
         built.status.success(),
         "{}",
@@ -169,7 +169,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(
         built.status.success(),
         "{}",
@@ -260,7 +260,7 @@ fn array_parameters_run_from_source_and_artifact() {
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
     let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(artifact.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
@@ -352,7 +352,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
         let source = f.run(&["run"]);
         assert_eq!(source.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
-        assert!(f.run(&["build"]).status.success());
+        assert!(f.run(&["build", "--core"]).status.success());
         let artifact = f.run(&["run", &f.app_path()]);
         assert_eq!(artifact.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
@@ -414,7 +414,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains("70"));
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
     let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(source.stdout, artifact.stdout);
 
@@ -431,7 +431,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
         "project.toml",
         "[package]\nname='arrays'\n[host.cli]\nentry='main::main'\n[exports]\nfirst='vec::first'\n",
     );
-    let build = f.run(&["build", "--lib", "--output", "arrays.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "arrays.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("arrays.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
@@ -443,7 +443,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
         "project.toml",
         "[package]\nname='arrays'\n[host.cli]\nentry='main::main'\n[exports]\ntotal='vec::total'\n",
     );
-    let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "borrowed.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("borrowed.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();

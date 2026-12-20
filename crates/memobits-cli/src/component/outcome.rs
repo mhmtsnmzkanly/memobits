@@ -390,21 +390,37 @@ fn prepare_from_metadata(
         return Err("incompatible outcome layout for component adapter".into());
     }
     let mut memory = None;
+    let mut record_memory = |m: wasmparser::MemoryType| -> Result<(), String> {
+        if memory.is_some() || m.memory64 || m.shared {
+            return Err("unsupported outcome memory".into());
+        }
+        memory = Some(MemoryType {
+            minimum: m.initial,
+            maximum: m.maximum,
+            memory64: m.memory64,
+            shared: m.shared,
+            page_size_log2: m.page_size_log2,
+        });
+        Ok(())
+    };
     for item in wasmparser::Parser::new(0).parse_all(core) {
-        if let wasmparser::Payload::MemorySection(section) = item.map_err(|e| e.to_string())? {
-            for entry in section {
-                let m = entry.map_err(|e| e.to_string())?;
-                if memory.is_some() || m.memory64 || m.shared {
-                    return Err("unsupported outcome memory".into());
+        match item.map_err(|e| e.to_string())? {
+            wasmparser::Payload::MemorySection(section) => {
+                for entry in section {
+                    record_memory(entry.map_err(|e| e.to_string())?)?;
                 }
-                memory = Some(MemoryType {
-                    minimum: m.initial,
-                    maximum: m.maximum,
-                    memory64: m.memory64,
-                    shared: m.shared,
-                    page_size_log2: m.page_size_log2,
-                });
             }
+            wasmparser::Payload::ImportSection(section) => {
+                for entry in section.into_imports() {
+                    let import = entry.map_err(|e| e.to_string())?;
+                    if let ("memobits:adapter", "memory", wasmparser::TypeRef::Memory(m)) =
+                        (import.module, import.name, import.ty)
+                    {
+                        record_memory(m)?;
+                    }
+                }
+            }
+            _ => {}
         }
     }
     let memory = memory.ok_or("missing outcome memory")?;

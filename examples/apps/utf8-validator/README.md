@@ -31,7 +31,7 @@ in a temporary directory.
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/utf8-validator/project.toml
 artifact_dir=$(mktemp -d)
-cargo run -p memobits-cli -- build --project examples/apps/utf8-validator/project.toml --output "$artifact_dir/utf8.wasm"
+cargo run -p memobits-cli -- build --core --project examples/apps/utf8-validator/project.toml --output "$artifact_dir/utf8.wasm"
 cargo run -p memobits-cli -- run "$artifact_dir/utf8.wasm"
 ```
 

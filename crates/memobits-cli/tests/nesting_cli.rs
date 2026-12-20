@@ -327,7 +327,7 @@ fn nested_aggregates_in_exported_signatures_build() {
          pub fn f(l: L) -> i32 { 0 }\npub fn g() -> L { L { a: P { x: 1 }, xs: [P { x: 2 }; 2] } }\n\
          fn main() -> i32 { 0 }",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert!(output.status.success(), "{output:?}");
 }
 

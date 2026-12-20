@@ -53,10 +53,10 @@ fn main() -> i32 {
     42
 }"#,
     );
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(built.status.success(), "{built:?}");
     assert!(!f.run(&["run", "--allow", "all"]).status.success());
-    let out = f.run(&["build", "--component", "--output", "body.wasm"]);
+    let out = f.run(&["build", "--output", "body.wasm"]);
     assert!(out.status.success(), "{out:?}");
     for (engine, file) in [
         (Engine::Interpreter, f.app_path()),
@@ -91,7 +91,7 @@ fn scripted_router_checks_framing_middleware_and_response_codes_without_network(
     let tests = f.run(&["test"]);
     assert!(tests.status.success(), "{tests:?}");
     assert!(String::from_utf8_lossy(&tests.stdout).contains("2 passed"));
-    let build = f.run(&["build"]);
+    let build = f.run(&["build", "--core"]);
     assert!(build.status.success(), "{build:?}");
     for engine in [
         "run",
@@ -143,7 +143,7 @@ fn components_can_poll_and_release_a_granted_http_handle() {
     42
  }"#,
     );
-    let build = f.run(&["build", "--component", "--output", "http.wasm"]);
+    let build = f.run(&["build", "--output", "http.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let mut destinations = Destinations::default();
     destinations

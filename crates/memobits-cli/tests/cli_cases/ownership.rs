@@ -14,7 +14,7 @@ fn explicit_drop_releases_owners_and_allows_reinitialization() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
-    let build = f.run(&["build", "--output", "drop.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "drop.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "drop.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -70,7 +70,7 @@ fn explicit_drop_checks_availability_loans_and_operand_shape() {
                 "use alloc::List; fn check(flag: bool) {{ let text := \"hi\".concat(\"!\"); var words: List<u32> = []; {body} }} fn main() {{ check(true); }}"
             ),
         );
-        let diagnostic = err(f.run(&["build"]), code);
+        let diagnostic = err(f.run(&["build", "--core"]), code);
         assert!(diagnostic.contains(message), "{body}: {diagnostic}");
     }
 }

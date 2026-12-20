@@ -79,7 +79,7 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 }
 
 fn build_wasm(f: &Fixture, name: &str) -> PathBuf {
-    let build = f.run(&["build", "--output", name]);
+    let build = f.run(&["build", "--core", "--output", name]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -273,7 +273,7 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 };"#;
         ),
     ] {
         f.write("src/main.mb", source);
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(code), "{source}: {stderr}");

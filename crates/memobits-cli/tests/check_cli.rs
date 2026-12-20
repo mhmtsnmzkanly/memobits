@@ -50,7 +50,7 @@ fn check_succeeds_without_writing_an_artifact() {
         .starts_with("Check passed"));
     assert!(!f.0.join("target").exists());
     // build still writes the artifact it always did.
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
     assert!(f.0.join("target/cli/checked.wasm").exists());
 }
 
@@ -61,7 +61,7 @@ fn check_reports_type_errors_like_build() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let checked = String::from_utf8(output.stderr).unwrap();
     assert!(checked.contains("TE"), "{checked}");
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert_eq!(String::from_utf8(built.stderr).unwrap(), checked);
     assert!(!f.0.join("target").exists());
 }
@@ -96,7 +96,7 @@ fn bang_result_entry_runs_in_source_and_wasm() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(i32(42))\n");
     assert!(source.stderr.is_empty(), "{source:?}");
-    let build = f.run(&["build", "--output", "out.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "out.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "out.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");

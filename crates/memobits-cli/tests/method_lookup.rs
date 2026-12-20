@@ -14,7 +14,7 @@ fn project(source: &str) -> Fixture {
 fn check_result(f: &Fixture) {
     for args in [
         vec!["run"],
-        vec!["build", "--output", "test.wasm"],
+        vec!["build", "--core", "--output", "test.wasm"],
         vec!["run", "test.wasm"],
     ] {
         let result = f.run(&args);

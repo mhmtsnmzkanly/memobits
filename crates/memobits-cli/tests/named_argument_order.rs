@@ -26,7 +26,7 @@ fn main() -> i32 {
 "#,
         )],
     );
-    let build = project.run(&["build", "--output", "order.wasm"]);
+    let build = project.run(&["build", "--core", "--output", "order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     for args in [&["run"][..], &["run", "order.wasm"][..]] {
         let run = project.run(args);

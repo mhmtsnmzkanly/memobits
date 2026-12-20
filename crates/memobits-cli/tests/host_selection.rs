@@ -40,7 +40,7 @@ answer = "api::answer"
         "lib/src/api.mb",
         "pub fn answer(i: i32) -> i32 { 42 / i } pub fn other() -> i32 { 0 }",
     );
-    let cli = f.run(&["build"]);
+    let cli = f.run(&["build", "--core"]);
     assert!(cli.status.success(), "{cli:?}");
     assert_eq!(
         f.run(&["run", "target/cli/packet.wasm"]).stdout,
@@ -50,7 +50,7 @@ answer = "api::answer"
         "src/main.mb",
         "use codec::answer; fn compute() -> i32 { answer(1) }",
     );
-    let core = f.run(&["build", "--host", "core"]);
+    let core = f.run(&["build", "--core", "--host", "core"]);
     assert!(core.status.success(), "{core:?}");
     let path = "target/core/packet.wasm";
     assert_eq!(f.run(&["run", path]).stdout, b"Result: i32(42)\n");
@@ -58,7 +58,10 @@ answer = "api::answer"
     assert!(!child
         .windows(memobits_runtime::TRAP_SECTION.len())
         .any(|w| w == memobits_runtime::TRAP_SECTION.as_bytes()));
-    assert!(!f.run(&["build", "--host", "absent"]).status.success());
+    assert!(!f
+        .run(&["build", "--core", "--host", "absent"])
+        .status
+        .success());
 }
 
 #[test]
@@ -77,7 +80,7 @@ permissions.required = ["console"]
         "src/main.mb",
         "use host::cli::io::write_i32; fn start() -> i32 { write_i32(1); 42 }",
     );
-    let out = f.run(&["build"]);
+    let out = f.run(&["build", "--core"]);
     assert!(out.status.success(), "{out:?}");
     let file = "target/cli/print.wasm";
     let path = f.0.join(file);
@@ -132,7 +135,7 @@ fn refuse_to_replace_unrelated_artifact_companions() {
         ("old.wasm", "old.wasm/keep", "keep"),
     ] {
         for mode in [
-            vec!["build", "--output", output],
+            vec!["build", "--core", "--output", output],
             vec!["build", "--tests", "--output", output],
         ] {
             assert!(!f.run(&mode).status.success());
@@ -166,7 +169,10 @@ fn external_packages_are_linked_and_verified_in_tests() {
     let invalid = f.run(&["test", "t.wasm"]);
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
-    assert!(f.run(&["build", "--output", "app.wasm"]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--output", "app.wasm"])
+        .status
+        .success());
     assert!(!f.run(&["test", "app.wasm"]).status.success());
 }
 
@@ -190,7 +196,7 @@ fn a_flattened_external_closure_needs_only_the_outer_locator() {
         f.write("project.toml", manifest);
         f.write("src/api.mb", body);
         let out = format!("{name}.wasm");
-        let mut args = vec!["build", "--output", &out];
+        let mut args = vec!["build", "--core", "--output", &out];
         if name != "app" {
             args.push("--lib");
         }
@@ -199,14 +205,14 @@ fn a_flattened_external_closure_needs_only_the_outer_locator() {
         previous = Some(name);
     }
     assert_eq!(f.run(&["run", "app.wasm"]).stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--component", "--output", "linked.wasm"]);
+    let build = f.run(&["build", "--output", "linked.wasm"]);
     assert!(build.status.success(), "{build:?}");
     assert!(!f.0.join("linked.wasm.dependencies").exists());
     #[cfg(feature = "wasmtime")]
     assert_eq!(f.run(&["exec", "linked.wasm"]).stdout, b"Result: i32(42)\n");
     let json = fs::read_to_string(f.0.join("outer.json")).unwrap();
     f.write("outer.json", json.replace("outer.wasm", "other.wasm"));
-    assert!(!f.run(&["build"]).status.success());
+    assert!(!f.run(&["build", "--core"]).status.success());
 }
 
 #[test]
@@ -241,7 +247,10 @@ fn project_commands_respect_existing_files_and_the_selected_target() {
     assert_eq!(fs::read_to_string(lock).unwrap(), "stale");
     fs::remove_file(f.0.join("app/memobits.lock")).unwrap();
     assert!(run("build").status.success());
-    assert!(f.run(&["build", "--project", manifest]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--project", manifest])
+        .status
+        .success());
     f.write("app/target/core/keep.txt", "keep");
     assert!(run("clean").status.success());
     for file in ["app.wasm", "app.json"] {
@@ -270,7 +279,7 @@ fn main() -> i32 {
 }
 "#,
     );
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(built.status.success(), "{built:?}");
     for engine in [
         "run",
@@ -290,7 +299,7 @@ fn main() -> i32 {
     }
     #[cfg(feature = "wasmtime")]
     {
-        let built = f.run(&["build", "--component", "--output", "component.wasm"]);
+        let built = f.run(&["build", "--output", "component.wasm"]);
         assert!(built.status.success(), "{built:?}");
         assert_eq!(
             f.run(&["exec", "component.wasm"]).stdout,
@@ -361,7 +370,10 @@ fn clean_skips_a_custom_output_named_like_another_target() {
         "target/cli/app.component.wasm",
         "target/cli/app.lib.wasm",
     ] {
-        assert!(f.run(&["build", "--output", file]).status.success());
+        assert!(f
+            .run(&["build", "--core", "--output", file])
+            .status
+            .success());
         assert!(f.run(&["clean"]).status.success());
         assert!(f.0.join(file).is_file());
         assert!(f.0.join(file).with_extension("json").is_file());
@@ -431,6 +443,7 @@ fn a_bundled_root_dependency_can_satisfy_an_external_child() {
     for name in ["base", "mid"] {
         let out = f.run(&[
             "build",
+            "--core",
             "--lib",
             "--project",
             &format!("{name}/project.toml"),
@@ -447,6 +460,8 @@ fn a_bundled_root_dependency_can_satisfy_an_external_child() {
         let mut args = vec!["build", "--output", file];
         if cmd == "test" {
             args.push("--tests");
+        } else {
+            args.push("--core");
         }
         for _ in 0..2 {
             let built = f.run(&args);
@@ -749,8 +764,8 @@ fn main() -> i32 {
             continue;
         }
         let mut build = vec!["build", "--output", file];
-        if component {
-            build.push("--component");
+        if !component {
+            build.push("--core");
         }
         let out = f.run(&build);
         assert!(out.status.success(), "{out:?}");
@@ -963,6 +978,7 @@ fn component_package_permissions_must_be_covered_by_the_root() {
     );
     let built = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "lib/project.toml",
@@ -976,7 +992,7 @@ fn component_package_permissions_must_be_covered_by_the_root() {
     );
     for kind in ["optional", "required"] {
         f.write("project.toml",format!("[package]\nname='app'\n[host.cli]\nentry='main::main'\npermissions.{kind}=['console']\n[dependencies.logger]\ntype='binary'\npath='log.wasm'\nimport=[]\n"));
-        let build = f.run(&["build", "--component", "--output", "linked.wasm"]);
+        let build = f.run(&["build", "--output", "linked.wasm"]);
         if kind == "optional" {
             assert!(
                 !build.status.success()

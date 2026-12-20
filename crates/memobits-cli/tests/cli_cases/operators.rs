@@ -18,7 +18,7 @@ fn user_defined_add_selects_core_ops_interface_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "add-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "add-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "add-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -39,7 +39,7 @@ fn user_defined_sub_supports_heterogeneous_generic_operands_in_source_and_wasm()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "sub-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "sub-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -60,7 +60,7 @@ fn user_defined_mul_supports_heterogeneous_generic_operands_in_source_and_wasm()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "mul-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "mul-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "mul-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -78,7 +78,10 @@ fn user_defined_mul_rejects_wrong_rhs_type() {
         "src/main.mb",
         include_str!("../fixtures/cli/arithmetic/mul_wrong_rhs.mb"),
     );
-    let diagnostic = err(f.run(&["build", "--output", "mul-rhs.wasm"]), "TE007");
+    let diagnostic = err(
+        f.run(&["build", "--core", "--output", "mul-rhs.wasm"]),
+        "TE007",
+    );
     assert!(
         diagnostic.contains("Mul requires an owned receiver"),
         "{diagnostic}"
@@ -138,7 +141,10 @@ fn user_defined_sub_rejects_wrong_rhs_type() {
         "src/main.mb",
         include_str!("../fixtures/cli/arithmetic/sub_wrong_rhs.mb"),
     );
-    let diagnostic = err(f.run(&["build", "--output", "sub-rhs.wasm"]), "TE007");
+    let diagnostic = err(
+        f.run(&["build", "--core", "--output", "sub-rhs.wasm"]),
+        "TE007",
+    );
     assert!(
         diagnostic.contains("Sub requires an owned receiver"),
         "{diagnostic}"
@@ -216,7 +222,7 @@ fn user_defined_sub_rhs_early_return_unwinds_staged_owned_operand() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "sub-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "sub-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "sub-early-return.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -258,7 +264,7 @@ fn user_defined_mul_rhs_early_return_unwinds_staged_owned_operand() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "mul-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "mul-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "mul-early-return.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -279,7 +285,7 @@ fn user_defined_div_supports_heterogeneous_generic_operands_in_source_and_wasm()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "div-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "div-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "div-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -297,7 +303,10 @@ fn user_defined_div_rejects_wrong_rhs_type() {
         "src/main.mb",
         include_str!("../fixtures/cli/arithmetic/div_wrong_rhs.mb"),
     );
-    let diagnostic = err(f.run(&["build", "--output", "div-rhs.wasm"]), "TE007");
+    let diagnostic = err(
+        f.run(&["build", "--core", "--output", "div-rhs.wasm"]),
+        "TE007",
+    );
     assert!(
         diagnostic.contains("Div requires an owned receiver"),
         "{diagnostic}"
@@ -381,7 +390,7 @@ fn user_defined_div_rhs_early_return_unwinds_staged_owned_operand() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "div-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "div-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "div-early-return.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -402,7 +411,7 @@ fn user_defined_rem_supports_heterogeneous_generic_operands_in_source_and_wasm()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(0)\n");
-    let build = f.run(&["build", "--output", "rem-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "rem-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "rem-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -420,7 +429,10 @@ fn user_defined_rem_rejects_wrong_rhs_type() {
         "src/main.mb",
         include_str!("../fixtures/cli/arithmetic/rem_wrong_rhs.mb"),
     );
-    let diagnostic = err(f.run(&["build", "--output", "rem-rhs.wasm"]), "TE007");
+    let diagnostic = err(
+        f.run(&["build", "--core", "--output", "rem-rhs.wasm"]),
+        "TE007",
+    );
     assert!(
         diagnostic.contains("Rem requires an owned receiver"),
         "{diagnostic}"
@@ -504,7 +516,7 @@ fn user_defined_rem_rhs_early_return_unwinds_staged_owned_operand() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "rem-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "rem-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "rem-early-return.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -525,7 +537,7 @@ fn user_defined_bitand_supports_heterogeneous_generic_operands_in_source_and_was
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(8)\n");
-    let build = f.run(&["build", "--output", "bitand-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitand-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitand-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -610,7 +622,7 @@ fn user_defined_bitand_consumes_owned_operands_and_unwinds_rhs_early_return() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "bitand-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitand-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitand-early-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -631,7 +643,7 @@ fn user_defined_bitand_evaluates_operands_left_to_right() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(10)\n");
-    let build = f.run(&["build", "--output", "bitand-order.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitand-order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitand-order.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -652,7 +664,7 @@ fn user_defined_bitor_supports_heterogeneous_generic_operands_in_source_and_wasm
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "bitor-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -736,7 +748,7 @@ fn user_defined_bitor_consumes_owned_operands_and_unwinds_rhs_early_return() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "bitor-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-early-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -757,7 +769,7 @@ fn user_defined_bitor_evaluates_operands_left_to_right() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "bitor-order.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-order.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -778,7 +790,7 @@ fn user_defined_bitxor_supports_heterogeneous_generic_operands_in_source_and_was
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(6)\n");
-    let build = f.run(&["build", "--output", "bitxor-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -862,7 +874,7 @@ fn user_defined_bitxor_consumes_owned_operands_and_unwinds_rhs_early_return() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "bitxor-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-early-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -898,7 +910,7 @@ fn user_defined_bitxor_evaluates_operands_left_to_right() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(6)\n");
-    let build = f.run(&["build", "--output", "bitxor-order.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-order.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -919,7 +931,7 @@ fn user_defined_shl_supports_heterogeneous_generic_operands_in_source_and_wasm()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(12288)\n");
-    let build = f.run(&["build", "--output", "shl-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1000,7 +1012,7 @@ fn user_defined_shl_consumes_owned_operands_and_unwinds_rhs_early_return() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "shl-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-early-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1036,7 +1048,7 @@ fn user_defined_shl_evaluates_operands_left_to_right() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(12288)\n");
-    let build = f.run(&["build", "--output", "shl-order.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-order.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1057,7 +1069,7 @@ fn user_defined_neg_supports_nominal_owned_receiver_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(-5)\n");
-    let build = f.run(&["build", "--output", "neg-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "neg-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "neg-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1150,7 +1162,7 @@ fn user_defined_neg_evaluates_operand_once_and_primitive_negation_stays_builtin(
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(-7)\n");
-    let build = f.run(&["build", "--output", "neg-order.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "neg-order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "neg-order.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1171,7 +1183,7 @@ fn user_defined_shr_supports_heterogeneous_generic_operands_in_source_and_wasm()
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(3)\n");
-    let build = f.run(&["build", "--output", "shr-interface.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-interface.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-interface.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1257,7 +1269,7 @@ fn user_defined_shr_consumes_owned_operands_and_unwinds_rhs_early_return() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "shr-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-early-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1293,7 +1305,7 @@ fn user_defined_shr_evaluates_operands_left_to_right() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(3)\n");
-    let build = f.run(&["build", "--output", "shr-order.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-order.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-order.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1314,7 +1326,7 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
-    let build = f.run(&["build", "--output", "partial-ord.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "partial-ord.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "partial-ord.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1395,7 +1407,7 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(19)\n");
-    let build = f.run(&["build", "--output", "add-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "add-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "add-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1408,7 +1420,7 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(12)\n");
-    let generic_build = f.run(&["build", "--output", "add-assign-generic.wasm"]);
+    let generic_build = f.run(&["build", "--core", "--output", "add-assign-generic.wasm"]);
     assert!(generic_build.status.success(), "{generic_build:?}");
     let generic_artifact = f.run(&["run", "add-assign-generic.wasm"]);
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
@@ -1433,7 +1445,7 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(12)\n");
-    let primitive_build = f.run(&["build", "--output", "add-assign-primitive.wasm"]);
+    let primitive_build = f.run(&["build", "--core", "--output", "add-assign-primitive.wasm"]);
     assert!(primitive_build.status.success(), "{primitive_build:?}");
     let primitive_artifact = f.run(&["run", "add-assign-primitive.wasm"]);
     assert!(
@@ -1449,7 +1461,7 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     let early_return = f.run(&["run"]);
     assert!(early_return.status.success(), "{early_return:?}");
     assert_eq!(early_return.stdout, b"Result: u32(9)\n");
-    let early_build = f.run(&["build", "--output", "add-assign-return.wasm"]);
+    let early_build = f.run(&["build", "--core", "--output", "add-assign-return.wasm"]);
     assert!(early_build.status.success(), "{early_build:?}");
     let early_wasm = f.run(&["run", "add-assign-return.wasm"]);
     assert!(early_wasm.status.success(), "{early_wasm:?}");
@@ -1467,7 +1479,12 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "{indexed_early_return:?}"
     );
     assert_eq!(indexed_early_return.stdout, b"Result: u32(11)\n");
-    let indexed_build = f.run(&["build", "--output", "add-assign-indexed-return.wasm"]);
+    let indexed_build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "add-assign-indexed-return.wasm",
+    ]);
     assert!(indexed_build.status.success(), "{indexed_build:?}");
     let indexed_wasm = f.run(&["run", "add-assign-indexed-return.wasm"]);
     assert!(indexed_wasm.status.success(), "{indexed_wasm:?}");
@@ -1485,7 +1502,12 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "{field_early_return:?}"
     );
     assert_eq!(field_early_return.stdout, b"Result: u32(12)\n");
-    let field_build = f.run(&["build", "--output", "add-assign-field-return.wasm"]);
+    let field_build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "add-assign-field-return.wasm",
+    ]);
     assert!(field_build.status.success(), "{field_build:?}");
     let field_wasm = f.run(&["run", "add-assign-field-return.wasm"]);
     assert!(field_wasm.status.success(), "{field_wasm:?}");
@@ -1583,7 +1605,7 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(32)\n");
-    let build = f.run(&["build", "--output", "sub-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "sub-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1596,7 +1618,7 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(13)\n");
-    let generic_build = f.run(&["build", "--output", "sub-assign-generic.wasm"]);
+    let generic_build = f.run(&["build", "--core", "--output", "sub-assign-generic.wasm"]);
     assert!(generic_build.status.success(), "{generic_build:?}");
     let generic_artifact = f.run(&["run", "sub-assign-generic.wasm"]);
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
@@ -1628,7 +1650,7 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
-    let build = f.run(&["build", "--output", "sub-assign-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "sub-assign-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1641,7 +1663,12 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "sub-assign-field-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "sub-assign-field-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign-field-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1654,7 +1681,12 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
-    let build = f.run(&["build", "--output", "sub-assign-index-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "sub-assign-index-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign-index-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1730,7 +1762,7 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(5)\n");
-    let primitive_build = f.run(&["build", "--output", "sub-assign-primitive.wasm"]);
+    let primitive_build = f.run(&["build", "--core", "--output", "sub-assign-primitive.wasm"]);
     assert!(primitive_build.status.success(), "{primitive_build:?}");
     let primitive_artifact = f.run(&["run", "sub-assign-primitive.wasm"]);
     assert!(
@@ -1769,7 +1801,7 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(88)\n");
-    let build = f.run(&["build", "--output", "sub-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "sub-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1782,7 +1814,7 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
-    let build = f.run(&["build", "--output", "sub-assign-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "sub-assign-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1795,7 +1827,12 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "sub-assign-field-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "sub-assign-field-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign-field-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1808,7 +1845,12 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
-    let build = f.run(&["build", "--output", "sub-assign-index-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "sub-assign-index-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "sub-assign-index-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1839,7 +1881,7 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(42)\n");
-    let generic_build = f.run(&["build", "--output", "mul-assign-generic.wasm"]);
+    let generic_build = f.run(&["build", "--core", "--output", "mul-assign-generic.wasm"]);
     assert!(generic_build.status.success(), "{generic_build:?}");
     let generic_artifact = f.run(&["run", "mul-assign-generic.wasm"]);
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
@@ -1882,7 +1924,7 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(42)\n");
-    let primitive_build = f.run(&["build", "--output", "mul-assign-primitive.wasm"]);
+    let primitive_build = f.run(&["build", "--core", "--output", "mul-assign-primitive.wasm"]);
     assert!(primitive_build.status.success(), "{primitive_build:?}");
     let primitive_artifact = f.run(&["run", "mul-assign-primitive.wasm"]);
     assert!(
@@ -1974,7 +2016,7 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(19)\n");
-    let build = f.run(&["build", "--output", "div-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "div-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "div-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -1987,7 +2029,7 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
-    let build = f.run(&["build", "--output", "div-assign-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "div-assign-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "div-assign-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2000,7 +2042,12 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "div-assign-field-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "div-assign-field-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "div-assign-field-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2013,7 +2060,12 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
-    let build = f.run(&["build", "--output", "div-assign-index-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "div-assign-index-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "div-assign-index-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2044,7 +2096,7 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(27)\n");
-    let generic_build = f.run(&["build", "--output", "div-assign-generic.wasm"]);
+    let generic_build = f.run(&["build", "--core", "--output", "div-assign-generic.wasm"]);
     assert!(generic_build.status.success(), "{generic_build:?}");
     let generic_artifact = f.run(&["run", "div-assign-generic.wasm"]);
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
@@ -2131,7 +2183,7 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(2)\n");
-    let primitive_build = f.run(&["build", "--output", "primitive-div-assign.wasm"]);
+    let primitive_build = f.run(&["build", "--core", "--output", "primitive-div-assign.wasm"]);
     assert!(primitive_build.status.success(), "{primitive_build:?}");
     let primitive_artifact = f.run(&["run", "primitive-div-assign.wasm"]);
     assert!(
@@ -2170,7 +2222,7 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(2)\n");
-    let build = f.run(&["build", "--output", "rem-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "rem-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "rem-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2183,7 +2235,7 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
-    let build = f.run(&["build", "--output", "rem-assign-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "rem-assign-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "rem-assign-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2196,7 +2248,12 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "rem-assign-field-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "rem-assign-field-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "rem-assign-field-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2209,7 +2266,12 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
-    let build = f.run(&["build", "--output", "rem-assign-index-return.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "rem-assign-index-return.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "rem-assign-index-return.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2295,7 +2357,7 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(1)\n");
-    let primitive_build = f.run(&["build", "--output", "primitive-rem-assign.wasm"]);
+    let primitive_build = f.run(&["build", "--core", "--output", "primitive-rem-assign.wasm"]);
     assert!(primitive_build.status.success(), "{primitive_build:?}");
     let primitive_artifact = f.run(&["run", "primitive-rem-assign.wasm"]);
     assert!(
@@ -2311,7 +2373,7 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let signed_min = f.run(&["run"]);
     assert!(signed_min.status.success(), "{signed_min:?}");
     assert_eq!(signed_min.stdout, b"Result: i32(0)\n");
-    let signed_min_build = f.run(&["build", "--output", "signed-min-rem-assign.wasm"]);
+    let signed_min_build = f.run(&["build", "--core", "--output", "signed-min-rem-assign.wasm"]);
     assert!(signed_min_build.status.success(), "{signed_min_build:?}");
     let signed_min_artifact = f.run(&["run", "signed-min-rem-assign.wasm"]);
     assert!(
@@ -2330,7 +2392,7 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
         remainder_zero_error.contains("remainder by zero"),
         "{remainder_zero_error}"
     );
-    let remainder_zero_build = f.run(&["build", "--output", "remainder-zero.wasm"]);
+    let remainder_zero_build = f.run(&["build", "--core", "--output", "remainder-zero.wasm"]);
     assert!(
         remainder_zero_build.status.success(),
         "{remainder_zero_build:?}"
@@ -2371,7 +2433,7 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(12)\n");
-    let build = f.run(&["build", "--output", "partial-eq.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "partial-eq.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "partial-eq.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2435,7 +2497,7 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
     let order_source = f.run(&["run"]);
     assert!(order_source.status.success(), "{order_source:?}");
     assert_eq!(order_source.stdout, b"Result: u32(42)\n");
-    let order_build = f.run(&["build", "--output", "partial-eq-order.wasm"]);
+    let order_build = f.run(&["build", "--core", "--output", "partial-eq-order.wasm"]);
     assert!(order_build.status.success(), "{order_build:?}");
     let order_artifact = f.run(&["run", "partial-eq-order.wasm"]);
     assert!(order_artifact.status.success(), "{order_artifact:?}");
@@ -2520,7 +2582,7 @@ fn generic_add_bound_dispatches_through_core_evidence() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "generic-add.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "generic-add.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "generic-add.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2611,6 +2673,7 @@ fn generic_heterogeneous_add_forwards_each_callers_selected_evidence() {
     assert_eq!(source.stdout, b"Result: i32(42)\n");
     let build = f.run(&[
         "build",
+        "--core",
         "--output",
         "memobits-generic-associated-add-evidence.wasm",
     ]);
@@ -2657,7 +2720,7 @@ fn user_defined_add_rhs_early_return_unwinds_staged_owned_operand() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "add-early-return.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "add-early-return.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "add-early-return.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -2706,7 +2769,7 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(14)\n");
-    let build = f.run(&["build", "--output", "bitand-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitand-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitand-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2723,7 +2786,7 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         assert!(result.status.success(), "{name}: {result:?}");
         assert_eq!(result.stdout, format!("Result: u32({value})\n").as_bytes());
         let artifact_name = format!("bitand-assign-{name}.wasm");
-        let build = f.run(&["build", "--output", &artifact_name]);
+        let build = f.run(&["build", "--core", "--output", &artifact_name]);
         assert!(build.status.success(), "{name}: {build:?}");
         let artifact = f.run(&["run", &artifact_name]);
         assert!(artifact.status.success(), "{name}: {artifact:?}");
@@ -2743,7 +2806,7 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
     let out_of_bounds = f.run(&["run"]);
     assert!(out_of_bounds.status.success(), "{out_of_bounds:?}");
     assert_eq!(out_of_bounds.stdout, b"Result: u32(24)\n");
-    let oob_build = f.run(&["build", "--output", "bitand-assign-oob.wasm"]);
+    let oob_build = f.run(&["build", "--core", "--output", "bitand-assign-oob.wasm"]);
     assert!(oob_build.status.success(), "{oob_build:?}");
     let oob_artifact = f.run(&["run", "bitand-assign-oob.wasm"]);
     assert!(oob_artifact.status.success(), "{oob_artifact:?}");
@@ -2762,7 +2825,7 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         assert!(source.status.success(), "{interface}: {source:?}");
         assert_eq!(source.stdout, b"Result: u32(25)\n");
         let artifact_name = format!("{interface}-oob.wasm");
-        let build = f.run(&["build", "--output", &artifact_name]);
+        let build = f.run(&["build", "--core", "--output", &artifact_name]);
         assert!(build.status.success(), "{interface}: {build:?}");
         let artifact = f.run(&["run", &artifact_name]);
         assert!(artifact.status.success(), "{interface}: {artifact:?}");
@@ -2787,7 +2850,7 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(12)\n");
-    let disjoint_build = f.run(&["build", "--output", "bitand-assign-disjoint.wasm"]);
+    let disjoint_build = f.run(&["build", "--core", "--output", "bitand-assign-disjoint.wasm"]);
     assert!(disjoint_build.status.success(), "{disjoint_build:?}");
     let disjoint_artifact = f.run(&["run", "bitand-assign-disjoint.wasm"]);
     assert!(disjoint_artifact.status.success(), "{disjoint_artifact:?}");
@@ -2855,7 +2918,12 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(6)\n");
-    let primitive_build = f.run(&["build", "--output", "primitive-bitand-assign.wasm"]);
+    let primitive_build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "primitive-bitand-assign.wasm",
+    ]);
     assert!(primitive_build.status.success(), "{primitive_build:?}");
     let primitive_artifact = f.run(&["run", "primitive-bitand-assign.wasm"]);
     assert!(
@@ -2879,7 +2947,7 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(34)\n");
-    let build = f.run(&["build", "--output", "bitor-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2892,7 +2960,7 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
-    let build = f.run(&["build", "--output", "bitor-assign-early.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-assign-early.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-assign-early.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2916,7 +2984,7 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(7)\n");
-    let build = f.run(&["build", "--output", "bitor-assign-disjoint.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-assign-disjoint.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-assign-disjoint.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -2932,7 +3000,7 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         String::from_utf8_lossy(&out_of_bounds.stderr).contains("RE007"),
         "{out_of_bounds:?}"
     );
-    let build = f.run(&["build", "--output", "bitor-assign-oob.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitor-assign-oob.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitor-assign-oob.wasm"]);
     assert!(!artifact.status.success(), "{artifact:?}");
@@ -3024,7 +3092,7 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(11)\n");
-    let build = f.run(&["build", "--output", "primitive-bitor-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "primitive-bitor-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-bitor-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3044,7 +3112,7 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(32)\n");
-    let build = f.run(&["build", "--output", "bitxor-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3057,7 +3125,7 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
-    let build = f.run(&["build", "--output", "bitxor-assign-early.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-assign-early.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-assign-early.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3081,7 +3149,7 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(7)\n");
-    let build = f.run(&["build", "--output", "bitxor-assign-disjoint.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-assign-disjoint.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-assign-disjoint.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3097,7 +3165,7 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         String::from_utf8_lossy(&out_of_bounds.stderr).contains("RE007"),
         "{out_of_bounds:?}"
     );
-    let build = f.run(&["build", "--output", "bitxor-assign-oob.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bitxor-assign-oob.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "bitxor-assign-oob.wasm"]);
     assert!(!artifact.status.success(), "{artifact:?}");
@@ -3190,7 +3258,12 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(9)\n");
-    let build = f.run(&["build", "--output", "primitive-bitxor-assign.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "primitive-bitxor-assign.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-bitxor-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3210,7 +3283,7 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(152)\n");
-    let build = f.run(&["build", "--output", "shl-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3223,7 +3296,7 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
-    let build = f.run(&["build", "--output", "shl-assign-early.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-assign-early.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-assign-early.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3247,7 +3320,7 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(8)\n");
-    let build = f.run(&["build", "--output", "shl-assign-disjoint.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-assign-disjoint.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-assign-disjoint.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3263,7 +3336,7 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         String::from_utf8_lossy(&out_of_bounds.stderr).contains("RE007"),
         "{out_of_bounds:?}"
     );
-    let build = f.run(&["build", "--output", "shl-assign-oob.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shl-assign-oob.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shl-assign-oob.wasm"]);
     assert!(!artifact.status.success(), "{artifact:?}");
@@ -3355,7 +3428,7 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(80)\n");
-    let build = f.run(&["build", "--output", "primitive-shl-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "primitive-shl-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-shl-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3368,7 +3441,12 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     let boundaries = f.run(&["run"]);
     assert!(boundaries.status.success(), "{boundaries:?}");
     assert_eq!(boundaries.stdout, b"Result: u32(2147483648)\n");
-    let build = f.run(&["build", "--output", "primitive-shl-assign-boundaries.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "primitive-shl-assign-boundaries.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-shl-assign-boundaries.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3406,7 +3484,12 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         String::from_utf8_lossy(&dynamic_count.stderr).contains("RE007"),
         "{dynamic_count:?}"
     );
-    let build = f.run(&["build", "--output", "primitive-shl-assign-dynamic.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "primitive-shl-assign-dynamic.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-shl-assign-dynamic.wasm"]);
     assert!(!artifact.status.success(), "{artifact:?}");
@@ -3438,7 +3521,7 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(7)\n");
-    let build = f.run(&["build", "--output", "shr-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3451,7 +3534,7 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
-    let build = f.run(&["build", "--output", "shr-assign-early.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-assign-early.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-assign-early.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3475,7 +3558,7 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(4)\n");
-    let build = f.run(&["build", "--output", "shr-assign-disjoint.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-assign-disjoint.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-assign-disjoint.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3491,7 +3574,7 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         String::from_utf8_lossy(&out_of_bounds.stderr).contains("RE007"),
         "{out_of_bounds:?}"
     );
-    let build = f.run(&["build", "--output", "shr-assign-oob.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-assign-oob.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-assign-oob.wasm"]);
     assert!(!artifact.status.success(), "{artifact:?}");
@@ -3525,7 +3608,7 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(8)\n");
-    let build = f.run(&["build", "--output", "shr-assign-generic.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "shr-assign-generic.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "shr-assign-generic.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3598,7 +3681,7 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     let primitive = f.run(&["run"]);
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(1)\n");
-    let build = f.run(&["build", "--output", "primitive-shr-assign.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "primitive-shr-assign.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-shr-assign.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3611,7 +3694,12 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     let boundaries = f.run(&["run"]);
     assert!(boundaries.status.success(), "{boundaries:?}");
     assert_eq!(boundaries.stdout, b"Result: u32(0)\n");
-    let build = f.run(&["build", "--output", "primitive-shr-assign-boundaries.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "primitive-shr-assign-boundaries.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-shr-assign-boundaries.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -3649,7 +3737,12 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         String::from_utf8_lossy(&dynamic_count.stderr).contains("RE007"),
         "{dynamic_count:?}"
     );
-    let build = f.run(&["build", "--output", "primitive-shr-assign-dynamic.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "primitive-shr-assign-dynamic.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let artifact = f.run(&["run", "primitive-shr-assign-dynamic.wasm"]);
     assert!(!artifact.status.success(), "{artifact:?}");

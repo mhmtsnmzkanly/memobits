@@ -15,8 +15,8 @@ fn build_with_flags(project: &Fixture, cli: &Path, component: bool, flags: &[&st
     let mut command = Command::new(cli);
     command.args(["build", "--strip"]).args(flags);
     command.current_dir(&project.0);
-    if component {
-        command.arg("--component");
+    if !component {
+        command.arg("--core");
     }
     let output = command.args(["--output", "map.wasm"]).output().unwrap();
     assert!(output.status.success(), "{output:?}");

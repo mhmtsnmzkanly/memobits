@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn unique_flags_preserve_the_original_error() {
-        for name in ["--lib", "--tests", "--component", "--no-fuel-limit"] {
+        for name in ["--lib", "--tests", "--core", "--no-fuel-limit"] {
             let mut flag = false;
             assert_eq!(set_flag(&mut flag, name), Ok(()));
             assert!(flag);

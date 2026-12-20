@@ -100,7 +100,7 @@ fn reports(source: &str, reason: &str, line: usize, column: usize) {
 }
 
 fn build_ok(f: &Fixture) -> bool {
-    f.run(&["build"]).status.success()
+    f.run(&["build", "--core"]).status.success()
 }
 
 #[test]

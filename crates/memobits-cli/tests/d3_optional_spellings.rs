@@ -44,7 +44,7 @@ fn removed_spellings_fail_with_te001_replacement_guidance() {
         ),
     ] {
         project(&f, source);
-        for args in [&["check"][..], &["build"][..], &["run"][..]] {
+        for args in [&["check"][..], &["build", "--core"][..], &["run"][..]] {
             let output = f.run(args);
             assert_eq!(output.status.code(), Some(1), "{source} {args:?}");
             assert!(output.stdout.is_empty(), "{source} {args:?}");
@@ -145,7 +145,7 @@ fn contextual_none_and_matching_work_through_calls_and_returns_in_source_and_was
     assert_eq!(source.status.code(), Some(0), "{}", stderr(&source));
     assert_eq!(stdout(&source), "Result: i32(42)\n");
     assert!(source.stderr.is_empty(), "{}", stderr(&source));
-    let build = f.run(&["build", "--output", "out.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "out.wasm"]);
     assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
     let artifact = f.run(&["run", "out.wasm"]);
     assert_eq!(artifact.stdout, source.stdout);

@@ -104,7 +104,7 @@ fn project(f: &Fixture, build: &str, source: &str) {
 }
 
 fn build_wasm(f: &Fixture, name: &str) -> PathBuf {
-    let build = f.run(&["build", "--output", name]);
+    let build = f.run(&["build", "--core", "--output", name]);
     assert!(
         build.status.success(),
         "build failed: {}",

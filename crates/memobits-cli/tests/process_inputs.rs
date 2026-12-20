@@ -61,7 +61,7 @@ fn required_inputs_are_scoped_and_preserve_empty_strings() {
             .status
             .success()
     );
-    let build = f.run(&["build", "--project", "project.toml"]);
+    let build = f.run(&["build", "--core", "--project", "project.toml"]);
     assert!(build.status.success(), "{build:?}");
     for engine in ["run", "exec"] {
         if engine == "exec" && !cfg!(feature = "wasmtime") {
@@ -142,7 +142,7 @@ fn fixed_memory_allows_counts_but_excludes_owned_text() {
         "src/main.mb",
         "use host::cli::args; fn main() -> i32 {if args::get(0).is_some() {1} else {0}}",
     );
-    let output = f.run(&["build"]);
+    let output = f.run(&["build", "--core"]);
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("get"),

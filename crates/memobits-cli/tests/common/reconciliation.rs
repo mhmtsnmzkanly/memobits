@@ -16,7 +16,7 @@ impl Fixture {
         let source = self.run(&["run"]);
         assert!(source.status.success(), "source: {source:?}");
         assert_eq!(String::from_utf8_lossy(&source.stdout), expected);
-        let build = self.run(&["build", "--output", "out.wasm"]);
+        let build = self.run(&["build", "--core", "--output", "out.wasm"]);
         assert!(build.status.success(), "build: {build:?}");
         let wasm = self.run(&["run", "out.wasm"]);
         assert!(wasm.status.success(), "wasm: {wasm:?}");

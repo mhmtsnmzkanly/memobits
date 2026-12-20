@@ -26,7 +26,7 @@ observe={{params=['i32'],result='unit'}}
         "src/main.mb",
         format!("use host::cli::custom as app; fn main() -> i32 {{ {body} }}"),
     );
-    let out = f.run(&["build"]);
+    let out = f.run(&["build", "--core"]);
     assert!(out.status.success(), "{out:?}");
     f
 }
@@ -51,7 +51,7 @@ fn typed_custom_calls_release_captures_on_success_trap_and_validation_failure() 
         .map(|e| (wasm.clone(), e))
         .collect::<Vec<_>>();
     if cfg!(feature = "wasmtime") {
-        let out = f.run(&["build", "--component", "--output", "callbacks.wasm"]);
+        let out = f.run(&["build", "--output", "callbacks.wasm"]);
         assert!(out.status.success(), "{out:?}");
         #[cfg(feature = "wasmtime")]
         targets.push((f.0.join("callbacks.wasm"), Engine::Wasmtime));

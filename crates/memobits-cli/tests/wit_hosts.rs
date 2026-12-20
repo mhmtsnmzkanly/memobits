@@ -64,7 +64,7 @@ fn main() -> i32 {
     }
     42
 }"#);
-    let built = f.run(&["build", "--component", "--output", "app.wasm"]);
+    let built = f.run(&["build", "--output", "app.wasm"]);
     assert!(built.status.success(), "{built:?}");
     let wasm = fs::read(f.0.join("app.wasm")).unwrap();
     let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
@@ -106,7 +106,7 @@ fn main() -> i32 {
             "memobits:host@1.0.0"
         );
     }
-    let core = f.run(&["build", "--output", "core.wasm"]);
+    let core = f.run(&["build", "--core", "--output", "core.wasm"]);
     assert!(core.status.success(), "{core:?}");
     for grant in ["args,wall,random,monotonic", "all"] {
         for command in [
@@ -151,7 +151,7 @@ fn component_text_buffers_and_file_grants_round_trip() {
     }"#,
     );
     f.write("in", "héllo");
-    let build = f.run(&["build", "--component", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     assert!(!f.run(&["exec", "app.wasm"]).status.success());
     assert!(!f.0.join("out").exists());
@@ -185,8 +185,8 @@ fn generated_world_tracks_the_artifact_and_preserves_user_files() {
         "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", "fn main() -> i32 { 42 }");
-    let component = ["build", "--component", "--output", "demo.wasm"];
-    let core = ["build", "--output", "demo.wasm"];
+    let component = ["build", "--output", "demo.wasm"];
+    let core = ["build", "--core", "--output", "demo.wasm"];
     let bytes = |name: &str| fs::read(f.0.join(name)).unwrap();
     assert!(f.run(&component).status.success());
     let old = ["demo.wasm", "demo.json", "demo.wit"].map(bytes);
@@ -206,8 +206,27 @@ fn generated_world_tracks_the_artifact_and_preserves_user_files() {
     assert!(!f.0.join("demo.wit").exists());
     assert!(f.run(&component).status.success());
     assert_eq!(bytes("demo.wit"), old[2]);
-    assert!(f.run(&["build", "--component"]).status.success());
+    assert!(f.run(&["build"]).status.success());
     assert!(f.0.join("target/cli/demo.component.wit").is_file());
     assert!(f.run(&["clean"]).status.success());
     assert!(!f.0.join("target/cli/demo.component.wit").exists());
+}
+
+#[test]
+fn default_component_lifts_outcomes_from_host_adapter_memory() {
+    let f = Fixture::new("host-outcome-memory");
+    f.write("project.toml","[package]\nname='demo'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
+    f.write(
+        "src/main.mb",
+        r#"use host::cli::io;
+fn main() -> i32 ! Error { io::write_str("ok "); Ok(42) }"#,
+    );
+    let result = f.run(&["build", "--output", "demo.wasm"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(f.0.join("demo.wit").is_file());
+    #[cfg(feature = "wasmtime")]
+    assert_eq!(
+        f.run(&["exec", "demo.wasm", "--allow", "console"]).stdout,
+        b"ok Result: Ok(i32(42))\n"
+    );
 }

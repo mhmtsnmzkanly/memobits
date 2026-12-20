@@ -23,7 +23,7 @@ fn time_and_randomness_are_independent_and_support_fixed_memory() {
             "src/main.mb",
             format!("use host::cli::{{time, random}}; fn main() -> i32 {{ {body} }}"),
         );
-        let build = f.run(&["build"]);
+        let build = f.run(&["build", "--core"]);
         assert!(build.status.success(), "{build:?}");
         for engine in [
             "run",

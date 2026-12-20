@@ -28,7 +28,7 @@ fn reads_and_creations_use_only_named_targets() {
  if fs::read("report").is_some() {return 7;}
  42"#,
     );
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(built.status.success(), "{built:?}");
     for engine in [
         "run",

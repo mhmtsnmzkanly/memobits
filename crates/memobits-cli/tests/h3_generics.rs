@@ -73,7 +73,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
         text(&source_run.stderr)
     );
     assert_eq!(text(&source_run.stdout), want, "{label} (source)");
-    let build = f.run(&["build", "--output", "h3.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "h3.wasm"]);
     assert!(build.status.success(), "{label}: {}", text(&build.stderr));
     let wasm = f.run(&["run", "h3.wasm"]);
     assert!(
@@ -367,7 +367,7 @@ fn main() -> u32 { left::go() * 100 + right::go() }
     // left: 1 * 10 + 1 = 11; right: 2 * 10 + 2 = 22
     assert_eq!(text(&source.stdout), "Result: u32(1122)\n");
     assert!(source.stderr.is_empty());
-    let build = f.run(&["build", "--output", "keys.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "keys.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let wasm = f.run(&["run", "keys.wasm"]);
     assert!(wasm.status.success() && wasm.stderr.is_empty());
@@ -529,7 +529,7 @@ fn main() -> u32 {
         text(&source_run.stdout),
         format!("Result: u32({expected})\n")
     );
-    let build = f.run(&["build", "--output", "owners.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "owners.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let wasm = f.run(&["run", "owners.wasm"]);
     assert!(wasm.status.success(), "wasm run: {}", text(&wasm.stderr));

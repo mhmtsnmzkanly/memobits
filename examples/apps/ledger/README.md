@@ -14,7 +14,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/ledger/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/ledger/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/ledger/project.toml
 cargo run -p memobits-cli -- run examples/apps/ledger/target/cli/ledger.wasm --allow console
 ```
 

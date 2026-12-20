@@ -27,7 +27,7 @@ impl Fixture {
     /// Build the Wasm artifact, optionally lowering its memory maximum to the
     /// initial size plus one page, and run it.
     fn run_wasm(&self, cap: bool) -> Output {
-        let build = self.run(&["build", "--output", "bk1.wasm"]);
+        let build = self.run(&["build", "--core", "--output", "bk1.wasm"]);
         assert!(build.status.success(), "{}", text(&build.stderr));
         let path = self.0.join("bk1.wasm");
         if cap {

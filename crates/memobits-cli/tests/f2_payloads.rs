@@ -96,7 +96,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 fn run_capped(source: &str) -> (Fixture, Output) {
     let f = make_fixture();
     f.write("src/app.mb", source);
-    let build = f.run(&["build", "--output", "capped.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "capped.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",

@@ -43,7 +43,7 @@ record crossing a package boundary, see [binary-package](../../apps/binary-packa
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/structs/project.toml
-cargo run -p memobits-cli -- build --project examples/topics/structs/project.toml
+cargo run -p memobits-cli -- build --core --project examples/topics/structs/project.toml
 cargo run -p memobits-cli -- run examples/topics/structs/target/cli/structs-demo.wasm
 ```
 

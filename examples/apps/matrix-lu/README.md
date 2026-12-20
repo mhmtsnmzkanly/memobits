@@ -8,7 +8,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/matrix-lu/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/matrix-lu/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/matrix-lu/project.toml
 cargo run -p memobits-cli -- run examples/apps/matrix-lu/target/cli/matrix-lu.wasm --allow console
 ```
 

@@ -19,7 +19,7 @@ artifact="$target/ci-guide-$profile-$mode.wasm"
 "$mb" --help
 "$mb" project --project "$project"
 "$mb" check --project "$project"
-"$mb" build --project "$project" --output "$artifact"
+"$mb" build --core --project "$project" --output "$artifact"
 "$mb" run --project "$project"
 "$mb" run "$artifact"
 "$runtime" run "$artifact"

@@ -264,7 +264,7 @@ fn local_enum_parameters_stay_gated_and_package_enums_are_exportable() {
         "src/app.mb",
         "pub type E [ A, B(i32) ] pub fn make() -> E { E::B(1) } fn main() -> i32 { 0 }",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert!(output.status.success(), "{output:?}");
 }
 

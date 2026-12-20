@@ -119,7 +119,7 @@ MB
 "$mb" analyze-project --project "$scratch/project.toml"
 "$mb" ownership-project --project "$scratch/project.toml"
 "$mb" check --project "$scratch/project.toml"
-"$mb" build --project "$scratch/project.toml" --output "$scratch/text.wasm"
+"$mb" build --core --project "$scratch/project.toml" --output "$scratch/text.wasm"
 "$mb" run --project "$scratch/project.toml"
 "$mb" run "$scratch/text.wasm"
 "$mb" exec "$scratch/text.wasm"
@@ -302,11 +302,11 @@ interface around its embedded modules.
 | WebAssembly Component | The embedded module is adapted to Component types. The walkthrough exposes a scalar `u32` result while its internal string remains guest state. | CLI Component encoder, Component contract, Wasmtime Component runtime. |
 
 ```sh
-"$mb" build --project examples/topics/core-only/project.toml --output "$scratch/core.wasm"
+"$mb" build --core --project examples/topics/core-only/project.toml --output "$scratch/core.wasm"
 "$mb" run "$scratch/core.wasm"
-"$mb" build --project examples/topics/host-capability/project.toml --output "$scratch/host.wasm"
+"$mb" build --core --project examples/topics/host-capability/project.toml --output "$scratch/host.wasm"
 "$mb" run "$scratch/host.wasm" --allow console
-"$mb" build --component --project "$scratch/project.toml" --output "$scratch/text-component.wasm"
+"$mb" build --project "$scratch/project.toml" --output "$scratch/text-component.wasm"
 "$mb" exec "$scratch/text-component.wasm"
 ```
 
@@ -456,7 +456,7 @@ by an older compiler) keeps the generic `RunError::Trap` message.
 The `file` field is the source directory's name plus the module path
 (`math::vector` is `src/math/vector.mb`), never the builder's absolute path, so an
 artifact does not reveal the build directory. The section still embeds source
-line text and is about half of a typical artifact; `mb build --strip` omits it
+line text and is about half of a typical artifact; `mb build --core --strip` omits it
 entirely, at the cost of the location in `RE007` (traps then report only the
 generic message).
 

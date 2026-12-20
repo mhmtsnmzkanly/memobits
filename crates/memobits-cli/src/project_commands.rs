@@ -39,7 +39,7 @@ pub(super) fn project_command(
     let mut host = None;
     let mut library = false;
     let mut tests = false;
-    let mut component_output = false;
+    let mut core_output = false;
     let mut strip = false;
     let mut return_copies = false;
     let mut fixed_indices = false;
@@ -104,8 +104,8 @@ pub(super) fn project_command(
             set_flag(&mut strip, "--strip")?;
             continue;
         }
-        if arg == "--component" && command == "build" {
-            set_flag(&mut component_output, "--component")?;
+        if arg == "--core" && command == "build" {
+            set_flag(&mut core_output, "--core")?;
             continue;
         }
         if arg == "--output" && command == "build" {
@@ -130,11 +130,10 @@ pub(super) fn project_command(
     if tests && library {
         return Err(CliError::usage("--tests cannot be combined with --lib"));
     }
-    if component_output && tests {
-        return Err(CliError::usage(
-            "--component cannot be combined with --tests",
-        ));
+    if core_output && tests {
+        return Err(CliError::usage("--core cannot be combined with --tests"));
     }
+    let component_output = command == "build" && !core_output && !tests;
     let root_project =
         Project::load_host(".", selected.as_deref(), host.as_deref()).map_err(project_error)?;
     strip |= root_project
@@ -502,8 +501,8 @@ mod tests {
                 "--tests cannot be combined with --lib",
             ),
             (
-                ["--component", "--tests"],
-                "--component cannot be combined with --tests",
+                ["--core", "--tests"],
+                "--core cannot be combined with --tests",
             ),
         ] {
             let error =

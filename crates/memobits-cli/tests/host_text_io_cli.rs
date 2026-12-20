@@ -30,7 +30,7 @@ fn console_text_io_preserves_utf8_line_endings_and_eof_across_execution_modes() 
     let source = fixture.run_with_stdin(&["run", "--allow", "console"], TEXT);
     assert_echo(&source, &expected, "source / Wasmi");
 
-    let build = fixture.run(&["build", "--output", "core.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "core.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let core = fixture.run_with_stdin(
         &[
@@ -60,8 +60,7 @@ fn console_text_io_preserves_utf8_line_endings_and_eof_across_execution_modes() 
         );
         assert_echo(&exec, &expected, "core Wasm / Wasmtime");
 
-        let component_build =
-            fixture.run(&["build", "--component", "--output", "text.component.wasm"]);
+        let component_build = fixture.run(&["build", "--output", "text.component.wasm"]);
         assert!(component_build.status.success(), "{component_build:?}");
         let component = fixture.run_with_stdin(
             &[
@@ -81,7 +80,7 @@ fn console_text_io_preserves_utf8_line_endings_and_eof_across_execution_modes() 
 #[test]
 fn console_text_io_rejects_invalid_and_truncated_utf8() {
     let fixture = fixture();
-    let build = fixture.run(&["build", "--output", "core.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "core.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
     let modes = vec![
@@ -96,8 +95,7 @@ fn console_text_io_rejects_invalid_and_truncated_utf8() {
     #[cfg(feature = "wasmtime")]
     let modes = {
         let mut modes = modes;
-        let component_build =
-            fixture.run(&["build", "--component", "--output", "text.component.wasm"]);
+        let component_build = fixture.run(&["build", "--output", "text.component.wasm"]);
         assert!(component_build.status.success(), "{component_build:?}");
         modes.push(vec![
             "exec".to_owned(),

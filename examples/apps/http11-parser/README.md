@@ -53,7 +53,7 @@ EOF (Ctrl-D in a terminal) or pipe a file:
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/http11-parser/project.toml --allow console < input.txt
-cargo run -p memobits-cli -- build --project examples/apps/http11-parser/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/http11-parser/project.toml
 cargo run -p memobits-cli -- run examples/apps/http11-parser/target/cli/http11-parser.wasm --allow console < input.txt
 ```
 

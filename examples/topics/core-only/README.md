@@ -22,7 +22,7 @@ shows string operations with a growable heap.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/core-only/project.toml
-cargo run -p memobits-cli -- build --project examples/topics/core-only/project.toml
+cargo run -p memobits-cli -- build --core --project examples/topics/core-only/project.toml
 cargo run -p memobits-cli -- run examples/topics/core-only/target/cli/core-only.wasm
 ```
 

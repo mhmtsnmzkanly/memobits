@@ -21,8 +21,7 @@ compile, or execute code.
 
 `mb syntax FILE` parses one source file without semantic checking.
 `mb --help` documents the supported interface. `mb check [--project PATH] [--lib]`
-runs every build stage (resolution, types, lowering, IR validation and the Wasm
-layout gates) with the same diagnostics as `build`, but writes no artifact. The existing `memobits` binary is unchanged.
+checks resolution, types, lowering, IR and Core layout without publishing an artifact. Run `mb build` to check Component packaging. The existing `memobits` binary is unchanged.
 
 Errors use the shared diagnostics renderer with these stable project codes:
 
@@ -78,8 +77,15 @@ regardless of flag order. All default to off and are unavailable with
 `--tests`. Dependency builds omit the flags. Optimized code can consume
 a different amount of fuel.
 
-`mb build [--project PATH] [--lib] [--output PATH]` lowers the selected
-application entry or library exports to WebAssembly. The implemented subset
+`mb build [--project PATH] [--lib] [--core] [--output PATH]` emits a
+Component by default, plus [WIT and JSON](../../docs/language/artifact-header.md#generated-wit).
+Default outputs live under `target/<host>/`. The application uses
+`<name>.component.wasm` and the library uses `<name>.lib.component.wasm`.
+Use `--core` for `<name>.wasm` or `--lib --core` for a binary package
+dependency at `<name>.lib.wasm`. Both Core modes include JSON.
+`--host core` selects the freestanding profile independently of the format.
+Test builds always emit Core. The `--tests` flag takes no format option.
+ The implemented subset
 includes primitives, fixed arrays, structs, enums, internal calls, and internal
 primitive/aggregate references. `List<T>` (after `use alloc::List;`) holds any
 admitted element type (primitives of every width, `bool`, `char`, `string`,
@@ -503,14 +509,13 @@ with `mb test --project examples/guide/project.toml --allow args --allow-env MB_
 
 Use `io::write_error` for UTF-8 diagnostics and `io::write_str`
 for stdout. To write binary data, redirect stdout, use `write_byte` or
-the sized `write_bytes` declaration, and call `io::flush(1)`.
+`io::write_bytes`, and call `io::flush(1)`.
 See [all operations](../../docs/language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole).
 
 The CLI host profile supports the typed console imports `write_i32`,
 `read_scalar` (EOF is `0x110000`) and `write_scalar`; text input rejects invalid
-and truncated UTF-8. The application uses its package name for the default
-output at `target/<host>/<name>.wasm`. Libraries, Components and test artifacts
-add `.lib`, `.component` and `.tests` before the extension. Use `--output` for
+and truncated UTF-8. The default application path is
+`target/<host>/<name>.component.wasm`. Core builds omit `.component`. Use `--output` for
 a path relative to the current directory. A JSON locator accompanies the
 Wasm. The [artifact contract](../../docs/language/artifact-header.md)
 specifies which fields appear in the module and its locator.
@@ -528,7 +533,7 @@ host. It preserves unrelated files and custom output paths. Use
 `mb check ownership-project` and `mb check lock` or their original commands.
 
 The [manifest rules](../../docs/language/rules.md#1-programs-projects-and-builds)
-define host selection. Use `mb build --host core` for a declared freestanding
+define host selection. Use `mb build --core --host core` for a declared freestanding
 target. Both `mb run` and `mb exec` compile from source in memory or take
 a Wasm path. The latter requires a Wasmtime-enabled build. Source and
 artifact commands require an explicit runner grant such as
@@ -547,7 +552,7 @@ signature; undeclared and unsupported imports fail before guest execution. Both
 forms use the same fuel-limited Wasm runtime; source execution does not use a
 separate interpreter. See the
 [host capability example](../../examples/topics/host-capability/README.md).
-For `--component`, check the [WIT host subset](../../docs/language/component-model-contract.md#host-imports-v1).
+For Components, check the [WIT host subset](../../docs/language/component-model-contract.md#host-imports-v1).
 
 Both forms accept `--fuel N` to set the execution budget to `N` fuel units, a
 positive integer. The default is 10000000000 (ten billion), which ordinary

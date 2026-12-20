@@ -102,8 +102,15 @@ fn masterclass_task_list_matches_transcript() {
     assert!(tests.contains("3 passed; 0 failed"), "{tests}");
     check_clean_success(
         "build",
-        &project.run(&["build", "--output", "task-list.wasm"]),
+        &project.run(&["build", "--core", "--output", "task-list.wasm"]),
     );
+    check_clean_success(
+        "component",
+        &project.run(&["build", "--output", "task-list.component.wasm"]),
+    );
+    assert!(project.0.join("task-list.component.wit").is_file());
+    #[cfg(feature = "wasmtime")]
+    let component = project.0.join("task-list.component.wasm");
     let denied = project.run(&["run", "task-list.wasm"]);
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("PE004"));
@@ -125,6 +132,8 @@ fn masterclass_task_list_matches_transcript() {
         &["run", wasm, "--allow", "console"],
         #[cfg(feature = "wasmtime")]
         &["exec", wasm, "--allow", "console"],
+        #[cfg(feature = "wasmtime")]
+        &["exec", component.to_str().unwrap(), "--allow", "console"],
     ] {
         let output = run_with_stdin(args, &input);
         assert_eq!(artifact_stdout(args[0], &output), expected, "{args:?}");
@@ -214,7 +223,14 @@ fn every_example_project_documents_and_matches_its_output() {
 
         let check = mb(&["check", "--project", manifest_arg]);
         let source = mb(&["run", "--project", manifest_arg, "--allow", "console"]);
-        let build = mb(&["build", "--project", manifest_arg, "--output", wasm_arg]);
+        let build = mb(&[
+            "build",
+            "--core",
+            "--project",
+            manifest_arg,
+            "--output",
+            wasm_arg,
+        ]);
         // Use the artifact header alone for the requested capabilities.
         let artifact = mb(&["run", wasm_arg, "--allow", "console"]);
         let tests = mb(&["test", "--project", manifest_arg, "--allow", "console"]);
@@ -285,7 +301,14 @@ fn sample_session_examples_match_documented_output() {
             &["run", "--project", manifest_arg, "--allow", "console"],
             &stdin_data,
         );
-        let build = mb(&["build", "--project", manifest_arg, "--output", wasm_arg]);
+        let build = mb(&[
+            "build",
+            "--core",
+            "--project",
+            manifest_arg,
+            "--output",
+            wasm_arg,
+        ]);
         let artifact = run_with_stdin(&["run", wasm_arg, "--allow", "console"], &stdin_data);
 
         let result = std::panic::catch_unwind(|| {
@@ -439,7 +462,15 @@ fn binary_package_builds_from_sources_in_a_clean_directory() {
     let wasm = path("app/target/app.wasm");
     check_clean_success(
         "codec",
-        &mb(&["build", "--lib", "--project", &codec, "--output", &library]),
+        &mb(&[
+            "build",
+            "--core",
+            "--lib",
+            "--project",
+            &codec,
+            "--output",
+            &library,
+        ]),
     );
     check_clean_success("lock", &mb(&["lock", "--project", &app]));
     for manifest in [&codec, &app] {
@@ -452,7 +483,15 @@ fn binary_package_builds_from_sources_in_a_clean_directory() {
     assert_eq!(artifact_stdout("source", &source), expected);
     check_clean_success(
         "bundle",
-        &mb(&["build", "--locked", "--project", &app, "--output", &wasm]),
+        &mb(&[
+            "build",
+            "--core",
+            "--locked",
+            "--project",
+            &app,
+            "--output",
+            &wasm,
+        ]),
     );
     fs::remove_file(library).unwrap();
     assert_eq!(

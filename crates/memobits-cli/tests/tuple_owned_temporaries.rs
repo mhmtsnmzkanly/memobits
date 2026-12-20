@@ -33,7 +33,7 @@ fn temporary_owned_string_tuple_transfers_to_call_and_cleans_on_later_exit() {
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = fixture.run(&["build", "--output", "tuple-owned-temporary.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "tuple-owned-temporary.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "tuple-owned-temporary.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -67,7 +67,7 @@ fn record_and_string_tuples_destructure_and_transfer_within_one_fixed_page() {
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = fixture.run(&["build", "--output", "tuple-record-string.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "tuple-record-string.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "tuple-record-string.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -90,7 +90,7 @@ fn record_and_scalar_tuples_destructure_and_transfer_within_one_fixed_page() {
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = fixture.run(&["build", "--output", "tuple-record-scalar.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "tuple-record-scalar.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "tuple-record-scalar.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -108,7 +108,7 @@ fn nested_string_tuples_move_through_temporary_calls_and_destructure_in_source_a
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = fixture.run(&["build", "--output", "nested-string-tuple.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "nested-string-tuple.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "nested-string-tuple.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -126,7 +126,7 @@ fn string_owning_tuple_field_in_local_nominal_record_cleans_in_source_and_wasm()
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
 
-    let build = fixture.run(&["build", "--output", "tuple-owner-record.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "tuple-owner-record.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "tuple-owner-record.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -144,7 +144,7 @@ fn string_owning_tuple_enum_payload_moves_and_cleans_on_normal_and_early_returns
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(source.stdout, b"Result: i32(45)\n");
 
-    let build = fixture.run(&["build", "--output", "tuple-enum-payload.wasm"]);
+    let build = fixture.run(&["build", "--core", "--output", "tuple-enum-payload.wasm"]);
     assert!(build.status.success(), "build failed: {build:?}");
     let wasm = fixture.run(&["run", "tuple-enum-payload.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
@@ -157,7 +157,7 @@ fn nested_tuple_owner_does_not_open_by_value_nominal_transport() {
     fixture.source(
         "type TextRecord { values: (string, string), count: u32 } fn consume(record: TextRecord) {} fn main() { let left := \"a\".concat(\"\"); let right := \"b\".concat(\"\"); let values := (left, right); consume(TextRecord { values: values, count: 0 }); }",
     );
-    let build = fixture.run(&["build"]);
+    let build = fixture.run(&["build", "--core"]);
     assert_eq!(build.status.code(), Some(1), "{build:?}");
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(stderr.contains("LE900"), "{stderr}");

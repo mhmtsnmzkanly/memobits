@@ -47,7 +47,7 @@ fn both(fixture: &Fixture, expected: &str) {
     let source = run(fixture, &["run"]);
     assert!(source.success, "source: {}", source.stderr);
     assert_eq!(source.stdout, expected);
-    let build = run(fixture, &["build", "--output", "out.wasm"]);
+    let build = run(fixture, &["build", "--core", "--output", "out.wasm"]);
     assert!(build.success, "build: {}", build.stderr);
     let wasm = run(fixture, &["run", "out.wasm"]);
     assert!(wasm.success, "wasm: {}", wasm.stderr);
@@ -112,7 +112,11 @@ fn unbounded_polymorphic_recursion_hits_the_specialization_limit() {
         "src/main.mb",
         include_str!("fixtures/d1_nested_generics/phantom_recursion.mb"),
     );
-    for args in [&["analyze-project"][..], &["run"][..], &["build"][..]] {
+    for args in [
+        &["analyze-project"][..],
+        &["run"][..],
+        &["build", "--core"][..],
+    ] {
         let output = run(&f, args);
         assert!(!output.success, "{args:?}: {}", output.stdout);
         assert!(

@@ -24,7 +24,7 @@ arrays or rows cannot be copied yet. See
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/arrays/project.toml
-cargo run -p memobits-cli -- build --project examples/topics/arrays/project.toml
+cargo run -p memobits-cli -- build --core --project examples/topics/arrays/project.toml
 cargo run -p memobits-cli -- run examples/topics/arrays/target/cli/arrays-demo.wasm
 ```
 

@@ -71,7 +71,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
         text(&source_run.stderr)
     );
     assert_eq!(text(&source_run.stdout), want, "{label} (source)");
-    let build = f.run(&["build", "--output", "h1.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "h1.wasm"]);
     assert!(build.status.success(), "{label}: {}", text(&build.stderr));
     let wasm = f.run(&["run", "h1.wasm"]);
     assert!(
@@ -342,7 +342,10 @@ fn wasm_uses_a_function_table_and_call_indirect() {
 
     // A program without function values has neither table nor elements.
     let plain = make_fixture("fn main() -> i32 { 1 }\n");
-    assert!(plain.run(&["build", "--output", "p.wasm"]).status.success());
+    assert!(plain
+        .run(&["build", "--core", "--output", "p.wasm"])
+        .status
+        .success());
     for payload in wasmparser::Parser::new(0).parse_all(&fs::read(plain.0.join("p.wasm")).unwrap())
     {
         assert!(!matches!(
@@ -380,7 +383,10 @@ fn an_invalid_function_value_traps_with_a_report() {
     let f = make_fixture(
         "fn inc(x: i32) -> i32 { x + 1 }\nfn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn main() -> i32 { apply(inc, 1) }\n",
     );
-    assert!(f.run(&["build", "--output", "t.wasm"]).status.success());
+    assert!(f
+        .run(&["build", "--core", "--output", "t.wasm"])
+        .status
+        .success());
     let mut bytes = fs::read(f.0.join("t.wasm")).unwrap();
     // `i64.const 1` (0x42 0x01) is the only i64 constant in this module.
     let at = bytes
@@ -581,7 +587,7 @@ fn main() -> u32 {
         text(&source_run.stdout),
         format!("Result: u32({expected})\n")
     );
-    let build = f.run(&["build", "--output", "owners.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "owners.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let wasm = f.run(&["run", "owners.wasm"]);
     assert!(wasm.status.success(), "wasm run: {}", text(&wasm.stderr));
@@ -695,7 +701,7 @@ fn function_values_cannot_cross_the_exported_boundary() {
     {
         let source = "fn inc(x: i32) -> i32 { x + 1 }\nfn main() -> fn(i32) -> i32 { inc }\n";
         let f = make_fixture(source);
-        let build = f.run(&["build", "--output", "x.wasm"]);
+        let build = f.run(&["build", "--core", "--output", "x.wasm"]);
         assert!(!build.status.success());
         let stderr = text(&build.stderr);
         assert!(
@@ -710,7 +716,7 @@ fn function_values_cannot_cross_the_exported_boundary() {
         )],
         "[exports]\napply = \"main::apply\"\n",
     );
-    let build = f.run(&["build", "--lib", "--output", "x.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "x.wasm"]);
     assert!(!build.status.success());
     assert!(
         text(&build.stderr).contains("cannot use function values"),

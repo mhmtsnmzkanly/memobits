@@ -79,7 +79,7 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 }
 
 fn build_wasm(f: &Fixture, name: &str) -> PathBuf {
-    let build = f.run(&["build", "--output", name]);
+    let build = f.run(&["build", "--core", "--output", name]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -300,7 +300,7 @@ fn make() { let t := "a".concat("b"); let r: { name: string, n: u32 } = { name: 
         // `p = r` (whole-owner reassignment) works since F4; see `f4_followups.rs`.
     ] {
         f.write("src/main.mb", &source);
-        let output = f.run(&["build"]);
+        let output = f.run(&["build", "--core"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(code), "{source}: {stderr}");
@@ -319,7 +319,7 @@ fn string_owning_record_exported_signatures_stay_rejected() {
         "src/main.mb",
         "fn main() {}\npub fn check(r: { name: string, n: u32 }) -> u32 { 1 }\n",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("exported signatures"));
 }

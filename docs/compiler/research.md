@@ -90,7 +90,7 @@ the raw samples and setup times.
 ## Scalar artifact baseline
 
 For the same CLI manifest, replace the body of `fn main() -> i32` with
-each expression below. Build with `mb build --strip --output out.wasm`.
+each expression below. Build with `mb build --core --strip --output out.wasm`.
 On `737c949`, `mb run out.wasm` and `mb exec out.wasm` produced
 `i32(42)` for every row. These are standalone Core Wasm sizes.
 
@@ -420,7 +420,7 @@ outlier and small sample preclude a general native speed claim.
 
 ## Direct loop comparisons
 
-`mb build --inline-comparisons` targets direct calls inside a small
+`mb build --core --inline-comparisons` targets direct calls inside a small
 control-flow cycle. The [selector](../../crates/memobits-compiler/src/passes/inline.rs)
 looks for a path back to the call block within 64 edge visits. This
 approximates repeated execution without collecting a profile. Up to 32
@@ -471,7 +471,7 @@ this small sample. Retain explicit selection.
 
 ## Copies, allocation and tail calls
 
-**Copies.** `mb build --return-copies` can replace the final copy of
+**Copies.** `mb build --core --return-copies` can replace the final copy of
 a primitive local with a direct read by the return. The copy must define
 the final SSA ID and have exactly one use. There can be no intervening
 instruction. Imports and functions with nonprimitive locals or values

@@ -11,7 +11,7 @@ use text::byte_length;
 // - topics/optional-console tests Permission::console() and an ungranted call.
 //   Run mb test --project examples/topics/optional-console/project.toml
 //   with and without --allow console. Only the CLI host offers console I/O.
-// - topics/component uses mb build --component and mb exec. For supported result
+// - topics/component uses mb build and mb exec. For supported result
 //   shapes and limits see docs/language/component-model-contract.md.
 fn main() -> i32 ! Error {
     let row: Row = [10, 12, 8];

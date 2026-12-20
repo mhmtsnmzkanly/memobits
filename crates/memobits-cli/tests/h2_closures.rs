@@ -71,7 +71,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
         text(&source_run.stderr)
     );
     assert_eq!(text(&source_run.stdout), want, "{label} (source)");
-    let build = f.run(&["build", "--output", "h2.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "h2.wasm"]);
     assert!(build.status.success(), "{label}: {}", text(&build.stderr));
     let wasm = f.run(&["run", "h2.wasm"]);
     assert!(
@@ -338,7 +338,7 @@ fn main() -> u32 {{
 
 fn run_capped(source: &str) -> (Fixture, Output) {
     let f = fixture_using(source, "stack_size=4096\n");
-    let build = f.run(&["build", "--output", "capped.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());

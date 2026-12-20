@@ -53,7 +53,7 @@ def pass_cost(binary, directory):
         artifact = directory / "passes.wasm"
         for flags in ([], ["--fold-constants"], ["--dead-code"],
                       ["--fold-constants", "--dead-code"]):
-            measure([binary, "build", "--project", manifest, *flags,
+            measure([binary, "build", "--core", "--project", manifest, *flags,
                      "--output", str(artifact)], directory, artifact)
 
 
@@ -72,7 +72,7 @@ fn main() -> i32 {
 """)
     artifact = directory / "loop.wasm"
     for flags in ([], ["--inline-comparisons"]):
-        measure([binary, "build", "--project", str(manifest), "--strip", *flags,
+        measure([binary, "build", "--core", "--project", str(manifest), "--strip", *flags,
                  "--output", str(artifact)], directory, artifact)
 
     (source / "app.mb").write_text("""
@@ -84,7 +84,7 @@ fn main() -> i32 {
 }
 """)
     for flags in ([], ["--return-copies"]):
-        measure([binary, "build", "--project", str(manifest), "--strip", *flags,
+        measure([binary, "build", "--core", "--project", str(manifest), "--strip", *flags,
                  "--output", str(artifact)], directory, artifact)
 
     (source / "app.mb").write_text("""
@@ -96,7 +96,7 @@ fn main() -> i32 {
 """)
     manifest.write_text(manifest.read_text() + "allocator='fixed'\nfixed_heap_pages=1\n")
     for flags in ([], ["--fixed-indices"]):
-        measure([binary, "build", "--project", str(manifest), "--strip", *flags,
+        measure([binary, "build", "--core", "--project", str(manifest), "--strip", *flags,
                  "--output", str(artifact)], directory, artifact)
 
 
@@ -109,11 +109,9 @@ def main(binary):
                         "topics/fixed-list", "topics/core-only", "apps/csv", "apps/regex-dfa"]:
             args = ["--project", f"examples/{project}/project.toml"]
             measure([binary, "check", *args], directory)
-            for option in ([], ["--component"]):
-                artifact = directory / (project.replace("/", "-") + ("-component" if option else "") + ".wasm")
+            for option in (["--core"], []):
+                artifact = directory / (project.replace("/", "-") + ("" if option else "-component") + ".wasm")
                 rejection = None
-                if option and project == "apps/regex-dfa":
-                    rejection = b"error[PE006]: unsupported component host import"
                 measure([binary, "build", *args, *option, "--output", str(artifact)],
                         directory, artifact, rejection)
 

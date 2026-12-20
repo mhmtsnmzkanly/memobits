@@ -158,7 +158,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
         "src/app.mb",
         include_str!("../fixtures/cli/structs/exported_parameter_rejected.mb"),
     );
-    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
+    let build = f.run(&["build", "--core", "--lib", "--output", "records.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = std::fs::read(f.0.join("records.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
@@ -193,7 +193,7 @@ fn structs_cross_module_boundaries_by_visibility() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains("Result: i32(66)"));
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
     let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(source.stdout, artifact.stdout);
 

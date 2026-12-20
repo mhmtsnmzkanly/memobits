@@ -19,7 +19,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/ini-config/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/ini-config/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/ini-config/project.toml
 cargo run -p memobits-cli -- run examples/apps/ini-config/target/cli/ini-config.wasm --allow console
 ```
 

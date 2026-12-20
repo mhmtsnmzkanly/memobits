@@ -82,7 +82,7 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 }
 
 fn build_wasm(f: &Fixture, name: &str) -> PathBuf {
-    let build = f.run(&["build", "--output", name]);
+    let build = f.run(&["build", "--core", "--output", name]);
     assert!(
         build.status.success(),
         "build failed: {}",

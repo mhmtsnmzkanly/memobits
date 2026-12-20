@@ -38,7 +38,7 @@ Run from the repository root. Input is read from standard input:
 
 ```sh
 printf 'train 300\nwatch\nquit\n' | cargo run -p memobits-cli -- run --project examples/apps/rl-tool-agent/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/rl-tool-agent/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/rl-tool-agent/project.toml
 printf 'train 300\nwatch\nquit\n' | cargo run -p memobits-cli -- run examples/apps/rl-tool-agent/target/cli/rl-tool-agent.wasm --allow console
 ```
 

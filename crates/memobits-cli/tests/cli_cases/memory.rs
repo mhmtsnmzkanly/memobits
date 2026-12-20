@@ -36,7 +36,7 @@ entry = "main::main"
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let output = f.run(&["build"]);
+    let output = f.run(&["build", "--core"]);
     assert!(
         output.status.success(),
         "{}",
@@ -83,7 +83,7 @@ entry = "main::main"
         String::from_utf8_lossy(&source.stderr)
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains("42"));
-    let built = f.run(&["build"]);
+    let built = f.run(&["build", "--core"]);
     assert!(
         built.status.success(),
         "{}",
@@ -175,7 +175,7 @@ fn build_stack_size_controls_frame_limits() {
         "{text}"
     );
     stack_project(&f, "stack_size = 4194304\n", big);
-    let out = f.run(&["build"]);
+    let out = f.run(&["build", "--core"]);
     assert!(
         out.status.success(),
         "{}",
@@ -183,7 +183,7 @@ fn build_stack_size_controls_frame_limits() {
     );
     let grid = include_str!("../fixtures/cli/memory/nested_array_stack_frame.mb");
     stack_project(&f, "", grid);
-    assert!(f.run(&["build"]).status.success());
+    assert!(f.run(&["build", "--core"]).status.success());
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn run_fuel_options_control_the_execution_budget() {
         String::from_utf8(default.stdout).unwrap(),
         "Result: i32(100000)\n"
     );
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     assert_eq!(
         String::from_utf8(f.run(&["run", "app.wasm"]).stdout).unwrap(),

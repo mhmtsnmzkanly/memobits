@@ -32,7 +32,7 @@ fn local_lock_refresh_check_and_locked_build_validate_package_inputs() {
     );
     f.write("src/main.mb", "fn run() -> i32 { 42 }\n");
 
-    let missing = f.run(&["build", "--locked"]);
+    let missing = f.run(&["build", "--core", "--locked"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(String::from_utf8_lossy(&missing.stderr).contains("requires memobits.lock"));
 
@@ -42,18 +42,18 @@ fn local_lock_refresh_check_and_locked_build_validate_package_inputs() {
     assert!(f.run(&["lock", "--check"]).status.success());
     assert!(f.run(&["run", "--locked"]).status.success());
     assert!(f.run(&["test", "--locked"]).status.success());
-    let build = f.run(&["build", "--locked", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--locked", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
     f.write("src/main.mb", "fn run() -> i32 { 43 }\n");
-    let stale = f.run(&["build", "--locked"]);
+    let stale = f.run(&["build", "--core", "--locked"]);
     assert!(!stale.status.success(), "{stale:?}");
     assert!(String::from_utf8_lossy(&stale.stderr).contains("does not match"));
     assert!(!f.run(&["run", "--locked"]).status.success());
     assert!(!f.run(&["test", "--locked"]).status.success());
     assert!(!f.run(&["lock", "--check"]).status.success());
     assert!(f.run(&["lock"]).status.success());
-    assert!(f.run(&["build", "--locked"]).status.success());
+    assert!(f.run(&["build", "--core", "--locked"]).status.success());
 }
 
 #[test]
@@ -111,7 +111,10 @@ fn local_source_dependency_cycles_fail_before_build_output_is_replaced() {
     );
     f.write("src/main.mb", "fn run() {}\n");
     f.write("dep/src/main.mb", "fn run() {}\n");
-    for args in [&["project"][..], &["build", "--output", "app.wasm"][..]] {
+    for args in [
+        &["project"][..],
+        &["build", "--core", "--output", "app.wasm"][..],
+    ] {
         f.write("app.wasm", "existing artifact");
         let output = f.run(args);
         assert!(!output.status.success(), "{args:?}: {output:?}");
@@ -214,9 +217,9 @@ fn source_dependency_public_types_keep_their_package_identity() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let first = f.run(&["build", "--output", "first.wasm"]);
+    let first = f.run(&["build", "--core", "--output", "first.wasm"]);
     assert!(first.status.success(), "{first:?}");
-    let second = f.run(&["build", "--output", "second.wasm"]);
+    let second = f.run(&["build", "--core", "--output", "second.wasm"]);
     assert!(second.status.success(), "{second:?}");
     let first_bytes = fs::read(f.0.join("first.wasm")).unwrap();
     assert_eq!(first_bytes, fs::read(f.0.join("second.wasm")).unwrap());
@@ -262,7 +265,7 @@ fn transitive_source_exports_resolve_within_the_declaring_package_namespace() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let first = f.run(&["build", "--output", "first.wasm"]);
+    let first = f.run(&["build", "--core", "--output", "first.wasm"]);
     assert!(first.status.success(), "{first:?}");
     let artifact = f.run(&["run", "first.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
@@ -281,7 +284,7 @@ fn library_build_emits_versioned_package_interface_metadata() {
         "src/api.mb",
         "pub fn add(left: i32, ignored: (), right: i32) -> i32 { left + right }\n",
     );
-    let output = f.run(&["build", "--lib", "--output", "math.wasm"]);
+    let output = f.run(&["build", "--core", "--lib", "--output", "math.wasm"]);
     assert!(output.status.success(), "{output:?}");
     let wasm = fs::read(f.0.join("math.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
@@ -331,6 +334,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -370,7 +374,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
 
     for args in [
         &(["run"] as [&str; 1])[..],
-        &(["build", "--output", "bundled.wasm"] as [&str; 3])[..],
+        &["build", "--core", "--output", "bundled.wasm"][..],
     ] {
         let output = f.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -392,7 +396,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "external.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let external_run = f.run(&["run", "external.wasm"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -418,6 +422,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -442,7 +447,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
 
     for args in [
         &(["run"] as [&str; 1])[..],
-        &(["build", "--output", "bundled.wasm"] as [&str; 3])[..],
+        &["build", "--core", "--output", "bundled.wasm"][..],
     ] {
         let output = f.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -464,7 +469,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "external.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let external_run = f.run(&["run", "external.wasm"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -490,6 +495,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -526,7 +532,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
 
     for args in [
         &(["run"] as [&str; 1])[..],
-        &(["build", "--output", "bundled.wasm"] as [&str; 3])[..],
+        &["build", "--core", "--output", "bundled.wasm"][..],
     ] {
         let output = f.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -548,7 +554,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "external.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let external_run = f.run(&["run", "external.wasm"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -574,6 +580,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -624,7 +631,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bundled.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bundled_run = f.run(&["run", "bundled.wasm"]);
     assert!(bundled_run.status.success(), "{bundled_run:?}");
@@ -639,7 +646,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
         "project.toml",
         "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::text_len', 'api::number_next', 'api::array_sum', 'api::record_value', 'api::list_len', 'api::Label']\nexternal=true\n",
     );
-    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     let external_run = f.run(&["run", "external.wasm"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -680,7 +687,7 @@ fn external_source_dependencies_build_and_flatten_nested_sidecars() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "external-source.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "external-source.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let sidecar = f.0.join("external-source.wasm.dependencies");
     let manifest: serde_json::Value =
@@ -720,6 +727,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -759,7 +767,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
 
     for args in [
         &(["run"] as [&str; 1])[..],
-        &(["build", "--output", "bundled.wasm"] as [&str; 3])[..],
+        &["build", "--core", "--output", "bundled.wasm"][..],
     ] {
         let output = f.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -781,7 +789,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "external.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let external_run = f.run(&["run", "external.wasm"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -858,7 +866,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact_run = f.run(&["run", "app.wasm"]);
     assert!(artifact_run.status.success(), "{artifact_run:?}");
@@ -870,7 +878,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
         assert_eq!(artifact_exec.stdout, b"Result: i32(42)\n");
     }
     let first_bytes = fs::read(f.0.join("app.wasm")).unwrap();
-    let second_build = f.run(&["build", "--output", "app-second.wasm"]);
+    let second_build = f.run(&["build", "--core", "--output", "app-second.wasm"]);
     assert!(second_build.status.success(), "{second_build:?}");
     assert_eq!(first_bytes, fs::read(f.0.join("app-second.wasm")).unwrap());
 
@@ -884,7 +892,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
         "{external_source_run:?}"
     );
     assert_eq!(external_source_run.stdout, b"Result: i32(42)\n");
-    let external_build = f.run(&["build", "--output", "external-app.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external-app.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     let sidecar = f.0.join("external-app.wasm.dependencies");
     let manifest = fs::read(sidecar.join("manifest.json")).unwrap();
@@ -919,7 +927,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
         assert_eq!(external_artifact_exec.stdout, b"Result: i32(42)\n");
     }
 
-    let second_external_build = f.run(&["build", "--output", "external-app-second.wasm"]);
+    let second_external_build = f.run(&["build", "--core", "--output", "external-app-second.wasm"]);
     assert!(
         second_external_build.status.success(),
         "{second_external_build:?}"
@@ -930,7 +938,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
     );
 
     f.write("src/main.mb", "fn run( -> i32 { 0 }\n");
-    let failed_rebuild = f.run(&["build", "--output", "external-app.wasm"]);
+    let failed_rebuild = f.run(&["build", "--core", "--output", "external-app.wasm"]);
     assert!(!failed_rebuild.status.success());
     assert_eq!(
         external_wasm,
@@ -956,7 +964,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
         "src/main.mb",
         "use codec::hidden;\nfn run() -> i32 { hidden() }\n",
     );
-    let rejected_unselected = f.run(&["build", "--output", "unselected.wasm"]);
+    let rejected_unselected = f.run(&["build", "--core", "--output", "unselected.wasm"]);
     assert!(!rejected_unselected.status.success());
     assert!(!rejected_unselected.stderr.is_empty());
 }
@@ -974,6 +982,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -1002,7 +1011,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bundled.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bundled_run = f.run(&["run", "bundled.wasm"]);
     assert!(bundled_run.status.success(), "{bundled_run:?}");
@@ -1021,7 +1030,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
-    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     let external_wasm_run = f.run(&["run", "external.wasm"]);
     assert!(external_wasm_run.status.success(), "{external_wasm_run:?}");
@@ -1057,6 +1066,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -1117,7 +1127,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bundled.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bundled_run = f.run(&["run", "bundled.wasm"]);
     assert!(bundled_run.status.success(), "{bundled_run:?}");
@@ -1136,7 +1146,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
-    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     let external_wasm_run = f.run(&["run", "external.wasm"]);
     assert!(external_wasm_run.status.success(), "{external_wasm_run:?}");
@@ -1166,6 +1176,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -1221,7 +1232,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let bundled_build = f.run(&["build", "--output", "bundled.wasm"]);
+    let bundled_build = f.run(&["build", "--core", "--output", "bundled.wasm"]);
     assert!(bundled_build.status.success(), "{bundled_build:?}");
     let bundled_run = f.run(&["run", "bundled.wasm"]);
     assert!(bundled_run.status.success(), "{bundled_run:?}");
@@ -1240,7 +1251,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
-    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     let external_wasm_run = f.run(&["run", "external.wasm"]);
     assert!(external_wasm_run.status.success(), "{external_wasm_run:?}");
@@ -1274,6 +1285,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -1329,7 +1341,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bundled.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bundled_run = f.run(&["run", "bundled.wasm"]);
     assert!(bundled_run.status.success(), "{bundled_run:?}");
@@ -1348,7 +1360,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
-    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     #[cfg(feature = "wasmtime")]
     {
@@ -1371,6 +1383,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
     );
     let package_build = f.run(&[
         "build",
+        "--core",
         "--lib",
         "--project",
         "codec/project.toml",
@@ -1400,7 +1413,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "bundled.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bundled_run = f.run(&["run", "bundled.wasm"]);
     assert!(bundled_run.status.success(), "{bundled_run:?}");
@@ -1419,7 +1432,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
     assert_eq!(external_run.stdout, b"Result: i32(42)\n");
-    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    let external_build = f.run(&["build", "--core", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
     let external_wasm_run = f.run(&["run", "external.wasm"]);
     assert!(external_wasm_run.status.success(), "{external_wasm_run:?}");
@@ -1541,7 +1554,7 @@ fn nested_binary_package_imports_are_bundled_and_instantiated_in_dependency_orde
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let artifact_run = f.run(&["run", "app.wasm"]);
     assert!(artifact_run.status.success(), "{artifact_run:?}");
@@ -1673,7 +1686,7 @@ fn external_binary_sidecars_are_flattened_for_source_and_artifact_runs() {
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
     assert_eq!(source_run.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "app.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "app.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(f.0.join("app.wasm.dependencies/manifest.json")).unwrap())

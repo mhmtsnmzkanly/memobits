@@ -72,7 +72,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
         text(&source_run.stderr)
     );
     assert_eq!(text(&source_run.stdout), want, "{label} (source)");
-    let build = f.run(&["build", "--output", "h4.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "h4.wasm"]);
     assert!(build.status.success(), "{label}: {}", text(&build.stderr));
     let wasm = f.run(&["run", "h4.wasm"]);
     assert!(
@@ -334,7 +334,7 @@ fn stress_expected() -> i64 {
 
 fn run_capped(source: &str) -> (Fixture, Output, Option<(u32, u32)>) {
     let f = make_fixture(source);
-    let build = f.run(&["build", "--output", "stress.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "stress.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());

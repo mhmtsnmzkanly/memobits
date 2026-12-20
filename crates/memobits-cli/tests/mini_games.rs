@@ -133,7 +133,14 @@ fn mini_games_deterministic_completions_and_state_isolation_in_wasm() {
     let wasm = fixture.0.join("mini-games.wasm");
     let wasm_arg = wasm.to_str().unwrap();
 
-    let build = mb(&["build", "--project", &manifest, "--output", wasm_arg]);
+    let build = mb(&[
+        "build",
+        "--core",
+        "--project",
+        &manifest,
+        "--output",
+        wasm_arg,
+    ]);
     assert!(build.status.success(), "{build:?}");
 
     // 1. Enable ANSI mode (`a`), play Sokoban partway (`d`), quit (`q`),

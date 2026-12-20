@@ -34,7 +34,7 @@ fn tuple_labels_are_occurrence_local_independently_of_function_order() {
         assert_eq!(output.stdout, b"Result: i32(42)\n");
 
         let artifact = format!("tuple-label-scope-{index}.wasm");
-        let build = f.run(&["build", "--output", &artifact]);
+        let build = f.run(&["build", "--core", "--output", &artifact]);
         assert!(build.status.success(), "{build:?}");
         let wasm = f.run(&["run", &artifact]);
         assert!(wasm.status.success(), "{wasm:?}");
@@ -103,7 +103,7 @@ fn tuples_preserve_order_across_internal_arguments_results_and_projections() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuples.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "tuples.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuples.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -124,7 +124,7 @@ fn tuples_own_string_elements_locally_and_release_them() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-owners.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "tuple-owners.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-owners.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -145,7 +145,7 @@ fn tuple_destructuring_moves_owned_elements_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(84)\n");
-    let build = f.run(&["build", "--output", "tuple-destructure.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "tuple-destructure.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-destructure.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -166,7 +166,12 @@ fn scalar_tuple_destructuring_runs_in_source_and_wasm() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-destructure-scalars.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-destructure-scalars.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-destructure-scalars.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -187,7 +192,12 @@ fn nested_tuple_patterns_and_string_wildcards_transfer_cleanup_in_source_and_was
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-pattern-ownership.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-pattern-ownership.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-pattern-ownership.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -208,7 +218,12 @@ fn nested_string_tuple_patterns_cover_final_binding_and_all_wildcards_in_source_
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-pattern-final-and-discard.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-pattern-final-and-discard.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-pattern-final-and-discard.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -229,7 +244,7 @@ fn owned_string_tuples_move_through_internal_calls_and_returns() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-owner-transport.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "tuple-owner-transport.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-owner-transport.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -249,7 +264,7 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_package_tuples() {
     assert!(moved.contains("pair"), "{moved}");
     f.write("project.toml", "[package]\nname='nominal-owner-gate'\n[host.cli]\nentry='main::main'\n[exports]\nforward='main::forward'\n");
     f.write("src/main.mb", "pub type Box { pub text: string } pub fn forward(value: Box) -> Box { value } fn main() {}");
-    let nominal = f.run(&["build", "--lib", "--output", "record.wasm"]);
+    let nominal = f.run(&["build", "--core", "--lib", "--output", "record.wasm"]);
     assert!(nominal.status.success(), "{nominal:?}");
     let wasm = std::fs::read(f.0.join("record.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
@@ -261,7 +276,7 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_package_tuples() {
             "../fixtures/cli/remaining/owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs/case_02.mb"
         ),
     );
-    let nominal_nested = err(f.run(&["build", "--lib"]), "LE900");
+    let nominal_nested = err(f.run(&["build", "--core", "--lib"]), "LE900");
     // Tuple-shaped internal values do not yet have a stable package identity.
     assert!(
         nominal_nested.contains("exported signatures cannot take structs or struct references"),
@@ -283,7 +298,12 @@ fn later_argument_early_return_cleans_staged_owned_tuple() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-owner-early-argument.wasm"]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--output",
+        "tuple-owner-early-argument.wasm",
+    ]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-owner-early-argument.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -304,7 +324,7 @@ fn tuples_nest_in_struct_fields_and_enum_payloads() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "nested-tuples.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "nested-tuples.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "nested-tuples.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -327,7 +347,7 @@ fn labeled_tuple_initializer_reorders_written_values_to_local_alias_slots() {
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "tuple-labels.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "tuple-labels.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let wasm = f.run(&["run", "tuple-labels.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
@@ -357,7 +377,7 @@ fn nested_tuple_identity_ignores_occurrence_local_labels_in_source_and_wasm() {
         assert!(source.status.success(), "{source:?}");
         assert_eq!(source.stdout, b"Result: i32(42)\n");
         let artifact = format!("nested-tuple-labels-{index}.wasm");
-        let build = f.run(&["build", "--output", &artifact]);
+        let build = f.run(&["build", "--core", "--output", &artifact]);
         assert!(build.status.success(), "{build:?}");
         let wasm = f.run(&["run", &artifact]);
         assert!(wasm.status.success(), "{wasm:?}");

@@ -92,7 +92,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 fn run_capped(source: &str) -> (Fixture, Output) {
     let f = make_fixture();
     f.write("src/app.mb", source);
-    let build = f.run(&["build", "--output", "capped.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "capped.wasm"]);
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -538,7 +538,7 @@ fn artifacts_carry_relative_trap_paths_and_strip_drops_them() {
         "src/app.mb",
         "fn main() -> i32 { let a := 2147483647; let b := a + 1; b }\n",
     );
-    let build = f.run(&["build", "--output", "located.wasm"]);
+    let build = f.run(&["build", "--core", "--output", "located.wasm"]);
     assert!(build.status.success());
     let located = fs::read(f.0.join("located.wasm")).unwrap();
     let root = f.0.to_string_lossy().into_owned();
@@ -552,7 +552,7 @@ fn artifacts_carry_relative_trap_paths_and_strip_drops_them() {
         stderr.contains("RE007") && stderr.contains("app.mb:1:"),
         "{stderr}"
     );
-    let strip = f.run(&["build", "--strip", "--output", "stripped.wasm"]);
+    let strip = f.run(&["build", "--core", "--strip", "--output", "stripped.wasm"]);
     assert!(strip.status.success());
     let stripped = fs::read(f.0.join("stripped.wasm")).unwrap();
     assert!(stripped.len() < located.len());

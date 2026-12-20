@@ -264,7 +264,7 @@ fn the_enums_example_project_runs_from_source_and_artifact() {
         String::from_utf8(run.stdout).unwrap().trim(),
         "Result: Ok(i32(1094300))"
     );
-    assert!(copy.run(&["build"]).status.success());
+    assert!(copy.run(&["build", "--core"]).status.success());
     let artifact = copy.run(&["run", &copy.app_path()]);
     assert_eq!(
         String::from_utf8(artifact.stdout).unwrap().trim(),

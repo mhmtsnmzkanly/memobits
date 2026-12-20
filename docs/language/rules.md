@@ -847,8 +847,10 @@ setting, including operations that allocate. The alloc layer requires
   [`--exit-code` option](../../crates/memobits-cli/README.md#guest-exit-status)
   maps a completed result to process status and suppresses that line.
   The guest cannot terminate an embedding process.
-- The Component Model is the external ABI direction. `mb build --component`
-  supports the shapes in the [Component contract](component-model-contract.md).
+- `mb build` emits a Component and a sibling WIT file by default. The
+  [Component contract](component-model-contract.md) defines supported shapes.
+  Use `mb build --core` for a Core module and `mb build --lib --core` for
+  a binary dependency. Test artifacts are always Core.
 - Warnings use a non-failing channel: they never change the exit status or
   hide errors.
 

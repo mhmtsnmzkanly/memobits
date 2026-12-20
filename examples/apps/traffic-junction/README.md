@@ -10,7 +10,7 @@ Run from the repository root.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/traffic-junction/project.toml --allow console
-cargo run -p memobits-cli -- build --project examples/apps/traffic-junction/project.toml
+cargo run -p memobits-cli -- build --core --project examples/apps/traffic-junction/project.toml
 cargo run -p memobits-cli -- run examples/apps/traffic-junction/target/cli/traffic-junction.wasm --allow console
 ```
 

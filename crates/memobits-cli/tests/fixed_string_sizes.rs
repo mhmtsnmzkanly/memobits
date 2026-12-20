@@ -18,7 +18,7 @@ fn fixture(main: &str) -> Fixture {
 
 impl Fixture {
     fn artifact(&self, name: &str) -> Vec<u8> {
-        let built = self.run(&["build", "--output", name]);
+        let built = self.run(&["build", "--core", "--output", name]);
         assert!(built.status.success(), "{built:?}");
         fs::read(self.0.join(name)).unwrap()
     }

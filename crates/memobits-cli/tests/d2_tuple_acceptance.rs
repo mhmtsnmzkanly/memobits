@@ -24,7 +24,7 @@ impl Fixture {
             String::from_utf8_lossy(&source.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&source.stdout), expected);
-        let build = self.run(&["build", "--output", "out.wasm"]);
+        let build = self.run(&["build", "--core", "--output", "out.wasm"]);
         assert!(
             build.status.success(),
             "build failed: {}",
@@ -99,7 +99,7 @@ fn tuple_exported_signatures_stay_rejected() {
         ),
     ] {
         f.project(source, &format!("[exports]\n{export}\n"));
-        let output = f.run(&["build", "--lib"]);
+        let output = f.run(&["build", "--core", "--lib"]);
         assert_eq!(output.status.code(), Some(1));
         let message = String::from_utf8_lossy(&output.stderr);
         assert!(message.contains("LE900"), "{message}");

@@ -173,7 +173,7 @@ fn local_struct_entries_stay_gated_and_package_structs_are_exportable() {
         "src/app.mb",
         "pub type P { x: i32 } pub fn make() -> P { P { x: 1 } } fn main() -> i32 { 0 }",
     );
-    let output = f.run(&["build", "--lib"]);
+    let output = f.run(&["build", "--core", "--lib"]);
     assert!(output.status.success(), "{output:?}");
 }
 

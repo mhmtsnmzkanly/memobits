@@ -14,7 +14,7 @@ a temporary directory:
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/enf-lexer/project.toml
 artifact_dir=$(mktemp -d)
-cargo run -p memobits-cli -- build --project examples/apps/enf-lexer/project.toml --output "$artifact_dir/enf.wasm"
+cargo run -p memobits-cli -- build --core --project examples/apps/enf-lexer/project.toml --output "$artifact_dir/enf.wasm"
 cargo run -p memobits-cli -- run "$artifact_dir/enf.wasm"
 ```
 
