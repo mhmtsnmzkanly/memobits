@@ -3,8 +3,8 @@
 Look up a feature here, then follow its evidence
 link to a representative test or example. The [rules](rules.md) define the
 intended behavior. [Known limits](known-limits.md) describes current gaps
-and workarounds. The [roadmap](../roadmap.md#work-list) orders remaining
-work.
+and workarounds. The [roadmap](../roadmap.md#work-list) tracks completed work
+and deferred decisions.
 
 ## Reading the inventory
 
@@ -155,6 +155,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | PKG-02 | Partial | Module imports, aliases, grouped symbols, public fields and public symbol re-exports via `pub use` (L24). | [pub_use_reexports_symbol](../../examples/guide/src/ownership.mb), [module-imports](../../examples/topics/module-imports/README.md) |
 | PKG-03 | Partial | Local dependency graphs and locks. Public source exports include interfaces such as `KeyIdentity`. Separate binary packages have a narrower surface. | [source_dependency_public_types_keep_their_package_identity](../../crates/memobits-cli/tests/cli_cases/project.rs), [key_set_uses_user_identity_projection](../../examples/guide/src/collections.mb) |
 | PKG-04 | Shipped | External binary sidecars flatten nested dependencies and verify package metadata and hashes before execution. | [external_binary_sidecars_are_flattened_for_source_and_artifact_runs](../../crates/memobits-cli/tests/cli_cases/project.rs) |
+| PKG-05 | Shipped | Each dependency selects `auto`, `internal` or `isolated`. The lock records the resolved model. Core and Component locators expose direct aliases. | [source_memory_is_independent_of_bundling](../../crates/memobits-cli/tests/fixed_memory_packages.rs), [memory_policy_is_checked_before_loading_files](../../crates/memobits-project/src/tests.rs) |
 | TOOL-01 | Shipped | `check`, `test` and `build --tests` check test bodies. Ordinary `build` and `run` skip them. Invalid syntax can still fail parsing. | [check_and_test_fail_on_a_broken_test_but_build_and_run_ignore_tests](../../crates/memobits-cli/tests/test_command.rs) |
 | TOOL-02 | Shipped | Build applications or libraries, select output paths and validate Wasm before replacing output. | [build_writes_valid_application_and_library_wasm_exports](../../crates/memobits-cli/tests/cli_cases/commands.rs) |
 | TOOL-03 | Shipped | `mb fmt`, LSP formatting, diagnostics, navigation, completion, source references, conservative rename and full semantic tokens. See [limits](lsp.md#limits-and-recovery). | [lsp_document_formatting_returns_edits_and_skips_unchanged](../../crates/memobits-cli/tests/lsp.rs), [tests](../../crates/memobits-cli/tests/lsp.rs) |
@@ -175,18 +176,19 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | ENG-05 | Shipped | Diagnostics identify source spans and controlled traps include execution context where available. | [tests](../../crates/memobits-cli/tests/trap_reports_cli.rs) |
 | ENG-06 | Deferred | Incremental compilation and caching require separate evidence and decisions. | [work packages](../roadmap.md#compiler-decision-gates) |
 | ENG-07 | Shipped | Opt-in scalar optimizations verify IR, ownership and export stability. See [pass boundaries](../roadmap.md#compiler-decision-gates). | [tests](../../crates/memobits-compiler/tests/pipeline.rs), [tests](../../crates/memobits-cli/tests/optimization.rs) |
-| HOST-09 | Shipped | Versioned WIT imports for scalars, text, byte buffers and registered callbacks with strict version checks. | [tests](../../crates/memobits-cli/tests/wit_hosts.rs), [scalar_flush_uses_the_console_grant](../../examples/guide/src/host_services.mb) |
-| HOST-08 | Shipped | Embedded HTTP GET handles, explicit destination grants and cancellation. | [tests](../../crates/memobits-cli/tests/http_host.rs), [http_requires_an_explicit_destination](../../examples/guide/src/host_services.mb) |
-| HOST-07 | Shipped | Native custom scalar imports and launch-scoped Rust callbacks. | [tests](../../crates/memobits-cli/tests/custom_host.rs), [custom_calls_need_an_embedding_application](../../examples/guide/src/host_services.mb) |
-| HOST-06 | Shipped | Independent native clocks and randomness with scripted test providers. | [tests](../../crates/memobits-cli/tests/sample_grants.rs), [elapsed_time_does_not_decrease](../../examples/guide/src/host_services.mb) |
-| HOST-05 | Shipped | Independent named file snapshots and create-only output grants. | [tests](../../crates/memobits-cli/tests/file_grants.rs), [file_creation_never_accepts_a_guest_path](../../examples/guide/src/host_services.mb) |
-| HOST-04 | Shipped | Native CLI arguments and named environment values. | [tests](../../crates/memobits-cli/tests/process_inputs.rs), [environment_requires_named_access](../../examples/guide/src/host_services.mb) |
+| HOST-01 | Partial | Native streams, terminal checks, raw byte I/O and optional guest exit status. Both formats support the CLI console table. | [tests](../../crates/memobits-cli/tests/host_capability_cli.rs), [host-capability](../../examples/topics/host-capability/README.md) |
 | HOST-02 | Shipped | Selected targets, `host::cli::io` imports and startup grants with optional denial. | [tests](../../crates/memobits-cli/tests/host_selection.rs), [example](../../examples/topics/optional-console/README.md) |
 | HOST-03 | Shipped | Header, verified JSON locator and runtime-only execution. | [tests](../../crates/memobits-runner/tests/standalone.rs) |
-| HOST-01 | Partial | Native streams, terminal checks, raw byte I/O and optional guest exit status. Both formats support the CLI console table. | [tests](../../crates/memobits-cli/tests/host_capability_cli.rs), [host-capability](../../examples/topics/host-capability/README.md) |
+| HOST-04 | Shipped | Native CLI arguments and named environment values. | [tests](../../crates/memobits-cli/tests/process_inputs.rs), [environment_requires_named_access](../../examples/guide/src/host_services.mb) |
+| HOST-05 | Shipped | Named read snapshots and explicit grants for creation, deletion, moves and renames. | [tests](../../crates/memobits-cli/tests/host_selection.rs), [tests](../../crates/memobits-cli/tests/file_grants.rs), [file_creation_never_accepts_a_guest_path](../../examples/guide/src/host_services.mb) |
+| HOST-06 | Shipped | Independent native clocks and randomness with scripted test providers. | [tests](../../crates/memobits-cli/tests/sample_grants.rs), [elapsed_time_does_not_decrease](../../examples/guide/src/host_services.mb) |
+| HOST-07 | Shipped | Native custom scalar imports and launch-scoped Rust callbacks. | [tests](../../crates/memobits-cli/tests/custom_host.rs), [custom_calls_need_an_embedding_application](../../examples/guide/src/host_services.mb) |
+| HOST-08 | Shipped | Embedded HTTP GET handles, explicit destination grants and cancellation. | [tests](../../crates/memobits-cli/tests/http_host.rs), [http_requires_an_explicit_destination](../../examples/guide/src/host_services.mb) |
+| HOST-09 | Shipped | Versioned WIT imports for scalars, text, byte buffers and registered callbacks with strict version checks. | [tests](../../crates/memobits-cli/tests/wit_hosts.rs), [scalar_flush_uses_the_console_grant](../../examples/guide/src/host_services.mb) |
 | ABI-01 | Partial | Experimental package interface for supported values, ownership transfer and borrowed text results. | [binary_package_list_boundary_deep_copies_and_cleans_owned_values](../../crates/memobits-cli/tests/cli_cases/project.rs), [binary_package_nested_borrowed_string_options_keep_the_callers_source_alive](../../crates/memobits-cli/tests/cli_cases/project.rs) |
 | ABI-02 | Partial | Entry adapters handle owned UTF-8, bounded aggregates, scalar options through 32 levels and supported outcomes. | [component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_three](../../crates/memobits-cli/tests/cli_cases/components.rs) |
 | ABI-03 | Partial | Default builds publish Components with decoded WIT and JSON. The documented imports and exports include supported derived errors. No stable external ABI. | [component_outcomes_preserve_derived_error_fields_and_identity](../../crates/memobits-cli/tests/cli_cases/components.rs), [component](../../examples/topics/component/README.md) |
+| ABI-04 | Partial | Isolated Component package links copy owned values and reject reference parameters and borrowed results. | [component_copies_strings_across_nested_isolated_packages](../../crates/memobits-cli/tests/fixed_memory_packages.rs), [component_rejects_reference_imports_before_publication](../../crates/memobits-cli/tests/fixed_memory_packages.rs) |
 
 ## Consumers and verification
 

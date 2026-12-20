@@ -2,7 +2,7 @@
 
 ## Work list
 
-Phase R covers dependency memory selection. The
+Phases G through R are complete within their documented scope. The
 [decision gates](#compiler-decision-gates) and [deferred work](#on-hold)
 remain in effect. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
@@ -22,7 +22,7 @@ ships. Check the [inventory](language/feature-inventory.md) and
 | O | Host profiles and capabilities | The same program observes the same grants across supported formats. |
 | P | Component packaging | WIT and executable exports agree, including package imports. |
 | Q | CLI and runtime selection | Source runs stay on Wasmi. Artifact runs choose the engine by format. |
-| R | Dependency memory | Verify mixed graphs, metadata and isolated calls in Core and Component builds. |
+| R | [Dependency memory](language/package-dependencies.md#dependency-memory) | Verify mixed graphs, metadata and isolated calls in Core and Component builds. |
 
 ## Core and Component delivery
 
@@ -97,6 +97,11 @@ for commands that work today.
   execution. Never retry a failed invocation on another engine.
 - [x] Q3 · Recheck clean installs, examples, language guide, Masterclass,
   CI scripts and release smoke tests on both feature configurations.
+
+### R · Dependency memory
+
+- [x] R1 · Resolve each dependency to internal or isolated memory, independently of bundling. Check aliases, locks, JSON and both output formats.
+- [x] R2 · Generate Component adapters for owned strings, lists, arrays, records and enums. Verify nested packages, fixed and growable heaps, cleanup and unsupported signatures.
 
 ## Completed phases
 
@@ -235,8 +240,3 @@ covers scoped services only.
   test results rather than treating an older count as current evidence.
 - Keep the existing bounded console integration distinct from additional WIT host
   capabilities. Broader WASI support is not implied by that integration.
-
-## Dependency memory
-
-- [x] R1. Resolve each dependency to internal or isolated memory, independently of bundling. Check aliases, locks, JSON and both output formats.
-- [x] R2. Generate Component adapters for owned strings, lists, arrays, records and enums. Verify nested packages, fixed and growable heaps, cleanup and unsupported signatures.

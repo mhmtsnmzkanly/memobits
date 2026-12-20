@@ -1,11 +1,9 @@
 # Language quick reference
 
-Current executable syntax, checked against the December 2026 Phase F baseline.
-This is a compact reference, not a new specification. See the
-[builtins and standard operations](builtins-and-stdlib.md),
+See the [built-ins and standard operations](builtins-and-stdlib.md),
 [language rules](rules.md), [runnable guide](../../examples/guide/README.md)
 and [known limits](known-limits.md). Snippets are illustrative fragments unless
-a complete program is shown; the linked guide contains executable tests.
+a complete program is shown. The linked guide contains executable tests.
 
 ## Minimal program
 
@@ -74,6 +72,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Repeated array | `let bytes: array<u8, 16> = [0; 16];` or `[value; N]` with a const generic length. |
 | Grouped imports | `pub use geometry::{Point as Pixel, Rect};` re-exports both names. Omit `pub` to keep imports local. |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
+| Local dependencies | Set `type`, `path` and `import` under `[dependencies.alias]`. [Memory selection](package-dependencies.md#dependency-memory) defaults to `auto`. |
 | Component hosts | Check the [host interfaces](component-model-contract.md#host-imports-v1) before building with `mb build`. |
 | HTTP | With an [embedded transport](builtins-and-stdlib.md#scoped-http), call `http::start(7)`, poll the handle, read the completed body and close the handle. |
 | App callbacks | Declare [custom functions](builtins-and-stdlib.md#custom-host-functions) in `[host.cli.custom]`, request `custom` and call `custom::record(42)` after `use host::cli::custom;`. |

@@ -19,7 +19,7 @@ Build the standalone runner with `cargo build --locked -p memobits-runner`.
 `cargo run -p memobits-cli --bin mb -- project [--project PATH]` loads a
 `project.toml` manifest and prints its metadata and deterministic module inventory.
 The override is a manifest file, resolved relative to the current directory;
-source paths are resolved relative to that manifest. The command validates the dependency graph and prepares external source packages. It never runs the application.
+source paths are resolved relative to that manifest. The command validates the dependency graph and prepares isolated source packages. It never runs the application.
 
 `cargo run -p memobits-cli --bin mb -- resolve [--project PATH] [--lib]`
 resolves reachable local modules from the selected host entry by default, or from
@@ -96,8 +96,8 @@ Use `--core` for `<name>.wasm` or `--lib --core` for a binary package
 dependency at `<name>.lib.wasm`. Both Core modes include JSON.
 `--host core` selects the freestanding profile independently of the format.
 Test builds always emit Core. The `--tests` flag takes no format option.
- The implemented subset
-includes primitives, fixed arrays, structs, enums, internal calls, and internal
+
+The implemented subset includes primitives, fixed arrays, structs, enums, internal calls, and internal
 primitive/aggregate references. `List<T>` (after `use alloc::List;`) holds any
 admitted element type (primitives of every width, `bool`, `char`, `string`,
 structs, tuples, enums and arrays). Nested lists (`List<List<T>>`) work:
@@ -424,9 +424,10 @@ and support scalar signatures, primitive options and outcomes with owned scalar
 parameters, and the borrowed String Option result shapes described by the
 [Component contract](../../docs/language/component-model-contract.md) and
 [package dependency contract](../../docs/language/package-dependencies.md).
-See [dependency memory](../../docs/language/package-dependencies.md#dependency-memory) for `auto`, `internal` and `isolated`.
-Package metadata v12 carries the supported package outcome and borrowed-result
-shapes. Component exports additionally support direct strings, lists, records,
+Choose [dependency memory](../../docs/language/package-dependencies.md#dependency-memory)
+per alias. The [v12 package interface](../../docs/language/package-dependencies.md#calls-across-isolated-memories)
+supports owned transfers and specific borrowed string results on Core.
+Component exports additionally support direct strings, lists, records,
 enums and arrays within the contract's limits, with up to 16 flattened
 canonical parameters. The CLI runner commands `run` and `test` invoke
 zero-argument exports; `run` also invokes Components with Wasmtime.

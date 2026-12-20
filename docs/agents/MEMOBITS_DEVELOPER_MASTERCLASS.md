@@ -489,12 +489,23 @@ source and artifact runs. Preserve the original Wasm and locator together.
 
 ### Choose memory per dependency
 
-Start with `memory = "auto"` in each dependency table. A bundled source
-helper shares its importing module. Set `memory = "isolated"` for a
-separate instance and the stricter binary ABI. Inspect `dependency_memory`
-in the generated JSON, then run `mb lock` after manifest edits.
-A binary codec always has its own memory. Use its source for
-[`internal` linking](../language/package-dependencies.md#dependency-memory).
+Use the [codec exercise](../../examples/apps/binary-package/README.md) to
+separate two questions. Does the package have its own memory? Does it
+need its own file?
+
+1. Build the binary codec and app as shown in the exercise. In `app.json`,
+   find `"codec": "isolated"` under `dependency_memory`. The codec's path
+   in `dependencies` is null. Both modules ship together.
+2. In a temporary copy, change the dependency to source and select
+   `memory = "internal"`. Refresh the lock and rebuild. The app still
+   returns 42. This time the codec shares the app's memory.
+3. For a Component, keep this codec internal. Its `prefix` function
+   returns a view into the caller's string. Isolated Component calls
+   support [owned transfers](../language/component-model-contract.md#linking-local-packages)
+   but cannot return that borrowed view.
+
+For new projects, start with the [automatic choice](../language/package-dependencies.md#dependency-memory).
+Choose isolation explicitly when a bundled source library needs its own heap.
 
 ## 5. Diagnose failures
 

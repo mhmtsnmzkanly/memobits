@@ -1,8 +1,6 @@
 # Built-in API and standard operations
 
-Current executable reference for the December 2026 Phase F baseline. Everything
-below reflects what the compiler, type checker, ownership analyzer, and Wasm
-backend ship today. See the [quick reference](quick-reference.md),
+See the [quick reference](quick-reference.md),
 [known limits](known-limits.md), [feature inventory](feature-inventory.md), and
 [runnable guide](../../examples/guide/README.md) for syntax context, open items,
 and executable tests.

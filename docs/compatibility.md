@@ -19,7 +19,7 @@ The versions and commands below describe the current tools.
 ## Independent versions
 
 - The [artifact header and JSON locator](language/artifact-header.md) use
-  version 2. Native provider negotiation uses version 1. Treat each
+  version 2. The [project lock](language/package-dependencies.md#local-lock-file-and-reproducible-dependency-graph) also uses version 2. Native provider negotiation uses version 1. Treat each
   as an independent contract. A locator must match the exact Wasm bytes.
 - The [package interface](../crates/memobits-package-abi/src/model.rs)
   and entry metadata readers require version 12. Dependency bundles use
@@ -34,6 +34,12 @@ Rebuild the whole dependency graph if any reader rejects an artifact.
 Never edit a version field to force acceptance.
 
 ## Upgrade procedure
+
+For a v1 artifact or lock, rebuild binary libraries from their sources
+with `mb build --lib --core` before refreshing the importing project's
+lock with `mb lock`. Verify it with `mb lock --check`. Publish to a fresh
+directory so old companions remain intact. The [codec example](../examples/apps/binary-package/README.md)
+shows the order of operations.
 
 1. Save the old sources, manifest, dependency graph and expected transcripts.
    Keep the previous artifacts and locators together for rollback.

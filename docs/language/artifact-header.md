@@ -1,43 +1,20 @@
 # Artifact header and locator
 
-B16 specifies two projections of the same artifact metadata. The
-[codec](../../crates/memobits-package-abi/src/artifact.rs) implements v2.
-The CLI and [standalone runner](../../crates/memobits-runner/src/lib.rs)
-share the loader. The [package dependency contract](package-dependencies.md)
-defines the binary interface. A locator is optional for a self-contained
-artifact. If present it must match. An external dependency requires the
-locator and the matching dependency directory. Rebuilding refuses to
-overwrite unrelated companions. The artifact header carries requests,
-and the runner grants access at startup only for the selected host.
+The compiler writes a postcard header inside Wasm and a JSON locator
+beside it. Both use format v2. The [codec](../../crates/memobits-package-abi/src/artifact.rs)
+checks that the locator matches the artifact. The CLI and
+[standalone runner](../../crates/memobits-runner/src/lib.rs) share the loader.
 
-## Encoding decision
+| Output | Files to distribute |
+| --- | --- |
+| Self-contained Core | Wasm. The generated JSON is optional at runtime. |
+| Core with external dependencies | Wasm, JSON and the complete `.wasm.dependencies/` directory |
+| Component | Wasm for execution. Keep WIT for consumers and JSON for inspection. |
 
-The owner selected postcard for the Wasm header and JSON for the external
-locator. In a preliminary serde comparison, a CLI application named
-`args` at version `0.1.0`, requesting console with a 10240-byte stack and
-entry `main::main`, produced the following payload sizes in bytes.
-
-| Dependencies | Compact JSON | postcard |
-| ---: | ---: | ---: |
-| 0 | 196 | 61 |
-| 1 | 309 | 141 |
-| 10 | 1335 | 861 |
-
-The trial used integer schema 1, string tags `application` and `growable`,
-empty optional permissions, required `console` and dependencies named
-`library0` through `library9` with version `0.1.0` and 64 hexadecimal hash
-characters each. It excluded section framing. The v2 schema uses enum
-tags, optional versions and raw digest bytes. Its exact byte fixture is
-in the codec tests. The trial measured size only.
-
-JSON remains easy to read from a separate host. A postcard reader must
-know the schema and field order. A map-based CBOR representation would
-also require a policy for key ordering and integer widths. A custom format
-would require an additional encoder and parser. Keep the existing
-`memobits.entry`, `memobits.library.exports`, `memobits.package.interface`,
-`memobits.package.dependency`, `memobits.component.outcome` and
-`memobits.traps` sections separate so each retains its own consumers
-and version rules.
+A locator must match whenever present. The loader checks the artifact
+digest before instantiation. Host requests live in the header. The runner
+fixes grants at startup. Entry, package, outcome and trap metadata have
+[independent versions](../compatibility.md#independent-versions).
 
 ## Wire contract
 
@@ -54,23 +31,31 @@ The rest is a postcard tuple in the following order.
 6. Linked dependencies sorted by package key (`name` or `name@version`).
    Each has its package identity, 32 SHA-256 bytes and an external flag.
 7. Direct dependency aliases in sorted order mapped to resolved memory models
-   (internal then isolated). JSON uses lowercase names. Rebuild v1 artifacts
-   into a fresh output directory and regenerate old locks with `mb lock`.
+   (internal then isolated). JSON uses lowercase names.
 
 Reject duplicate sections, payloads larger than 1 MiB, unsupported versions,
 noncanonical encodings, trailing bytes, invalid identities and inconsistent
 policy. Paths and URLs stay out of the header. Any incompatible schema or
 field-order change requires a new version.
 
-The adjacent `<name>.json` has `format_version`, `module`, `dependencies` and `dependency_memory`.
+## Reading the JSON locator
+
+- `format_version` is 2. See [upgrade steps](../compatibility.md#upgrade-procedure)
+  before rebuilding older artifacts.
+- `module` describes the output file.
+- `dependencies` lists linked Core libraries. A bundled library has a null
+  path. The outer Component has an empty list because it embeds the instances.
+- `dependency_memory` maps direct aliases to `internal` or `isolated`.
+  It includes internal source packages even when no separate file exists.
+  See [dependency memory](package-dependencies.md#dependency-memory).
+
 Each location has `package`, `path` and lowercase hexadecimal `sha256`. Hash
 the final Wasm bytes including the header. Paths are relative to the
 locator. For non-UTF-8 names and the reserved prefix `~hex-`, encode the
 native filename bytes as lowercase hex after `~hex-`. Limit the resulting
-filename to 255 UTF-8 bytes and the locator to
-16 MiB. Bundled packages have a null path. Readers accept omitted optional
-paths and versions as null. External dependencies follow
-the existing `<file>.wasm.dependencies/dependency-0000.wasm` convention,
+filename to 255 UTF-8 bytes and the locator to 16 MiB. Readers accept
+omitted optional paths and versions as null. External dependencies follow
+the `<file>.wasm.dependencies/dependency-0000.wasm` convention,
 numbered in external package order. No permissions appear in JSON.
 
 The codec checks the locator against the expected filename, header and
@@ -84,7 +69,7 @@ capability needs a separate runner grant. Grants are fixed at startup.
 The [native provider](../../crates/memobits-host/src/lib.rs) negotiates
 version 1 with the runner before linking. An unsupported provider version
 fails at startup. The provider version is independent of the postcard,
-locator and package ABI versions. No extra bytes are added to old modules.
+locator and package ABI versions.
 
 | Console request | Runner allows console | Runner denies console |
 | --- | --- | --- |
@@ -120,11 +105,11 @@ The native modules `memobits:wall`, `memobits:monotonic` and
 `unix_ms` and `elapsed_ns` return i64. `next_u32` returns all 32 bits
 through an i32 result. These imports require no guest memory.
 
-File headers carry only `fs_read` and `fs_write` requests. The former
-uses the same key-based length and copy ABI as `env`. The latter exposes
-`granted` and `create` with four i32 parameters for the name and text
-pointer-length pairs and one i32 success flag. See the
-[raw import tests](../../crates/memobits-runner/tests/standalone.rs).
+The file services use named grants. `fs_read` supports snapshot length
+and copy operations. `fs_write` covers `create`, `delete`, `move` and
+`rename`. Each needs the corresponding [file mapping](../../crates/memobits-cli/README.md#file-grants).
+See the [operation signatures](../../crates/memobits-host/src/wit.rs)
+and [file tests](../../crates/memobits-cli/tests/file_grants.rs).
 
 Check each linked record against the dependency bytes. A library header,
 when present, must agree with its package identity and kind. A dual-purpose
@@ -142,7 +127,7 @@ remain usable for host-independent code. See the
 Building a Component writes a sibling `.wit` containing the decoded world
 and the interface packages it references. The runner reads the executable.
 The WIT file is for consumers and tooling. A Core build publishes Wasm
-and JSON only. Switching a destination to Core removes its generated WIT
-after verifying the previous world. A modified WIT blocks replacement.
+and JSON, plus sidecars for external libraries. Switching a destination
+to Core removes its generated WIT after verifying the previous world. A modified WIT blocks replacement.
 Publication rolls back the artifact set on a write error. This does not
 guarantee crash recovery across separate filesystem operations.
