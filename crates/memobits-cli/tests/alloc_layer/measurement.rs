@@ -576,3 +576,37 @@ fn fixed_index_pass_cost() {
         );
     }
 }
+
+#[test]
+fn return_copy_pass_cost() {
+    let project = make_fixture(
+        "stack_size=4096",
+        "fn local(x:i32) -> i32 { x }
+        fn main() -> i32 {
+            var n := 0;
+            loop i in 0..1000 { n += local(1); }
+            n
+        }",
+    );
+    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let mut baseline = None;
+    for flags in [&[][..], &["--return-copies"]] {
+        let bytes = build_with_flags(&project, cli, false, flags);
+        let component = build_with_flags(&project, cli, true, flags);
+        let layout = shape(&bytes);
+        assert!(!layout.grows && layout.memory.is_none());
+        if let Some(count) = baseline {
+            assert!(layout.instructions < count);
+        } else {
+            baseline = Some(layout.instructions);
+        }
+        println!(
+            "{flags:?} bytes={} component={} instructions={} functions={}",
+            bytes.len(),
+            component.len(),
+            layout.instructions,
+            layout.functions
+        );
+        measure_fuel(&bytes, 0, 1000, env::var_os("MEMOBITS_REVIEW").is_some());
+    }
+}

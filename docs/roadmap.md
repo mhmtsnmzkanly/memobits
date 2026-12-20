@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with I5. A planned feature needs an
+Work in order from G through L. Start with J1. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -137,7 +137,7 @@ still requires a separate owner decision.
 | I2 · Opt-in | [Scalar folding and pruning](compiler/typed-ir.md#scalar-passes) have separate flags. [Measurements](compiler/research.md#scalar-pass-comparison) cover size, fuel and compiler cost. |
 | I3 · Opt-in | [Direct loop comparisons](compiler/research.md#direct-loop-comparisons) replace a single call at a time. The callee remains available for exports and indirect calls. |
 | I4 · Opt-in | [Fixed array proofs](compiler/typed-ir.md#fixed-array-proofs) preserve loan provenance and dynamic failures. [Measurements](compiler/research.md#fixed-array-indices) cover repeated reads and writes. |
-| I5 · Copies, allocation and tail calls | After I4, assess each change separately with failed allocations, capped heaps, cleanup and ABI parity. |
+| I5 · Reviewed | [Scalar return forwarding](compiler/research.md#copies-allocation-and-tail-calls) is opt-in. Allocation and tail-call rewrites remain disabled to preserve resource failures. |
 
 A physical library loader is a separate decision after I3. Keep Rust Core
 as the default. Any replacement must preserve intrinsic identities,

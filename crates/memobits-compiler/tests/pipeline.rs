@@ -290,3 +290,25 @@ fn raw_array_proof_rejects_stale_or_unrepresentable_definitions() {
     p.functions[0].blocks[b].instructions[at - 1].output = None;
     assert!(!passes::has_fixed_index(&p));
 }
+
+#[test]
+fn scalar_return_copy_preserves_traps_and_excludes_owners() {
+    let p = lower("fn main() -> i32 { var answer := 6; answer *= 7; answer }");
+    assert!(passes::has_return_copy(&p));
+    let baseline = emit(&p, &[]).unwrap();
+    let optimized = emit(&p, &[passes::return_copies]).unwrap();
+    assert!(optimized.bytes.len() < baseline.bytes.len());
+    assert_eq!(optimized.trap_sites, baseline.trap_sites);
+    for source in [
+        "fn main() -> i32 { let s := \"a\".concat(\"b\"); let n := s.len() as i32; n }",
+        "fn main() -> i32 { let a := [42]; let n := a[0]; n }",
+        "fn main() -> i32 { let x := 6; x * 7 }",
+    ] {
+        let program = lower(source);
+        assert!(!passes::has_return_copy(&program));
+        assert_eq!(
+            emit(&program, &[]).unwrap(),
+            emit(&program, &[passes::return_copies]).unwrap()
+        );
+    }
+}

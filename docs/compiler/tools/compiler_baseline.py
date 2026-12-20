@@ -75,6 +75,17 @@ fn main() -> i32 {
         measure([binary, "build", "--project", str(manifest), "--strip", *flags,
                  "--output", str(artifact)], directory, artifact)
 
+    (source / "app.mb").write_text("""
+fn local(x:i32) -> i32 { x }
+fn main() -> i32 {
+    var n := 0;
+    loop i in 0..1000 { n += local(1); }
+    n
+}
+""")
+    for flags in ([], ["--return-copies"]):
+        measure([binary, "build", "--project", str(manifest), "--strip", *flags,
+                 "--output", str(artifact)], directory, artifact)
 
     (source / "app.mb").write_text("""
 fn main() -> i32 {

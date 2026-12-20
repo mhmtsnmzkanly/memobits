@@ -429,3 +429,42 @@ CPU after three warmups, the median rose from 7.18 ms (6.18–8.03) to
 8.59 ms (7.64–10.72). Median peak RSS rose from 27,328 to 27,520 KiB.
 The proof and repeated validation cost outweigh a default change on
 this small sample. Retain explicit selection.
+
+## Copies, allocation and tail calls
+
+**Copies.** `mb build --return-copies` can replace the final copy of
+a primitive local with a direct read by the return. The copy must define
+the final SSA ID and have exactly one use. There can be no intervening
+instruction. Imports and functions with nonprimitive locals or values
+are excluded. The [return_copy_pass_cost probe](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+calls an identity helper 1,000 times and returns 1,000. Both builds have
+two functions and no linear memory.
+
+| Selection | Core / Component bytes | Instructions | Wasmi fuel | Wasmtime fuel |
+| --- | ---: | ---: | ---: | ---: |
+| Disabled | 466 / 522 | 156 | 124553 | 103062 |
+| Return forwarding | 454 / 510 | 152 | 122467 | 101060 |
+
+The [compiler probe](tools/compiler_baseline.py) measured 7.79 ms
+(6.92–9.08) disabled and 7.82 ms (7.00–86.84) enabled in ten local debug
+trials on one CPU after three warmups. Median peak RSS was 27,508 and
+27,516 KiB. The scheduling outlier limits timing conclusions.
+
+**Allocation.** A reservation with no escaping value can still fail.
+The [resource tests](../../crates/memobits-cli/tests/optimization.rs)
+reserve 65,536 bytes five times in separate lexical scopes. The block
+header makes one fixed page insufficient. Two pages succeed only with
+cleanup and reuse. Growable memory also succeeds. Keep allocations,
+release points and owner copies until a rewrite proves the same behavior
+at each cap. The [memory suite](../../crates/memobits-cli/tests/fw07_memory_stability.rs)
+also checks bounded runs with owner transport and error paths.
+
+**Tail calls.** With 4 KiB of guest stack, the tested tail-recursive
+function holding a 64-element array returns 42 at depth two and traps at
+depth 100. Reusing one frame would erase that failure. Retain the call
+and stack accounting. Scalar-only recursion also needs an engine-stack
+and fuel contract before changing its lowering.
+
+The same resource tests run the combined flags against named library
+exports and a Component, including the normalized entry name and both
+Core engine paths. All passes remain opt-in.

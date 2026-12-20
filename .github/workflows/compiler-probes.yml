@@ -59,3 +59,4 @@ jobs:
           MEMOBITS_REVIEW=1 cargo test --locked --release -p memobits-cli --test alloc_layer scalar_pass_cost -- --nocapture
           MEMOBITS_REVIEW=1 cargo test --locked --release -p memobits-cli --test alloc_layer comparison_pass_cost -- --nocapture
           MEMOBITS_REVIEW=1 cargo test --locked --release -p memobits-cli --test alloc_layer fixed_index_pass_cost -- --nocapture
+          MEMOBITS_REVIEW=1 cargo test --locked --release -p memobits-cli --test alloc_layer return_copy_pass_cost -- --nocapture

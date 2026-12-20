@@ -72,7 +72,8 @@ Experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
 `--dead-code` prunes constant branches and unused literals in scalar
 functions. `--inline-comparisons` replaces direct calls to small `i32`
 comparison helpers in loops. `--fixed-indices` omits bounds checks only
-for verified in-range fixed-array literals. Passes run in that order
+for verified in-range fixed-array literals. `--return-copies` forwards a
+single-use scalar local read into a return. Passes run in that order
 regardless of flag order. All default to off and are unavailable with
 `--tests`. Dependency builds omit the flags. Optimized code can consume
 a different amount of fuel.

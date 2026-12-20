@@ -55,3 +55,9 @@ The [pipeline tests](tests/pipeline.rs) compare empty and identity passes
 with ordinary emission, including identical bytes and trap sites. They
 also inject broken ownership, invalid closure targets, missing definitions
 and changed export identities. Run `cargo test --locked -p memobits-compiler`.
+
+The CLI selects [scalar passes and fixed-array proofs](../../docs/compiler/typed-ir.md#scalar-passes)
+in a stable order. [Measurements and decisions](../../docs/compiler/research.md#scalar-pass-comparison)
+cover folding, branch pruning, loop comparisons, bounds and final scalar
+copies. Keep application and library entry checks in the
+[combined pass suite](../memobits-cli/tests/optimization.rs).

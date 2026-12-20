@@ -282,3 +282,51 @@ fn failed_checked_arithmetic_stays_in_the_guest() {
         assert!(fold(op, Int(a), Int(b)).is_none());
     }
 }
+
+// The final SSA id needs no renumbering. Only forward a local read into
+// the immediately following return, never across a call or cleanup.
+fn return_copy(f: &Function) -> Option<(usize, Operand)> {
+    if !scalar(f) || memobits_ir::is_host_import(f) {
+        return None;
+    }
+    let id = ValueId(u32::try_from(f.values.len().checked_sub(1)?).ok()?);
+    let (block, source) = f.blocks.iter().enumerate().find_map(|(b, block)| {
+        let Term::Return(Some(result)) = block.terminator.kind else {
+            return None;
+        };
+        let last = block.instructions.last()?;
+        let Inst::Copy { source } = last.kind else {
+            return None;
+        };
+        (last.output == Some(id)
+            && result.source == Source::Value(id)
+            && matches!(source.source, Source::Local(_)))
+        .then_some((b, source))
+    })?;
+    // Unreachable blocks can still reference this value in raw IR.
+    let mut uses = 0usize;
+    let mut count = |o: &Operand| uses += usize::from(o.source == Source::Value(id));
+    for b in &f.blocks {
+        for inst in &b.instructions {
+            inst.kind.for_each_operand(&mut count);
+        }
+        b.terminator.kind.for_each_operand(&mut count);
+    }
+    (uses == 1).then_some((block, source))
+}
+
+/// Check for a redundant final scalar return copy.
+pub fn has_return_copy(program: &Program) -> bool {
+    program.functions.iter().any(|f| return_copy(f).is_some())
+}
+
+/// Forward a single-use scalar read into the return on verified input.
+pub fn return_copies(program: &mut Program) {
+    for f in &mut program.functions {
+        if let Some((b, source)) = return_copy(f) {
+            f.blocks[b].instructions.pop();
+            f.values.pop();
+            f.blocks[b].terminator.kind = Term::Return(Some(source));
+        }
+    }
+}
