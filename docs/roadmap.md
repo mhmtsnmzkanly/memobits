@@ -37,7 +37,7 @@ for commands that work today.
 - [x] M2 · Extend that model to one export plan for strings, lists, records,
   enums, arrays, options and outcomes. Include ownership, layout limits,
   required memory hooks and cleanup. Keep Core and Component layouts distinct.
-- [ ] M3 · Remove obsolete ABI readers, unversioned host imports and any
+- [x] M3 · Remove obsolete ABI readers, unversioned host imports and any
   remaining legacy manifest paths. Keep current-version checks, malformed
   data tests and explicit rejection of unsupported versions. Replace
   compatibility fixtures with current contract tests in the same change.
@@ -165,7 +165,7 @@ Request `wall` and `monotonic` independently for timestamps and elapsed time.
 | K6 ✓ | [Clocks and randomness](language/builtins-and-stdlib.md#clocks-and-randomness) have separate grants and reproducible scripted providers. |
 | K7 ✓ | [Embedding SDK](../crates/memobits-runner/README.md) registers typed callbacks, checks the entire dependency graph and releases launch resources. |
 | K8 ✓ | [Scoped HTTP](language/builtins-and-stdlib.md#scoped-http) supports bounded asynchronous GET through an embedding adapter. [Scripted requests](../crates/memobits-cli/tests/http_host.rs) exercise completion, cancellation and an in-memory router. |
-| K9 ✓ | [Versioned WIT host imports](language/component-model-contract.md#host-imports-v1), legacy console compatibility, rejected signatures and a WASI comparison. |
+| K9 ✓ | [Versioned WIT host imports](language/component-model-contract.md#host-imports-v1), strict version checks, rejected signatures and a WASI comparison. |
 | K10 ✓ | [Browser frame prototype](../crates/memobits-runner/web/README.md) compares native grants, repeated calls and cancellation in Chromium, Firefox and WebKit. |
 | K11 ✓ | [Five notes](../crates/memobits-runner/web/README.md#five-notes) exercises canvas, audio and keyboard and pointer input through three application callbacks. |
 | K12 ✓ | [Provider conformance](../crates/memobits-runner/README.md#host-conformance) covers raw denials, optional services, EOF, encoding, exhaustion and repeated calls. |

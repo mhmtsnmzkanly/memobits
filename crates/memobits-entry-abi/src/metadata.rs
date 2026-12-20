@@ -22,7 +22,7 @@ pub struct Metadata<'a> {
 
 impl<'a> Metadata<'a> {
     pub fn encode(self) -> Option<Vec<u8>> {
-        if !self.valid_for_version(VERSION) {
+        if !self.valid() {
             return None;
         }
         let family = match self.family {
@@ -55,27 +55,23 @@ impl<'a> Metadata<'a> {
         let [version, family, scalar, payload_offset, inner_offset] = bytes[..5] else {
             return None;
         };
-        if !(2..=VERSION).contains(&version) {
+        if version != VERSION {
             return None;
         }
         let body = &bytes[HEADER_BYTES..];
-        let (error_name, error_fields) = if version >= 5 {
-            match body.iter().position(|byte| *byte == 0) {
-                Some(split) => (
-                    std::str::from_utf8(&body[..split]).ok()?,
-                    std::str::from_utf8(&body[split + 1..]).ok()?,
-                ),
-                None => (std::str::from_utf8(body).ok()?, ""),
-            }
-        } else {
-            (std::str::from_utf8(body).ok()?, "")
+        let (error_name, error_fields) = match body.iter().position(|byte| *byte == 0) {
+            Some(split) => (
+                std::str::from_utf8(&body[..split]).ok()?,
+                std::str::from_utf8(&body[split + 1..]).ok()?,
+            ),
+            None => (std::str::from_utf8(body).ok()?, ""),
         };
         let metadata = Self {
             family: match family {
                 1 => Family::Result,
                 2 => Family::OptionalResult,
                 3 => Family::Option,
-                4 if version >= 3 => Family::NestedOption,
+                4 => Family::NestedOption,
                 _ => return None,
             },
             success: Scalar::from_tag(scalar)?,
@@ -86,25 +82,10 @@ impl<'a> Metadata<'a> {
             error_name,
             error_fields,
         };
-        if metadata.success == Scalar::Unit && version < 4 {
-            return None;
-        }
-        if metadata.family == Family::NestedOption && version < 4 && metadata.success != Scalar::I32
-        {
-            return None;
-        }
-        if metadata.family == Family::NestedOption
-            && version < 6
-            && (u32::from(metadata.payload_offset) + u32::from(metadata.inner_offset))
-                / metadata.success.width().max(1)
-                != 2
-        {
-            return None;
-        }
-        metadata.valid_for_version(version).then_some(metadata)
+        metadata.valid().then_some(metadata)
     }
 
-    fn valid_for_version(self, version: u8) -> bool {
+    fn valid(self) -> bool {
         let offset = u32::from(self.payload_offset);
         if self.success.list_element().is_some() {
             return false;
@@ -113,16 +94,11 @@ impl<'a> Metadata<'a> {
             let width = self.success.width();
             let nested_payload_offset = u32::from(self.inner_offset);
             let depth = (offset + nested_payload_offset) / width.max(1);
-            let max_depth = if version >= 12 {
-                MAX_NESTED_OPTION_DEPTH
-            } else {
-                16
-            };
             return width != 0
                 && u32::from(self.payload_offset) == width
                 && nested_payload_offset >= width
                 && nested_payload_offset.is_multiple_of(width)
-                && (2..=max_depth).contains(&depth)
+                && (2..=MAX_NESTED_OPTION_DEPTH).contains(&depth)
                 && self.size == width * (depth + 1)
                 && self.error_id == 0
                 && self.error_name.is_empty()
@@ -143,12 +119,6 @@ impl<'a> Metadata<'a> {
                 && valid_error_fields(
                     self.error_fields,
                     self.size - u32::from(self.payload_offset),
-                    version >= 7,
-                    version >= 8,
-                    version >= 9,
-                    version >= 10,
-                    version >= 11,
-                    version >= 12,
                 );
         }
         if self.family == Family::Option {
@@ -178,16 +148,7 @@ impl<'a> Metadata<'a> {
                 .error_name
                 .chars()
                 .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-            && valid_error_fields(
-                self.error_fields,
-                self.size - offset,
-                version >= 7,
-                version >= 8,
-                version >= 9,
-                version >= 10,
-                version >= 11,
-                version >= 12,
-            )
+            && valid_error_fields(self.error_fields, self.size - offset)
     }
 }
 

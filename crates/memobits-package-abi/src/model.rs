@@ -6,7 +6,6 @@ pub const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
 pub const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
 pub const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
 pub const FORMAT_VERSION: u16 = 12;
-pub(crate) const OLDEST_FORMAT_VERSION: u16 = 1;
 pub(crate) const BUNDLE_FORMAT_VERSION: u16 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

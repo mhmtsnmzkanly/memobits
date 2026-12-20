@@ -221,11 +221,10 @@ version ranges and publisher signatures remain later distribution work.
    scalar signatures, empty-tuple parameters, owned String parameters/results,
    Borrow/Share parameters for supported scalar and aggregate types, recursive
    `List<T>` signatures through sixteen List levels, and nominal
-   record, enum, and fixed-array signatures. Metadata v7 records fixed-array
-   shapes alongside canonical enum tags and payload layouts, v5 record fields,
-   natural offsets, sizes, alignment,
-   type aliases, and recursive type references; v4 records List shapes, v3
-   records String shapes, and it reads v1–v6 interfaces. Enum signatures cover
+   record, enum, and fixed-array signatures. Only interface v12 is accepted.
+   It records array, list and string shapes, canonical enum tags and payload
+   layouts, record fields, offsets, sizes, alignment, type aliases and
+   recursive type references. Enum signatures cover
    owned unit, primitive, String, List, record, and enum payloads; only the
    active variant payload is copied and cleaned. Fixed arrays with supported
    element types preserve canonical strides and recursively copy owned values.

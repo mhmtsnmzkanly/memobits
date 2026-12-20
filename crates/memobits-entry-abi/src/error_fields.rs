@@ -108,16 +108,7 @@ pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
         .collect()
 }
 
-pub(crate) fn valid_error_fields(
-    fields: &str,
-    result_size: u32,
-    allow_nested_paths: bool,
-    allow_lists: bool,
-    allow_string_lists: bool,
-    allow_recursive_lists: bool,
-    allow_unit_enums: bool,
-    allow_payload_enums: bool,
-) -> bool {
+pub(crate) fn valid_error_fields(fields: &str, result_size: u32) -> bool {
     if fields.is_empty() {
         return true;
     }
@@ -149,18 +140,7 @@ pub(crate) fn valid_error_fields(
                     scalar.variant_layout(cases).is_none()
                 }
             })
-            || (scalar.is_unit_enum() && !allow_unit_enums)
-            || (scalar.is_payload_enum() && !allow_payload_enums)
         {
-            return false;
-        }
-        if scalar.list_element().is_some() && !allow_lists {
-            return false;
-        }
-        if scalar.list_leaf() == Some(Scalar::String) && !allow_string_lists {
-            return false;
-        }
-        if scalar.list_depth() > 1 && !allow_recursive_lists {
             return false;
         }
         let (Ok(source), Ok(canonical)) = (source.parse::<u32>(), canonical.parse::<u32>()) else {
@@ -174,7 +154,6 @@ pub(crate) fn valid_error_fields(
         let canonical_align =
             variant_layout.map_or_else(|| scalar.align(), |layout| layout.canonical_align);
         if name.is_empty()
-            || (!allow_nested_paths && name.contains('.'))
             || name.split('.').any(|part| {
                 part.is_empty()
                     || part

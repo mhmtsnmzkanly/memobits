@@ -22,12 +22,10 @@ The versions and commands below describe the current tools.
   version 1. Native provider negotiation also uses version 1. Treat each
   as an independent contract. A locator must match the exact Wasm bytes.
 - The [package interface](../crates/memobits-package-abi/src/model.rs)
-  writer emits version 12. The reader checks versions 1 through 12 against
-  their own feature gates. The dependency bundle uses version 1. Decoding
-  older metadata does not guarantee a matching library signature or layout.
-- Component host imports use `memobits:host@1.0.0`. The unversioned console
-  retains its four documented operations. A different version requires an
-  explicit reader and compatibility tests.
+  and entry metadata readers require version 12. Dependency bundles use
+  version 1. Rebuild older artifacts from their source.
+- Component host imports require `memobits:host@1.0.0`. Unversioned and
+  unknown interfaces fail before invocation.
 
 Reject unsupported versions and malformed metadata before execution.
 A new incompatible encoding needs a distinct version, a fixture for the
@@ -58,8 +56,7 @@ cargo test --locked -p memobits-package-abi -p memobits-runtime -p memobits-runn
 ```
 
 The [package tests](../crates/memobits-package-abi/src/tests.rs) read a
-scalar interface that predates aggregate fields, exercise each supported
-version, and reject incomplete or unknown versions. The
+minimal scalar interface and reject stale, incomplete or unknown versions. The
 [standalone tests](../crates/memobits-runner/tests/standalone.rs) run a
 fixed v1 header through the actual executable. They check a one-page cap,
 fuel exhaustion, denial, corrupt headers and repeated execution on each

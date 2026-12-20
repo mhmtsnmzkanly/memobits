@@ -99,18 +99,6 @@ fn nested_scalar_option_metadata_round_trips_supported_layouts() {
         ] {
             assert!(invalid.encode().is_none());
         }
-        let mut invalid_version = encoded.clone();
-        invalid_version[0] = 2;
-        assert!(Metadata::decode(&invalid_version).is_none());
-        let mut legacy_nested = encoded.clone();
-        legacy_nested[0] = 3;
-        assert_eq!(
-            Metadata::decode(&legacy_nested).is_some(),
-            success == Scalar::I32
-        );
-        let mut legacy_nested_v4 = encoded.clone();
-        legacy_nested_v4[0] = 4;
-        assert_eq!(Metadata::decode(&legacy_nested_v4), Some(metadata));
     }
 }
 
@@ -169,7 +157,7 @@ fn deep_nested_option_metadata_is_bounded_and_versioned() {
 }
 
 #[test]
-fn version_two_metadata_remains_decodable() {
+fn only_current_metadata_is_decodable() {
     let metadata = Metadata {
         family: Family::Option,
         success: Scalar::I32,
@@ -181,12 +169,17 @@ fn version_two_metadata_remains_decodable() {
         error_fields: "",
     };
     let mut encoded = metadata.encode().unwrap();
-    encoded[0] = 2;
-    assert_eq!(Metadata::decode(&encoded), Some(metadata));
+    for version in 0..=u8::MAX {
+        encoded[0] = version;
+        assert_eq!(
+            Metadata::decode(&encoded),
+            (version == VERSION).then_some(metadata)
+        );
+    }
 }
 
 #[test]
-fn unit_result_metadata_is_version_four_only() {
+fn unit_result_metadata_requires_current_version() {
     let metadata = Metadata {
         family: Family::Result,
         success: Scalar::Unit,
@@ -207,13 +200,7 @@ fn unit_result_metadata_is_version_four_only() {
     }
     let mut v4 = encoded.clone();
     v4[0] = 4;
-    assert_eq!(
-        Metadata::decode(&v4),
-        Some(Metadata {
-            error_fields: "",
-            ..metadata
-        })
-    );
+    assert!(Metadata::decode(&v4).is_none());
     assert!(Metadata {
         family: Family::OptionalResult,
         ..metadata
@@ -369,7 +356,7 @@ fn derived_error_field_schema_round_trips_and_rejects_bad_offsets() {
     legacy_list[0] = 7;
     assert!(Metadata::decode(&legacy_list).is_none());
     legacy_list[0] = 8;
-    assert_eq!(Metadata::decode(&legacy_list), Some(list_metadata));
+    assert!(Metadata::decode(&legacy_list).is_none());
     let string_list_metadata = Metadata {
         error_fields: "code,8,4,0;values,27,8,4",
         size: 32,
@@ -379,10 +366,7 @@ fn derived_error_field_schema_round_trips_and_rejects_bad_offsets() {
     legacy_string_list[0] = 8;
     assert!(Metadata::decode(&legacy_string_list).is_none());
     legacy_string_list[0] = 9;
-    assert_eq!(
-        Metadata::decode(&legacy_string_list),
-        Some(string_list_metadata)
-    );
+    assert!(Metadata::decode(&legacy_string_list).is_none());
     for list_scalar in [
         Scalar::ListBool,
         Scalar::ListChar,
@@ -482,7 +466,7 @@ fn derived_error_field_schema_round_trips_and_rejects_bad_offsets() {
 }
 
 #[test]
-fn unit_enum_error_fields_require_v11_and_preserve_case_names() {
+fn unit_enum_error_fields_preserve_case_names() {
     let schema = "code,8,4,0;stage,223,8,4,Queued|InFlight|Done";
     let metadata = Metadata {
         family: Family::Result,
@@ -503,7 +487,7 @@ fn unit_enum_error_fields_require_v11_and_preserve_case_names() {
 
     let mut v11 = encoded.clone();
     v11[0] = 11;
-    assert_eq!(Metadata::decode(&v11), Some(metadata));
+    assert!(Metadata::decode(&v11).is_none());
     let mut old = encoded;
     old[0] = 10;
     assert!(Metadata::decode(&old).is_none());

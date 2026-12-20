@@ -850,8 +850,7 @@ setting, including operations that allocate. The alloc layer requires
 **Limits.** The core target has no host imports. Native file access is
 limited to explicitly mapped files. HTTP requires an explicit transport and
 destination grants. Inbound networking is unavailable. Components accept the
-[versioned scalar host imports](component-model-contract.md#host-imports-v1)
-and the legacy console subset.
+[versioned scalar host imports](component-model-contract.md#host-imports-v1) only.
 
 ## 14. Tests and formatting
 

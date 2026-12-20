@@ -924,9 +924,10 @@ mod tests {
     }
 
     #[test]
-    fn legacy_console_still_runs_but_unknown_versions_are_rejected() {
+    fn only_current_console_version_runs() {
         let options = RunOptions::default();
-        for name in ["memobits:console/console", "memobits:host/console@1.0.0"] {
+        {
+            let name = "memobits:host/console@1.0.0";
             let bytes = query_component(name);
             assert_eq!(
                 run(&bytes, "main", &options, &[HostCapability::ConsoleGranted]),
@@ -941,6 +942,15 @@ mod tests {
                 Err(RunError::UnsupportedImport { .. })
             ));
         }
+        assert!(matches!(
+            run(
+                &query_component("memobits:console/console"),
+                "main",
+                &options,
+                &[HostCapability::ConsoleGranted]
+            ),
+            Err(RunError::UnsupportedImport { .. })
+        ));
         for version in ["1.0.1", "2.0.0"] {
             let bad = query_component(&format!("memobits:host/console@{version}"));
             assert!(matches!(

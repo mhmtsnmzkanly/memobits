@@ -256,7 +256,7 @@ fn borrowed_string_results_have_a_versioned_source_parameter() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("version 8"));
+        .contains("unsupported package interface version"));
 
     let mut invalid_source = interface.clone();
     if let Some(ValueType::BorrowedStringOption { source_parameter }) =
@@ -268,7 +268,7 @@ fn borrowed_string_results_have_a_versioned_source_parameter() {
 }
 
 #[test]
-fn nested_borrowed_string_results_require_v9_and_have_depth_sized_storage() {
+fn nested_borrowed_string_results_have_depth_sized_storage() {
     let interface = PackageInterface::new(
         PackageIdentity {
             name: "borrowed_text".into(),
@@ -311,7 +311,7 @@ fn nested_borrowed_string_results_require_v9_and_have_depth_sized_storage() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("version 9"));
+        .contains("unsupported package interface version"));
 
     let mut excessive = interface;
     if let Some(ValueType::BorrowedStringOptionChain { depth, .. }) =
@@ -323,8 +323,8 @@ fn nested_borrowed_string_results_require_v9_and_have_depth_sized_storage() {
 }
 
 #[test]
-fn borrowed_string_record_results_require_v10_and_validate_the_field_path() {
-    let mut interface = PackageInterface::new_with_types(
+fn borrowed_string_record_results_validate_the_field_path() {
+    let interface = PackageInterface::new_with_types(
         PackageIdentity {
             name: "borrowed_text".into(),
             version: None,
@@ -369,9 +369,8 @@ fn borrowed_string_record_results_require_v10_and_validate_the_field_path() {
         vec![],
     )
     .unwrap();
-    interface.format_version = 10;
     interface.validate().unwrap();
-    assert_eq!(interface.format_version, 10);
+    assert_eq!(interface.format_version, FORMAT_VERSION);
     assert_eq!(
         PackageInterface::decode(&interface.encode().unwrap()).unwrap(),
         interface
@@ -382,7 +381,7 @@ fn borrowed_string_record_results_require_v10_and_validate_the_field_path() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("version 10"));
+        .contains("unsupported package interface version"));
 
     let mut invalid_path = interface.clone();
     if let Some(ValueType::BorrowedStringOptionRecord { field_path, .. }) =
@@ -447,8 +446,8 @@ fn interface_round_trips_and_is_byte_deterministic() {
 }
 
 #[test]
-fn version_two_unit_parameters_round_trip_and_version_one_remains_readable() {
-    let mut interface = PackageInterface::new(
+fn unit_parameters_round_trip_and_old_versions_fail() {
+    let interface = PackageInterface::new(
         PackageIdentity {
             name: "unit_api".into(),
             version: None,
@@ -466,17 +465,8 @@ fn version_two_unit_parameters_round_trip_and_version_one_remains_readable() {
         }],
     )
     .unwrap();
-    interface.format_version = 2;
-    assert_eq!(interface.format_version, 2);
     let encoded = interface.encode().unwrap();
     assert_eq!(PackageInterface::decode(&encoded).unwrap(), interface);
-
-    let mut legacy = sample();
-    legacy.format_version = 1;
-    assert_eq!(
-        PackageInterface::decode(&legacy.encode().unwrap()).unwrap(),
-        legacy
-    );
 
     let mut invalid_legacy = interface;
     invalid_legacy.format_version = 1;
@@ -484,7 +474,7 @@ fn version_two_unit_parameters_round_trip_and_version_one_remains_readable() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("version 2"));
+        .contains("unsupported package interface version"));
 
     let borrowed_unit = PackageInterface::new(
         PackageIdentity {
@@ -508,7 +498,7 @@ fn version_two_unit_parameters_round_trip_and_version_one_remains_readable() {
 }
 
 #[test]
-fn string_signatures_require_v3_and_owned_parameters() {
+fn string_signatures_owned_parameters() {
     let mut interface = PackageInterface::new(
         PackageIdentity {
             name: "text_api".into(),
@@ -555,9 +545,9 @@ fn string_signatures_require_v3_and_owned_parameters() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("version 3"));
+        .contains("unsupported package interface version"));
 
-    interface.format_version = 3;
+    interface.format_version = FORMAT_VERSION;
     interface.exports[0].alias = PACKAGE_RESERVE_EXPORT.into();
     assert!(interface
         .validate()
@@ -567,7 +557,7 @@ fn string_signatures_require_v3_and_owned_parameters() {
 }
 
 #[test]
-fn recursive_list_signatures_require_v4_and_valid_shapes() {
+fn recursive_list_signatures_valid_shapes() {
     let interface = PackageInterface::new(
         PackageIdentity {
             name: "collections".into(),
@@ -598,7 +588,7 @@ fn recursive_list_signatures_require_v4_and_valid_shapes() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("List signatures require package interface version 4"));
+        .contains("unsupported package interface version"));
 
     let borrowed = PackageInterface::new(
         interface.package.clone(),
@@ -740,7 +730,7 @@ fn record_interfaces_validate_canonical_layouts_and_type_references() {
 }
 
 #[test]
-fn fixed_array_signatures_require_v7_and_copy_canonical_inline_values() {
+fn fixed_array_signatures_copy_canonical_inline_values() {
     let array = ValueType::Array {
         element: Box::new(ValueType::I32),
         length: 3,
@@ -771,7 +761,7 @@ fn fixed_array_signatures_require_v7_and_copy_canonical_inline_values() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("version 7"));
+        .contains("unsupported package interface version"));
     assert!(PackageInterface::new(
         interface.package.clone(),
         vec![PackageExport {
@@ -927,7 +917,7 @@ fn enum_interfaces_validate_variant_layouts_and_owned_string_payloads() {
         .validate()
         .unwrap_err()
         .to_string()
-        .contains("enum signatures require package interface version 6"));
+        .contains("unsupported package interface version"));
 
     let mut bad_layout = enumeration;
     bad_layout.variants[1].fields[0].offset = 1;
@@ -1542,24 +1532,16 @@ fn failed_utf8_chunk_write_releases_the_new_block() {
 }
 
 #[test]
-fn frozen_scalar_interface_survives_each_supported_reader_version() {
+fn scalar_interface_requires_current_version() {
     // Deliberately omit fields added for aggregates and type exports. Using
     // today's serializer to construct the input would hide reader regressions.
     let fixture = r#"{"format_version":1,"package":{"name":"math","version":"1.2.3"},"exports":[{"alias":"add","target":"ops::add","signature":{"parameters":[{"access":"owned","ty":"i32"},{"access":"borrow","ty":"u32"}],"result":"i64"}}]}"#;
-    for version in 1..=12 {
-        let text = fixture.replacen(":1,", &format!(":{version},"), 1);
-        let decoded = PackageInterface::decode(text.as_bytes()).unwrap();
-        let mut expected = sample();
-        expected.format_version = version;
-        assert_eq!(decoded, expected);
-        let upgraded = PackageInterface::new(decoded.package, decoded.exports).unwrap();
-        assert_eq!(upgraded, sample());
-        assert_eq!(
-            PackageInterface::decode(&upgraded.encode().unwrap()).unwrap(),
-            upgraded
-        );
-    }
-    for invalid in [0, FORMAT_VERSION + 1] {
+    let current = fixture.replacen(":1,", &format!(":{FORMAT_VERSION},"), 1);
+    assert_eq!(
+        PackageInterface::decode(current.as_bytes()).unwrap(),
+        sample()
+    );
+    for invalid in (0..FORMAT_VERSION).chain([FORMAT_VERSION + 1]) {
         let text = fixture.replacen(":1,", &format!(":{invalid},"), 1);
         assert!(PackageInterface::decode(text.as_bytes()).is_err());
     }

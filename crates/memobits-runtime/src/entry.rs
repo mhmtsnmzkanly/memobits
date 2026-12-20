@@ -642,12 +642,10 @@ mod tests {
         );
         let mut version_two = valid.clone();
         version_two[0] = 2;
-        assert_eq!(
+        assert!(matches!(
             run(&attach(&version_two), ENTRY_EXPORT),
-            Ok(crate::RunValue::Outcome(EntryOutcome::Ok(
-                EntrySuccess::Bool(false)
-            )))
-        );
+            Err(RunError::EntryAbi(_))
+        ));
         assert!(matches!(
             run(&module, ENTRY_EXPORT),
             Err(RunError::Signature(_))

@@ -1,5 +1,4 @@
 //! Versioned, memory-independent Component imports shared by the compiler and runtime.
-pub const LEGACY_CONSOLE: &str = "memobits:console/console";
 pub const CONTRACT: &str = include_str!("../wit/host.wit");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,17 +127,6 @@ pub fn from_core(module: &str, name: &str) -> Option<&'static Operation> {
 }
 
 pub fn from_component(interface: &str, member: &str) -> Option<&'static Operation> {
-    if interface == LEGACY_CONSOLE {
-        if !matches!(
-            member,
-            "write-i32" | "read-scalar" | "write-scalar" | "console-granted"
-        ) {
-            return None;
-        }
-        return OPERATIONS
-            .iter()
-            .find(|op| op.module == crate::console::MODULE && op.member == member);
-    }
     OPERATIONS
         .iter()
         .find(|op| op.interface == interface && op.member == member)

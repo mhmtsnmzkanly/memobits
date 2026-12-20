@@ -212,8 +212,7 @@ the host consumes the value. Owned and multi-field payload cases remain gated.
 The builder imports only reachable members of the
 [WIT package](../../crates/memobits-host/wit/host.wit) `memobits:host@1.0.0`.
 The runner checks the exact interface version, member, scalar types and
-startup grant before instantiation. The older `memobits:console/console`
-accepts only write-i32, read-scalar, write-scalar and console-granted.
+startup grant before instantiation. Unversioned interfaces are rejected.
 Unknown versions fail even when only the patch number differs.
 
 | Interface | Operations in addition to the grant query |

@@ -6,8 +6,8 @@ use crate::layout::{
 use crate::model::{
     BundledDependency, Error, PackageEnum, PackageExport, PackageIdentity, PackageInterface,
     PackageType, PackageTypeExport, ParameterAccess, ValueType, BUNDLED_DEPENDENCY_SECTION,
-    BUNDLE_FORMAT_VERSION, FORMAT_VERSION, OLDEST_FORMAT_VERSION, PACKAGE_MEMORY_EXPORT,
-    PACKAGE_RELEASE_EXPORT, PACKAGE_RESERVE_EXPORT, SECTION,
+    BUNDLE_FORMAT_VERSION, FORMAT_VERSION, PACKAGE_MEMORY_EXPORT, PACKAGE_RELEASE_EXPORT,
+    PACKAGE_RESERVE_EXPORT, SECTION,
 };
 use std::collections::BTreeSet;
 
@@ -49,7 +49,7 @@ impl PackageInterface {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if !(OLDEST_FORMAT_VERSION..=FORMAT_VERSION).contains(&self.format_version) {
+        if self.format_version != FORMAT_VERSION {
             return Err(Error::Invalid(format!(
                 "unsupported package interface version {}; supported version is {FORMAT_VERSION}",
                 self.format_version
@@ -58,153 +58,6 @@ impl PackageInterface {
         if self.package.name.trim().is_empty() {
             return Err(Error::Invalid(
                 "package interface has an empty package name".into(),
-            ));
-        }
-        if self.format_version < 5
-            && (!self.types.is_empty()
-                || !self.type_exports.is_empty()
-                || self.exports.iter().any(|export| {
-                    export
-                        .signature
-                        .result
-                        .as_ref()
-                        .is_some_and(ValueType::contains_record)
-                        || export
-                            .signature
-                            .parameters
-                            .iter()
-                            .any(|parameter| parameter.ty.contains_record())
-                }))
-        {
-            return Err(Error::Invalid(
-                "record signatures require package interface version 5".into(),
-            ));
-        }
-        if self.format_version < 6
-            && (!self.enums.is_empty()
-                || self.type_exports.iter().any(|export| {
-                    self.enums.iter().any(|enumeration| {
-                        format!("{}::{}", enumeration.module, enumeration.name) == export.target
-                            || enumeration.module.is_empty() && enumeration.name == export.target
-                    })
-                })
-                || self.exports.iter().any(|export| {
-                    export
-                        .signature
-                        .result
-                        .as_ref()
-                        .is_some_and(ValueType::contains_enum)
-                        || export
-                            .signature
-                            .parameters
-                            .iter()
-                            .any(|parameter| parameter.ty.contains_enum())
-                }))
-        {
-            return Err(Error::Invalid(
-                "enum signatures require package interface version 6".into(),
-            ));
-        }
-        if self.format_version < 7
-            && (self
-                .types
-                .iter()
-                .any(|record| record.fields.iter().any(|field| field.ty.contains_array()))
-                || self.enums.iter().any(|enumeration| {
-                    enumeration
-                        .variants
-                        .iter()
-                        .flat_map(|variant| &variant.fields)
-                        .any(|field| field.ty.contains_array())
-                })
-                || self.exports.iter().any(|export| {
-                    export
-                        .signature
-                        .result
-                        .as_ref()
-                        .is_some_and(ValueType::contains_array)
-                        || export
-                            .signature
-                            .parameters
-                            .iter()
-                            .any(|parameter| parameter.ty.contains_array())
-                }))
-        {
-            return Err(Error::Invalid(
-                "array signatures require package interface version 7".into(),
-            ));
-        }
-        if self.format_version < 8
-            && self.exports.iter().any(|export| {
-                export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOption { .. }))
-            })
-        {
-            return Err(Error::Invalid(
-                "borrowed String results require package interface version 8".into(),
-            ));
-        }
-        if self.format_version < 9
-            && self.exports.iter().any(|export| {
-                export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionChain { .. }))
-            })
-        {
-            return Err(Error::Invalid(
-                "nested borrowed String results require package interface version 9".into(),
-            ));
-        }
-        if self.format_version < 10
-            && (self.exports.iter().any(|export| {
-                export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionRecord { .. }))
-                    || export.signature.parameters.iter().any(|parameter| {
-                        matches!(parameter.ty, ValueType::BorrowedStringOptionField { .. })
-                    })
-            }) || self.types.iter().any(|record| {
-                record
-                    .fields
-                    .iter()
-                    .any(|field| matches!(field.ty, ValueType::BorrowedStringOptionField { .. }))
-            }))
-        {
-            return Err(Error::Invalid(
-                "borrowed String record results require package interface version 10".into(),
-            ));
-        }
-        if self.format_version < 11
-            && self.exports.iter().any(|export| {
-                export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionArray { .. }))
-            })
-        {
-            return Err(Error::Invalid(
-                "borrowed String array results require package interface version 11".into(),
-            ));
-        }
-        if self.format_version < 12
-            && self.exports.iter().any(|export| {
-                export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionEnum { .. }))
-            })
-        {
-            return Err(Error::Invalid(
-                "borrowed String enum results require package interface version 12".into(),
             ));
         }
         if self
@@ -251,49 +104,6 @@ impl PackageInterface {
                     "package export alias '{}' is reserved for package ABI adaptation",
                     export.alias
                 )));
-            }
-            if self.format_version < 2
-                && export
-                    .signature
-                    .parameters
-                    .iter()
-                    .any(|parameter| parameter.ty == ValueType::Unit)
-            {
-                return Err(Error::Invalid(
-                    "empty-tuple parameters require package interface version 2".into(),
-                ));
-            }
-            if self.format_version < 3
-                && (export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(ValueType::contains_string)
-                    || export
-                        .signature
-                        .parameters
-                        .iter()
-                        .any(|parameter| parameter.ty.contains_string()))
-            {
-                return Err(Error::Invalid(
-                    "String signatures require package interface version 3".into(),
-                ));
-            }
-            if self.format_version < 4
-                && (export
-                    .signature
-                    .result
-                    .as_ref()
-                    .is_some_and(ValueType::contains_list)
-                    || export
-                        .signature
-                        .parameters
-                        .iter()
-                        .any(|parameter| parameter.ty.contains_list()))
-            {
-                return Err(Error::Invalid(
-                    "List signatures require package interface version 4".into(),
-                ));
             }
             if export
                 .signature
@@ -689,24 +499,6 @@ impl PackageInterface {
                     "invalid or duplicate package type export alias {:?}",
                     export.alias
                 )));
-            }
-        }
-        for export in &self.exports {
-            if (export
-                .signature
-                .result
-                .as_ref()
-                .is_some_and(|ty| ty.contains_enum())
-                || export
-                    .signature
-                    .parameters
-                    .iter()
-                    .any(|parameter| parameter.ty.contains_enum()))
-                && self.format_version < 6
-            {
-                return Err(Error::Invalid(
-                    "enum signatures require package interface version 6".into(),
-                ));
             }
         }
         let enum_type_exports = self.type_exports.iter().filter(|export| {
