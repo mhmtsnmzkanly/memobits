@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K1. A planned feature needs an
+Work in order from G through L. Start with K2. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -76,7 +76,7 @@ engine callbacks. Do not embed guest source to implement a host API.
 
 | Work | Scope and acceptance |
 | --- | --- |
-| K1 | Version the provider contract. Keep the postcard header, JSON locator and ABI sections separate. Distinguish requested access from actual grants. |
+| K1 ✓ | [Native provider v1](language/artifact-header.md#native-provider-v1) checks startup grants, dependency identities, locator integrity and transitive access. |
 | K2 | Design `host::` resolution and compatibility with `extern fn`. Diagnose unavailable required services for the selected target. |
 | K3 | Define stdout, stderr, raw bytes, flushing, terminal detection and exit codes. Preserve a way to display development results. |
 | K4 | Expose arguments and explicitly allowed environment variables. Specify encoding and missing values. |
@@ -93,11 +93,7 @@ Apply K12 checks as each service lands. A missing required grant prevents
 startup. An optional denial returns the declared error through the guest
 API. A direct unauthorized import must never perform I/O.
 
-For K1, test the [artifact contract](language/artifact-header.md) with
-missing and modified locators, dependency identity mismatches and denied
-transitive requests. Keep permission requests in the header and grants
-fixed at startup. Evaluate a read-only capability query for optional
-services. For K8, use an in-memory HTTP router and scripted requests to
+For K8, use an in-memory HTTP router and scripted requests to
 test parsing, middleware and error responses independently of transport.
 An inbound server would need a separate capability decision.
 

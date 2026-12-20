@@ -38,3 +38,74 @@ pub enum HostCapability {
     /// is consumed. Bytes are not validated as UTF-8.
     ConsoleReadLineInto,
 }
+
+/// The native provider API evolves independently of the artifact codec.
+pub const PROVIDER_VERSION: u16 = 1;
+
+/// Immutable for the lifetime of a run. Only requested services may be linked.
+#[derive(Debug, Clone, Copy)]
+pub struct Grants {
+    console: Option<bool>,
+}
+
+impl Grants {
+    pub fn negotiate(
+        version: u16,
+        required: &[String],
+        optional: &[String],
+        allow_console: bool,
+    ) -> Result<Self, String> {
+        if version != PROVIDER_VERSION {
+            return Err(format!("unsupported host provider version {version}"));
+        }
+        for name in required {
+            if name != "console" || !allow_console {
+                return Err(format!(
+                    "missing required capability '{name}'; grant with --allow {name}"
+                ));
+            }
+        }
+        let requested = required
+            .iter()
+            .chain(optional)
+            .any(|name| name == "console");
+        Ok(Self {
+            console: requested.then_some(allow_console),
+        })
+    }
+
+    pub fn granted(&self, name: &str) -> bool {
+        name == "console" && self.console == Some(true)
+    }
+
+    pub fn imports(&self) -> &'static [HostCapability] {
+        match self.console {
+            None => &[],
+            Some(false) => &[HostCapability::ConsoleDenied],
+            Some(true) => console::GRANTS,
+        }
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn startup_intersects_requests_with_available_grants() {
+        let console = ["console".into()];
+        assert!(Grants::negotiate(2, &[], &console, true).is_err());
+        assert!(Grants::negotiate(1, &console, &[], false).is_err());
+        assert!(Grants::negotiate(1, &["unknown".into()], &[], true).is_err());
+        let unused = Grants::negotiate(1, &[], &[], true).unwrap();
+        assert!(!unused.granted("console"));
+        assert!(unused.imports().is_empty());
+        let denied = Grants::negotiate(1, &[], &console, false).unwrap();
+        assert!(!denied.granted("console"));
+        assert_eq!(denied.imports(), &[HostCapability::ConsoleDenied]);
+        let allowed = Grants::negotiate(1, &[], &console, true).unwrap();
+        assert!(allowed.granted("console"));
+        assert!(!allowed.granted("unknown"));
+        assert_eq!(allowed.imports(), console::GRANTS);
+    }
+}

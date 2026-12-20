@@ -47,25 +47,9 @@ pub fn resolve(
     optional: &[String],
     granted: bool,
 ) -> LoadResult<Vec<HostCapability>> {
-    for name in required {
-        if name != "console" || !granted {
-            return Err(LoadError::usage(format!(
-                "missing required capability '{name}'; grant with --allow {name}"
-            )));
-        }
-    }
-    if !granted && optional.iter().any(|name| name == "console") {
-        return Ok(vec![HostCapability::ConsoleDenied]);
-    }
-    if !granted
-        || !required
-            .iter()
-            .chain(optional)
-            .any(|name| name == "console")
-    {
-        return Ok(vec![]);
-    }
-    Ok(memobits_host::console::GRANTS.to_vec())
+    memobits_host::Grants::negotiate(1, required, optional, granted)
+        .map(|snapshot| snapshot.imports().to_vec())
+        .map_err(LoadError::usage)
 }
 pub fn display_run_value(value: memobits_runtime::RunValue) -> String {
     use memobits_runtime::RunValue;
@@ -375,8 +359,23 @@ pub fn verify_linked(
         .map(|dep| (format!("memobits:package:{}", dep.key()), dep.sha256))
         .collect();
     for dep in linked {
-        if external {
-            if let Some(child) = Header::read(&dep.wasm).map_err(metadata_error)? {
+        let Some(record) = expected
+            .remove(&dep.module)
+            .filter(|d| d.sha256 == digest(&dep.wasm))
+        else {
+            return Err(LoadError::export(format!(
+                "dependency identity or SHA-256 mismatch for '{}'",
+                dep.module
+            )));
+        };
+        if let Some(child) = Header::read(&dep.wasm).map_err(metadata_error)? {
+            if child.kind != Kind::Library || child.package != record.package {
+                return Err(LoadError::export(format!(
+                    "dependency header identity mismatch for '{}'",
+                    dep.module
+                )));
+            }
+            if external {
                 let bundled = memobits_package_abi::bundled_dependencies(&dep.wasm)
                     .map_err(metadata_error)?;
                 verify_linked(&child, &bundled, false)?;
@@ -389,15 +388,6 @@ pub fn verify_linked(
                     }
                 }
             }
-        }
-        if !expected
-            .remove(&dep.module)
-            .is_some_and(|d| d.sha256 == digest(&dep.wasm))
-        {
-            return Err(LoadError::export(format!(
-                "dependency identity or SHA-256 mismatch for '{}'",
-                dep.module
-            )));
         }
     }
     if let Some((module, _)) = expected.first_key_value() {

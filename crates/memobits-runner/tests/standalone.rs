@@ -97,3 +97,154 @@ fn standalone_checks_the_envelope_and_denied_imports_cannot_do_io() {
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+fn library(name: &str) -> Header {
+    Header {
+        package: PackageIdentity {
+            name: name.into(),
+            version: None,
+        },
+        host: "cli".into(),
+        entry: None,
+        kind: Kind::Library,
+        allocator: Allocator::Growable,
+        stack_size: 4096,
+        dependencies: vec![],
+        required: vec![],
+        optional: vec![],
+    }
+}
+
+fn link(
+    parent: &mut Header,
+    child: &Header,
+    external: bool,
+) -> memobits_package_abi::BundledDependency {
+    use memobits_package_abi::artifact::{digest, Dependency};
+    let wasm = child.append(b"\0asm\x01\0\0\0").unwrap();
+    parent.dependencies = vec![Dependency {
+        package: library("child").package,
+        sha256: digest(&wasm),
+        external,
+    }];
+    memobits_package_abi::BundledDependency {
+        module: "memobits:package:child".into(),
+        exports: vec![],
+        wasm,
+    }
+}
+
+#[test]
+fn a_matching_digest_cannot_substitute_a_different_package() {
+    use memobits_runner::verify_linked;
+    for external in [false, true] {
+        let mut parent = library("root");
+        let dep = link(&mut parent, &library("other"), external);
+        assert!(verify_linked(&parent, &[dep], external)
+            .unwrap_err()
+            .to_string()
+            .contains("identity"));
+        let mut child = library("child");
+        let dep = link(&mut parent, &child, external);
+        verify_linked(&parent, &[dep], external).unwrap();
+        child.required.push("console".into());
+        let dep = link(&mut parent, &child, external);
+        // A dual-purpose application can export a pure function.
+        verify_linked(&parent, &[dep], external).unwrap();
+    }
+}
+
+#[test]
+fn external_locator_must_be_present_and_match_the_artifact() {
+    let dir = std::env::temp_dir().join(format!("mb-runner-locator-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("guest.wasm");
+    let locator = file.with_extension("json");
+    let mut root = library("root");
+    link(&mut root, &library("child"), true);
+    let wasm = root.append(b"\0asm\x01\0\0\0").unwrap();
+    assert!(memobits_runner::verify(&file, &wasm, &root).is_err());
+    let json = root.locator_json("guest.wasm", &wasm).unwrap();
+    fs::write(&locator, &json).unwrap();
+    memobits_runner::verify(&file, &wasm, &root).unwrap();
+    fs::write(
+        &locator,
+        String::from_utf8(json).unwrap().replace("child", "other"),
+    )
+    .unwrap();
+    assert!(memobits_runner::verify(&file, &wasm, &root).is_err());
+    fs::remove_file(locator).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+fn console_package(header: Option<&Header>) -> Vec<u8> {
+    use memobits_package_abi::{
+        append_bundled_dependency, FunctionSignature, PackageExport, PackageInterface, ValueType,
+    };
+    let child = wat::parse_str(
+        r#"(module
+      (import "memobits:console" "console_granted" (func $query (result i32)))
+      (func (export "answer") (result i32) call $query))"#,
+    )
+    .unwrap();
+    let api = PackageInterface::new(
+        library("child").package,
+        vec![PackageExport {
+            alias: "answer".into(),
+            target: "api::answer".into(),
+            signature: FunctionSignature {
+                parameters: vec![],
+                result: Some(ValueType::I32),
+            },
+        }],
+    )
+    .unwrap();
+    let mut child = api.append_to_wasm(&child).unwrap();
+    if let Some(h) = header {
+        child = h.append(&child).unwrap();
+    }
+    let root = wat::parse_str(
+        r#"(module
+      (import "memobits:package:child" "answer" (func $answer (result i32)))
+      (func (export "main") (result i32) call $answer))"#,
+    )
+    .unwrap();
+    append_bundled_dependency(&root, "memobits:package:child", &["answer".into()], &child).unwrap()
+}
+
+#[test]
+fn linked_console_imports_obey_both_library_requests_and_startup_grants() {
+    use memobits_runtime::{run_with_capabilities, RunOptions, RunValue};
+    for engine in [
+        run_with_capabilities
+            as fn(
+                &[u8],
+                &str,
+                &RunOptions,
+                &[memobits_host::HostCapability],
+            ) -> Result<RunValue, memobits_runtime::RunError>,
+        #[cfg(feature = "wasmtime")]
+        memobits_runtime::exec_with_capabilities,
+    ] {
+        let mut child = library("child");
+        let call = |header: Option<&Header>, caps: &[memobits_host::HostCapability]| {
+            engine(
+                &console_package(header),
+                "main",
+                &RunOptions::default(),
+                caps,
+            )
+        };
+        let allowed = memobits_host::console::GRANTS;
+        let denied = &[memobits_host::HostCapability::ConsoleDenied];
+        assert!(call(None, allowed).is_err());
+        assert!(call(Some(&child), allowed).is_err());
+        child.required.push("console".into());
+        assert!(call(Some(&child), denied).is_err());
+        assert_eq!(call(Some(&child), allowed), Ok(RunValue::I32(1)));
+        std::mem::swap(&mut child.required, &mut child.optional);
+        assert!(call(Some(&child), &[]).is_err());
+        assert_eq!(call(Some(&child), denied), Ok(RunValue::I32(0)));
+        assert_eq!(call(Some(&child), allowed), Ok(RunValue::I32(1)));
+    }
+}

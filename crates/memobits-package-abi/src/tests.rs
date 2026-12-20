@@ -1167,6 +1167,31 @@ fn bundled_dependencies_round_trip_and_reject_duplicate_modules() {
         .section(&code);
     let dependency = interface.append_to_wasm(&dependency.finish()).unwrap();
     let root = b"\0asm\x01\0\0\0";
+    let forged = artifact::Header {
+        package: PackageIdentity {
+            name: "other".into(),
+            version: None,
+        },
+        kind: artifact::Kind::Library,
+        host: "cli".into(),
+        entry: None,
+        allocator: artifact::Allocator::Growable,
+        stack_size: 4096,
+        required: vec![],
+        optional: vec![],
+        dependencies: vec![],
+    }
+    .append(&dependency)
+    .unwrap();
+    assert!(append_bundled_dependency(
+        root,
+        "memobits:package:codec@1",
+        &["identity".into()],
+        &forged
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("header identity"));
     let bundled = append_bundled_dependency(
         root,
         "memobits:package:codec@1",

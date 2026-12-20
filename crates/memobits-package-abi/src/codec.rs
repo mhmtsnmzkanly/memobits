@@ -999,13 +999,7 @@ pub fn append_bundled_dependency(
     if wasm.get(..8) != Some(b"\0asm\x01\0\0\0") {
         return Err(Error::Invalid("invalid root core Wasm header".into()));
     }
-    let interface = PackageInterface::from_wasm(dependency)?;
-    interface.validate_wasm(dependency)?;
-    if module != package_module_name(&interface.package) {
-        return Err(Error::Invalid(format!(
-            "bundled module name '{module}' does not match package identity"
-        )));
-    }
+    let interface = linked_interface(module, dependency)?;
     let mut exports = exports.to_vec();
     exports.sort();
     if exports.windows(2).any(|pair| pair[0] == pair[1])
@@ -1096,13 +1090,7 @@ pub fn bundled_dependencies(wasm: &[u8]) -> Result<Vec<BundledDependency>, Error
                 "trailing bytes in bundled dependency section".into(),
             ));
         }
-        let interface = PackageInterface::from_wasm(dependency_wasm)?;
-        interface.validate_wasm(dependency_wasm)?;
-        if module != package_module_name(&interface.package) {
-            return Err(Error::Invalid(format!(
-                "bundled module name '{module}' does not match package identity"
-            )));
-        }
+        let interface = linked_interface(&module, dependency_wasm)?;
         if exports.iter().any(|alias| {
             !interface
                 .exports
@@ -1121,6 +1109,24 @@ pub fn bundled_dependencies(wasm: &[u8]) -> Result<Vec<BundledDependency>, Error
     }
     dependencies.sort_by(|left, right| left.module.cmp(&right.module));
     Ok(dependencies)
+}
+
+fn linked_interface(module: &str, wasm: &[u8]) -> Result<PackageInterface, Error> {
+    let interface = PackageInterface::from_wasm(wasm)?;
+    interface.validate_wasm(wasm)?;
+    if module != package_module_name(&interface.package) {
+        return Err(Error::Invalid(format!(
+            "bundled module name '{module}' does not match package identity"
+        )));
+    }
+    if let Some(header) = crate::artifact::Header::read(wasm)? {
+        if header.kind != crate::artifact::Kind::Library || header.package != interface.package {
+            return Err(Error::Invalid(format!(
+                "dependency header identity mismatch for '{module}'"
+            )));
+        }
+    }
+    Ok(interface)
 }
 
 fn package_module_name(package: &PackageIdentity) -> String {

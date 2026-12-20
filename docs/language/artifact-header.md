@@ -75,3 +75,33 @@ module digest. The loader must validate Wasm, check actual dependency
 bytes, reject path substitutions and apply permission checks before
 instantiation. Hashes alone establish no publisher identity. A requested
 capability needs a separate runner grant. Grants are fixed at startup.
+
+## Native provider v1
+
+The [native provider](../../crates/memobits-host/src/lib.rs) negotiates
+version 1 with the runner before linking. An unsupported provider version
+fails at startup. The provider version is independent of the postcard,
+locator and package ABI versions. No extra bytes are added to old modules.
+
+| Console request | Runner allows console | Runner denies console |
+| --- | --- | --- |
+| Absent | No imports | No imports |
+| Required | Console available | Startup fails |
+| Optional | Console available | Query returns false and direct I/O traps |
+
+The runner keeps the negotiated snapshot for one execution. A read-only
+`Grants::granted` query lets an embedder inspect the decision. The existing
+`Permission::console()` exposes the same decision to guest code. Keep this
+typed query so a program cannot enumerate unrelated provider configuration.
+Generated optional wrappers return a permission error before attempting I/O.
+
+Check each linked record against the dependency bytes. A library header,
+when present, must agree with its package identity and kind. A dual-purpose
+project can carry application requests even when the library has no host
+imports. Those requests grant nothing. Before any linked module starts,
+both engines check every dependency importing console against its own CLI
+library header and the root's effective policy. Missing declarations and
+missing required grants fail. An optional import can use the root's denied
+stubs only when the root requested console. Older libraries without headers
+remain usable for host-independent code. See the
+[runner tests](../../crates/memobits-runner/tests/standalone.rs).

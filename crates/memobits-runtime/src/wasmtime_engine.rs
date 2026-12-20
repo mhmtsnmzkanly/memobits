@@ -290,6 +290,14 @@ fn instantiate_package_dependencies(
                 .map_err(|error| RunError::Validate(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    for (dependency, module) in &pending {
+        if module
+            .imports()
+            .any(|import| import.module() == console::MODULE)
+        {
+            check_dependency_console(dependency, capabilities)?;
+        }
+    }
     let known_exports = dependencies
         .iter()
         .map(|dependency| {

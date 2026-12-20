@@ -503,6 +503,33 @@ pub fn run_with_capabilities(
     }
 }
 
+// Check the whole linked set before any package start function can run.
+// A library built from an application can carry unused application requests.
+fn check_dependency_console(
+    dependency: &memobits_package_abi::BundledDependency,
+    capabilities: &[HostCapability],
+) -> Result<(), RunError> {
+    use memobits_package_abi::artifact::{Header, Kind};
+    let header =
+        Header::read(&dependency.wasm).map_err(|error| RunError::Validate(error.to_string()))?;
+    if let Some(h) = header {
+        let required = h.required.iter().any(|name| name == "console");
+        let optional = h.optional.iter().any(|name| name == "console");
+        let granted = capabilities.contains(&HostCapability::ConsoleGranted);
+        let denied = capabilities.contains(&HostCapability::ConsoleDenied);
+        if h.kind == Kind::Library
+            && h.host == "cli"
+            && ((required && granted) || (optional && (granted || denied)))
+        {
+            return Ok(());
+        }
+    }
+    Err(RunError::Validate(format!(
+        "console import in '{}' requires a matching library request and root console policy",
+        dependency.module
+    )))
+}
+
 fn instantiate_package_dependencies(
     engine: &Engine,
     store: &mut Store<()>,
@@ -518,6 +545,14 @@ fn instantiate_package_dependencies(
                 .map_err(|error| RunError::Validate(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    for (dependency, module) in &pending {
+        if module
+            .imports()
+            .any(|import| import.module() == console::MODULE)
+        {
+            check_dependency_console(dependency, capabilities)?;
+        }
+    }
     let known_exports = dependencies
         .iter()
         .map(|dependency| {
