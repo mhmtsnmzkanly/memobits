@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Verify L2 in CI and continue with L3. A planned feature needs an
+Work in order from G through L. Verify L2 in CI and continue with L4. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -102,8 +102,8 @@ needs a separate capability decision.
   diagnostics, package metadata, CLI behavior and supported Wasm boundaries.
 - [ ] L2 · Verify [upgrade fixtures](compatibility.md#upgrade-fixtures), malformed input, repeated calls,
   resource caps and cross-engine parity on each supported platform.
-- [ ] L3 · Rebuild from a clean checkout. Run installation, examples,
-  Masterclass and release smoke tests. Publish supported targets and limits.
+- [x] L3 · [Clean release builds and installation](compatibility.md#supported-targets-and-installation), examples,
+  Masterclass and release smoke tests. Check both default and light binaries.
 - [ ] L4 · Select one workload per uncovered risk. Start with a shared
   HTTP source package and multiple consumers, a fixed-memory solver and
   a seeded VM with allocation invariants. Compare deterministic transcripts

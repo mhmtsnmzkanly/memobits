@@ -11,6 +11,10 @@ where mutation is legal and how a host grants console access.
 5. [Diagnose failures](#5-diagnose-failures)
 6. [Trace a compiler change](#6-trace-a-compiler-change)
 
+For a release installation, follow the [platform guide](../compatibility.md#supported-targets-and-installation).
+Use binaries from the same build and check the numeric example before
+running the tutorial. The light build supports interpreter steps only.
+
 ## 1. Trace a working program
 
 Start in the repository root with Rust and Cargo installed. Use the same

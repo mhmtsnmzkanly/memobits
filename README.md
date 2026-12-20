@@ -7,6 +7,9 @@ describes supported source, CLI and artifact boundaries before 1.0.
 
 ## Usage
 
+See [supported platforms and installation](docs/compatibility.md#supported-targets-and-installation)
+for optimized builds, the standalone runner and interpreter-only installs.
+
 From a checkout with Rust and Cargo installed, build the CLI and run a
 small program. The program adds two integers and prints `Result: Ok(i32(42))`.
 
@@ -85,7 +88,7 @@ and the tests that check their output.
 | `memobits-wasm` | Wasm emission |
 | `memobits-entry-abi` | Private metadata format for Wasm outcome entries |
 | `memobits-package-abi` | Private package interface metadata for Wasm dependencies |
-| `memobits-host` | Native console provider and physical capability signatures for the runner |
+| `memobits-host` | Native providers, startup grants and versioned WIT host mappings |
 | `memobits-runtime` | Wasmi and Wasmtime execution, import validation and engine bindings |
 | `memobits-runner` | Shared artifact loader and standalone `mb-runtime run` and `exec` |
 | `memobits-cli` | The `mb` command |

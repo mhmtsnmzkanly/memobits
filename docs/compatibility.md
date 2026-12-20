@@ -63,3 +63,53 @@ fuel exhaustion, denial, corrupt headers and repeated execution on each
 enabled engine. The [platform matrix](../.github/workflows/full-ci.yml)
 runs these in the default workspace suite and repeats the standalone
 checks with the interpreter-only build.
+
+## Supported targets and installation
+
+These are the native compiler and runner targets in the
+[release matrix](../.github/workflows/release-ci.yml). Each builds
+`mb` and `mb-runtime` in default and light configurations.
+
+| Platform | Rust target | Installed files |
+| --- | --- | --- |
+| Linux x86-64 with glibc | `x86_64-unknown-linux-gnu` | `mb`, `mb-runtime` |
+| Windows x86-64 with MSVC | `x86_64-pc-windows-msvc` | `mb.exe`, `mb-runtime.exe` |
+| macOS on Apple Silicon | `aarch64-apple-darwin` | `mb`, `mb-runtime` |
+
+Use a clean checkout, stable Rust and the checked-in lockfile. Build on
+the destination platform. The following commands use Bash and a user-owned
+installation directory on Linux or macOS.
+
+```sh
+cargo build --locked --release -p memobits-cli -p memobits-runner
+bash .github/scripts/cli-smoke.sh release default
+mkdir -p "$HOME/.local/bin"
+install -m755 target/release/mb target/release/mb-runtime "$HOME/.local/bin/"
+export PATH="$HOME/.local/bin:$PATH"
+mb build --project examples/topics/numeric/project.toml --output target/numeric.wasm
+mb-runtime run target/numeric.wasm
+mb-runtime exec target/numeric.wasm
+```
+
+Each numeric invocation prints `Result: Ok(i32(42))`. On Windows copy
+both executables from `target/release` to a directory on the user PATH.
+Run the smoke script in Git Bash with `RUNNER_OS=Windows`.
+
+For an interpreter-only installation, build the light pair before copying.
+This replaces the default pair in the build directory.
+
+```sh
+cargo build --locked --release -p memobits-cli -p memobits-runner --no-default-features
+bash .github/scripts/cli-smoke.sh release light
+```
+
+The light pair runs core Wasm with Wasmi. It cannot execute Components
+or use `exec`. The default pair also supports Wasmtime. Both enforce
+startup grants. Install both binaries from one build. Ship required
+dependencies and locators with the application. Neither configuration
+includes an HTTP transport or a browser runtime.
+
+Before distribution, run the [documented examples and Masterclass checks](compiler/verification.md#regression-corpus)
+on a clean checkout. Verify the installed commands outside the build tree.
+A green native matrix does not imply support for other operating systems,
+architectures, arbitrary Wasm imports or a WASI command world.
