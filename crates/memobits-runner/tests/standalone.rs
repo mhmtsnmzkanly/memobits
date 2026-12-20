@@ -570,3 +570,98 @@ fn http_exchanges_are_per_execution_and_cancelled_on_traps() {
         }
     }
 }
+
+#[test]
+fn every_provider_distinguishes_absence_from_denied_raw_calls() {
+    use memobits_host::{
+        inputs::{Access, Inputs},
+        samples::Samples,
+        Host, HostCapability,
+    };
+    use memobits_runtime::{run_with_host, RunError, RunOptions, RunValue};
+    let denied = Host {
+        capabilities: vec![HostCapability::ConsoleDenied],
+        inputs: Inputs {
+            args: Access::Denied,
+            env: Access::Denied,
+            reads: Access::Denied,
+            writes: Access::Denied,
+            http: Access::Denied,
+        },
+        samples: Samples::native(Some(false), Some(false), Some(false)),
+        custom: Access::Denied,
+    };
+    for (service, operation, arity, result) in [
+        ("console", "read_scalar", 0, "i32"),
+        ("console", "write_i32", 1, ""),
+        ("console", "write_scalar", 1, ""),
+        ("console", "write_str", 2, ""),
+        ("console", "write_error", 2, ""),
+        ("console", "write_byte", 1, ""),
+        ("console", "write_bytes", 2, "i32"),
+        ("console", "flush", 1, ""),
+        ("console", "is_terminal", 1, "i32"),
+        ("console", "read_line_len", 0, "i32"),
+        ("console", "read_line_copy", 2, ""),
+        ("console", "read_into", 2, "i32"),
+        ("console", "read_line_into", 2, "i32"),
+        ("args", "count", 0, "i32"),
+        ("args", "get_len", 1, "i32"),
+        ("args", "get_copy", 3, ""),
+        ("env", "get_copy", 4, ""),
+        ("fs_read", "get_copy", 4, ""),
+        ("env", "get_len", 2, "i32"),
+        ("fs_read", "get_len", 2, "i32"),
+        ("fs_write", "create", 4, "i32"),
+        ("wall", "unix_ms", 0, "i64"),
+        ("monotonic", "elapsed_ns", 0, "i64"),
+        ("random", "next_u32", 0, "i32"),
+        ("custom", "compute", 1, "i32"),
+        ("http", "start", 1, "i32"),
+        ("http", "poll", 1, "i32"),
+        ("http", "close", 1, "i32"),
+        ("http", "body_len", 1, "i32"),
+        ("http", "body_copy", 3, ""),
+    ] {
+        let query = if service == "console" {
+            "console_granted"
+        } else {
+            "granted"
+        };
+        // Invalid pointers ensure denial precedes any access to guest memory.
+        let params = "(param i32) ".repeat(arity);
+        let args = "i32.const -1 ".repeat(arity);
+        let wasm = wat::parse_str(format!(
+            r#"(module
+            (import "memobits:{service}" "{query}" (func $query (result i32)))
+            (import "memobits:{service}" "{operation}" (func $op {params} (result {result})))
+            (func (export "check") (result i32) call $query call $query i32.or)
+            (func (export "raw") (result {result}) {args} call $op))"#
+        ))
+        .unwrap();
+        for engine in [
+            run_with_host as fn(&[u8], &str, &RunOptions, &Host) -> Result<RunValue, RunError>,
+            #[cfg(feature = "wasmtime")]
+            memobits_runtime::exec_with_host,
+        ] {
+            let run = |entry, host: &Host| engine(&wasm, entry, &RunOptions::default(), host);
+            assert!(
+                matches!(
+                    run("check", &Host::default()),
+                    Err(RunError::UnsupportedImport { .. })
+                ),
+                "{service}.{operation}"
+            );
+            assert_eq!(
+                run("check", &denied),
+                Ok(RunValue::I32(0)),
+                "{service}.{operation}"
+            );
+            let error = run("raw", &denied).unwrap_err();
+            assert!(
+                error.to_string().contains("permission denied"),
+                "{service}.{operation}: {error}"
+            );
+        }
+    }
+}

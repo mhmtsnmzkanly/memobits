@@ -23,6 +23,31 @@ async function check(engine) {
         await page.waitForSelector("#log[data-state]");
         assert.equal(await page.locator("#log").textContent(),
             [1, 2, 3].map(i => `Host i32: 42\nFrame ${i} returned 42\n`).join(""));
+        const raw = await page.evaluate(async () => {
+            const {launch} = await import("./host.mjs");
+            // (module (import "memobits:custom" "input" (func (result i32)))
+            //         (export "main" (func 0)))
+            const bytes = new Uint8Array([
+                0, 97, 115, 109, 1, 0, 0, 0,
+                1, 5, 1, 96, 0, 1, 127,
+                2, 25, 1, 15, ...new TextEncoder().encode("memobits:custom"),
+                5, ...new TextEncoder().encode("input"), 0, 0,
+                7, 8, 1, 4, 109, 97, 105, 110, 0, 0,
+            ]);
+            const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+            const sha256 = Array.from(hash, n => n.toString(16).padStart(2, "0")).join("");
+            let calls = 0;
+            const custom = {input: () => ++calls};
+            const meta = {required: [], optional: ["custom"], sha256};
+            const denied = await launch(bytes, meta, {allow: [], custom});
+            const granted = await launch(bytes, meta, {allow: ["custom"], custom});
+            try {
+                denied();
+            } catch (error) {
+                return [error.message, calls, granted(), granted()];
+            }
+        });
+        assert.deepEqual(raw, ["denied custom", 0, 1, 2]);
         const results = await page.evaluate(async () => {
             const {launch, frames} = await import("./host.mjs");
             const data = await (await fetch("pulse.wasm")).arrayBuffer();

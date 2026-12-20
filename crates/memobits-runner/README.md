@@ -93,3 +93,30 @@ See [lifetime tests](../memobits-cli/tests/custom_host.rs) and
 
 The [frame probe](web/README.md) compares native and browser startup grants
 for a bounded core Wasm guest. Run it separately from the native SDK tests.
+
+## Host conformance
+
+Run the provider and engine tests together from the repository root.
+
+```sh
+cargo test --locked -p memobits-cli -p memobits-runtime -p memobits-host -p memobits-runner --lib --test standalone --test custom_host --test file_grants --test host_capability_cli --test host_selection --test host_text_io_cli --test http_host --test process_inputs --test sample_grants --test wit_hosts --no-fail-fast
+```
+
+The [raw import matrix](tests/standalone.rs) distinguishes absent services
+from optional denials for all ten native services. Each denied query must
+stay false across calls. Direct calls must trap before accessing memory or
+performing I/O. The [component matrix](../memobits-runtime/src/component_hosts.rs)
+checks every member in the WIT registry. Custom callbacks are core-only.
+
+| Provider | Additional checks |
+| --- | --- |
+| Console | [EOF, invalid and truncated UTF-8, repeated and bounded reads](../memobits-cli/tests/host_text_io_cli.rs) |
+| Arguments and environment | [Empty values, missing keys, independent grants and encoding failures](../memobits-cli/tests/process_inputs.rs) |
+| Named input and output files | [Quotas, malformed text and repeated creation](../memobits-cli/tests/file_grants.rs) |
+| Wall, monotonic and random | [Independent startup decisions](../memobits-cli/tests/sample_grants.rs) and scripted exhaustion in the raw matrix |
+| Custom functions | [Signature checks, optional denial and callback lifetime](../memobits-cli/tests/custom_host.rs) |
+| HTTP | [Malformed replies, deadlines, quotas, repeated body reads and cancellation](../memobits-host/src/http/tests.rs) with a scripted transport |
+
+The [browser suite](web/README.md) covers a smaller set of imports.
+Run it separately with installed browsers. It includes the instrument,
+a missing required grant, unavailable optional callbacks and repeated steps.

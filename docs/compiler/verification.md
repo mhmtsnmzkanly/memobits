@@ -61,6 +61,9 @@ A ready PR must pass Full CI on all three platforms before merge. Merge
 only with authorization. Never weaken tests or CI to clear a failure.
 For documentation-only changes use the [CI documentation checks](../../.github/CI.md).
 
+For host changes, run the [provider matrix](../../crates/memobits-runner/README.md#host-conformance)
+and compare core Wasm, supported component imports and startup errors.
+
 ## Behavioral equivalence
 
 Run the [equivalence script](tools/equivalence.sh) with both binaries

@@ -127,3 +127,39 @@ pub(super) fn invoke(
     }
     Ok(())
 }
+
+#[test]
+fn denied_component_services_expose_only_grant_queries() {
+    use memobits_host::inputs::{Access, Inputs};
+    let denied = Host {
+        capabilities: vec![HostCapability::ConsoleDenied],
+        inputs: Inputs {
+            args: Access::Denied,
+            env: Access::Denied,
+            reads: Access::Denied,
+            writes: Access::Denied,
+            http: Access::Denied,
+        },
+        samples: samples::Samples::native(Some(false), Some(false), Some(false)),
+        custom: Access::Absent,
+    };
+    for op in wit::OPERATIONS {
+        assert_eq!(decision(op, &Host::default()), None, "{op:?}");
+        assert_eq!(decision(op, &denied), Some(false), "{op:?}");
+        let mut results = [Val::U32(1)];
+        // No argument may be inspected before the grant check.
+        let result = invoke(&denied, None, op, &[], &mut results);
+        if matches!(op.name, "granted" | "console_granted") {
+            result.unwrap();
+            assert!(matches!(results[0], Val::U32(0)));
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("permission denied"),
+                "{op:?}"
+            );
+        }
+    }
+}
