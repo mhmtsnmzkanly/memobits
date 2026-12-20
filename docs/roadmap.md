@@ -53,16 +53,24 @@ for commands that work today.
 
 ### O · Host profiles and capabilities
 
-- [ ] O1 · Use `host:cli` for the console environment and reserve `host:web`
-  for the browser. These are profile labels. Keep `[host.cli]` in TOML
-  and `host::console` in source. A profile grants no permission by itself.
-  Preserve the freestanding `core` profile. Resolve host services
-  independently of output format and engine. The browser adapter is deferred.
+- [ ] O1 · Expose all CLI services exclusively under `host::console`.
+  Keep `[host.cli]` as the manifest profile and `core` freestanding.
+  Resolve services independently of output format and engine. Importing
+  a module or selecting the profile grants no access.
+  - Group stream operations under `io`, including `write`, `writeln`,
+    `print` and `println`. Preserve input and sized buffer operations.
+  - Group named file operations under `fs`. Map existing reads to `read`
+    and creation to `create`. Add `delete`, `move` and `rename` with
+    explicit grants. Test denied operations and both endpoints of transfers.
+    Existing create-only grants must never authorize destructive operations.
+  - Group wall and monotonic clocks under `time`, keeping `unix_ms` and
+    `elapsed_ns`. Retain the APIs of `env`, `http`, `random`, `args` and
+    `custom`. Test grouped imports such as `use host::console::{io, fs, args};`.
 - [ ] O2 · Complete Component adapters for console text, argument and
   environment values, file contents, HTTP bodies and registered callbacks.
   Check required, optional and denied calls before exposing resources.
 - [ ] O3 · Migrate examples, guide, Masterclass, templates and fixtures to
-  `host::` imports. Remove host `extern fn` declarations once every existing
+  `host::console` submodule imports. Remove host `extern fn` declarations once every existing
   operation has an equivalent. Keep a diagnostic for obsolete syntax.
 
 ### P · Packaging
@@ -205,7 +213,7 @@ shadowing, allocation behavior, diagnostics and artifact compatibility.
 
 ## On hold
 
-New browser adapter work and optimization defaults are on hold.
+Optimization defaults are on hold.
 Remote package distribution, unrestricted networking, tasks and parallel
 execution need separate consumer and safety requirements. The K work list
 covers scoped services only.

@@ -626,7 +626,7 @@ Host profiles select available services. The `cli` profile supplies the
 console service via `host::console`. The freestanding `core` profile
 disallows host calls. Selecting a Core Wasm file format does not remove
 a CLI application's permissions. The [migration plan](../roadmap.md#core-and-component-delivery)
-reserves the browser profile and describes the intended command changes.
+describes the planned CLI service tree under `host::console` and command changes.
 
 ### Artifact output
 
