@@ -410,7 +410,7 @@ Request the services you use under `[host.cli]`. For example, set
 
 | Required call | Type | Interpretation |
 | --- | --- | --- |
-| `wall::unix_ms()` | `i64` | Milliseconds since the Unix epoch, rounded down. Clock corrections can move time backwards. |
+| `wall::unix_ms()` | `i64` | Milliseconds since the Unix epoch, rounded down. Clock corrections can move time backwards. [Clock precision](https://doc.rust-lang.org/std/time/struct.SystemTime.html) depends on the operating system. |
 | `monotonic::elapsed_ns()` | `i64` | Nanoseconds from the native launch snapshot. Two samples can be equal. |
 | `random::next_u32()` | `u32` | One OS random sample. Repetition is possible. |
 

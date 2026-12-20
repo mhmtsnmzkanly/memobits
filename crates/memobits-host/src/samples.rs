@@ -1,7 +1,7 @@
 //! Independent scalar services. Scripted providers consume one sample per call.
 use crate::inputs::Access;
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const WALL: &str = "memobits:wall";
 pub const MONOTONIC: &str = "memobits:monotonic";
@@ -38,10 +38,14 @@ pub struct Samples {
     pub random: Access<Source<u32>>,
 }
 
+fn millis_before_epoch(distance: Duration) -> i128 {
+    -(distance.as_nanos().div_ceil(1_000_000) as i128)
+}
+
 fn unix_millis(now: SystemTime) -> Result<i64, &'static str> {
     let millis = match now.duration_since(UNIX_EPOCH) {
         Ok(elapsed) => elapsed.as_millis() as i128,
-        Err(before) => -(before.duration().as_nanos().div_ceil(1_000_000) as i128),
+        Err(before) => millis_before_epoch(before.duration()),
     };
     i64::try_from(millis).map_err(|_| "wall clock out of range")
 }
@@ -96,12 +100,26 @@ impl Samples {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     #[test]
     fn wall_rounds_down_on_both_sides_of_epoch() {
-        assert_eq!(unix_millis(UNIX_EPOCH - Duration::from_nanos(1)), Ok(-1));
+        // Windows SystemTime represents 100 ns ticks. Keep these offsets
+        // representable and test finer rounding directly on Duration below.
+        assert_eq!(unix_millis(UNIX_EPOCH), Ok(0));
+        assert_eq!(unix_millis(UNIX_EPOCH - Duration::from_micros(1)), Ok(-1));
+        assert_eq!(unix_millis(UNIX_EPOCH - Duration::from_millis(1)), Ok(-1));
+        assert_eq!(
+            unix_millis(UNIX_EPOCH - Duration::from_micros(1001)),
+            Ok(-2)
+        );
         assert_eq!(unix_millis(UNIX_EPOCH + Duration::from_micros(1999)), Ok(1));
     }
+    #[test]
+    fn negative_submillisecond_rounding_is_independent_of_clock_precision() {
+        for (ns, expected) in [(1, -1), (999_999, -1), (1_000_000, -1), (1_000_001, -2)] {
+            assert_eq!(millis_before_epoch(Duration::from_nanos(ns)), expected);
+        }
+    }
+
     #[test]
     fn scripts_are_shared_by_clones_and_never_fall_back_to_native_sources() {
         let random = Access::Granted(Source::script(vec![0, u32::MAX]));
