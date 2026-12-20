@@ -172,3 +172,69 @@ for elements and keys. Searching map values is a separate traversal.
 [Text search](../../examples/guide/src/text.mb) uses UTF-8 byte offsets
 and accepts the empty needle even in empty text. Retain explicit methods
 for these operations.
+
+## Collection syntax
+
+The [window prototype](../../crates/memobits-cli/tests/collection_contracts.rs)
+runs generic reads, checked writes and a stateful cursor using ordinary
+interfaces. Its generic read takes a loan and returns an optional scalar.
+Writing takes exclusive access and reports failure before modifying the
+array. The private backing array can still use built-in indexing.
+
+- **Read indexing.** The [DFA](../../examples/apps/regex-dfa/src/dfa.mb)
+  uses `items[starts[k] + j]` with internal layout invariants. An invalid
+  built-in index traps. Replacing `read(w.borrow(), i)` with `w[i]` would
+  hide the window's optional result and require separate rules for an
+  owned element versus a loan. Keep checked reads explicit.
+- **Write indexing.** `w.WriteAt::put(i, value)` reports a rejected index.
+  `w[i] = value` has no result channel. Compound assignment would also
+  require evaluating the receiver and index once while keeping a writable
+  place alive across the right operand. Keep writes explicit for user types.
+- **Slicing.** The DFA's `slice(items.borrow(), from, count)` builds an
+  independent List. The source loan ends on return. Invalid indexing
+  traps and growth can exhaust the fixed pool. A view spelled
+  `items[from..end]` would instead prevent mutations until its last use
+  and need rules for escaping borrows. The existing string slice can
+  return absence for a bad UTF-8 boundary. Keep ownership and failure
+  visible in each API.
+- **Iteration.** `loop let Some(value) := w.next()` takes exclusive access
+  for each advance. A scalar result leaves no outstanding loan. Breaking
+  preserves the remaining cursor and releases iteration locals. In the
+  [scheduler](../../examples/apps/generic-scheduler/src/main.mb), popping
+  transfers an owned job. A generic `loop job in ready` would obscure
+  whether the heap is drained. Keep explicit advances. Use an integer
+  range for `step` or `reversed` when random access is available. A
+  forward cursor cannot promise reversal without buffering. In either
+  loop, `loop_counter` counts entries, independent of the cursor.
+
+Keep shared algorithms in [J4](../roadmap.md#j--core-and-standard-library).
+
+## Conversions and ownership
+
+- **Conversions.** The [generic conversion example](../../examples/guide/src/generics.mb)
+  selects `amount.Convert<i32>::convert()` or a float result from the
+  same borrowed amount. Keeping this explicit preserves target selection
+  and allows consuming or fallible alternatives. A constructor such as
+  `Cache(sets, ways)` already covers construction from inputs.
+- **Callable objects.** The [callback examples](../../examples/guide/src/functions.mb)
+  accept named functions and closures with checked captures. A stateful
+  cursor's `w.next()` makes its exclusive advance visible. A second
+  interpretation of `w()` would need an access mode and collision rules
+  with construction. Keep methods and closures.
+- **Implicit copying.** [CSV scanning](../../examples/apps/csv/src/main.mb)
+  snapshots a shared cursor with `cursor.copy()`. Duplicating an owned
+  field on assignment could allocate and fail. Duplicating a host handle
+  could create two owners for one close operation. Keep copies explicit.
+- **Destructors.** A discarded scheduler job already releases its owned
+  string on ordinary exits. A user callback could trap or reenter the
+  host during cleanup. A trapped instance cannot run guest finalizers.
+  Require host-side resource reclamation independent of guest callbacks.
+- **Dereferencing.** [Box projections](../../examples/guide/src/collections.mb)
+  retain the owner's loan. An arbitrary method returning an address would
+  need a provenance contract that survives mutation and prevents stale
+  references to relocated storage. Keep projection rules specific to Box.
+- **Propagation.** The [owned error example](../../examples/guide/src/enums_outcomes.mb)
+  transfers an error payload through `?`. Use `match` for other exit
+  policies. A user conversion could fail while another payload and earlier
+  arguments still need cleanup. Keep propagation restricted to the
+  supported outcomes and options. Traps bypass guest recovery.

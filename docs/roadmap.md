@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with G5. A planned feature needs an
+Work in order from G through L. Start with H1. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -28,27 +28,10 @@ ships. Check the [inventory](language/feature-inventory.md) and
 - [x] G4 · Keep explicit state, private fields, host trap reporting and
   target-wide allocation policy. Keep effect summaries experimental.
   See [decisions and coverage](compiler/research.md#state-visibility-and-effects).
-- [ ] G5 · Evaluate [syntax and interface proposals](#syntax-and-interface-proposals)
-  before H. Require a concrete caller and a comparison with existing syntax.
-
-#### Syntax and interface proposals
-
-- [x] Grouped module constants share visibility and preserve individual
-  bindings. Compare the public dimensions and private tuning parameters in
-  [boids](../examples/apps/boids/src/boids.mb).
-- [x] Membership uses `in` and `not in` for ranges, numeric and boolean
-  arrays and primitive Lists. Keep [other membership contracts](compiler/research.md#membership)
-  explicit.
-- **Collection syntax.** Evaluate read and write indexing, slicing and
-  custom iteration separately. Specify bounds failures, loan duration,
-  mutation during iteration, early cleanup and interaction with
-  `step`, `reversed` and G1. Compare generic interfaces with dedicated
-  compiler support. Keep shared algorithms in J4.
-- **Separate decisions.** Compare custom conversions and callable values
-  with explicit methods and existing constructors. Require independent
-  ownership reviews for implicit copying, destructors, dereferencing and
-  custom `?` propagation, including traps and host resource cleanup.
-  No proposal here authorizes changes to assignment or short-circuiting.
+- [x] G5 · Adopt [grouped constants](language/rules.md#2-bindings-and-values)
+  and [membership](compiler/research.md#membership). Retain ordinary methods
+  and interfaces for [custom collections](compiler/research.md#collection-syntax)
+  and [ownership-sensitive operations](compiler/research.md#conversions-and-ownership).
 
 ### H · Compiler, parser and IR architecture
 
