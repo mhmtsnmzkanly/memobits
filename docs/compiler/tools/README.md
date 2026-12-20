@@ -48,9 +48,18 @@ Run `python3 -B docs/compiler/tools/compare_maps.py target/debug/mb` from
 the repository root after building the CLI. The script creates a temporary
 project and compares EqMap with the LRU application's chained table for
 5, 8, 64 and 256 keys. It checks the hit count and prints stripped Wasm
-bytes, five wall times and their median in milliseconds after one warmup.
+bytes, ten wall times and their median in milliseconds after three warmups.
 Each sample includes starting the CLI. Use a release binary for performance
 decisions. See the [workload limits](../research.md#collections).
+
+For warmed same-instance queries on both engines, run
+`MEMOBITS_REVIEW=1 cargo test --locked --release -p memobits-cli --test alloc_layer map_index_cost -- --nocapture`.
+The [index fixture](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+checks each hit and miss, exercises a single bucket as well as distributed
+keys, and prints the initial page count, memory cap, code size and fuel.
+The regular test uses 8 and 128 keys. Review mode also covers 5, 64 and
+256 keys. The cold CLI script repeatedly probes the last key. The warm
+fixture uses a strided hit sequence. Compare each series independently.
 
 ## Editor measurements
 

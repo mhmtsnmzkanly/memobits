@@ -610,3 +610,99 @@ fn return_copy_pass_cost() {
         measure_fuel(&bytes, 0, 1000, env::var_os("MEMOBITS_REVIEW").is_some());
     }
 }
+
+// A production key and a deliberately constant hash use the same equality
+// test. Check every hit and miss instead of trusting the aggregate count.
+fn index_fixture(policy: &str, size: u32, chained: bool, collide: bool) -> Fixture {
+    let (imports, init, lookup) = if chained {
+        (
+            "use hashmap;",
+            "var keys := hashmap::new_hash_map<hash::Key64, i32>(4u32, hash::key64_eq);",
+            "contains_key",
+        )
+    } else {
+        (
+            "",
+            "var keys: EqMap<hash::Key64,i32> = EqMap::new();",
+            "contains",
+        )
+    };
+    let source = format!(
+        r#"use hash;
+{imports}
+fn main() -> i32 {{
+    let n := {size};
+    {init}
+    loop i in 0..n {{
+        keys.put(hash::Key64 {{ id: i as u64 }}, i);
+    }}
+    let absent := hash::Key64 {{ id: n as u64 }};
+    var hits := 0;
+    loop j in 0..128 {{
+        let probe := hash::Key64 {{ id: ((j * 17) % n) as u64 }};
+        if !keys.{lookup}(probe.borrow()) {{return -1;}}
+        if keys.{lookup}(absent.borrow()) {{return -2;}}
+        hits++;
+    }}
+    hits
+}}"#
+    );
+    let project = make_fixture(policy, &source);
+    let mut hash = include_str!("../../../../examples/apps/lru-cache/src/hash.mb").to_string();
+    if collide {
+        assert_eq!(hash.matches("mix64(self.id)").count(), 1);
+        hash = hash.replace("mix64(self.id)", "0u64");
+    }
+    hash.push_str(
+        r#"
+pub extend Key64 of KeyEquality {
+    type Other = Self;
+    fn key_eq(borrow self, other: borrow Key64) -> bool { self.id == other.id }
+}
+"#,
+    );
+    project.write("src/hash.mb", hash);
+    if chained {
+        project.write(
+            "src/hashmap.mb",
+            include_str!("../../../../examples/apps/lru-cache/src/hashmap.mb"),
+        );
+        project.write(
+            "src/buckets.mb",
+            include_str!("../../../../examples/apps/lru-cache/src/buckets.mb"),
+        );
+    }
+    project
+}
+
+#[test]
+fn map_index_cost() {
+    let review = env::var_os("MEMOBITS_REVIEW").is_some();
+    let sizes: &[u32] = if review {
+        &[5, 8, 64, 128, 256]
+    } else {
+        &[8, 128]
+    };
+    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    for (policy, grow) in [
+        (
+            "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
+            false,
+        ),
+        ("allocator='growable'\nstack_size=10240", true),
+    ] {
+        for &size in sizes {
+            for (chained, collide) in [(false, false), (true, false), (true, true)] {
+                let project = index_fixture(policy, size, chained, collide);
+                let bytes = build(&project, cli, false);
+                let layout = shape(&bytes);
+                let (initial, max) = layout.memory.unwrap();
+                assert_eq!(layout.grows, grow);
+                assert_eq!(max == Some(initial), !grow);
+                let limit = initial + u64::from(grow);
+                println!("index size={size} chained={chained} collide={collide} grow={grow} bytes={} initial={initial} cap={limit}",bytes.len());
+                measure_fuel(&bytes, limit as usize * 65536, 128, review);
+            }
+        }
+    }
+}

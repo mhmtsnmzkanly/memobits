@@ -69,10 +69,12 @@ on ordering, capacity and error handling before registration.
 
 ### Hashing demand decision
 
-Keep linear scans until an application demonstrates a bottleneck.
-The [map comparison](research.md#collections) shows why size matters.
+Keep the Core equality map linear. [Index measurements](research.md#index-measurements)
+show a benefit at larger sizes with distributed keys, higher costs under
+collisions and different tradeoffs at five keys. A distinct indexed API
+needs a caller that can supply both hashing and refusal semantics.
 
-If that trigger is reached, benchmark a separate index over dense entries
+With such a caller, benchmark a separate index over dense entries
 against the same application traces. Require stable hashes over the key
 equivalence class, so equal keys always hash alike. Resolve collisions
 with full key equality. Bound probing to one traversal of the slots.

@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with J3. A planned feature needs an
+Work in order from G through L. Start with J4. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -60,9 +60,9 @@ independently switchable and measure compilation cost as well as execution.
   now serves source constants and optional IR folding at all eight widths.
 - [x] J2 · [Portable application contracts](compiler/core.md#portable-application-contracts)
   cover calendar arithmetic, Base64, JSON output, map and fold on both engines.
-- [ ] J3 · Measure indexing, collision costs, memory ceilings and allocation
-  refusal before changing collection storage. Check fixed and growable
-  workloads on both engines.
+- [x] J3 · [Index and collision measurements](compiler/research.md#index-measurements)
+  cover both engines and memory policies. Retain linear Core maps and their
+  owner-returning refusal contract.
 - [ ] J4 · Prototype shared search, filter, map, fold and sorting on a
   built-in collection and a user type. Compare with explicit loops for
   short-circuiting, allocations and fixed-pool refusal. Evaluate ordinary

@@ -132,6 +132,39 @@ workloads while costing code size and slowing small tables. Run the
 and representative key distributions. Include [collision and refusal checks](core.md#hashing-demand-decision)
 before adopting a new layout.
 
+### Index measurements
+
+The [same-instance workload](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+inserts distinct `u64` keys, checks 128 strided hits and 128 misses, then
+releases the map. It compares Core EqMap, the LRU application's chained
+table, and that table with a test-only hash returning zero. The last case
+forces all entries into one bucket. Every probe checks its expected answer.
+These local first-call fuel counts include construction and cleanup.
+Each cell shows Wasmi / Wasmtime under a one-page fixed heap.
+
+| Keys | EqMap | Chained | One bucket |
+| ---: | ---: | ---: | ---: |
+| 5 | 347754 / 246392 | 403311 / 220892 | 1002777 / 630701 |
+| 8 | 488899 / 356178 | 367315 / 201419 | 1498321 / 962971 |
+| 64 | 3514833 / 2711024 | 692990 / 418938 | 13169279 / 8006760 |
+| 128 | 7890525 / 6120093 | 1065151 / 668921 | 32281517 / 18129233 |
+| 256 | 19578533 / 15235882 | 1803684 / 1168206 | 88986396 / 45009018 |
+
+With growth allowed, each module started at one page and ran under a
+two-page cap. Fixed builds started and ended at two pages including the
+stack and static region. All 30 cases passed on both engines. Growth
+added 182 Wasmi fuel and left Wasmtime fuel unchanged in each case.
+At 256 keys fixed Core Wasm occupied 3,365 bytes for EqMap and 9,086 for
+the distributed table. The [refusal tests](../../crates/memobits-cli/tests/alloc_layer.rs)
+also check that a failed insertion returns both owners. The application
+table's infallible insertion cannot supply that guarantee.
+
+Keep EqMap linear. A typical large distributed workload can justify
+a separate index, but key equality alone supplies no stable hash,
+small maps pay a substantial size cost and collision behavior reverses
+the fuel advantage. Retain the application-specific table where the
+key policy is known. See [reproduction commands](tools/README.md#map-comparison).
+
 ## Core API decisions
 
 Use [application fixtures](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)

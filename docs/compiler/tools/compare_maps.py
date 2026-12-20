@@ -45,13 +45,13 @@ def measure(root, size, chained):
     subprocess.run([MB, "build", "--strip", "--output", wasm], cwd=root,
                    check=True, stdout=subprocess.DEVNULL)
     samples = []
-    for _ in range(6):
+    for _ in range(13):
         start = time.perf_counter()
         result = subprocess.check_output([MB, "run", wasm], cwd=root)
         samples.append(round((time.perf_counter() - start) * 1000, 2))
         if result != b"Result: i32(512)\n":
             raise ValueError(result)
-    print(size, lookup, wasm.stat().st_size, samples[1:], statistics.median(samples[1:]))
+    print(size, lookup, wasm.stat().st_size, samples[3:], statistics.median(samples[3:]))
 
 
 with tempfile.TemporaryDirectory() as directory:
