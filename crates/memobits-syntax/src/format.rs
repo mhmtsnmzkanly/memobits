@@ -936,6 +936,12 @@ impl<'a> Formatter<'a> {
         let mut starts = Vec::new();
         for item in &module.items {
             if let Some(first) = self.token_at(item.span.start) {
+                // Later members of a const group start at the member name.
+                if matches!(item.kind, crate::ItemKind::Const { .. })
+                    && !matches!(self.word(first), Some("pub" | "const"))
+                {
+                    continue;
+                }
                 // A qualified member group is represented as an extension
                 // whose span starts inside the containing block.
                 if matches!(&item.kind, crate::ItemKind::Extension { interface, .. } if item.span == interface.span)

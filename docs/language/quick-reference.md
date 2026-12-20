@@ -25,6 +25,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Multiple assignment | `a, b = b, a;` evaluates all values first. Destinations must be disjoint. |
 | Postfix update | `n++;` or `values[i]--;` as a statement, equivalent to `+= 1` or `-= 1` |
 | Explicit type | `let n: u32 = 1;` (not `:=`) |
+| Grouped constants | `pub const { W: i32 = 40, H: i32 = 16 };` shares visibility. Omit `pub` for private names. |
 | Constant function | `const fn twice(n: u32) -> u32 { n * 2 }` and `const SIZE: u32 = twice(21);` |
 | Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
 | Numeric constants | `u8::MAX`, `i64::MIN`, `f32::EPSILON`, `f64::PI`, `f64::TAU` retain the named type. |

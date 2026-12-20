@@ -70,6 +70,15 @@ Compare `cart.Subtotal::total()` with `cart.WithFee::total()` to see which
 implementation adds the fee. The same guide selects a conversion with
 `amount.Convert<i32>::convert()` and reads a constant with `GuideScore::Bounded::Step`.
 
+### Group related constants
+
+The [boids grid](../../examples/apps/boids/src/boids.mb) exports its dimensions
+as `pub const { WIDTH: i32 = 40, HEIGHT: i32 = 16 };`. This replaces
+`pub const WIDTH: i32 = 40;` and `pub const HEIGHT: i32 = 16;`. Import either
+name independently. Keep tuning parameters in a private `const { ... };`
+group. A later member can supply a value to an earlier one, as in the
+[numbers guide](../../examples/guide/src/numbers.mb).
+
 ### Share a size calculation
 
 The [numbers guide](../../examples/guide/src/numbers.mb) defines

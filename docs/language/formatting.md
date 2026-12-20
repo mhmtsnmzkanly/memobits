@@ -9,6 +9,9 @@ Keep `??=` together in `timeout ??= 30;`. A space or comment before
 the equals sign changes the token adjacency used by the parser. Formatting
 preserves the choice between `Point { x }` and `Point { x: x }`. It also
 preserves explicit interface selection such as `cart.WithFee::total()`.
+Grouped module constants keep the braces, shared visibility and final
+semicolon. Long groups put each typed member on its own indented line,
+as in the [numbers guide](../../examples/guide/src/numbers.mb).
 
 ## Guarantees
 

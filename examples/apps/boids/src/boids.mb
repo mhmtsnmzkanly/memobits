@@ -8,11 +8,8 @@
 // the plane, so boids on opposite edges do not see each other.
 
 // Default grid size used by `main`; a `Flock` carries its own size.
-pub const WIDTH: i32 = 40;
-pub const HEIGHT: i32 = 16;
-const NEIGHBOR_RADIUS_SQ: i32 = 64;
-const SEPARATION_RADIUS_SQ: i32 = 9;
-const MAX_SPEED: i32 = 2;
+pub const { WIDTH: i32 = 40, HEIGHT: i32 = 16 };
+const { NEIGHBOR_RADIUS_SQ: i32 = 64, SEPARATION_RADIUS_SQ: i32 = 9, MAX_SPEED: i32 = 2 };
 
 pub type Vector2 {
     pub x: i32,

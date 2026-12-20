@@ -102,6 +102,13 @@ See the [artifact header](artifact-header.md) for the execution metadata.
   compile time with checked arithmetic and inlined at every use. Constant
   arrays of scalars and nested constant arrays are allowed up to 4096
   elements, depth 8 and expression depth 64.
+- Group related module constants with `pub const { A: u32 = B, B: u32 = 2 };`.
+  Omit `pub` for a private group. At least one typed declaration is required.
+  Separate members with commas and allow one trailing comma. Visibility
+  applies to every member. Each name enters the module scope independently.
+  Forward references work across and within groups. Duplicate names (ME005)
+  and cycles (LE004) follow the same rules as separate declarations. A group
+  creates no value, storage, initialization order or additional scope.
 - Every integer and floating-point type exposes `MIN` and `MAX` without
   an import. For floats these are the most negative and most positive
   finite values. `f32` and `f64` also expose `PI`, `TAU` and `EPSILON`

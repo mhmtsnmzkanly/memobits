@@ -33,10 +33,9 @@ ships. Check the [inventory](language/feature-inventory.md) and
 
 #### Syntax and interface proposals
 
-- **Grouped constants.** Compare repeated declarations with
-  `pub const { A: u32 = 1, B: u32 = 2 };` and its private form.
-  Decide visibility, duplicate names, forward references and formatting.
-  Keep existing comma-separated `let` and `var` bindings as the baseline.
+- [x] Grouped module constants share visibility and preserve individual
+  bindings. Compare the public dimensions and private tuning parameters in
+  [boids](../examples/apps/boids/src/boids.mb).
 - **Membership.** Range membership already works. Compare
   `xs.contains(x)` with `x in xs` and `!(x in xs)` with `x not in xs`.
   Evaluate array and list values, set elements, map keys and text

@@ -400,19 +400,28 @@ test fn range_values() {
 // 64). The value is computed at compile time from literals, other constants
 // (in this or an imported module, declared in any order) and the built-in
 // operators, with the same overflow and zero-divisor errors as other static
-// expressions. A cycle, a call or any non-constant name is a compile error.
+// expressions. A cycle, an ordinary call or any non-constant name is a compile error.
 // Constants have no storage: every use is replaced by the value. A local name
 // shadows a constant. `array<u32, DAYS_PER_WEEK>` in collections.mb uses an
 // imported one.
-const SECONDS_PER_DAY: u32 = SECONDS_PER_HOUR * HOURS_PER_DAY;
-const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
-const SECONDS_PER_MINUTE: u32 = 60;
-const HOURS_PER_DAY: u32 = 24;
-pub const DAYS_PER_WEEK: u32 = 7;
+// A group shares visibility. Each name is a separate module constant.
+const {
+    SECONDS_PER_DAY: u32 = SECONDS_PER_HOUR * HOURS_PER_DAY,
+    SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE,
+    SECONDS_PER_MINUTE: u32 = 60,
+    HOURS_PER_DAY: u32 = 24,
+};
+
+pub const { WEEK_HOURS: u32 = DAYS_PER_WEEK * HOURS_PER_DAY, DAYS_PER_WEEK: u32 = 7 };
 const HALF: f32 = 0.5;
 const SHORT_WEEK: bool = DAYS_PER_WEEK < 7;
 const INITIAL: char = 'm';
 const UNIT: string = "seconds";
+
+test fn grouped_constants_allow_forward_references() {
+    assert(WEEK_HOURS == 168);
+    assert(SECONDS_PER_HOUR == 3600);
+}
 
 test fn module_constants() {
     assert(SECONDS_PER_DAY == 86_400);

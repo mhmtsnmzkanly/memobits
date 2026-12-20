@@ -1162,3 +1162,31 @@ fn grouped_rename_edits_every_import_and_preserves_each_alias() {
         assert_eq!(edit["range"]["start"]["character"], start);
     }
 }
+
+#[test]
+fn grouped_constant_definition_points_to_the_declaration_after_a_forward_use() {
+    let f = Fixture::new("group-lsp");
+    f.write(
+        "project.toml",
+        "[package]\nname='group'\n[host.cli]\nentry='main::main'\n",
+    );
+    let text = "const { A: i32 = B, B: i32 = 42 };\nfn main() -> i32 { A }";
+    f.write("src/main.mb", text);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}}),
+            json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":text.find("B,").unwrap()}}}),
+        ],
+    );
+    let answer = &messages.iter().find(|m| m["id"] == 2).unwrap()["result"];
+    let target = answer.get(0).unwrap_or(answer);
+    assert_eq!(
+        target["range"]["start"],
+        json!({"line":0,"character":text.find("B:").unwrap()}),
+        "{messages:?}"
+    );
+}

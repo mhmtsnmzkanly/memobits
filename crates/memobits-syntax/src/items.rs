@@ -136,23 +136,27 @@ impl Parser {
                 body,
             }
         } else if self.eat("const") {
-            let name = self.name()?;
-            if !self.at(":") {
-                return self.fail(format!(
-                    "a const needs a type annotation: `const {name}: T = value;`"
-                ));
+            let grouped = self.eat("{");
+            if grouped && self.at("}") {
+                return self.fail("a const group requires at least one typed constant");
             }
-            self.advance();
-            let ty = self.ty()?;
-            self.expect("=")?;
-            let value = self.expr(0)?;
+            let first = self.constant_member(public)?;
+            let mut rest = Vec::new();
+            if grouped {
+                while self.eat(",") && !self.at("}") {
+                    let start = self.current().span.start;
+                    let kind = self.constant_member(public)?;
+                    rest.push(Node {
+                        span: self.span(start),
+                        kind,
+                    });
+                }
+                self.expect("}")?;
+            }
             self.expect(";")?;
-            ItemKind::Const {
-                public,
-                name,
-                ty,
-                value,
-            }
+            // Publish no partial group when a later member fails to parse.
+            self.pending.extend(rest);
+            first
         } else if self.eat("use") {
             let path = self.import_path()?;
             let (alias, group) = if self.eat("::") {
@@ -372,6 +376,25 @@ impl Parser {
         Ok(Node {
             span: item_span.unwrap_or_else(|| self.span(start)),
             kind,
+        })
+    }
+
+    fn constant_member(&mut self, public: bool) -> PResult<ItemKind> {
+        let name = self.name()?;
+        if !self.at(":") {
+            return self.fail(format!(
+                "a const needs a type annotation: `const {name}: T = value;`"
+            ));
+        }
+        self.advance();
+        let ty = self.ty()?;
+        self.expect("=")?;
+        let value = self.expr(0)?;
+        Ok(ItemKind::Const {
+            public,
+            name,
+            ty,
+            value,
         })
     }
 
