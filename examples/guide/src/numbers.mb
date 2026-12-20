@@ -648,3 +648,15 @@ test fn loop_counter_counts_body_entries() {
         if value == 0 { assert(loop_counter == 2); }
     }
 }
+
+fn append_digit(acc: u32, digit: u32) -> u32? {
+    acc.checked_mul(10u32)?.checked_add(digit)
+}
+
+test fn optional_integer_methods() {
+    assert((append_digit(4, 2) ?? 0) == 42);
+    assert((append_digit(u32::MAX, 1) ?? 0) == 0);
+    assert((append_digit(429496729, 6) ?? 1) == 1);
+    let bits: u8? = Some(7);
+    assert((bits?.count_ones() ?? 0) == 3);
+}

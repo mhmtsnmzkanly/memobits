@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with G2d. A planned feature needs an
+Work in order from G through L. Start with G2e. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -41,7 +41,6 @@ validation. Never silence a validator failure by weakening ownership checks.
 
 | Order | Cases to isolate | Acceptance |
 | --- | --- | --- |
-| G2d · Lookup | Cross-module enum associated function mistaken for a variant (TE028) and chained checked arithmetic after postfix `?` (TE007). | Compare enum and struct lookup under `pub extend`. Compare chained calls with intermediate bindings, including overflow. |
 | G2e · Access and diagnostics | Empty owned list arguments, `?` on a borrowed optional, a `view_str` result from a match arm, and borrowing a constant (TE017). Public method in a private extension (TE007). Check BE005 when replacing a string through a shared receiver before updating a sibling field. | Decide each lifetime or inference question separately. Preserve negative escape tests. Distinguish a private extension from a missing import. |
 
 #### Syntax and interface proposals

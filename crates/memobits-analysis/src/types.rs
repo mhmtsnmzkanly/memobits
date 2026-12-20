@@ -4696,7 +4696,7 @@ impl Checker {
         base: &Expr,
         name: &str,
         arguments: &[Expr],
-        expected: Option<&Ty>,
+        receiver: impl FnOnce(&mut Self) -> Ty,
     ) -> Ty {
         use memobits_core::{Output, Scalar};
         let signature = method.signature();
@@ -4716,12 +4716,7 @@ impl Checker {
             );
             return Ty::Error;
         }
-        let hint = if !matches!(signature.result, Output::Scalar(_)) {
-            None
-        } else {
-            expected.filter(|ty| integer(ty))
-        };
-        let receiver = read_type(self.expr(base, hint));
+        let receiver = receiver(self);
         if receiver == Ty::Never {
             return Ty::Never;
         }
@@ -5976,9 +5971,15 @@ impl Checker {
             .iter()
             .position(|candidate| &candidate.name == variant)
             .map(|index| index as u32);
-        if index.is_none() && self.associated_key(path).is_some() {
-            // `Enum::name` is an associated function, not a missing variant.
-            return None;
+        if index.is_none() {
+            let qualified = self.qualified_function_path(path);
+            let key = qualified.strip_prefix("self::").unwrap_or(&qualified);
+            if self.associated_key(path).is_some()
+                || self.qualified_functions.contains_key(key)
+                || self.generic_functions.contains_key(key)
+            {
+                return None;
+            }
         }
         Some((resolved, index))
     }
@@ -9881,8 +9882,23 @@ impl Checker {
                             candidate.interface.is_none() && candidate.methods.contains_key(name)
                         }) {
                             *core_method = Some(method);
-                            return self
-                                .integer_method(method, expr, base, name, arguments, expected);
+                            return self.integer_method(
+                                method,
+                                expr,
+                                base,
+                                name,
+                                arguments,
+                                |checker| {
+                                    let hint = expected.filter(|ty| {
+                                        integer(ty)
+                                            && matches!(
+                                                method.signature().result,
+                                                memobits_core::Output::Scalar(_)
+                                            )
+                                    });
+                                    read_type(checker.expr(base, hint))
+                                },
+                            );
                         }
                     }
                     let access = match name.as_str() {
@@ -10048,17 +10064,25 @@ impl Checker {
                         }
                         return Ty::Error;
                     };
-                    let method_result = self.resolve_inherent_method_call(
-                        expr,
-                        base,
-                        inner_ty,
-                        name,
-                        type_arguments,
-                        arguments,
-                        expected,
-                        id,
-                        true,
-                    );
+                    let method_result = if let Some(method) =
+                        memobits_core::CoreRegistry::resolve(name)
+                            .filter(|_| integer(&inner_ty) && type_arguments.is_empty())
+                    {
+                        *core_method = Some(method);
+                        self.integer_method(method, expr, base, name, arguments, |_| inner_ty)
+                    } else {
+                        self.resolve_inherent_method_call(
+                            expr,
+                            base,
+                            inner_ty,
+                            name,
+                            type_arguments,
+                            arguments,
+                            expected,
+                            id,
+                            true,
+                        )
+                    };
                     let (wrapped, flattened) = self.wrap_optional_result(method_result, expr.span);
                     if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
                         facts.optional_chains.push(OptionalChainFact {

@@ -1400,3 +1400,7 @@ test fn optional_owner_destinations() {
     assert((replace_values(true) ?? 0) == 2);
     assert((replace_values(false) ?? 0) == 0);
 }
+
+pub extend ErrorStage {
+    pub fn initial() -> ErrorStage { ErrorStage::Queued }
+}

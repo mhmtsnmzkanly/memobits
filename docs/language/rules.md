@@ -188,6 +188,8 @@ records and generics.
   parameters and bounds. Inside `extend`, `Self` names the extended type
   with its generic arguments.
   Associated functions without `self` are called as `Type::name(...)`.
+  For imported enums, a declared variant keeps priority. Otherwise a
+  visible associated function can supply the member.
 - A record or enum may define one receiver-free `fn construct(...) -> Self`
   or `-> Self ! E` in its extension. `Player(...)` calls this function.
   Named and default arguments follow direct-call rules. A local callable
@@ -303,6 +305,10 @@ and quoted strings to locals before interpolating them.
   `None` skips the access, including any method arguments, and yields
   `None`. For `Some`, the access runs on the payload. An optional result
   passes through unchanged and any other result is wrapped in `Some`.
+  This includes Core integer methods. In `a.checked_mul(10)?.checked_add(b)`,
+  the `?.` is optional access. The result is absent on either overflow.
+  Use `(a.checked_mul(10)?).checked_add(b)` to return early on the first
+  overflow. Reading an optional integer local this way preserves it.
 - A block's trailing expression without a semicolon is its value; `return`
   exits early. Unit-returning functions may omit `-> ()`.
 - `a[i] = value` evaluates the base and indices left to right, then the

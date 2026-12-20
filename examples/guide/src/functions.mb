@@ -1,3 +1,5 @@
+use enums_outcomes;
+use enums_outcomes::ErrorStage;
 pub use text::byte_length as reexported_byte_length;
 
 // Function values. A function type is written `fn(T1, T2) -> R`; the result is
@@ -614,4 +616,9 @@ test fn indexed_hooks_and_forwarded_captures() {
 test fn qualified_and_imported_calls_agree() {
     let bytes := text::byte_length("β");
     assert(bytes == reexported_byte_length("β"));
+}
+
+test fn imported_enum_associated_function() {
+    let stage := ErrorStage::initial();
+    assert(stage == ErrorStage::Queued);
 }

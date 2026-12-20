@@ -4345,14 +4345,21 @@ impl<'a> Builder<'a> {
         // A projected Option belongs to its enclosing place. Hold its address
         // across the switch, as for an in-place match, so indices run once.
         let result = &self.types[result_enum_id.0 as usize].variants[0].payload[0];
-        let in_place = self.optional_base_is_place(base)
-            && if arguments.is_some() {
-                self.selected_calls[&self.id(expr)].signature.parameters[0].access == Access::Borrow
-            } else {
-                !flattened
-                    && (matches!(result, Type::Primitive(kind) if *kind != Primitive::Unit)
-                        || self.is_copy_enum(Some(result)))
-            };
+        let core_method = self.expressions[&self.id(expr)].core_method;
+        let in_place = if core_method.is_some() {
+            self.optional_base_is_place(base)
+                || (matches!(base.kind, ExprKind::Path(_))
+                    && matches!(self.path(base), PathTarget::Local(_)))
+        } else if arguments.is_some() {
+            self.optional_base_is_place(base)
+                && self.selected_calls[&self.id(expr)].signature.parameters[0].access
+                    == Access::Borrow
+        } else {
+            self.optional_base_is_place(base)
+                && !flattened
+                && (matches!(result, Type::Primitive(kind) if *kind != Primitive::Unit)
+                    || self.is_copy_enum(Some(result)))
+        };
         let base_scope = self.owned_locals.len();
         let source = if in_place {
             self.lower_read_receiver(base)?
@@ -4440,7 +4447,20 @@ impl<'a> Builder<'a> {
             self.owned_locals.push(payload_local);
         }
 
-        let inner_val = if let Some(arguments) = arguments {
+        let inner_val = if let (Some(method), Some(arguments)) = (core_method, arguments) {
+            let ty = if flattened {
+                Type::Enum(result_enum_id)
+            } else {
+                result.clone()
+            };
+            self.lower_integer_method(
+                expr,
+                op(Source::Local(payload_local), span),
+                method,
+                arguments,
+                ty,
+            )
+        } else if let Some(arguments) = arguments {
             let selected = self.selected_calls[&self.id(expr)].clone();
             self.lower_selected_call_on_operand(
                 expr,
@@ -4709,8 +4729,62 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
-    fn lower_scalar_unary(&mut self, expr: &Expr, base: &Expr, op: UnaryOp) -> Option<Operand> {
-        let value = self.lower_expr(base)?;
+    fn lower_integer_method(
+        &mut self,
+        expr: &Expr,
+        left: Operand,
+        method: memobits_core::Method,
+        arguments: &[Expr],
+        result: Type,
+    ) -> Option<Operand> {
+        use memobits_core::Method::*;
+        let op = match method {
+            Overflowing(op) => {
+                return self.lower_overflowing_method(expr, left, op, arguments, result)
+            }
+            Power => BinaryOp::Power,
+            Absolute => return self.lower_scalar_unary(expr, left, UnaryOp::Absolute, result),
+            Inline(op) if op.arity() == 0 => {
+                return self.lower_scalar_unary(expr, left, UnaryOp::Core(op), result)
+            }
+            Inline(op) => BinaryOp::Core(op),
+            Saturating(op) => BinaryOp::Saturating(op),
+            Checked(op) => BinaryOp::Checked(op),
+            CheckedNeg => {
+                BinaryOp::Checked(memobits_core::CheckedOp::Math(memobits_core::Math::Sub))
+            }
+        };
+
+        let left = self.scalar(left)?;
+        let (left, right) = if arguments.is_empty() {
+            // Checked negation computes `0 - value`.
+            let ty = self.operand_type(left)?;
+            let zero = self.constant(expr.span, Constant::Integer("0".into()), ty)?;
+            let right = self.capture(left)?;
+            (zero, right)
+        } else {
+            let left = self.capture(left)?;
+            let right = self.lower_expr(&arguments[0])?;
+            (left, self.scalar(right)?)
+        };
+        self.emit(
+            expr.span,
+            InstructionKind::Binary {
+                op,
+                left: read(left),
+                right: read(right),
+            },
+            Some(result),
+        )
+    }
+
+    fn lower_scalar_unary(
+        &mut self,
+        expr: &Expr,
+        value: Operand,
+        op: UnaryOp,
+        result: Type,
+    ) -> Option<Operand> {
         let value = self.scalar(value)?;
         self.emit(
             expr.span,
@@ -4718,19 +4792,20 @@ impl<'a> Builder<'a> {
                 op,
                 operand: read(value),
             },
-            self.ty(expr),
+            Some(result),
         )
     }
 
     fn lower_overflowing_method(
         &mut self,
         expr: &Expr,
-        base: &Expr,
+        left: Operand,
         operation: memobits_core::Overflow,
         arguments: &[Expr],
+        result: Type,
     ) -> Option<Operand> {
         use memobits_core::Overflow;
-        let Type::Struct(tuple_id) = self.ty(expr)? else {
+        let Type::Struct(tuple_id) = result else {
             return None;
         };
         let fields = &self.types.get(tuple_id.0 as usize)?.fields;
@@ -4738,7 +4813,6 @@ impl<'a> Builder<'a> {
             return None;
         }
 
-        let left = self.lower_expr(base)?;
         let left = self.scalar(left)?;
         let int_ty = self.operand_type(left)?;
         let signed = matches!(
@@ -5373,47 +5447,13 @@ impl<'a> Builder<'a> {
                 if let ExprKind::Field { base, .. } = &callee.kind {
                     let fact = self.expressions[&self.id(expr)];
                     if let Some(method) = fact.core_method {
-                        use memobits_core::Method::*;
-                        let op = match method {
-                            Overflowing(op) => {
-                                return self.lower_overflowing_method(expr, base, op, arguments)
-                            }
-                            Power => BinaryOp::Power,
-                            Absolute => {
-                                return self.lower_scalar_unary(expr, base, UnaryOp::Absolute)
-                            }
-                            Inline(op) if op.arity() == 0 => {
-                                return self.lower_scalar_unary(expr, base, UnaryOp::Core(op))
-                            }
-                            Inline(op) => BinaryOp::Core(op),
-                            Saturating(op) => BinaryOp::Saturating(op),
-                            Checked(op) => BinaryOp::Checked(op),
-                            CheckedNeg => BinaryOp::Checked(memobits_core::CheckedOp::Math(
-                                memobits_core::Math::Sub,
-                            )),
-                        };
-                        let left = self.lower_expr(base)?;
-                        let left = self.scalar(left)?;
-                        let (left, right) = if arguments.is_empty() {
-                            // Checked negation computes `0 - value`.
-                            let ty = self.operand_type(left)?;
-                            let zero =
-                                self.constant(expr.span, Constant::Integer("0".into()), ty)?;
-                            let right = self.capture(left)?;
-                            (zero, right)
-                        } else {
-                            let left = self.capture(left)?;
-                            let right = self.lower_expr(&arguments[0])?;
-                            (left, self.scalar(right)?)
-                        };
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::Binary {
-                                op,
-                                left: read(left),
-                                right: read(right),
-                            },
-                            self.ty(expr),
+                        let receiver = self.lower_expr(base)?;
+                        return self.lower_integer_method(
+                            expr,
+                            receiver,
+                            method,
+                            arguments,
+                            self.ty(expr)?,
                         );
                     }
                     if let Some(method) = fact.builtin_method {
