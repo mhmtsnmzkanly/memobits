@@ -634,6 +634,16 @@ disallows host calls. Selecting a Core Wasm file format does not remove
 a CLI application's permissions. The [migration plan](../roadmap.md#core-and-component-delivery)
 describes the planned CLI service tree under `host::cli` and command changes.
 
+### Aggregate application results
+
+The [layout codec](../../crates/memobits-entry-abi/src/aggregate.rs) uses
+the entry version followed by family 6 and a bounded JSON layout in
+`memobits.entry`. It records byte widths, field offsets and tag sizes.
+The runner validates the layout before calling the entry, checks each active
+value against guest memory, then releases the store. Component results use
+canonical lifting and post-return. Both runners apply the same
+[result limits](../language/component-model-contract.md#application-result-limits).
+
 ### Artifact output
 
 The [artifact header](../language/artifact-header.md) encodes the selected

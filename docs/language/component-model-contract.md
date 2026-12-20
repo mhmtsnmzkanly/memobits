@@ -1,6 +1,7 @@
 # Component Model interface contract
 
-Experimental application components support scalar/Unit results, primitive `T?` through
+Application components support scalar/Unit results, owned strings, supported
+lists, public records, enums, tuples, fixed arrays and primitive `T?` through
 thirty-two nested levels, and `T ! Error` / `T ?! Error` for bool, char,
 integer or float `T` with root or supported derived `Error`. Library
 Components support the bounded signatures listed below. This is not the
@@ -11,6 +12,18 @@ component traps retain the generic engine diagnostic. The
 [engine decision](rules.md#13-execution-traps-and-the-host)
 selects WIT and the overall type mappings. The limits below describe shipped
 behavior; they do not define a stable external ABI.
+
+## Application result limits
+
+The native runners decode aggregate results to a common value tree. The
+budget is 65,536 units per result, counting each node and each UTF-8 byte of
+text, field names and case names. Maximum child depth is 24. The Component
+runner applies this check after canonical lifting and post-return. The Core
+runner checks offsets and active tags before copying. The Core layout
+description is capped at 64 KiB. A fixed array maps to a WIT tuple, as does
+a positional tuple. For example, `(42, true)` returns
+`tuple([i32(42), bool(true)])`. Option and outcome entries use their own
+contracts below.
 
 ## Current boundary
 

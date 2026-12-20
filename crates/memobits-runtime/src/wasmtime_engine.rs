@@ -44,9 +44,10 @@ pub fn run_with_host(
         }
     }
     let app_metadata = entry::application_metadata(bytes, export)?;
+    let application = app_metadata.is_some();
     let metadata = match app_metadata {
         Some(metadata) => Some(metadata),
-        None => entry::library_metadata(bytes, export)?,
+        None => entry::library_metadata(bytes, export)?.map(entry::Application::Simple),
     };
     let function_type = match module.get_export(export) {
         Some(ExternType::Func(ty)) => ty,
@@ -54,7 +55,7 @@ pub fn run_with_host(
     };
     let params: Vec<_> = function_type.params().collect();
     let result_types: Vec<_> = function_type.results().collect();
-    if app_metadata.is_none() && !params.is_empty() {
+    if !application && !params.is_empty() {
         return Err(RunError::Signature(format!(
             "'{export}' takes {} parameter(s); this runner accepts no arguments",
             params.len()
@@ -322,7 +323,7 @@ pub fn run_with_host(
         let memory = instance
             .get_memory(&mut store, entry_abi::MEMORY_EXPORT)
             .ok_or_else(|| entry::invalid("missing entry memory"))?;
-        return entry::decode(metadata, memory.data(&store), *address as u32, *size as u32);
+        return metadata.read(memory.data(&store), *address as u32, *size as u32);
     }
     match results.into_iter().next() {
         None => Ok(RunValue::Unit),

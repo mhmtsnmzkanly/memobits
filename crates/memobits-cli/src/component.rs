@@ -94,6 +94,19 @@ fn component_value_type(
             );
         }
         let record = record_adapter::record_with_resolution(ty, program, resolution)?;
+        if program.types[id.0 as usize].path.module.as_slice() == ["\0tuple"] {
+            let elements = record
+                .fields
+                .iter()
+                .map(|field| {
+                    component_value_type(&field.ty, component, program, resolution, records)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let (tuple, definition) = component.type_defined(None);
+            definition.tuple(elements);
+            records.insert(*id, tuple);
+            return Ok(ComponentValType::Type(tuple));
+        }
         let mut fields = Vec::with_capacity(record.fields.len());
         let mut names = HashMap::new();
         for field in &record.fields {
@@ -244,44 +257,7 @@ fn has_wit_string_element(ty: &Type) -> bool {
     matches!(ty, Type::List(element) if **element == Type::String || matches!(element.as_ref(), Type::List(inner) if **inner == Type::String))
 }
 
-fn wit_name(name: &str) -> Result<String, String> {
-    if !name.is_ascii() {
-        return Err(format!("component identifier '{name}' must be ASCII"));
-    }
-    let chars: Vec<char> = name.chars().collect();
-    let mut result = String::new();
-    for (i, &ch) in chars.iter().enumerate() {
-        if ch == '_' || ch == '-' {
-            if !result.is_empty() && !result.ends_with('-') {
-                result.push('-');
-            }
-            continue;
-        }
-        if !ch.is_ascii_alphanumeric() {
-            return Err(format!("invalid component identifier '{name}'"));
-        }
-        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).copied();
-        let next = chars.get(i + 1).copied();
-        let boundary = ch.is_ascii_uppercase()
-            && (prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
-                || (prev.is_some_and(|p| p.is_ascii_uppercase())
-                    && next.is_some_and(|n| n.is_ascii_lowercase())));
-        if boundary && !result.is_empty() && !result.ends_with('-') {
-            result.push('-');
-        }
-        result.push(ch.to_ascii_lowercase());
-    }
-    while result.ends_with('-') {
-        result.pop();
-    }
-    if result
-        .split('-')
-        .any(|part| !part.starts_with(|c: char| c.is_ascii_lowercase()))
-    {
-        return Err(format!("invalid component identifier '{name}'"));
-    }
-    Ok(result)
-}
+use memobits_wasm::abi::wit_name;
 
 fn nominal_type_instance_name(id: TypeId, program: &Program) -> Result<String, String> {
     let definition = program

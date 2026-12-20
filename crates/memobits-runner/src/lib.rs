@@ -90,6 +90,7 @@ pub fn resolve(
 pub fn display_run_value(value: memobits_runtime::RunValue) -> String {
     use memobits_runtime::RunValue;
     match value {
+        RunValue::Aggregate(value) => value.to_string(),
         RunValue::Outcome(outcome) => outcome.to_string(),
         RunValue::Option(Some(value)) => format!("Some({value})"),
         RunValue::Option(None) | RunValue::NestedOption(None) => "None".into(),

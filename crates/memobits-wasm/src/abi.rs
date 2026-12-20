@@ -180,6 +180,45 @@ impl<'a> ExportPlan<'a> {
     }
 }
 
+pub fn wit_name(name: &str) -> Result<String, String> {
+    if !name.is_ascii() {
+        return Err(format!("component identifier '{name}' must be ASCII"));
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let mut result = String::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '_' || ch == '-' {
+            if !result.is_empty() && !result.ends_with('-') {
+                result.push('-');
+            }
+            continue;
+        }
+        if !ch.is_ascii_alphanumeric() {
+            return Err(format!("invalid component identifier '{name}'"));
+        }
+        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).copied();
+        let next = chars.get(i + 1).copied();
+        let boundary = ch.is_ascii_uppercase()
+            && (prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+                || (prev.is_some_and(|p| p.is_ascii_uppercase())
+                    && next.is_some_and(|n| n.is_ascii_lowercase())));
+        if boundary && !result.is_empty() && !result.ends_with('-') {
+            result.push('-');
+        }
+        result.push(ch.to_ascii_lowercase());
+    }
+    while result.ends_with('-') {
+        result.pop();
+    }
+    if result
+        .split('-')
+        .any(|part| !part.starts_with(|c: char| c.is_ascii_lowercase()))
+    {
+        return Err(format!("invalid component identifier '{name}'"));
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4957,3 +4957,63 @@ fn component_standalone_option_reuses_result_cell_on_one_instance() {
         main.post_return(&mut store).unwrap();
     }
 }
+
+#[test]
+fn aggregate_application_results_agree_across_engines() {
+    let f = Fixture::new("aggregate-entry");
+    f.write(
+        "project.toml",
+        "[package]\nname='values'\n[host.cli]\nentry='main::main'\n",
+    );
+    for (source, expected) in [
+        (
+            "pub fn main() -> (i32, bool) { (42,true) }",
+            "tuple([i32(42), bool(true)])",
+        ),
+        (
+            "pub fn main() -> array<i32, 2> { [42,7] }",
+            "tuple([i32(42), i32(7)])",
+        ),
+        (
+            "pub fn main() -> List<u32> { let xs: List<u32> = [42,7]; xs }",
+            "list([u32(42), u32(7)])",
+        ),
+        (
+            "pub type Point { pub x: i32 } pub fn main() -> Point { Point { x:42 } }",
+            "record(x=i32(42))",
+        ),
+        (
+            "pub type State [Idle, Busy] pub fn main() -> State { State::Busy }",
+            "enum(busy)",
+        ),
+        (
+            "pub type State [Idle, Busy(i32)] pub fn main() -> State { State::Busy(42) }",
+            "variant(busy, i32(42))",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        for args in [
+            &["run"][..],
+            #[cfg(feature = "wasmtime")]
+            &["exec"][..],
+        ] {
+            let out = f.run(args);
+            assert!(out.status.success(), "{source}: {out:?}");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("Result: {expected}\n")
+            );
+        }
+        #[cfg(feature = "wasmtime")]
+        {
+            let build = f.run(&["build", "--component", "--output", "values.wasm"]);
+            assert!(build.status.success(), "{source}: {build:?}");
+            let out = f.run(&["exec", "values.wasm"]);
+            assert!(out.status.success(), "{source}: {out:?}");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("Result: {expected}\n")
+            );
+        }
+    }
+}

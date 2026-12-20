@@ -770,6 +770,11 @@ setting, including operations that allocate. The alloc layer requires
 - A zero-argument application entry can return an owned `string`. Core runners
   check the descriptor range, allocation and UTF-8, copy the bytes into host
   storage and release the instance. Borrowed entry results remain unsupported.
+- Supported owned application results include scalar/String lists, fixed
+  arrays, positional tuples, public records and nominal enums. The runner
+  preserves field order and the active case, using WIT spellings for names.
+  Fixed arrays and tuples both display as tuples. Unsupported shapes,
+  borrowed results, closures and recursive layouts cannot cross this boundary.
 - A trap discards the instance; it is never caught or resumed. Traps carry a
   reason code and, unless stripped, a source location.
 - The CLI host profile (`[host.cli]`) provides typed console

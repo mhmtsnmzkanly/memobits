@@ -23,6 +23,8 @@ pub enum EntrySuccess {
     Enum(String),
     Variant(String, Option<Box<EntrySuccess>>),
     List(Vec<EntrySuccess>),
+    Tuple(Vec<EntrySuccess>),
+    Record(Vec<(String, EntrySuccess)>),
 }
 
 impl fmt::Display for EntrySuccess {
@@ -47,8 +49,22 @@ impl fmt::Display for EntrySuccess {
                 Some(payload) => write!(f, "variant({name}, {payload})"),
                 None => write!(f, "variant({name})"),
             },
-            Self::List(values) => {
-                f.write_str("list([")?;
+            Self::Record(fields) => {
+                f.write_str("record(")?;
+                for (index, (name, value)) in fields.iter().enumerate() {
+                    if index != 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{name}={value}")?;
+                }
+                f.write_str(")")
+            }
+            Self::Tuple(values) | Self::List(values) => {
+                f.write_str(if matches!(self, Self::Tuple(_)) {
+                    "tuple(["
+                } else {
+                    "list(["
+                })?;
                 for (index, value) in values.iter().enumerate() {
                     if index != 0 {
                         f.write_str(", ")?;
@@ -439,7 +455,7 @@ pub(crate) fn invalid(message: &str) -> RunError {
 pub(crate) fn application_metadata<'a>(
     module: &'a [u8],
     export: &str,
-) -> Result<Option<Metadata<'a>>, RunError> {
+) -> Result<Option<Application<'a>>, RunError> {
     if export != memobits_entry_abi::ENTRY_EXPORT {
         return Ok(None);
     }
@@ -447,8 +463,12 @@ pub(crate) fn application_metadata<'a>(
     let Some(bytes) = sections.next() else {
         return Ok(None);
     };
-    let metadata =
-        Metadata::decode(bytes).ok_or_else(|| invalid("invalid or unsupported entry metadata"))?;
+    let metadata = Metadata::decode(bytes)
+        .map(Application::Simple)
+        .or_else(|| {
+            memobits_entry_abi::aggregate::Layout::decode(bytes).map(Application::Aggregate)
+        })
+        .ok_or_else(|| invalid("invalid or unsupported entry metadata"))?;
     if sections.next().is_some() {
         return Err(invalid("duplicate entry metadata"));
     }
@@ -474,6 +494,143 @@ pub(crate) fn library_metadata<'a>(
         .into_iter()
         .find(|record| record.alias == alias)
         .map(|record| record.outcome))
+}
+
+pub(crate) enum Application<'a> {
+    Simple(Metadata<'a>),
+    Aggregate(memobits_entry_abi::aggregate::Layout),
+}
+impl Application<'_> {
+    pub(crate) fn read(self, memory: &[u8], address: u32, size: u32) -> Result<RunValue, RunError> {
+        match self {
+            Self::Simple(meta) => decode(meta, memory, address, size),
+            Self::Aggregate(layout) => {
+                if address < RESULT_ALIGNMENT
+                    || !address.is_multiple_of(RESULT_ALIGNMENT)
+                    || size != layout.size
+                {
+                    return Err(invalid("invalid aggregate result cell"));
+                }
+                let mut budget = 65536;
+                aggregate_value(&layout, memory, address, &mut budget).map(RunValue::Aggregate)
+            }
+        }
+    }
+}
+
+fn aggregate_value(
+    layout: &memobits_entry_abi::aggregate::Layout,
+    memory: &[u8],
+    address: u32,
+    budget: &mut usize,
+) -> Result<EntrySuccess, RunError> {
+    use memobits_entry_abi::aggregate::Kind;
+    let bounds = || invalid("aggregate result outside memory or decode budget");
+    *budget = budget.checked_sub(1).ok_or_else(bounds)?;
+    let data = memory
+        .get(address as usize..address.checked_add(layout.size).ok_or_else(bounds)? as usize)
+        .ok_or_else(bounds)?;
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
+    match &layout.kind {
+        Kind::Leaf(tag) => {
+            let scalar = Scalar::from_tag(*tag).ok_or_else(bounds)?;
+            if scalar == Scalar::String {
+                *budget = budget
+                    .checked_sub(word(&data[4..8]) as usize)
+                    .ok_or_else(bounds)?;
+                decode_string(memory, data).map(EntrySuccess::String)
+            } else {
+                read_success(scalar, data)
+            }
+        }
+        Kind::List(child) | Kind::Array(_, child) => {
+            let (base, count) = if let Kind::Array(len, _) = layout.kind {
+                (address, len)
+            } else {
+                let base = word(&data[..4]);
+                let count = word(&data[4..8]);
+                let header = word(&data[8..12]);
+                if count > 0 {
+                    if header == 0
+                        || !header.is_multiple_of(4)
+                        || header.checked_add(8) != Some(base)
+                    {
+                        return Err(bounds());
+                    }
+                    let capacity = word(
+                        memory
+                            .get(header as usize..header as usize + 4)
+                            .ok_or_else(bounds)?,
+                    );
+                    if count.checked_mul(child.size).is_none_or(|n| n > capacity)
+                        || base
+                            .checked_add(capacity)
+                            .is_none_or(|end| end as usize > memory.len())
+                    {
+                        return Err(bounds());
+                    }
+                }
+                (base, count)
+            };
+            if count as usize > *budget {
+                return Err(bounds());
+            }
+            let mut items = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                items.push(aggregate_value(
+                    child,
+                    memory,
+                    base + index * child.size,
+                    budget,
+                )?);
+            }
+            Ok(if matches!(layout.kind, Kind::List(_)) {
+                EntrySuccess::List(items)
+            } else {
+                EntrySuccess::Tuple(items)
+            })
+        }
+        Kind::Record(fields) | Kind::Tuple(fields) => {
+            if matches!(layout.kind, Kind::Tuple(_)) {
+                return fields
+                    .iter()
+                    .map(|(_, offset, child)| {
+                        aggregate_value(child, memory, address + offset, budget)
+                    })
+                    .collect::<Result<_, _>>()
+                    .map(EntrySuccess::Tuple);
+            }
+            fields
+                .iter()
+                .map(|(name, offset, child)| {
+                    *budget = budget.checked_sub(name.len()).ok_or_else(bounds)?;
+                    Ok((
+                        name.clone(),
+                        aggregate_value(child, memory, address + offset, budget)?,
+                    ))
+                })
+                .collect::<Result<_, _>>()
+                .map(EntrySuccess::Record)
+        }
+        Kind::Enum(width, cases) => {
+            let mut tag = [0; 4];
+            tag[..*width as usize].copy_from_slice(&data[..*width as usize]);
+            let (name, payload) = cases
+                .get(word(&tag) as usize)
+                .ok_or_else(|| invalid("unknown aggregate enum tag"))?;
+            *budget = budget.checked_sub(name.len()).ok_or_else(bounds)?;
+            if cases.iter().all(|(_, value)| value.is_none()) {
+                return Ok(EntrySuccess::Enum(name.clone()));
+            }
+            let value = payload
+                .as_ref()
+                .map(|(offset, child)| {
+                    aggregate_value(child, memory, address + offset, budget).map(Box::new)
+                })
+                .transpose()?;
+            Ok(EntrySuccess::Variant(name.clone(), value))
+        }
+    }
 }
 
 #[cfg(test)]

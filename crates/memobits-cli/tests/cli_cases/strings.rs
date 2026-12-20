@@ -905,7 +905,7 @@ fn core_string_entry_copies_owned_utf8_on_both_engines() {
     ] {
         f.write(
             "src/main.mb",
-            &format!("pub fn main() -> string {{ let result := {expression}; result }}"),
+            format!("pub fn main() -> string {{ let result := {expression}; result }}"),
         );
         let build = f.run(&["build", "--output", "text.wasm"]);
         assert!(build.status.success(), "{build:?}");

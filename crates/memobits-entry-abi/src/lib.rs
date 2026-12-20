@@ -17,6 +17,7 @@ pub(crate) const HEADER_BYTES: usize = 13;
 pub(crate) const MAX_NAME_BYTES: usize = 4096;
 pub(crate) const LIBRARY_VERSION: u8 = 1;
 
+pub mod aggregate;
 mod error_fields;
 mod metadata;
 mod scalar;

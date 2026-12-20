@@ -435,6 +435,9 @@ pub(super) fn is_public(ty: &Type, program: &Program, resolution: &Resolution) -
     let Some(definition) = program.types.get(id.0 as usize) else {
         return false;
     };
+    if definition.path.module.as_slice() == ["\0tuple"] {
+        return true;
+    }
     if definition
         .path
         .module

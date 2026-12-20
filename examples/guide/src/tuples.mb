@@ -290,3 +290,13 @@ test fn destructure_record_and_string_tuples() {
     let whole := tagged_pair(9);
     assert(tagged_pair_length(whole) == 8u32);
 }
+
+// A zero-argument main can return this pair on Core and Component targets.
+// The runner prints tuple([i32(42), bool(true)]) in declaration order.
+fn entry_pair() -> (i32, bool) { (42, true) }
+
+test fn application_tuple_result() {
+    let pair := entry_pair();
+    assert(pair.0 == 42);
+    assert(pair.1);
+}

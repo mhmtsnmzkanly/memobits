@@ -475,7 +475,12 @@ pub fn run_with_host(
                 | Type::U64
                 | Type::Float32
                 | Type::Float64]
-                | [Type::String]
+                | [Type::String
+                    | Type::Record(_)
+                    | Type::Tuple(_)
+                    | Type::List(_)
+                    | Type::Variant(_)
+                    | Type::Enum(_)]
         )
     {
         return Err(RunError::Signature(format!(
@@ -550,6 +555,16 @@ pub fn run_with_host(
         Some(Val::Float32(v)) => RunValue::F32(v),
         Some(Val::Float64(v)) => RunValue::F64(v),
         Some(Val::String(v)) => RunValue::String(v),
+        Some(
+            value @ (Val::Tuple(_)
+            | Val::Record(_)
+            | Val::List(_)
+            | Val::Variant(_, _)
+            | Val::Enum(_)),
+        ) => {
+            check_aggregate(&value, 0, &mut 65536)?;
+            RunValue::Aggregate(component_success(value)?)
+        }
         Some(Val::Option(value)) if root_option => {
             RunValue::Option(value.map(|v| component_success(*v)).transpose()?)
         }
@@ -686,6 +701,35 @@ pub fn run_with_host(
     })
 }
 
+fn check_aggregate(value: &Val, depth: u8, budget: &mut usize) -> Result<(), RunError> {
+    let limit = || entry::invalid("aggregate result outside memory or decode budget");
+    if depth > 24 {
+        return Err(limit());
+    }
+    *budget = budget.checked_sub(1).ok_or_else(limit)?;
+    match value {
+        Val::Tuple(items) | Val::List(items) => {
+            for item in items {
+                check_aggregate(item, depth + 1, budget)?;
+            }
+        }
+        Val::Record(fields) => {
+            for (name, item) in fields {
+                *budget = budget.checked_sub(name.len()).ok_or_else(limit)?;
+                check_aggregate(item, depth + 1, budget)?;
+            }
+        }
+        Val::String(name) | Val::Enum(name) | Val::Variant(name, _) => {
+            *budget = budget.checked_sub(name.len()).ok_or_else(limit)?;
+            if let Val::Variant(_, Some(payload)) = value {
+                check_aggregate(payload, depth + 1, budget)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn component_success(value: Val) -> Result<EntrySuccess, RunError> {
     Ok(match value {
         Val::Bool(v) => EntrySuccess::Bool(v),
@@ -701,6 +745,25 @@ fn component_success(value: Val) -> Result<EntrySuccess, RunError> {
         Val::Float64(v) => EntrySuccess::F64(v),
         Val::Char(v) => EntrySuccess::Char(v),
         Val::String(v) => EntrySuccess::String(v),
+        Val::Tuple(items) => EntrySuccess::Tuple(
+            items
+                .into_iter()
+                .map(component_success)
+                .collect::<Result<_, _>>()?,
+        ),
+        Val::Record(fields) => EntrySuccess::Record(
+            fields
+                .into_iter()
+                .map(|(name, item)| Ok((name, component_success(item)?)))
+                .collect::<Result<_, RunError>>()?,
+        ),
+        Val::Enum(name) => EntrySuccess::Enum(name),
+        Val::Variant(name, payload) => EntrySuccess::Variant(
+            name,
+            payload
+                .map(|value| component_success(*value).map(Box::new))
+                .transpose()?,
+        ),
         Val::List(values) => EntrySuccess::List(
             values
                 .into_iter()

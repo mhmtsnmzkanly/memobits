@@ -496,25 +496,41 @@ pub fn compile_core(
                 && !component_abi
                 && function.signature.parameters.is_empty()
                 && function.signature.borrowed_result_source.is_none()
-                && *function.signature.result == Type::String
+                && !matches!(*function.signature.result, Type::Primitive(_))
             {
-                let metadata = entry_abi::Metadata::owned_string();
-                let Ok(address) =
-                    static_layout.reserve_aligned(metadata.size, entry_abi::RESULT_ALIGNMENT)
-                else {
-                    errors.push(diagnostic(
-                        "String entry descriptor exceeds guest memory",
-                        Some(function.span),
-                    ));
-                    continue;
+                let encoded = if *function.signature.result == Type::String {
+                    let metadata = entry_abi::Metadata::owned_string();
+                    Some((
+                        metadata.size,
+                        metadata.encode().expect("valid string entry"),
+                    ))
+                } else {
+                    entry_adapter::aggregate_entry_layout(
+                        program,
+                        &structs,
+                        &function.signature.result,
+                        0,
+                    )
+                    .and_then(|layout| Some((layout.size, layout.encode()?)))
                 };
-                entry = Some(EntryAdapter {
-                    address,
-                    size: metadata.size,
-                    metadata: metadata.encode().expect("valid String entry"),
-                    static_layout,
-                });
-                continue;
+                if let Some((size, metadata)) = encoded {
+                    let Ok(address) =
+                        static_layout.reserve_aligned(size, entry_abi::RESULT_ALIGNMENT)
+                    else {
+                        errors.push(diagnostic(
+                            "Application result exceeds guest memory",
+                            Some(function.span),
+                        ));
+                        continue;
+                    };
+                    entry = Some(EntryAdapter {
+                        address,
+                        size,
+                        metadata,
+                        static_layout,
+                    });
+                    continue;
+                }
             }
             if !component_abi
                 && (!package_abi || application)

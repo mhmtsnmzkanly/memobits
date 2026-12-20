@@ -644,3 +644,78 @@ pub(super) fn outcome_entry(
         static_layout,
     }))
 }
+
+pub(super) fn aggregate_entry_layout(
+    program: &Program,
+    layouts: &[StructLayout],
+    ty: &Type,
+    depth: usize,
+) -> Option<entry_abi::aggregate::Layout> {
+    use entry_abi::aggregate::{Kind, Layout};
+    if depth > 24 {
+        return None;
+    }
+    let size = aggregate_layout(layouts, ty).ok()?.0;
+    let nested = |child: &Type| aggregate_entry_layout(program, layouts, child, depth + 1);
+    let kind = match ty {
+        Type::Primitive(p) if *p != Primitive::Unit => Kind::Leaf(primitive_abi(*p).scalar as u8),
+        Type::String => Kind::Leaf(entry_abi::Scalar::String as u8),
+        Type::List(element) if component_list_supported(ty) => {
+            Kind::List(Box::new(nested(element)?))
+        }
+        Type::Array { element, len } if *len > 0 => Kind::Array(*len, Box::new(nested(element)?)),
+        Type::Struct(id) => {
+            let layout = layouts.get(id.0 as usize)?;
+            let TypeDefKind::Struct { fields } = &program.types[id.0 as usize].kind else {
+                return None;
+            };
+            let fields = fields
+                .iter()
+                .zip(&layout.offsets)
+                .map(|(field, offset)| {
+                    if !layout.is_tuple && !field.public {
+                        return None;
+                    }
+                    Some((
+                        if layout.is_tuple {
+                            String::new()
+                        } else {
+                            crate::abi::wit_name(&field.name).ok()?
+                        },
+                        *offset,
+                        nested(&field.ty)?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if layout.is_tuple {
+                Kind::Tuple(fields)
+            } else {
+                Kind::Record(fields)
+            }
+        }
+        Type::Enum(id)
+            if program.types[id.0 as usize].entry_outcome.is_none()
+                && component_enum_supported(program, ty) =>
+        {
+            let layout = layouts.get(id.0 as usize)?.enum_layout.as_ref()?;
+            let TypeDefKind::Enum { variants } = &program.types[id.0 as usize].kind else {
+                return None;
+            };
+            let cases = variants
+                .iter()
+                .zip(&layout.variants)
+                .map(|(case, shape)| {
+                    let payload = match case.payload.as_slice() {
+                        [] => None,
+                        [child] => Some((*shape.offsets.first()?, nested(child)?)),
+                        _ => return None,
+                    };
+                    Some((crate::abi::wit_name(&case.name).ok()?, payload))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Kind::Enum(layout.tag_size, cases)
+        }
+        _ => return None,
+    };
+    Some(Layout { size, kind })
+}

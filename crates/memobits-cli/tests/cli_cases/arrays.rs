@@ -380,7 +380,6 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
             include_str!("../fixtures/cli/arrays/result_use_after_move.mb"),
             "BE001",
         ),
-        ("fn main() -> array<i32, 2> { [1, 2] }", "LE900"),
         (
             include_str!("../fixtures/cli/arrays/nested_frame_size_limit.mb"),
             "LE900",

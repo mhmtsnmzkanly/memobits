@@ -195,6 +195,7 @@ pub enum RunValue {
     F64(f64),
     /// Owned UTF-8 text returned by a Core application or Component export.
     String(String),
+    Aggregate(EntrySuccess),
     Outcome(EntryOutcome),
     /// A standalone primitive optional application entry.
     Option(Option<EntrySuccess>),
@@ -363,9 +364,10 @@ pub fn run_with_host(
     }
 
     let app_metadata = entry::application_metadata(bytes, export)?;
+    let application = app_metadata.is_some();
     let metadata = match app_metadata {
         Some(metadata) => Some(metadata),
-        None => entry::library_metadata(bytes, export)?,
+        None => entry::library_metadata(bytes, export)?.map(entry::Application::Simple),
     };
     let export_type = module
         .get_export(export)
@@ -374,7 +376,7 @@ pub fn run_with_host(
         ExternType::Func(function_type) => function_type,
         _ => return Err(RunError::MissingExport(export.to_owned())),
     };
-    if app_metadata.is_none() && !function_type.params().is_empty() {
+    if !application && !function_type.params().is_empty() {
         return Err(RunError::Signature(format!(
             "'{export}' takes {} parameter(s); this runner accepts no arguments",
             function_type.params().len()
@@ -627,7 +629,7 @@ pub fn run_with_host(
         let memory = instance
             .get_memory(&store, entry_abi::MEMORY_EXPORT)
             .ok_or_else(|| entry::invalid("missing entry memory"))?;
-        return entry::decode(metadata, memory.data(&store), *address as u32, *size as u32);
+        return metadata.read(memory.data(&store), *address as u32, *size as u32);
     }
     match results.into_iter().next() {
         None => Ok(RunValue::Unit),

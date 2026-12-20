@@ -46,7 +46,7 @@ for commands that work today.
 
 - [x] N1 · Add owned UTF-8 results to Core entries with range, encoding,
   allocation and cleanup checks on Wasmi and Wasmtime.
-- [ ] N2 · Exercise supported lists, records, enums, tuples, fixed arrays,
+- [x] N2 · Exercise supported lists, records, enums, tuples, fixed arrays,
   nested options and outcomes against the same type plan. Compare values,
   traps and bounded memory behavior. Keep unsupported borrowed results,
   closures and recursive shapes gated pending an explicit contract.
