@@ -496,6 +496,7 @@ pub(super) fn check_instruction(
         }
         InstructionKind::ReplaceStringField { target, field, .. } => {
             let local = &function.locals[target.0 as usize];
+            let mut exempt = BTreeSet::new();
             let root = if matches!(
                 local.ty,
                 Type::Reference {
@@ -504,6 +505,9 @@ pub(super) fn check_instruction(
                 }
             ) && function.parameter_locals.contains(target)
             {
+                // The replacement writes through this parameter's own loan.
+                // Reborrows of the field must still conflict.
+                exempt.insert(LoanKey::Parameter(target.0));
                 Root::Parameter(target.0)
             } else {
                 Root::Local(target.0)
@@ -512,9 +516,7 @@ pub(super) fn check_instruction(
                 root,
                 path: vec![Step::Field(*field)],
             }]);
-            if let Some(conflict) =
-                active_conflict(&roots, Access::Share, active_before, &BTreeSet::new())
-            {
+            if let Some(conflict) = active_conflict(&roots, Access::Share, active_before, &exempt) {
                 diagnostics.push(conflict_diagnostic(
                     instruction.span,
                     "write",

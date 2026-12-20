@@ -4412,6 +4412,9 @@ impl Checker {
                 );
             } else if parameter.access == IrAccess::Owned
                 && !(matches!(&arg.kind, ExprKind::Path(path) if path.len() == 1 && self.lookup(&path[0]).is_some())
+                    || (direct
+                        && matches!(parameter.ty, Ty::List(_))
+                        && matches!(&arg.kind, ExprKind::Array(items) if items.is_empty()))
                     || matches!(&arg.kind, ExprKind::Call { callee, .. } if self.direct_callee(callee)
                         || matches!(&callee.kind, ExprKind::Path(path)
                             if path.as_slice() == ["Box"] || path.as_slice() == ["unbox"])))
@@ -4419,7 +4422,11 @@ impl Checker {
                 self.error(
                     17,
                     arg.span,
-                    "owned List arguments require a named whole local or a direct internal List call result",
+                    if direct && matches!(parameter.ty, Ty::List(_)) {
+                        "owned List arguments require a named whole local, an empty [] or a direct internal List call result"
+                    } else {
+                        "owned List arguments require a named whole local or a direct internal List call result"
+                    },
                 );
             }
         }
@@ -5107,7 +5114,7 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "borrow/share conversion requires a named local owner or reference",
+                "borrow/share conversion requires a named local owner or reference; bind the value to a local first",
             );
             self.expr(base, None);
             return Ty::Error;
@@ -5730,10 +5737,15 @@ impl Checker {
             .cloned()
             .collect::<Vec<_>>();
         if applicable.is_empty() && !matching.is_empty() {
+            let hint = if matching.iter().any(|candidate| candidate.visible) {
+                "declare the method with pub fn"
+            } else {
+                "declare the extension with pub extend and the method with pub fn"
+            };
             self.error(
                 7,
                 expr.span,
-                "matching inherent extension is private or inactive",
+                format!("matching inherent extension is private or inactive; {hint}"),
             );
             return Ty::Error;
         }
@@ -7013,7 +7025,7 @@ impl Checker {
                 self.error(
                     17,
                     arm.body.span,
-                    "reference-valued match arm results are not supported",
+                    "reference-valued match arm results are not supported; use a pattern binding with else to keep the loan in scope",
                 );
             }
             result = Some(match result.take() {
@@ -9001,11 +9013,23 @@ impl Checker {
             }
             ExprKind::Propagate(inner) => {
                 self.allow_array_value(inner);
-                let inner_ty = read_type(self.expr(inner, None));
+                let inner_ty = self.expr(inner, None);
+                let borrowed = matches!(inner_ty, Ty::Reference { .. });
+                let inner_ty = read_type(inner_ty);
                 let (template, id) = match &inner_ty {
                     Ty::Enum(id, _) => (self.table.enum_template(*id).map(|t| t.id), Some(*id)),
                     _ => (None, None),
                 };
+                if matches!(
+                    template,
+                    Some(registry::TemplateId::Option | registry::TemplateId::Result)
+                ) {
+                    if borrowed {
+                        self.error(17, inner.span, "postfix `?` needs an owned Option or Result; use a pattern binding with else to keep a borrowed payload");
+                        return Ty::Error;
+                    }
+                    self.reject_extraction(inner, &inner_ty);
+                }
                 match (template, id) {
                     (Some(registry::TemplateId::Option), Some(id)) => {
                         let ret_template = match &self.result {

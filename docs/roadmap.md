@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with G2e. A planned feature needs an
+Work in order from G through L. Start with G3. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -19,9 +19,9 @@ ships. Check the [inventory](language/feature-inventory.md) and
 ### G · Language gaps and ergonomics
 
 - [x] G1 · Read-only `loop_counter` in [loop bodies](language/rules.md#6-control-flow-and-patterns).
-- [ ] G2 · Review limitations in aggregate moves, temporary loans, closures
-  and generic inference against runnable applications. Separate bugs from
-  intentional restrictions. Start with the [regression queue](#regression-queue).
+- [x] G2 · Review application regressions in ownership, callbacks, package
+  resolution and method lookup. Keep [intentional limits](language/known-limits.md)
+  distinct from compiler errors.
 - [ ] G3 · Evaluate [constant functions](compiler/research.md#constant-functions)
   with a bounded evaluator. Keep contextual constants on hold.
 - [ ] G4 · Review the [research list](#research-list) and decide the language
@@ -29,19 +29,6 @@ ships. Check the [inventory](language/feature-inventory.md) and
   formatter, editor and Masterclass. Keep the example catalog runnable.
 - [ ] G5 · Evaluate [syntax and interface proposals](#syntax-and-interface-proposals)
   before H. Require a concrete caller and a comparison with existing syntax.
-
-#### Regression queue
-
-Reproduce each report on current main without the application workaround.
-Some snippets were reconstructed. Split distinct failures into separate
-tests and check each against the rules. For accepted code, verify the
-result and cleanup in source and standalone Wasm on Wasmi and Wasmtime.
-For unsupported code, require an actionable source diagnostic before IR
-validation. Never silence a validator failure by weakening ownership checks.
-
-| Order | Cases to isolate | Acceptance |
-| --- | --- | --- |
-| G2e · Access and diagnostics | Empty owned list arguments, `?` on a borrowed optional, a `view_str` result from a match arm, and borrowing a constant (TE017). Public method in a private extension (TE007). Check BE005 when replacing a string through a shared receiver before updating a sibling field. | Decide each lifetime or inference question separately. Preserve negative escape tests. Distinguish a private extension from a missing import. |
 
 #### Syntax and interface proposals
 

@@ -415,7 +415,10 @@ and quoted strings to locals before interpolating them.
   discarded. Postfix `e?` is shorthand for `try e else { return ... }` with
   the same error. Neither catches traps. In `items = fetch()?`, a successful
   list payload replaces the old owner once. Failure returns before the
-  assignment and ordinary cleanup releases the old list.
+  assignment and ordinary cleanup releases the old list. Postfix `?`
+  requires an owned option or result. Use pattern binding for borrowed
+  payloads (TE017). Propagation cannot move a field or indexed item
+  out of a borrowed owner (TE022).
 - `let Some(x) := value else { return 0; };` matches once. Enum
   patterns use ordinary match lookup, so a module constant in a payload
   pattern tests its value instead of creating a local. Enum
@@ -598,6 +601,8 @@ constant may use `Self` as its entire annotation.
   replacement of that owner.
 - `loop x in items` binds copies for copyable elements and read-only loans
   otherwise. With an expected `List<T>`, `[a, b]` builds a List.
+  A direct internal call with an owned `List<T>` parameter accepts
+  `[]` when the element type is known. Each call receives a fresh list.
 - `List` is available without an import (legacy `use alloc::List;` still
   works). `reserve` traps if capacity cannot be supplied; `try_reserve`
   returns `false` and `try_push` returns the rejected value, both leaving the

@@ -583,8 +583,8 @@ type StateHook = fn(share HookState);
 
 extend HookState {
     fn change(share self) {
-        self.hits++;
         self.text = "up".concat("dated");
+        self.hits++;
     }
 
     fn via_capture(share self) {
