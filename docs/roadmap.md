@@ -2,7 +2,9 @@
 
 ## Work list
 
-Work in order from G through L. Verify L2 on the native CI matrix. A planned feature needs an
+The approved work in phases G through L is complete. The
+[decision gates](#compiler-decision-gates) and [deferred work](#on-hold)
+remain in effect. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -50,9 +52,9 @@ ships. Check the [inventory](language/feature-inventory.md) and
 
 ### I · Compiler optimization
 
-Run the [optimization sequence](#compiler-decision-gates) using the H
-verification suite and baselines. Keep each pass
-independently switchable and measure compilation cost as well as execution.
+The [optimization sequence](#compiler-decision-gates) uses the H verification
+suite and baselines. Each shipped pass remains independently switchable.
+Compare compilation cost as well as execution before changing defaults.
 
 ### J · Core and standard library
 
@@ -100,8 +102,9 @@ needs a separate capability decision.
 
 - [x] L1 · [Compatibility guarantees](compatibility.md) cover source, manifests,
   diagnostics, package metadata, CLI behavior and supported Wasm boundaries.
-- [ ] L2 · Verify [upgrade fixtures](compatibility.md#upgrade-fixtures), malformed input, repeated calls,
-  resource caps and cross-engine parity on each supported platform.
+- [x] L2 · [Upgrade fixtures](compatibility.md#upgrade-fixtures), malformed input,
+  repeated calls, resource caps and cross-engine parity pass on the
+  [native platform matrix](../.github/workflows/full-ci.yml).
 - [x] L3 · [Clean release builds and installation](compatibility.md#supported-targets-and-installation), examples,
   Masterclass and release smoke tests. Check both default and light binaries.
 - [x] L4 · [Application workloads](compiler/verification.md#application-workloads)
