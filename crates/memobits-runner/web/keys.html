@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Five notes · Memobits</title>
+<style>
+body { background: #101724; color: #f8f4e9; font: 18px system-ui; margin: 12vh auto; width: min(90%, 660px); }
+h1 { font-size: 3rem; margin-bottom: 0; }
+canvas { display: block; width: 100%; margin: 2rem auto; touch-action: none; }
+output { color: #7de5ce; font: 20px monospace; }
+</style>
+<h1>Five notes</h1>
+<p>Hold A, S, D, F or G, or press a pad. Release for silence.</p>
+<canvas width="660" height="210" aria-label="Five piano pads from C to A"></canvas>
+<output>Loading…</output>
+<script type="module" src="./keys.mjs"></script>
+</html>

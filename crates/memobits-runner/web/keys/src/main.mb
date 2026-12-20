@@ -1,0 +1,26 @@
+use host::custom;
+
+fn pitch(key: i32) -> i32 {
+    if key == 1 { return 262; }
+    if key == 2 { return 294; }
+    if key == 3 { return 330; }
+    if key == 4 { return 392; }
+    if key == 5 { return 440; }
+    0
+}
+
+fn main() -> i32 {
+    let key := try custom::input() else err { return 0; };
+    let hz := pitch(key);
+    try custom::paint(if hz == 0 { 0 } else { key }) else err { return 0; };
+    try custom::tone(hz) else err { return 0; };
+    hz
+}
+
+test fn pitch_is_silent_outside_the_keyboard() {
+    assert(pitch(-1) == 0);
+    assert(pitch(0) == 0);
+    assert(pitch(1) == 262);
+    assert(pitch(5) == 440);
+    assert(pitch(6) == 0);
+}

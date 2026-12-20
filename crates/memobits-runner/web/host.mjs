@@ -1,6 +1,7 @@
 // Trusted build descriptor and trusted, bounded guests only.
-export async function launch(bytes, descriptor, {allow = [], write} = {}) {
+export async function launch(bytes, descriptor, {allow = [], write, custom} = {}) {
     const expected = descriptor.sha256;
+    const callbacks = Object.assign(Object.create(null), custom);
     const required = new Set(descriptor.required);
     const requested = new Set([...required, ...descriptor.optional]);
     const grants = new Set(allow.filter(name => requested.has(name)));
@@ -29,6 +30,13 @@ export async function launch(bytes, descriptor, {allow = [], write} = {}) {
         monotonic: {elapsed_ns: () => BigInt(Math.floor((performance.now() - origin) * 1e6))},
         random: {next_u32: () => crypto.getRandomValues(new Uint32Array(1))[0]},
     };
+    if (!Object.keys(callbacks).length) grants.delete("custom");
+    if (requested.has("custom")) {
+        for (const callback of Object.values(callbacks)) {
+            if (typeof callback !== "function") throw Error("invalid callback");
+        }
+        providers.custom = callbacks;
+    }
     if (typeof write !== "function") grants.delete("console");
     for (const name of required) {
         if (!Object.hasOwn(providers, name) || !grants.has(name)) throw Error(`missing ${name}`);
@@ -45,7 +53,7 @@ export async function launch(bytes, descriptor, {allow = [], write} = {}) {
         const enabled = grants.has(service);
         if (name === (service === "console" ? "console_granted" : "granted")) {
             table[name] = () => Number(enabled);
-        } else if (Object.hasOwn(providers[service], name)) {
+        } else if (Object.hasOwn(providers[service], name) || (service === "custom" && !enabled)) {
             table[name] = enabled ? providers[service][name] : () => { throw Error(`denied ${service}`); };
         } else {
             throw Error(`unsupported operation ${key}.${name}`);

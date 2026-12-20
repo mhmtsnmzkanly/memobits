@@ -5,6 +5,8 @@ web=crates/memobits-runner/web
 out=target/web
 mkdir -p "$out"
 cargo build --locked --no-default-features -p memobits-cli --bin mb -p memobits-runner --example web_descriptor
-target/debug/mb build --project "$web/pulse/project.toml" --output "$out/pulse.wasm"
-target/debug/examples/web_descriptor "$out/pulse.wasm" > "$out/pulse.web.json"
-cp "$web/host.mjs" "$web/index.html" "$out/"
+for guest in pulse keys; do
+    target/debug/mb build --project "$web/$guest/project.toml" --output "$out/$guest.wasm"
+    target/debug/examples/web_descriptor "$out/$guest.wasm" > "$out/$guest.web.json"
+done
+cp "$web/host.mjs" "$web/index.html" "$web/keys.html" "$web/keys.mjs" "$out/"

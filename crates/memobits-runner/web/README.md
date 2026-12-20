@@ -55,3 +55,29 @@ ends the loop. Background tabs may suspend frames. A long guest call
 blocks the UI and cannot be cancelled mid-step. Use a secure context
 for the digest and permit [Wasm compilation](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/instantiate_static)
 in the page policy.
+
+## Five notes
+
+Use the same build and server, then open [Five notes](http://127.0.0.1:8000/keys.html).
+Press A, S, D, F or G, or hold a pad. The [guest](keys/src/main.mb)
+maps one active key to a pitch. The [page](keys.mjs) samples the latest
+key each frame, paints only changes and reuses one oscillator and gain
+node. The most recent press wins. Releasing an earlier key leaves the
+new note playing. Losing focus silences the instrument immediately,
+even if the browser suspends frames.
+
+The page creates audio on the first user gesture. A press shorter than
+one frame may be missed. A sequencer would need timestamped input events
+and scheduled audio. Keep these policies in the embedding application
+until multiple consumers need the same interface. The three scalar
+callbacks suffice for this instrument. The page supplies all three at
+startup or declines the optional custom service. A partial grant fails
+before the first frame.
+
+Run `target/debug/mb test --project crates/memobits-runner/web/keys/project.toml`
+to check the pitch boundaries. Without callbacks,
+`target/debug/mb run target/web/keys.wasm` returns 0. The browser smoke
+test exercises keyboard overlap, pointer capture, focus loss, canvas
+pixels, denial and incomplete registration. A device-free Web Audio
+render checks both peak volume and the fade to silence. Physical speaker
+output and device latency require separate manual checks.

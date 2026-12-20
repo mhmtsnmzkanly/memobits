@@ -1,0 +1,12 @@
+[package]
+name = "keys"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+permissions.optional = ["custom"]
+
+[host.cli.custom]
+input = { params = [], result = "i32" }
+paint = { params = ["i32"], result = "unit" }
+tone = { params = ["i32"], result = "unit" }

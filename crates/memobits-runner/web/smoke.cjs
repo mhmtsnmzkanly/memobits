@@ -11,7 +11,7 @@ async function check(engine) {
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", route => {
             const file = new URL(route.request().url()).pathname.slice(1);
-            if (!["index.html", "host.mjs", "pulse.wasm", "pulse.web.json"].includes(file)) {
+            if (!["index.html", "host.mjs", "pulse.wasm", "pulse.web.json", "keys.html", "keys.mjs", "keys.wasm", "keys.web.json"].includes(file)) {
                 return route.abort();
             }
             return route.fulfill({
@@ -59,6 +59,70 @@ async function check(engine) {
         });
         assert.deepEqual(results, ["missing monotonic", 1, 2, 4, 4, 42,
             "Host i32: 42\n", 0, "artifact differs from build descriptor"]);
+        await page.addInitScript(() => {
+            // Use the real Web Audio graph with a deterministic, device-free sink.
+            window.AudioContext = class extends OfflineAudioContext {
+                constructor() {
+                    super(1, 7200, 48000);
+                    window.offline = this;
+                }
+                get currentTime() { return window.noteTime ?? 0; }
+                async resume() {}
+                async close() {}
+            };
+        });
+        await page.goto("http://localhost/keys.html");
+        const waitNote = hz => page.waitForFunction(value =>
+            document.querySelector("output").value === value, hz ? hz + " Hz" : "Ready");
+        await waitNote(0);
+        const denied = await page.evaluate(async () => {
+            const {launch} = await import("./host.mjs");
+            const data = await (await fetch("keys.wasm")).arrayBuffer();
+            const meta = await (await fetch("keys.web.json")).json();
+            const silent = await launch(data, meta, {allow: ["custom"]});
+            try {
+                await launch(data, meta, {allow: ["custom"], custom: {input: () => 1}});
+            } catch (error) {
+                return [silent(), error.message];
+            }
+        });
+        assert.deepEqual(denied, [0, "unsupported operation memobits:custom.paint"]);
+        const pixel = () => page.evaluate(() =>
+            Array.from(document.querySelector("canvas").getContext("2d").getImageData(64, 50, 1, 1).data));
+        const idle = await pixel();
+        await page.keyboard.down("a");
+        await waitNote(262);
+        assert.notDeepEqual(await pixel(), idle);
+        await page.evaluate(() => { window.noteTime = 0.05; });
+        await page.keyboard.up("a");
+        await waitNote(0);
+        const [peak, tail] = await page.evaluate(async () => {
+            const buffer = await window.offline.startRendering();
+            const samples = buffer.getChannelData(0);
+            return [Math.max(...samples), Math.max(...samples.slice(-480).map(Math.abs))];
+        });
+        assert(peak > 0.07 && peak < 0.09, String(peak));
+        assert(tail < 0.001, String(tail));
+        await page.keyboard.down("a");
+        await waitNote(262);
+        await page.keyboard.down("g");
+        await page.keyboard.up("a");
+        await waitNote(440);
+        await page.keyboard.up("g");
+        await waitNote(0);
+
+        assert.deepEqual(await pixel(), idle);
+        const box = await page.locator("canvas").boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + 50);
+        await page.mouse.down();
+        await waitNote(330);
+        await page.mouse.up();
+        await waitNote(0);
+        await page.keyboard.down("s");
+        await waitNote(294);
+        await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+        await waitNote(0);
+        await page.keyboard.up("s");
         assert.deepEqual(errors, []);
         console.log(engine, "passed");
     } finally {

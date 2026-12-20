@@ -466,6 +466,8 @@ both formats, while reading argument text requires core Wasm.
 For browser experiments, use the [frame probe](../../crates/memobits-runner/web/README.md).
 Keep each call short and return control to the page after one step. Compare
 startup failures and optional grants against the same core Wasm on the CLI.
+For an interactive consumer, [Five notes](../../crates/memobits-runner/web/README.md#five-notes)
+keeps the pitch table in the guest and device lifetimes in the page.
 
 ## 5. Diagnose failures
 

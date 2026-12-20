@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K11. A planned feature needs an
+Work in order from G through L. Start with K12. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -86,7 +86,7 @@ Request `wall` and `monotonic` independently for timestamps and elapsed time.
 | K8 ✓ | [Scoped HTTP](language/builtins-and-stdlib.md#scoped-http) supports bounded asynchronous GET through an embedding adapter. [Scripted requests](../crates/memobits-cli/tests/http_host.rs) exercise completion, cancellation and an in-memory router. |
 | K9 ✓ | [Versioned WIT host imports](language/component-model-contract.md#host-imports-v1), legacy console compatibility, rejected signatures and a WASI comparison. |
 | K10 ✓ | [Browser frame prototype](../crates/memobits-runner/web/README.md) compares native grants, repeated calls and cancellation in Chromium, Firefox and WebKit. |
-| K11 | Investigate graphics, audio and input with a concrete consumer. |
+| K11 ✓ | [Five notes](../crates/memobits-runner/web/README.md#five-notes) exercises canvas, audio and keyboard and pointer input through three application callbacks. |
 | K12 | Run conformance tests for each provider, covering denied access, unavailable optional services, EOF, invalid encoding, exhausted resources and repeated calls. |
 
 Apply K12 checks as each service lands. A missing required grant prevents
