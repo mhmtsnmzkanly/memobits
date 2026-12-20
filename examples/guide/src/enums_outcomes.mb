@@ -1367,3 +1367,36 @@ test fn associated_color_constants() {
     assert(match GuideColor::Cyan { GuideColor::Cyan => true, _ => false });
     assert(match GuideColor::White { GuideColor::Cyan => false, _ => true });
 }
+
+type PageName { text: string }
+
+fn page_name(present: bool) -> string? {
+    if !present { return None; }
+    let name := "ho".concat("me");
+    Some(name)
+}
+
+fn lookup_page(present: bool) -> PageName {
+    PageName { text: page_name(present) ?? "index" }
+}
+
+fn new_values(present: bool) -> List<u32>? {
+    if !present { return None; }
+    let values: List<u32> = [1, 2];
+    Some(values)
+}
+
+fn replace_values(present: bool) -> u32? {
+    var values: List<u32> = [9];
+    values = new_values(present)?;
+    Some(values.len())
+}
+
+test fn optional_owner_destinations() {
+    let home := lookup_page(true);
+    let fallback := lookup_page(false);
+    assert(home.text.len() == 4);
+    assert(fallback.text.len() == 5);
+    assert((replace_values(true) ?? 0) == 2);
+    assert((replace_values(false) ?? 0) == 0);
+}

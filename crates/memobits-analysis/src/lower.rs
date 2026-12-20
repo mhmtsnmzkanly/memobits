@@ -3155,6 +3155,18 @@ impl<'a> Builder<'a> {
                         let Some(assigned) = self.owned(assigned) else {
                             continue;
                         };
+                        // A propagated owner needs an initializing destination
+                        // before it replaces an existing value. Keep the old
+                        // destination live until the success arm is reached.
+                        let assigned =
+                            if operator == "=" && matches!(value.kind, ExprKind::Propagate(_)) {
+                                let ty = self
+                                    .operand_type(assigned)
+                                    .expect("checked assignment value");
+                                self.stage_owner_result(assigned, &ty, value.span, true)
+                            } else {
+                                assigned
+                            };
                         self.replace_local(local, assigned, target.span, statement.span);
                     }
                 }
@@ -5776,8 +5788,9 @@ impl<'a> Builder<'a> {
                         self.owned_locals.truncate(scope_start);
                         return None;
                     };
+                    // A branch result (including ??) already has a local
+                    // owner. Preserve it just like a named string move.
                     let operand = if *ty == Type::String
-                        && matches!(init.value.kind, ExprKind::Path(_))
                         && matches!(value.source, Source::Local(id)
                             if self.function.locals[id.0 as usize].ty == Type::String)
                     {

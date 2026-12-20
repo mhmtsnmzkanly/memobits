@@ -290,6 +290,8 @@ and quoted strings to locals before interpolating them.
   only on `None`. The fallback must yield `T` (TE013) or diverge. The
   surrounding result type can supply `T`. Ownership follows a two-arm
   match, including moves of owned payloads and reads of copyable locals.
+  A string result can initialize a record field directly, including
+  when the selected branch owns heap text.
   Coalescing groups to the right and binds below arithmetic and logic.
   Parenthesize mixed range and coalescing expressions for clarity.
   Write spaces around `??`. Before `-`, `+`, `(` or `[`, an attached
@@ -405,7 +407,9 @@ and quoted strings to locals before interpolating them.
 - `try e else [name] { ... }` handles the `Err` (or `None`) case; the handler
   must produce the success type or exit. Without `else`, an error is
   discarded. Postfix `e?` is shorthand for `try e else { return ... }` with
-  the same error. Neither catches traps.
+  the same error. Neither catches traps. In `items = fetch()?`, a successful
+  list payload replaces the old owner once. Failure returns before the
+  assignment and ordinary cleanup releases the old list.
 - `let Some(x) := value else { return 0; };` matches once. Enum
   patterns use ordinary match lookup, so a module constant in a payload
   pattern tests its value instead of creating a local. Enum
