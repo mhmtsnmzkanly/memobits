@@ -108,29 +108,85 @@ pub fn run_with_capabilities(
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
+    for (cap, name, operation) in [
+        (
+            HostCapability::ConsoleWriteScalar,
+            "write_scalar",
+            console::write_scalar as fn(u32) -> std::io::Result<()>,
+        ),
+        (
+            HostCapability::ConsoleWriteByte,
+            "write_byte",
+            console::write_byte,
+        ),
+        (HostCapability::ConsoleFlush, "flush", console::flush),
+    ] {
+        if !capabilities.contains(&cap) {
+            continue;
+        }
         linker
-            .func_wrap(console::MODULE, "write_scalar", |value: i32| {
-                console::write_scalar(value as u32)
-                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
+            .func_wrap(console::MODULE, name, move |value: i32| {
+                operation(value as u32).map_err(|error| wasmtime::Error::msg(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    if capabilities.contains(&HostCapability::ConsoleWriteStr) {
+    if capabilities.contains(&HostCapability::ConsoleIsTerminal) {
+        linker
+            .func_wrap(console::MODULE, "is_terminal", |stream: i32| {
+                console::is_terminal(stream as u32)
+                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
+            })
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+    }
+    for (cap, name, write) in [
+        (
+            HostCapability::ConsoleWriteStr,
+            "write_str",
+            console::write_str as fn(&[u8], i32, i32) -> std::io::Result<()>,
+        ),
+        (
+            HostCapability::ConsoleWriteError,
+            "write_error",
+            console::write_error,
+        ),
+    ] {
+        if !capabilities.contains(&cap) {
+            continue;
+        }
         linker
             .func_wrap(
                 console::MODULE,
-                "write_str",
-                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+                name,
+                move |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            wasmtime::Error::msg(format!(
+                                "memobits:console.{name} requires an exported linear memory"
+                            ))
+                        })?;
+                    write(memory.data(&caller), ptr, len)
+                        .map_err(|error| wasmtime::Error::msg(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleWriteBytes) {
+        linker
+            .func_wrap(
+                console::MODULE,
+                "write_bytes",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
                     let memory = caller
                         .get_export(entry_abi::MEMORY_EXPORT)
                         .and_then(|export| export.into_memory())
                         .ok_or_else(|| {
                             wasmtime::Error::msg(
-                                "memobits:console.write_str requires an exported linear memory",
+                                "memobits:console.write_bytes requires an exported linear memory",
                             )
                         })?;
-                    console::write_str(memory.data(&caller), ptr, len)
+                    console::write_bytes(memory.data(&caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )

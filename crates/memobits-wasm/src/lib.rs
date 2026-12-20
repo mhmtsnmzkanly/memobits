@@ -782,12 +782,19 @@ fn compile_target(
                     parameters.is_empty()
                         && function.signature.result.as_ref() == &Type::Primitive(Primitive::U32)
                 }
-                Some(ConsoleImport::WriteScalar) => {
+                Some(ConsoleImport::IsTerminal) => {
+                    parameters.len() == 1
+                        && owned(0, Type::Primitive(Primitive::U32))
+                        && function.signature.result.as_ref() == &Type::Primitive(Primitive::U32)
+                }
+                Some(
+                    ConsoleImport::WriteScalar | ConsoleImport::WriteByte | ConsoleImport::Flush,
+                ) => {
                     parameters.len() == 1
                         && owned(0, Type::Primitive(Primitive::U32))
                         && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
                 }
-                Some(ConsoleImport::WriteStr) => {
+                Some(ConsoleImport::WriteStr | ConsoleImport::WriteError) => {
                     parameters.len() == 1
                         && parameters[0].ty == Type::String
                         && matches!(
@@ -796,14 +803,23 @@ fn compile_target(
                         )
                         && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
                 }
-                Some(capability @ (ConsoleImport::ReadInto | ConsoleImport::ReadLineInto)) => {
-                    let result = if capability == ConsoleImport::ReadInto {
+                Some(
+                    capability @ (ConsoleImport::ReadInto
+                    | ConsoleImport::ReadLineInto
+                    | ConsoleImport::WriteBytes),
+                ) => {
+                    let result = if capability != ConsoleImport::ReadLineInto {
                         Primitive::U32
                     } else {
                         Primitive::I32
                     };
                     parameters.len() == 1
-                        && parameters[0].access == memobits_ir::Access::Share
+                        && parameters[0].access
+                            == if capability == ConsoleImport::WriteBytes {
+                                memobits_ir::Access::Borrow
+                            } else {
+                                memobits_ir::Access::Share
+                            }
                         && matches!(&parameters[0].ty, Type::Array { element, .. }
                                 if **element == Type::Primitive(Primitive::U8))
                         && function.signature.result.as_ref() == &Type::Primitive(result)

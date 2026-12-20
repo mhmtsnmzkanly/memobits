@@ -128,6 +128,14 @@ fn masterclass_task_list_matches_transcript() {
     ] {
         let output = run_with_stdin(args, &input);
         assert_eq!(artifact_stdout(args[0], &output), expected, "{args:?}");
+        let mut script = args.to_vec();
+        script.push("--exit-code");
+        let output = run_with_stdin(&script, &input);
+        assert_eq!(
+            artifact_stdout("script", &output),
+            expected.strip_suffix("Result: Ok(i32(0))\n").unwrap(),
+            "{script:?}"
+        );
     }
 }
 

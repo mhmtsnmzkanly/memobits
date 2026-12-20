@@ -439,7 +439,12 @@ fn lower_checked_project(
                             .all(|(parameter, expected)| {
                                 let access_ok = match expected {
                                     HostValueType::Bytes => {
-                                        parameter.access == memobits_syntax::Access::Share
+                                        parameter.access
+                                            == if import.name == "write_bytes" {
+                                                memobits_syntax::Access::Borrow
+                                            } else {
+                                                memobits_syntax::Access::Share
+                                            }
                                     }
                                     HostValueType::String => matches!(
                                         parameter.access,

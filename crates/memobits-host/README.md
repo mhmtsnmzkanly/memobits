@@ -14,7 +14,11 @@ A single [Core declaration](../memobits-core/src/host.rs) may require
 multiple physical calls. For `read_line`, each execution shares one
 `PendingLine` between its length and copy callbacks. The copy consumes
 the pending bytes even on failure. Input and output streams remain the
-process's stdin and stdout.
+process's stdin, stdout and stderr. Terminal detection checks each stream
+independently. Text output validates the entire slice before writing.
+Raw output preserves byte values and can be buffered. Use redirected
+stdout for binary data, since a native terminal may reject non-UTF-8
+sequences. A failed write may already have delivered a prefix.
 
 Run from the workspace root.
 

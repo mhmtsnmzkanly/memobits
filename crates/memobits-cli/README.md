@@ -3,7 +3,7 @@
 Build the standalone runner with `cargo build --locked -p memobits-runner`.
 `mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` require a
 [versioned header](../../docs/language/artifact-header.md). Both accept
-`--allow console`, `--allow all`, `--entry NAME` and fuel options.
+`--allow console`, `--allow all`, `--entry NAME`, `--exit-code` and fuel options.
 
 `cargo run -p memobits-cli --bin mb -- project [--project PATH]` loads a
 `project.toml` manifest and prints its metadata and deterministic module inventory.
@@ -51,7 +51,7 @@ exists and is an ordinary unknown type; use `array<u8, N>`. A unit test in
 `memobits-syntax` keeps the channel itself covered. Running a prebuilt `.wasm`
 artifact has no source and prints no warnings.
 
-Successful commands exit 0 and write stdout; failures exit 1 and write stderr.
+By default successful commands exit 0. Failures exit 1 and report on stderr.
 Tests launch the real `mb` executable with isolated temporary directories and
 require no network access: `cargo test --offline -p memobits-cli`.
 
@@ -410,6 +410,26 @@ shapes. Component exports additionally support direct strings, lists, records,
 enums and arrays within the contract's limits, with up to 16 flattened
 canonical parameters. The CLI runner commands `run` and `test` invoke
 zero-argument exports; `exec` can invoke supported Components.
+
+### Guest exit status
+
+Use `mb run --exit-code`, `mb exec FILE.wasm --exit-code` or
+`mb-runtime run FILE.wasm --exit-code` to suppress the development
+`Result:` line and preserve guest output. Source and artifact runs
+interpret the same runtime value. Unit exits 0. A raw Wasm i32 or i64
+slot in 0..=255 supplies its numeric status. This includes narrower
+values lowered to those slots. An outcome accepts unit or an integer
+inside `Ok`. An `Err` returns its code in 1..=255, otherwise 1.
+An unsupported result shape or out-of-range success reports an error
+after execution. This does not undo guest output. Traps and runner
+failures keep their diagnostics and status 1.
+
+### Native console
+
+Use `console::write_error` for UTF-8 diagnostics and `console::write_str`
+for stdout. To write binary data, redirect stdout, use `write_byte` or
+the sized `write_bytes` declaration, and call `console::flush(1)`.
+See [all operations](../../docs/language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole).
 
 The CLI host profile supports the typed console imports `write_i32`,
 `read_scalar` (EOF is `0x110000`) and `write_scalar`; text input rejects invalid

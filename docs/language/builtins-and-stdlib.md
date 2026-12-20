@@ -362,7 +362,10 @@ includes both scalar operations, `write_i32`, borrowing `write_str` and,
 with growable memory, `read_line`. Optional calls return a permission
 outcome. See the [runnable example](../../examples/topics/optional-console/src/main.mb).
 The entry module can also declare the following signatures explicitly.
-Use this form to supply the array length for sized reads.
+Use this form to supply the array length for sized reads and writes.
+The other stream operations below work through `console::` as well.
+The new stream operations target core Wasm with the native CLI provider.
+See the [Component import limits](component-model-contract.md).
 
 | Import name | `extern fn` declaration | Behavior |
 | --- | --- | --- |
@@ -371,6 +374,11 @@ Use this form to supply the array length for sized reads.
 | `write_scalar` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
 | `write_str` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[host.cli] allocator = "fixed"`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
 | `read_line` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[host.cli] allocator = "fixed"` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
+| `write_error` | `extern fn write_error(text: borrow string);` | Writes UTF-8 to stderr and flushes. |
+| `write_byte` | `extern fn write_byte(value: u32);` | Writes one raw byte to stdout. Values above 255 trap. |
+| `write_bytes` | `extern fn write_bytes(data: borrow array<u8, N>) -> u32;` | Writes the whole buffer to stdout and returns N. No UTF-8 conversion or guest allocation. |
+| `flush` | `extern fn flush(stream: u32);` | Flush stdout (1) or stderr (2). Flush raw output before waiting for input. |
+| `is_terminal` | `extern fn is_terminal(stream: u32) -> u32;` | Returns 1 for a terminal and 0 otherwise. Accepts stdin (0), stdout (1) and stderr (2). |
 | `read_into` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[host.cli] allocator = "fixed"`) and no UTF-8 validation. `N` is the declared array length. |
 | `read_line_into` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No guest allocation or UTF-8 validation. The host buffers at most N bytes plus the line ending and drains excess input. Bytes after the count stay unchanged. |
 

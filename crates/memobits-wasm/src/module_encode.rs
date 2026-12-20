@@ -190,10 +190,10 @@ pub(super) fn encode_frames_traced(
     // `read_line` becomes two raw imports (length, then copy) behind one wrapper.
     let is_read_line =
         |function: &Function| console_import(function) == Some(ConsoleImport::ReadLine);
-    // `read_into` / `read_line_into`: the wrapper passes the array address and
+    // `read_into`, `read_line_into` and `write_bytes`: the wrapper passes the array address and
     // its declared byte length to a `(ptr, len) -> i32` import.
-    let is_sized_read =
-        |function: &Function| console_import(function).is_some_and(ConsoleImport::is_sized_read);
+    let is_buffer_io =
+        |function: &Function| console_import(function).is_some_and(ConsoleImport::is_buffer_io);
     // The virtual console and legacy declarations can reach the same raw
     // operation. Components require unique import names. Keep distinct
     // wrappers for different ownership modes and concrete buffer sizes.
@@ -412,18 +412,18 @@ pub(super) fn encode_frames_traced(
             }
         }
     }
-    let console_write_str = selected
+    let console_text_output = selected
         .iter()
-        .any(|function| console_import(function) == Some(ConsoleImport::WriteStr));
+        .any(|function| console_import(function).is_some_and(ConsoleImport::is_text_output));
     let console_read_line = selected.iter().any(|function| is_read_line(function));
-    let console_sized_read = selected.iter().any(|function| is_sized_read(function));
+    let console_buffer_io = selected.iter().any(|function| is_buffer_io(function));
     if entry.is_some()
         || !library_adapters.is_empty()
         || component_owned_values
         || package_owned_values
-        || console_write_str
+        || console_text_output
         || console_read_line
-        || console_sized_read
+        || console_buffer_io
     {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
@@ -707,7 +707,7 @@ pub(super) fn encode_frames_traced(
     // Guest callers (direct and indirect) invoke a tiny wrapper that unpacks
     // `(address, length)` from the descriptor and releases owned heap storage
     // after the host call when the allocator is present.
-    let write_str_import_type = console_write_str.then(|| {
+    let write_str_import_type = console_text_output.then(|| {
         let index = types.len();
         types.ty().function([ValType::I32, ValType::I32], []);
         index
@@ -719,9 +719,9 @@ pub(super) fn encode_frames_traced(
     enum HostWrapper {
         WriteStr(u32, bool),
         ReadLine(u32, u32, u32),
-        SizedRead(u32, u32),
+        BufferIo(u32, u32),
     }
-    let sized_read_type = console_sized_read.then(|| {
+    let buffer_io_type = console_buffer_io.then(|| {
         let index = types.len();
         types
             .ty()
@@ -739,27 +739,27 @@ pub(super) fn encode_frames_traced(
     for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
         if let Some((module, name)) = host_import(function) {
             let emit = emit_import.contains(id);
-            if is_sized_read(function) {
+            if is_buffer_io(function) {
                 let Some(Type::Array { len, .. }) = function
                     .signature
                     .parameters
                     .first()
                     .map(|parameter| &parameter.ty)
                 else {
-                    return Err("sized read import needs an array parameter".into());
+                    return Err("buffer import needs an array parameter".into());
                 };
                 let raw_import = indices[id];
                 if emit {
                     import_section.import(
                         module,
                         name,
-                        EntityType::Function(sized_read_type.unwrap()),
+                        EntityType::Function(buffer_io_type.unwrap()),
                     );
                 }
                 let wrapper_index = import_count + functions.len();
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
-                host_wrappers.push(HostWrapper::SizedRead(raw_import, *len));
+                host_wrappers.push(HostWrapper::BufferIo(raw_import, *len));
             } else if is_read_line(function) {
                 let (length_type, copy_type) = read_line_types.unwrap();
                 let raw_length = indices[id];
@@ -789,7 +789,7 @@ pub(super) fn encode_frames_traced(
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
                 host_wrappers.push(HostWrapper::ReadLine(raw_length, raw_length + 1, payload));
-            } else if console_import(function) == Some(ConsoleImport::WriteStr) {
+            } else if console_import(function).is_some_and(ConsoleImport::is_text_output) {
                 let raw_import = indices[id];
                 if emit {
                     import_section.import(
@@ -1044,7 +1044,7 @@ pub(super) fn encode_frames_traced(
                 wrapper.instruction(&WasmInstruction::End);
                 code.function(&wrapper);
             }
-            HostWrapper::SizedRead(raw_import, len) => {
+            HostWrapper::BufferIo(raw_import, len) => {
                 let mut wrapper = WasmFunction::new([]);
                 wrapper.instruction(&WasmInstruction::LocalGet(0));
                 wrapper.instruction(&WasmInstruction::I32Const(len as i32));
@@ -1083,7 +1083,7 @@ pub(super) fn encode_frames_traced(
         || entry.is_some()
         || !library_adapters.is_empty()
         || strings.start.is_some()
-        || console_write_str
+        || console_text_output
         || console_read_line;
     let static_pages = static_layout.pages();
     let memory_pages = if heap_copy_index.is_some() {

@@ -777,14 +777,22 @@ setting, including operations that allocate. The alloc layer requires
   or a direct function import resolves to the same operation. The
   `host::` namespace resolves against the selected provider. Importing a
   service cannot grant access. The entry module can still use `extern fn`
-  declarations, including concrete buffer sizes for both sized reads.
-  The namespaced API borrows text, omits sized reads and exposes
+  declarations, including concrete buffer sizes for reads and writes.
+  The namespaced API borrows text, omits sized buffers and exposes
   `read_line` only with growable memory. Set
   `permissions.required = ["console"]` to request console access. The
   runner fixes the granted set at startup using `--allow console` or
   `--allow all`. A required capability without a grant stops execution
   before the guest starts. The [header](artifact-header.md) carries requests.
   The JSON locator carries paths and hashes.
+- The [native console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole)
+  writes UTF-8 to stdout with `write_str` and stderr with `write_error`.
+  Both flush immediately. Raw stdout writes accept one byte with
+  `write_byte` or a borrowed array with `write_bytes`. They can buffer
+  output. Use `flush(1)` for stdout or `flush(2)` for stderr.
+  `is_terminal(stream)` returns 1 for a terminal and 0 otherwise.
+  Stream IDs are stdin 0, stdout 1 and stderr 2. An invalid descriptor,
+  out-of-range byte or failed write through these operations traps.
 - With `permissions.optional = ["console"]`, each console declaration
   in the entry module returns its usual value followed by `! Permission`.
   Namespaced operations acquire that same result automatically. Other
@@ -799,6 +807,10 @@ setting, including operations that allocate. The alloc layer requires
 - `mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` use the
   same artifact loader and grant checks. This runtime-only distribution
   requires a versioned header. It accepts no project or source inputs.
+- By default the runners display the development result. The
+  [`--exit-code` option](../../crates/memobits-cli/README.md#guest-exit-status)
+  maps a completed result to process status and suppresses that line.
+  The guest cannot terminate an embedding process.
 - The Component Model is the external ABI direction. `mb build --component`
   supports the shapes in the [Component contract](component-model-contract.md).
 - Warnings use a non-failing channel: they never change the exit status or

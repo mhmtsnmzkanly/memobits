@@ -17,7 +17,7 @@ pub(super) enum CommandReport {
 pub(super) struct CommandOutcome {
     stdout: String,
     errors: Vec<CliError>,
-    ok: bool,
+    status: u8,
 }
 
 impl CommandOutcome {
@@ -25,7 +25,7 @@ impl CommandOutcome {
         Self {
             stdout,
             errors: Vec::new(),
-            ok,
+            status: u8::from(!ok),
         }
     }
 
@@ -35,7 +35,7 @@ impl CommandOutcome {
 
     pub(super) fn record_error(&mut self, error: CliError) {
         self.errors.push(error);
-        self.ok = false;
+        self.status = 1;
     }
 
     pub(super) fn from_result(result: CliResult<Self>) -> Self {
@@ -57,16 +57,21 @@ impl CommandOutcome {
         &self.errors
     }
 
+    #[cfg(test)]
     pub(super) fn is_success(&self) -> bool {
-        self.ok
+        self.status == 0
     }
 
     pub(super) fn exit_code(&self) -> ExitCode {
-        if self.is_success() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        }
+        ExitCode::from(self.status)
+    }
+
+    pub(super) fn guest(value: memobits_runtime::RunValue) -> CliResult<Self> {
+        Ok(Self {
+            status: memobits_runner::guest_status(value)?,
+            stdout: String::new(),
+            errors: Vec::new(),
+        })
     }
 }
 

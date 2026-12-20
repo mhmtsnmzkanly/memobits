@@ -72,6 +72,12 @@ fn standalone_checks_the_envelope_and_denied_imports_cannot_do_io() {
             allowed.stdout, b"Host i32: 5\nResult: i32(42)\n",
             "{allowed:?}"
         );
+        let status = run(&["--allow", "console", "--exit-code"]);
+        assert_eq!(status.status.code(), Some(42), "{status:?}");
+        assert_eq!(status.stdout, b"Host i32: 5\n");
+        let duplicate = run(&["--exit-code", "--exit-code", "--allow", "console"]);
+        assert!(duplicate.stdout.is_empty());
+        assert!(!duplicate.status.success());
         assert!(!run(&["--allow", "other"]).status.success());
         assert!(!run(&["--fuel", "0"]).status.success());
         assert!(
@@ -246,5 +252,58 @@ fn linked_console_imports_obey_both_library_requests_and_startup_grants() {
         assert!(call(Some(&child), &[]).is_err());
         assert_eq!(call(Some(&child), denied), Ok(RunValue::I32(0)));
         assert_eq!(call(Some(&child), allowed), Ok(RunValue::I32(1)));
+    }
+}
+
+#[test]
+fn denied_raw_console_imports_trap_without_side_effects() {
+    use memobits_runtime::{run_with_capabilities, RunOptions, RunValue};
+    for (name, params, result, args) in [
+        ("write_byte", "(param i32)", "", "i32.const 65"),
+        (
+            "write_bytes",
+            "(param i32 i32)",
+            "(result i32)",
+            "i32.const 0 i32.const 1",
+        ),
+        (
+            "write_error",
+            "(param i32 i32)",
+            "",
+            "i32.const 0 i32.const 1",
+        ),
+        ("flush", "(param i32)", "", "i32.const 1"),
+        ("is_terminal", "(param i32)", "(result i32)", "i32.const 1"),
+    ] {
+        let wasm = wat::parse_str(format!(
+            r#"(module
+            (import "memobits:console" "{name}" (func $op {params} {result}))
+            (memory (export "memory") 1) (data (i32.const 0) "A")
+            (func (export "main") {result} {args} call $op))"#
+        ))
+        .unwrap();
+        for engine in [
+            run_with_capabilities
+                as fn(
+                    &[u8],
+                    &str,
+                    &RunOptions,
+                    &[memobits_host::HostCapability],
+                ) -> Result<RunValue, memobits_runtime::RunError>,
+            #[cfg(feature = "wasmtime")]
+            memobits_runtime::exec_with_capabilities,
+        ] {
+            let error = engine(
+                &wasm,
+                "main",
+                &RunOptions::default(),
+                &[memobits_host::HostCapability::ConsoleDenied],
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("permission denied"),
+                "{name}: {error}"
+            );
+        }
     }
 }

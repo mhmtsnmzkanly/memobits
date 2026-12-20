@@ -1,6 +1,6 @@
 //! Native console provider. Each execution owns its pending line.
 use crate::HostCapability;
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, IsTerminal, Read, Write};
 
 pub const MODULE: &str = "memobits:console";
 
@@ -13,6 +13,11 @@ pub const GRANTS: &[HostCapability] = {
         ConsoleReadScalar,
         ConsoleWriteScalar,
         ConsoleWriteStr,
+        ConsoleWriteError,
+        ConsoleWriteByte,
+        ConsoleWriteBytes,
+        ConsoleFlush,
+        ConsoleIsTerminal,
         ConsoleReadLine,
         ConsoleReadInto,
         ConsoleReadLineInto,
@@ -34,6 +39,11 @@ pub fn accepts_import(
         ("read_scalar", 0, 1) => ConsoleReadScalar,
         ("write_scalar", 1, 0) => ConsoleWriteScalar,
         ("write_str", 2, 0) => ConsoleWriteStr,
+        ("write_error", 2, 0) => ConsoleWriteError,
+        ("write_byte", 1, 0) => ConsoleWriteByte,
+        ("write_bytes", 2, 1) => ConsoleWriteBytes,
+        ("flush", 1, 0) => ConsoleFlush,
+        ("is_terminal", 1, 1) => ConsoleIsTerminal,
         ("read_line_len", 0, 1) | ("read_line_copy", 2, 0) => ConsoleReadLine,
         ("read_into", 2, 1) => ConsoleReadInto,
         ("read_line_into", 2, 1) => ConsoleReadLineInto,
@@ -106,22 +116,72 @@ pub fn write_scalar(value: u32) -> std::io::Result<()> {
 }
 
 pub fn write_str(memory: &[u8], ptr: i32, len: i32) -> std::io::Result<()> {
+    write_text(std::io::stdout().lock(), memory, ptr, len, "write_str")
+}
+
+pub fn write_error(memory: &[u8], ptr: i32, len: i32) -> std::io::Result<()> {
+    write_text(std::io::stderr().lock(), memory, ptr, len, "write_error")
+}
+
+fn output_slice<'a>(memory: &'a [u8], ptr: i32, len: i32, name: &str) -> std::io::Result<&'a [u8]> {
+    // Preserve the wasm32 address boundary on wider hosts.
     let start = ptr as u32;
     let end = start
         .checked_add(len as u32)
-        .ok_or_else(|| invalid_line("memobits:console.write_str pointer overflow"))?;
-    let bytes = memory
+        .ok_or_else(|| invalid_line(&format!("memobits:console.{name} pointer overflow")))?;
+    memory
         .get(start as usize..end as usize)
-        .ok_or_else(|| invalid_line("memobits:console.write_str range out of bounds"))?;
-    let text = std::str::from_utf8(bytes).map_err(|_| {
+        .ok_or_else(|| invalid_line(&format!("memobits:console.{name} range out of bounds")))
+}
+
+fn write_text(
+    mut output: impl Write,
+    memory: &[u8],
+    ptr: i32,
+    len: i32,
+    name: &str,
+) -> std::io::Result<()> {
+    let bytes = output_slice(memory, ptr, len, name)?;
+    std::str::from_utf8(bytes).map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "invalid UTF-8 string passed to memobits:console.write_str",
+            format!("invalid UTF-8 string passed to memobits:console.{name}"),
         )
     })?;
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(text.as_bytes())?;
-    stdout.flush()
+    output.write_all(bytes)?;
+    output.flush()
+}
+
+pub fn write_bytes(memory: &[u8], ptr: i32, len: i32) -> std::io::Result<i32> {
+    let bytes = output_slice(memory, ptr, len, "write_bytes")?;
+    std::io::stdout().lock().write_all(bytes)?;
+    Ok(len)
+}
+
+pub fn write_byte(value: u32) -> std::io::Result<()> {
+    let byte = u8::try_from(value).map_err(|_| invalid_line("write_byte expects 0..=255"))?;
+    std::io::stdout().lock().write_all(&[byte])
+}
+
+pub fn flush(stream: u32) -> std::io::Result<()> {
+    match stream {
+        1 => std::io::stdout().lock().flush(),
+        2 => std::io::stderr().lock().flush(),
+        _ => Err(invalid_line("flush expects stdout (1) or stderr (2)")),
+    }
+}
+
+pub fn is_terminal(stream: u32) -> std::io::Result<i32> {
+    Ok(i32::from(match stream {
+        0 => std::io::stdin().is_terminal(),
+        1 => std::io::stdout().is_terminal(),
+        2 => std::io::stderr().is_terminal(),
+        _ => {
+            return Err(invalid_line(
+                "is_terminal expects stdin (0), stdout (1) or stderr (2)",
+            ))
+        }
+    }))
 }
 
 /// Line read by `read_line_len` and not yet delivered by `read_line_copy`.
@@ -191,7 +251,7 @@ impl PendingLine {
 }
 
 fn guest_range(
-    memory: &mut [u8],
+    memory: &[u8],
     ptr: i32,
     len: i32,
     name: &str,
@@ -278,6 +338,32 @@ mod tests {
         assert!(!accepts_import(&[ConsoleDenied], "read_line_copy", 1, 0));
         assert!(!accepts_import(GRANTS, "read_line", 0, 1));
         assert!(!accepts_import(&[], "console_granted", 0, 1));
+        for (cap, name, args, results) in [
+            (ConsoleWriteByte, "write_byte", 1, 0),
+            (ConsoleWriteBytes, "write_bytes", 2, 1),
+            (ConsoleWriteError, "write_error", 2, 0),
+            (ConsoleFlush, "flush", 1, 0),
+            (ConsoleIsTerminal, "is_terminal", 1, 1),
+        ] {
+            assert!(accepts_import(&[cap], name, args, results));
+            assert!(!accepts_import(&[ConsoleWriteStr], name, args, results));
+            assert!(!accepts_import(GRANTS, name, args, 1 - results));
+        }
+    }
+
+    #[test]
+    fn invalid_console_arguments_fail_before_output() {
+        let mut output = Vec::new();
+        assert!(write_text(&mut output, &[255], 0, 1, "write_error").is_err());
+        assert!(write_text(&mut output, b"ok", 1, 2, "write_error").is_err());
+        assert!(output.is_empty());
+        assert!(write_bytes(b"ok", -1, 2)
+            .unwrap_err()
+            .to_string()
+            .contains("overflow"));
+        assert!(write_byte(256).is_err());
+        assert!(flush(0).is_err());
+        assert!(is_terminal(3).is_err());
     }
 
     #[test]
@@ -318,16 +404,13 @@ mod tests {
 
     #[test]
     fn guest_range_checks_bounds_and_overflow() {
-        let mut memory = [0u8; 16];
-        assert_eq!(guest_range(&mut memory, 4, 8, "read_into").unwrap(), 4..12);
-        assert_eq!(
-            guest_range(&mut memory, 16, 0, "read_into").unwrap(),
-            16..16
-        );
-        let past = guest_range(&mut memory, 9, 8, "read_into").unwrap_err();
+        let memory = [0u8; 16];
+        assert_eq!(guest_range(&memory, 4, 8, "read_into").unwrap(), 4..12);
+        assert_eq!(guest_range(&memory, 16, 0, "read_into").unwrap(), 16..16);
+        let past = guest_range(&memory, 9, 8, "read_into").unwrap_err();
         assert!(past.to_string().contains("out of bounds"));
         // A negative pointer is the unsigned address 0xFFFF_FFFF, far outside memory.
-        let high = guest_range(&mut memory, -1, 8, "read_line_into").unwrap_err();
+        let high = guest_range(&memory, -1, 8, "read_line_into").unwrap_err();
         assert!(high.to_string().contains("out of bounds"));
     }
 }

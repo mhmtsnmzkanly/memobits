@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with K3. A planned feature needs an
+Work in order from G through L. Start with K4. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -78,7 +78,7 @@ Add `clock` to the group when its provider contract lands.
 | --- | --- |
 | K1 ✓ | [Native provider v1](language/artifact-header.md#native-provider-v1) checks startup grants, dependency identities, locator integrity and transitive access. |
 | K2 ✓ | [Console namespace](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), target diagnostics and legacy declarations share the same provider. |
-| K3 | Define stdout, stderr, raw bytes, flushing, terminal detection and exit codes. Preserve a way to display development results. |
+| K3 ✓ | [Native streams](language/builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole), raw bytes, flushing, terminal detection and [guest exit status](../crates/memobits-cli/README.md#guest-exit-status). |
 | K4 | Expose arguments and explicitly allowed environment variables. Specify encoding and missing values. |
 | K5 | Scope filesystem reads and writes independently. Test traversal, symlinks, malformed paths and quotas. |
 | K6 | Separate wall time, monotonic time and randomness. Provide deterministic test providers. |

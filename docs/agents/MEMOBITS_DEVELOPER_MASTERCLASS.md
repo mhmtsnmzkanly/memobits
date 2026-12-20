@@ -403,6 +403,12 @@ The first command compiles source. The second runs the saved module with
 Wasmi. The third runs that file with Wasmtime. A source test gets a fresh
 instance. The application build excludes the test functions.
 
+For a script, run `mb run task-list.wasm --allow console --exit-code < session.txt`.
+The last prompt remains, the result line disappears and `Ok(0)` gives
+status 0. Keep diagnostics on `console::write_error` so stdout can feed
+another program. Check `console::is_terminal(1) == 1` before showing an
+interactive prompt. The tutorial always prints prompts for replay.
+
 **Negative check.** Run `mb run task-list.wasm` without the grant.
 Expect `PE004` before the prompt. The [artifact header](../language/artifact-header.md)
 records requirements. The host fixes grants at startup. For optional

@@ -17,7 +17,7 @@ pub enum HostValueType {
     /// An optional `string` (`string?`).
     #[cfg_attr(feature = "serde", serde(rename = "string?"))]
     OptionString,
-    /// A `share array<u8, N>` buffer the host fills; `N` comes from the
+    /// A fixed byte buffer, shared for input or borrowed for output; `N` comes from the
     /// guest declaration and is passed to the host as the byte length.
     Bytes,
     Unit,
@@ -31,6 +31,11 @@ pub enum ConsoleImport {
     Granted,
     WriteScalar,
     WriteStr,
+    WriteError,
+    WriteByte,
+    WriteBytes,
+    Flush,
+    IsTerminal,
     ReadInto,
     ReadLineInto,
     ReadLine,
@@ -39,6 +44,14 @@ pub enum ConsoleImport {
 impl ConsoleImport {
     pub fn from_name(name: &str) -> Option<Self> {
         CONSOLE.iter().find(|s| s.name == name).map(|s| s.operation)
+    }
+
+    pub fn is_buffer_io(self) -> bool {
+        self.is_sized_read() || self == Self::WriteBytes
+    }
+
+    pub fn is_text_output(self) -> bool {
+        matches!(self, Self::WriteStr | Self::WriteError)
     }
 
     pub fn is_sized_read(self) -> bool {
@@ -77,6 +90,11 @@ pub const CONSOLE: &[Signature] = &[
     signature(Granted, "console_granted", &[], U32),
     signature(WriteScalar, "write_scalar", &[U32], Unit),
     signature(WriteStr, "write_str", &[String], Unit),
+    signature(WriteError, "write_error", &[String], Unit),
+    signature(WriteByte, "write_byte", &[U32], Unit),
+    signature(WriteBytes, "write_bytes", &[Bytes], U32),
+    signature(Flush, "flush", &[U32], Unit),
+    signature(IsTerminal, "is_terminal", &[U32], U32),
     signature(ReadLine, "read_line", &[], OptionString),
     signature(ReadInto, "read_into", &[Bytes], U32),
     signature(ReadLineInto, "read_line_into", &[Bytes], I32),
@@ -88,6 +106,6 @@ pub const CONSOLE_PATH: &str = "host::console";
 /// Sized buffers still take their concrete array length from an extern declaration.
 pub fn console_api(alloc: bool) -> impl Iterator<Item = &'static Signature> {
     CONSOLE.iter().filter(move |s| {
-        !s.operation.is_sized_read() && s.operation != Granted && (alloc || s.operation != ReadLine)
+        !s.operation.is_buffer_io() && s.operation != Granted && (alloc || s.operation != ReadLine)
     })
 }

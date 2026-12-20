@@ -12,3 +12,22 @@ test fn console_writes_follow_the_startup_grant() {
     };
     assert(granted);
 }
+
+// Streams are stdin (0), stdout (1) and stderr (2). A terminal query
+// describes the current connection, so a redirected run can also return 0.
+test fn console_streams_respect_optional_access() {
+    let granted := console::Permission::console();
+    let terminal := try console::is_terminal(1) else err {
+        assert(!granted);
+        assert(err.code == 1);
+        assert(console::write_error("").is_err());
+        assert(console::write_byte(65).is_err());
+        assert(console::flush(1).is_err());
+        return;
+    };
+    assert(granted);
+    assert(terminal <= 1);
+    assert(console::write_error("").is_ok());
+    assert(console::flush(1).is_ok());
+    assert(console::flush(2).is_ok());
+}

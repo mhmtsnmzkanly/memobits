@@ -439,3 +439,30 @@ pub fn load(path: &Path, tests: bool) -> LoadResult<(Vec<u8>, Option<Header>)> {
     }
     Ok((wasm, header))
 }
+
+/// Interpret a completed entry only when the caller requested process status.
+pub fn guest_status(value: memobits_runtime::RunValue) -> LoadResult<u8> {
+    use memobits_runtime::{EntryOutcome as Outcome, EntrySuccess as Success, RunValue};
+    let code =
+        match value {
+            RunValue::Unit | RunValue::Outcome(Outcome::Ok(Success::Unit)) => 0,
+            RunValue::I32(n) | RunValue::Outcome(Outcome::Ok(Success::I32(n))) => i64::from(n),
+            RunValue::I64(n) | RunValue::Outcome(Outcome::Ok(Success::I64(n))) => n,
+            RunValue::Outcome(Outcome::Ok(Success::U8(n))) => i64::from(n),
+            RunValue::Outcome(Outcome::Ok(Success::U16(n))) => i64::from(n),
+            RunValue::Outcome(Outcome::Ok(Success::U32(n))) => i64::from(n),
+            RunValue::Outcome(Outcome::Ok(Success::U64(n))) => i64::try_from(n).unwrap_or(-1),
+            RunValue::Outcome(Outcome::Ok(Success::I8(n))) => i64::from(n),
+            RunValue::Outcome(Outcome::Ok(Success::I16(n))) => i64::from(n),
+            RunValue::Outcome(Outcome::Err(error)) => {
+                return Ok(u8::try_from(error.code)
+                    .ok()
+                    .filter(|n| *n != 0)
+                    .unwrap_or(1))
+            }
+            _ => return Err(LoadError::usage(
+                "--exit-code requires a unit or integer result, optionally wrapped in an outcome",
+            )),
+        };
+    u8::try_from(code).map_err(|_| LoadError::usage("--exit-code expects a result in 0..=255"))
+}

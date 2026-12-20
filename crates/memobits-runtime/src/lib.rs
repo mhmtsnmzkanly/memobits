@@ -19,26 +19,31 @@ macro_rules! link_console_permission {
                 .map_err(|e| RunError::Instantiate(e.to_string()))?;
         }
         if denied {
-            for name in ["write_i32", "write_scalar"] {
+            for name in ["write_i32", "write_scalar", "write_byte", "flush"] {
                 $linker
                     .func_wrap(console::MODULE, name, |_: i32| -> Result<(), _> {
                         Err($error)
                     })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
+            $linker
+                .func_wrap(console::MODULE, "is_terminal", |_: i32| -> Result<i32, _> {
+                    Err($error)
+                })
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
             for name in ["read_scalar", "read_line_len"] {
                 $linker
                     .func_wrap(console::MODULE, name, || -> Result<i32, _> { Err($error) })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
-            for name in ["write_str", "read_line_copy"] {
+            for name in ["write_str", "write_error", "read_line_copy"] {
                 $linker
                     .func_wrap(console::MODULE, name, |_: i32, _: i32| -> Result<(), _> {
                         Err($error)
                     })
                     .map_err(|e| RunError::Instantiate(e.to_string()))?;
             }
-            for name in ["read_into", "read_line_into"] {
+            for name in ["read_into", "read_line_into", "write_bytes"] {
                 $linker
                     .func_wrap(console::MODULE, name, |_: i32, _: i32| -> Result<i32, _> {
                         Err($error)
@@ -353,29 +358,85 @@ pub fn run_with_capabilities(
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
+    for (cap, name, operation) in [
+        (
+            HostCapability::ConsoleWriteScalar,
+            "write_scalar",
+            console::write_scalar as fn(u32) -> std::io::Result<()>,
+        ),
+        (
+            HostCapability::ConsoleWriteByte,
+            "write_byte",
+            console::write_byte,
+        ),
+        (HostCapability::ConsoleFlush, "flush", console::flush),
+    ] {
+        if !capabilities.contains(&cap) {
+            continue;
+        }
         linker
-            .func_wrap(console::MODULE, "write_scalar", |value: i32| {
-                console::write_scalar(value as u32)
-                    .map_err(|error| WasmiError::new(error.to_string()))
+            .func_wrap(console::MODULE, name, move |value: i32| {
+                operation(value as u32).map_err(|error| WasmiError::new(error.to_string()))
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
-    if capabilities.contains(&HostCapability::ConsoleWriteStr) {
+    if capabilities.contains(&HostCapability::ConsoleIsTerminal) {
+        linker
+            .func_wrap(console::MODULE, "is_terminal", |stream: i32| {
+                console::is_terminal(stream as u32)
+                    .map_err(|error| WasmiError::new(error.to_string()))
+            })
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+    }
+    for (cap, name, write) in [
+        (
+            HostCapability::ConsoleWriteStr,
+            "write_str",
+            console::write_str as fn(&[u8], i32, i32) -> std::io::Result<()>,
+        ),
+        (
+            HostCapability::ConsoleWriteError,
+            "write_error",
+            console::write_error,
+        ),
+    ] {
+        if !capabilities.contains(&cap) {
+            continue;
+        }
         linker
             .func_wrap(
                 console::MODULE,
-                "write_str",
-                |caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
+                name,
+                move |caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            WasmiError::new(format!(
+                                "memobits:console.{name} requires an exported linear memory"
+                            ))
+                        })?;
+                    write(memory.data(&caller), ptr, len)
+                        .map_err(|error| WasmiError::new(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleWriteBytes) {
+        linker
+            .func_wrap(
+                console::MODULE,
+                "write_bytes",
+                |caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<i32, WasmiError> {
                     let memory = caller
                         .get_export(entry_abi::MEMORY_EXPORT)
                         .and_then(|export| export.into_memory())
                         .ok_or_else(|| {
                             WasmiError::new(
-                                "memobits:console.write_str requires an exported linear memory",
+                                "memobits:console.write_bytes requires an exported linear memory",
                             )
                         })?;
-                    console::write_str(memory.data(&caller), ptr, len)
+                    console::write_bytes(memory.data(&caller), ptr, len)
                         .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )

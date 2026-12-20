@@ -902,3 +902,125 @@ fn view_str_keeps_its_buffer_borrowed_and_checks_the_receiver() {
         );
     }
 }
+
+fn engines() -> &'static [&'static str] {
+    &[
+        "run",
+        #[cfg(feature = "wasmtime")]
+        "exec",
+    ]
+}
+
+#[test]
+fn redirected_streams_preserve_raw_bytes_and_return_the_guest_status() {
+    let f = fixture();
+    f.write(
+        "project.toml",
+        format!("{HOST_MANIFEST}allocator='fixed'\n"),
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use host::console;
+extern fn write_bytes(data: borrow array<u8, 3>) -> u32;
+fn main() -> i32 {
+    assert(console::is_terminal(1) == 0);
+    assert(console::is_terminal(2) == 0);
+    let data: array<u8, 3> = [0, 255, 65];
+    console::write_str("out");
+    assert(write_bytes(data.borrow()) == 3);
+    console::write_byte(data[1] as u32);
+    console::flush(1);
+    console::write_error("é");
+    console::flush(2);
+    17
+}
+"#,
+    );
+    let build = f.run(&["build", "--output", "streams.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    for &engine in engines() {
+        for mut args in [vec![engine], vec![engine, "streams.wasm"]] {
+            args.extend(["--allow", "console", "--exit-code"]);
+            let out = f.run(&args);
+            assert_eq!(out.status.code(), Some(17), "{out:?}");
+            assert_eq!(out.stdout, b"out\0\xffA\xff");
+            assert_eq!(out.stderr, "é".as_bytes());
+        }
+    }
+}
+
+#[test]
+fn optional_stream_denials_precede_io_and_argument_validation() {
+    let f = fixture();
+    f.write(
+        "project.toml",
+        HOST_MANIFEST.replace("required", "optional"),
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use host::console;
+extern fn write_bytes(data: borrow array<u8, 1>) -> u32 ! Permission;
+fn main() -> i32 {
+    let data: array<u8, 1> = [65];
+    assert(write_bytes(data.borrow()).is_err());
+    assert(console::write_error("denied").is_err());
+    assert(console::write_byte(256).is_err());
+    assert(console::flush(0).is_err());
+    assert(console::is_terminal(99).is_err());
+    42
+}
+"#,
+    );
+    for &engine in engines() {
+        let out = f.run(&[engine]);
+        assert_eq!(out.stdout, b"Result: i32(42)\n", "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn exit_code_is_opt_in_bounded_and_handles_returned_errors() {
+    let f = fixture();
+    f.write(
+        "project.toml",
+        "[package]\nname='status'\n[host.cli]\nentry='main::main'\n",
+    );
+    for (entry, code) in [
+        ("fn main() {}", 0),
+        ("fn main() -> i32 { 255 }", 255),
+        ("fn main() -> i32 ! Error { Ok(42) }", 42),
+        ("fn main() -> i32 ! Error { Err(Error { code: 9 }) }", 9),
+        ("fn main() -> i32 ! Error { Err(Error { code: 0 }) }", 1),
+        ("fn main() -> i32 ! Error { Err(Error { code: 256 }) }", 1),
+    ] {
+        f.write("src/main.mb", entry);
+        for &engine in engines() {
+            let out = f.run(&[engine, "--exit-code"]);
+            assert_eq!(out.status.code(), Some(code), "{entry} {out:?}");
+            assert!(
+                out.stdout.is_empty() && out.stderr.is_empty(),
+                "{entry} {out:?}"
+            );
+        }
+    }
+    for entry in [
+        "fn main() -> i32 { -1 }",
+        "fn main() -> i32 { 256 }",
+        "fn main() -> f32 { 1.0f }",
+    ] {
+        f.write("src/main.mb", entry);
+        let out = f.run(&["run", "--exit-code"]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--exit-code"),
+            "{out:?}"
+        );
+        assert!(f.run(&["run"]).status.success());
+    }
+    assert!(!f
+        .run(&["run", "--exit-code", "--exit-code"])
+        .status
+        .success());
+}

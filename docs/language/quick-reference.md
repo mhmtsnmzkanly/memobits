@@ -76,6 +76,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
 | CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, import [console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `use host::{console};`, call `console::write_i32(42);` and run with `--allow console`. |
 | Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
+| CLI streams | `console::write_error("message");` writes stderr. `console::write_byte(255); console::flush(1);` writes raw stdout. Use `--exit-code` to omit the development result. |
 | Line input | `extern fn read_line() -> string?;` needs `allocator = "growable"`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
 
 ## Ownership, collections and outcomes

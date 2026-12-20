@@ -21,6 +21,11 @@ pub enum HostCapability {
     /// byte slice from exported linear memory to standard output without adding
     /// a line ending.
     ConsoleWriteStr,
+    ConsoleWriteError,
+    ConsoleWriteByte,
+    ConsoleWriteBytes,
+    ConsoleFlush,
+    ConsoleIsTerminal,
     /// `memobits:console.read_line_len() -> i32` reads one line from standard
     /// input (without its `\n` or `\r\n`) and returns its UTF-8 byte length, or
     /// -1 at EOF; `memobits:console.read_line_copy(ptr: i32, len: i32) -> unit`
