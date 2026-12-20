@@ -414,6 +414,27 @@ pub fn compile_component_application_traced(
     compile_target(program, &exports, options, true, true, false)
 }
 
+/// Apply the same structural and ownership gates before and after IR passes.
+pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
+    if let Err(errors) = program.validate() {
+        return Err(errors
+            .into_iter()
+            .map(|error| {
+                let span = error
+                    .function
+                    .and_then(|id| program.functions.get(id.0 as usize))
+                    .map(|function| function.span);
+                diagnostic(format!("invalid IR: {}", error.message), span)
+            })
+            .collect());
+    }
+    let ownership = memobits_ownership::check_ownership(program);
+    if !ownership.is_empty() {
+        return Err(ownership);
+    }
+    Ok(())
+}
+
 fn compile_target(
     program: &Program,
     exports: &BTreeMap<String, FunctionId>,
@@ -431,22 +452,7 @@ fn compile_target(
             None,
         )]);
     };
-    if let Err(errors) = program.validate() {
-        return Err(errors
-            .into_iter()
-            .map(|error| {
-                let span = error
-                    .function
-                    .and_then(|id| program.functions.get(id.0 as usize))
-                    .map(|function| function.span);
-                diagnostic(format!("invalid IR: {}", error.message), span)
-            })
-            .collect());
-    }
-    let ownership = memobits_ownership::check_ownership(program);
-    if !ownership.is_empty() {
-        return Err(ownership);
-    }
+    validate_input(program)?;
     let mut function_value_errors = Vec::new();
     for id in exports.values() {
         if let Some(function) = program.functions.get(id.0 as usize) {

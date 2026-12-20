@@ -68,6 +68,13 @@ all effects. A recursive cycle can diverge even without a host call. The
 [transitive summary](../../crates/memobits-compiler/tests/effects.rs)
 remains an experiment.
 
+The [pass driver](../../crates/memobits-compiler/src/passes.rs) builds an
+immediate dominator tree from reachable blocks in reverse postorder.
+Block parameters are available at entry. An instruction output becomes
+available after its definition. Arguments to successor blocks are uses
+in the predecessor terminator. Unreachable blocks still need structural
+validation. Each pass gets a fresh dominance and ownership check.
+
 Before any [approved transform](../roadmap.md#compiler-decision-gates),
 establish structural validity and ownership on the input. After a rewrite,
 discard stale analysis results, check definitions dominate all uses and

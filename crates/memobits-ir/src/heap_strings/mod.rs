@@ -34,6 +34,17 @@ enum Slot {
 }
 
 impl Program {
+    // Heap analysis runs before instruction validation. Leave invalid
+    // targets and arities to the dedicated closure diagnostics.
+    pub(crate) fn declared_parameters(
+        &self,
+        target: usize,
+        captures: usize,
+    ) -> Option<&[crate::ParameterType]> {
+        let parameters = &self.functions.get(target)?.signature.parameters;
+        Some(&parameters[..parameters.len().checked_sub(captures)?])
+    }
+
     /// Heap ownership propagated through bounded local, call and return edges.
     pub fn heap_strings(&self) -> Vec<HeapStrings> {
         HeapStringCollector::new(self).run()
@@ -382,11 +393,13 @@ impl<'a> HeapStringCollector<'a> {
             } => {
                 // A closure writes through its capture parameters
                 // (the trailing parameters of the lifted function).
-                let declared = self.program.functions[closure.0 as usize]
-                    .signature
-                    .parameters
-                    .len()
-                    - captures.len();
+                let Some(parameters) = self
+                    .program
+                    .declared_parameters(closure.0 as usize, captures.len())
+                else {
+                    return;
+                };
+                let declared = parameters.len();
                 for (offset, capture) in captures.iter().enumerate() {
                     if let Some((owner, parameter)) = direct_share_owner(function, shares, capture)
                     {

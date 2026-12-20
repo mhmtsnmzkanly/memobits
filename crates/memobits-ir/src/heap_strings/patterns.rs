@@ -353,15 +353,20 @@ pub(crate) fn call_targets(
     taken: &[(usize, usize)],
 ) -> Vec<usize> {
     match callee.source {
-        Source::Function(target) => vec![target.0 as usize],
+        Source::Function(target) => program
+            .functions
+            .get(target.0 as usize)
+            .map(|_| target.0 as usize)
+            .into_iter()
+            .collect(),
         source => match operand_type_in(function, source) {
             Some(Type::Function(signature)) => taken
                 .iter()
                 .copied()
                 .filter(|(target, captures)| {
                     program.functions.get(*target).is_some_and(|candidate| {
-                        let declared = candidate.signature.parameters.len() - captures;
-                        candidate.signature.parameters[..declared] == signature.parameters[..]
+                        program.declared_parameters(*target, *captures)
+                            == Some(signature.parameters.as_slice())
                             && candidate.signature.result == signature.result
                     })
                 })

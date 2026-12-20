@@ -2,7 +2,7 @@
 
 ## Work list
 
-Work in order from G through L. Start with I1. A planned feature needs an
+Work in order from G through L. Start with I2. A planned feature needs an
 accepted contract in the [language rules](language/rules.md) before it
 ships. Check the [inventory](language/feature-inventory.md) and
 [known limits](language/known-limits.md) for current support.
@@ -133,7 +133,7 @@ still requires a separate owner decision.
 
 | Order | Prerequisite and acceptance |
 | --- | --- |
-| I1 · Pass pipeline | Identify a measured problem. Model effects conservatively, validate IR and ownership around passes and compare diagnostics, traps and output with optimization disabled. |
+| I1 · Complete | The [opt-in pipeline](../crates/memobits-compiler/src/passes.rs) checks IR, ownership, dominance and export stability. [Parity tests](../crates/memobits-compiler/tests/pipeline.rs) compare diagnostics, traps and output with passes disabled. |
 | I2 · Constants and dead code | After I1, preserve overflow, evaluation order, divergence, cleanup and host effects. Test reachable and unreachable traps. |
 | I3 · Inlining | After I2, start with hot direct scalar calls. Bound code growth and recursion. Check argument evaluation, stack, fuel and source locations. |
 | I4 · Bounds and aggregates | After I3, prove ranges, alias safety and provenance before removing checks. Compare failures at both boundaries. |

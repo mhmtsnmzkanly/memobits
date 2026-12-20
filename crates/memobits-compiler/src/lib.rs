@@ -1,5 +1,7 @@
 //! Compiler phases for a caller-supplied package graph and source snapshot.
 //! Filesystem discovery, presentation, packaging and execution stay with clients.
+pub mod passes;
+
 use memobits_diagnostics::{Category, Diagnostic};
 use memobits_ir::{FunctionId, Program};
 use memobits_ownership::check_ownership;

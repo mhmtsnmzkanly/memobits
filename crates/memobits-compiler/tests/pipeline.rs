@@ -1,0 +1,141 @@
+use memobits_compiler::{passes, Output};
+use memobits_diagnostics::SourceId;
+use memobits_ir::{FunctionId, Program};
+
+fn lower(source: &str) -> Program {
+    let parsed = memobits_syntax::parse(SourceId(9), source);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    memobits_analysis::lower_module(&parsed.module, "fixture", &["main".into()]).unwrap()
+}
+
+fn emit(
+    program: &Program,
+    selection: &[passes::Pass],
+) -> Result<memobits_wasm::Compiled, Vec<memobits_diagnostics::Diagnostic>> {
+    passes::emit(
+        program,
+        Output::Application(FunctionId(0)),
+        &Default::default(),
+        false,
+        selection,
+    )
+}
+
+#[test]
+fn empty_and_identity_pipelines_preserve_output_and_trap_sites() {
+    for source in [
+        "fn main() -> i32 { 6 * 7 }",
+        "fn main() -> i32 { let n := 0; 42 / n }",
+        "fn main() -> i32 { var n := 0; loop i in 0..7 { if i == 2 { continue; } n += 7; } n }",
+        "fn main() -> i32 { let s := \"a\".concat(\"b\"); if s.len() == 2 { 42 } else { 0 } }",
+        "fn main() -> i32 { let x := 6; let y := if x > 2 { x } else { 0 }; y * 7 }",
+    ] {
+        let p = lower(source);
+        let baseline = memobits_compiler::emit(
+            &p,
+            Output::Application(FunctionId(0)),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        let identity: passes::Pass = |_| {};
+        for result in [emit(&p, &[]), emit(&p, &[identity, identity])] {
+            let result = result.unwrap();
+            assert_eq!(baseline.bytes, result.bytes);
+            assert_eq!(baseline.trap_sites, result.trap_sites);
+        }
+    }
+}
+
+#[test]
+fn invalid_input_or_intermediate_revision_stops_the_pipeline() {
+    let stop: passes::Pass = |_| panic!("invalid revision reached next pass");
+    let invalid =
+        lower("fn main() -> i32 { let s := \"a\".concat(\"b\"); let moved := s; s.len() as i32 }");
+    assert_eq!(
+        emit(&invalid, &[]).err().unwrap(),
+        emit(&invalid, &[stop]).err().unwrap()
+    );
+    let p = lower("fn main() -> i32 { 6 * 7 }");
+    let original = p.clone();
+    for corrupt in [
+        (|p: &mut Program| p.functions[0].span.start = usize::MAX) as passes::Pass,
+        |p| {
+            *p = lower(
+                "fn main() -> i32 { let s := \"a\".concat(\"b\"); let moved := s; s.len() as i32 }",
+            )
+        },
+    ] {
+        assert!(emit(&p, &[corrupt, stop]).is_err());
+        assert_eq!(p, original);
+    }
+    let reversed: passes::Pass = |p| p.functions[0].blocks[0].instructions.reverse();
+    let errors = emit(&p, &[reversed, stop]).err().unwrap();
+    assert_eq!(errors[0].code.to_string(), "BE001");
+    assert_eq!(p, original);
+}
+
+#[test]
+fn local_assignments_and_trapping_operations_are_not_discardable() {
+    let p = lower("fn main() -> i32 { var n := 6; n = n * 7; n }");
+    let instructions = &p.functions[0].blocks[0].instructions;
+    assert!(instructions.iter().any(passes::discardable));
+    for instruction in instructions {
+        if !matches!(instruction.kind, memobits_ir::InstructionKind::Constant(_)) {
+            assert!(!passes::discardable(instruction));
+        }
+    }
+}
+
+#[test]
+fn a_pass_cannot_redirect_an_entry_to_another_function_of_the_same_type() {
+    let program = lower("fn main() -> i32 { 42 } fn other() -> i32 { 7 }");
+    let exports = std::collections::BTreeMap::from([("run".into(), FunctionId(0))]);
+    for output in [
+        Output::Application(FunctionId(0)),
+        Output::Library(&exports),
+    ] {
+        let errors = passes::emit(
+            &program,
+            output,
+            &Default::default(),
+            false,
+            &[|p| p.functions.swap(0, 1)],
+        )
+        .err()
+        .unwrap();
+        assert!(errors[0].message.contains("export identity"));
+    }
+}
+
+#[test]
+fn malformed_closure_targets_and_capture_counts_report_errors_before_emission() {
+    let p = lower("fn main() -> i32 { let x := 42; let f := fn() -> i32 { x }; f() }");
+    for invalid_target in [true, false] {
+        let mut corrupt = p.clone();
+        let (id, captures) = corrupt
+            .functions
+            .iter_mut()
+            .flat_map(|f| &mut f.blocks)
+            .flat_map(|b| &mut b.instructions)
+            .find_map(|i| match &mut i.kind {
+                memobits_ir::InstructionKind::ClosureNew { function, captures } => {
+                    Some((function, captures))
+                }
+                _ => None,
+            })
+            .unwrap();
+        if invalid_target {
+            *id = FunctionId(u32::MAX);
+        } else {
+            captures.push(captures[0]);
+        }
+        let errors = emit(&corrupt, &[|_| panic!("invalid closure reached a pass")])
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|d| d.message.contains("closure")),
+            "{errors:?}"
+        );
+    }
+}

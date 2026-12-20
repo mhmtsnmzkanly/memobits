@@ -194,11 +194,12 @@ fn validate_call_and_capture_shapes(
             } = &instruction.kind
             {
                 // A closure can write through a local or a forwarded share.
-                let declared = program.functions[closure.0 as usize]
-                    .signature
-                    .parameters
-                    .len()
-                    - captures.len();
+                let Some(parameters) =
+                    program.declared_parameters(closure.0 as usize, captures.len())
+                else {
+                    continue;
+                };
+                let declared = parameters.len();
                 for parameter in &heap_strings[closure.0 as usize].writes_heap {
                     // Declared parameters are checked at each Call below.
                     // Only the trailing capture parameters have owners here.

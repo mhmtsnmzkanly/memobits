@@ -33,3 +33,25 @@ The API is synchronous. Keep a result attached to the snapshot that produced
 it. A concurrent client must discard results whose revision is obsolete.
 The [CLI](../memobits-cli/README.md) retains single-file commands, host
 policy and presentation. No stable third-party API is promised.
+
+## Optional IR passes
+
+`passes::emit` accepts an ordered slice of internal pass functions.
+An empty slice calls `emit` without allocating a second program. Otherwise
+the driver checks the input, clones it once and verifies the result of
+each pass before the next one runs. Original function indices must keep
+their application or library export identity and signature. The backend
+checks the final revision independently. Caller-owned IR remains available
+for diagnostics and a disabled comparison.
+
+The driver checks structural validity, ownership and definition dominance
+on reachable paths. It cannot establish semantic equivalence. Treat calls,
+writes, captures, loans, cleanup and possibly trapping operations as
+observable unless a dedicated proof applies. `passes::discardable` is a
+conservative filter for removing an instruction after proving its output
+unused. It grants no permission to reorder instructions.
+
+The [pipeline tests](tests/pipeline.rs) compare empty and identity passes
+with ordinary emission, including identical bytes and trap sites. They
+also inject broken ownership, invalid closure targets, missing definitions
+and changed export identities. Run `cargo test --locked -p memobits-compiler`.
