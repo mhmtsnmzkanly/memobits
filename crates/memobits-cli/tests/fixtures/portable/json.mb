@@ -1,0 +1,59 @@
+// A bounded JSON string writer for a response field. The caller owns
+// storage and can retry a rejected write without rolling back a prefix.
+type Field { bytes: array<u8, 256> }
+
+fn hex(n: u8) -> u8 { if n < 10 { n + 48 } else { n + 87 } }
+
+extend Field {
+    fn quote(share self, value: borrow string) -> u32? {
+        var size := 2u32;
+        loop i in 0u32..value.len() {
+            let b := value.byte_at(i)?;
+            size += if b < 32 { 6u32 } else if b == 34 || b == 92 { 2u32 } else { 1u32 };
+            if size > 256 { return None; }
+        }
+        self.bytes[0] = 34;
+        var pos := 1u32;
+        loop i in 0u32..value.len() {
+            let b := value.byte_at(i)?;
+            if b < 32 {
+                self.bytes[pos] = 92;
+                self.bytes[pos + 1] = 117;
+                self.bytes[pos + 2] = 48;
+                self.bytes[pos + 3] = 48;
+                self.bytes[pos + 4] = hex(b >> 4u32);
+                self.bytes[pos + 5] = hex(b & 15u8);
+                pos += 6;
+            } else {
+                if b == 34 || b == 92 {
+                    self.bytes[pos] = 92;
+                    pos++;
+                }
+                self.bytes[pos] = b;
+                pos++;
+            }
+        }
+        self.bytes[pos] = 34;
+        Some(size)
+    }
+}
+
+extern fn write_str(text: borrow string);
+
+fn main() -> i32 {
+    var field := Field { bytes: [0u8; 256] };
+    var controls: array<u8, 32> = [0u8; 32];
+    loop i in 0u32..32u32 { controls[i] = i as u8; }
+    let raw := try controls.to_utf8_string(32) else { return 1; };
+    let text := raw.concat("\"\\é😀");
+    let len := field.quote(text.borrow()) ?? 0;
+    let encoded := try field.bytes.to_utf8_string(len as i32) else { return 2; };
+    write_str(encoded.borrow());
+    write_str("\n");
+    let long := text.concat(text.borrow());
+    assert(field.quote(long.borrow()).is_none());
+    let after := try field.bytes.to_utf8_string(len as i32) else { return 3; };
+    assert(after.len() == encoded.len());
+    assert(after.starts_with(encoded.borrow()));
+    42
+}

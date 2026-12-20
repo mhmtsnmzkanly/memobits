@@ -13,7 +13,10 @@ suffixes (`0xFF_u8`, `0u32..16`), `write_str`/`write_scalar`, `T ! E` with a der
 Each 64-byte output buffer holds at most 48 input bytes after encoding.
 The encoder returns `CodecError` for longer inputs. The decoder checks the
 input length before indexing and accepts padding only at the end of the
-last quartet. Stepped ranges process groups of three or four bytes.
+last quartet. Nonzero unused bits in the final sextet are rejected.
+The decoder stages up to 48 decoded bytes in a local 64-byte array,
+then copies only the valid prefix. The destination stays unchanged on
+failure. Stepped ranges process groups of three or four bytes.
 
 Run from the repository root.
 
@@ -34,7 +37,7 @@ cargo run -p memobits-cli -- test --project examples/apps/crc-base64/project.tom
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 12 passed; 0 failed; 0 filtered out
+test result: ok. 13 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

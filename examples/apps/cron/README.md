@@ -6,6 +6,12 @@ Zero-allocation five-field cron expression parser and next-run calculator (`[hos
 three-letter month or weekday. Month numbers start at one, while
 Sunday has index zero. Unmatched tokens go through numeric validation.
 
+`Time.valid()` checks the Gregorian day, month, positive year and 24-hour
+clock before indexing a table or shifting a mask. Invalid inputs make
+`matches` false and `next_after` absent. Weekdays repeat every 400 years.
+The search stops at the last representable year even when the eight-year
+lookahead would extend past it.
+
 Features exercised: `const` month and Sakamoto weekday-offset tables, bitmask
 fields (`u64` masks, `1u64 << v`), numeric suffixes (`0u32..64`, `0xDF_u8`),
 `write_str`/`write_scalar`, `T ! E` with a derived `CronError`, `T?`,
@@ -31,7 +37,7 @@ cargo run -p memobits-cli -- test --project examples/apps/cron/project.toml --al
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 19 passed; 0 failed; 0 filtered out
+test result: ok. 20 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

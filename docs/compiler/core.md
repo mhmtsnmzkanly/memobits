@@ -267,3 +267,27 @@ pair to the caller. All current maps and sets use linear scans. The
   [trap reports](../../crates/memobits-cli/tests/trap_reports_cli.rs)
   check runtime overflow and diagnostic locations.
 - [Guide](../../examples/guide/src/numbers.mb) exercises the public syntax.
+
+## Portable application contracts
+
+The [portable tests](../../crates/memobits-cli/tests/portable.rs) build
+isolated callers of the same source modules as the applications. They run
+on Wasmi and Wasmtime with a one-page fixed heap and with growth allowed.
+Use `cargo test --locked -p memobits-cli --test portable -- --nocapture`.
+Local sizes include the probe entry and metadata. They describe the
+complete artifact, not an incremental cost per API.
+
+| Caller | Fixed / growable bytes | Decision |
+| --- | ---: | --- |
+| [Cron calendar](../../examples/apps/cron/src/calendar.mb) | 4641 / 4639 | Keep Gregorian arithmetic independent of time zones, clocks and scheduling policy. Check dates before table access. Reduce the year to a 400-year cycle for weekday calculations. |
+| [Base64](../../examples/apps/crc-base64/src/base64.mb) | 19740 / 19738 | Use caller storage and reject noncanonical padding. The demo's 64-byte limit and whole-input staging do not yet serve streaming callers. |
+| [Scheduler map and fold](../../examples/apps/generic-scheduler/src/algo.mb) | 4314 / 4340 | Generic functions already handle the tested scalar workload. A shared API needs owner-safe traversal and explicit allocation refusal. |
+| [JSON response field](../../crates/memobits-cli/tests/fixtures/portable/json.mb) | 10203 / 10229 | A bounded two-pass writer escapes controls and preserves UTF-8. It preflights capacity so failure preserves the previous field. |
+
+The Rust JSON decoder compares the produced string to all 32 control
+characters followed by a quote, backslash and multibyte text. Console
+output belongs to the harness. The writer has no host call. This covers
+a response field only. A document parser would also need depth, number,
+duplicate-key and malformed-input contracts. Keep these application
+choices outside compiler-owned Core until another caller can share the
+same semantics and resource limits.

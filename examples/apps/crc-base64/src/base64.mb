@@ -52,6 +52,8 @@ pub fn decode(src: borrow Buf, len: u32, out: share Buf) -> u32 ! CodecError {
     if len > 64 || len % 4 != 0 {
         return Err(CodecError { code: 1, position: len });
     }
+    // Commit the prefix only after every quartet has been validated.
+    var staged: Buf = [0u8; 64];
     var o: u32 = 0;
     loop i in 0u32..len step 4 {
         var word: u32 = 0;
@@ -72,11 +74,19 @@ pub fn decode(src: borrow Buf, len: u32, out: share Buf) -> u32 ! CodecError {
                 word = (word << 6) | v;
             }
         }
-        out[o] = ((word >> 16) & 255_u32) as u8;
-        if pad < 2 { out[o + 1] = ((word >> 8) & 255_u32) as u8; }
-        if pad < 1 { out[o + 2] = (word & 255_u32) as u8; }
+        // The unused bits in the last data sextet must be zero.
+        if pad == 2 && ((word >> 12) & 15u32) != 0 {
+            return Err(CodecError { code: 2, position: i + 1 });
+        }
+        if pad == 1 && ((word >> 6) & 3u32) != 0 {
+            return Err(CodecError { code: 2, position: i + 2 });
+        }
+        staged[o] = ((word >> 16) & 255_u32) as u8;
+        if pad < 2 { staged[o + 1] = ((word >> 8) & 255_u32) as u8; }
+        if pad < 1 { staged[o + 2] = (word & 255_u32) as u8; }
         o += 3 - pad;
     }
+    loop i in 0u32..o { out[i] = staged[i]; }
     Ok(o)
 }
 
@@ -162,4 +172,22 @@ test fn buffer_limits_are_checked_before_indexing() {
     assert(decode(enc.borrow(), 68, dec.share()).is_err());
     let size := try decode(enc.borrow(), n, dec.share()) else { 0u32 };
     assert(text_matches(dec.borrow(), size, fits.borrow()));
+}
+
+test fn noncanonical_padding_leaves_the_destination_intact() {
+    var enc: Buf = [65u8; 64];
+    var out: Buf = [99u8; 64];
+    enc[5] = 66;
+    enc[6] = 61;
+    enc[7] = 61;
+    assert(decode(enc.borrow(), 8, out.share()).is_err());
+    assert(out[0] == 99);
+    enc[5] = 65;
+    enc[6] = 66;
+    assert(decode(enc.borrow(), 8, out.share()).is_err());
+    assert(out[0] == 99);
+    enc[6] = 65;
+    assert(decode(enc.borrow(), 8, out.share()).is_ok());
+    assert(out[4] == 0);
+    assert(out[5] == 99);
 }
