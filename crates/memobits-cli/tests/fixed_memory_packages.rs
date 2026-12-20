@@ -1,4 +1,6 @@
 mod common;
+#[path = "fixtures/workloads/mod.rs"]
+mod workloads;
 
 use common::Fixture;
 use std::fs;
@@ -356,7 +358,7 @@ fn fixed_root_checks_growable_modules_nested_in_bundled_packages() {
 fn has_memory_grow(bytes: &[u8]) -> bool {
     wasmparser::Parser::new(0)
         .parse_all(bytes)
-        .filter_map(Result::ok)
+        .map(Result::unwrap)
         .filter_map(|payload| match payload {
             wasmparser::Payload::CodeSectionEntry(body) => Some(body),
             _ => None,
@@ -365,7 +367,7 @@ fn has_memory_grow(bytes: &[u8]) -> bool {
             body.get_operators_reader()
                 .unwrap()
                 .into_iter()
-                .filter_map(Result::ok)
+                .map(Result::unwrap)
         })
         .any(|operator| matches!(operator, wasmparser::Operator::MemoryGrow { .. }))
 }

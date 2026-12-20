@@ -1,0 +1,32 @@
+// One row of the 0/1 knapsack table. Descending capacities prevent reuse.
+fn solve(limit: u32) -> u32 {
+    let weights: array<u32, 8> = [2, 3, 4, 5, 7, 9, 11, 13];
+    let values: array<u32, 8> = [3, 4, 8, 8, 10, 13, 18, 20];
+    var best: array<u32, 33> = [0; 33];
+    loop item in 0u32..8 {
+        let weight := weights[item];
+        var room := limit;
+        loop {
+            if room < weight { break; }
+            let candidate := best[room - weight] + values[item];
+            if candidate > best[room] { best[room] = candidate; }
+            room -= 1;
+        }
+    }
+    best[limit]
+}
+
+fn main() -> i32 {
+    var digest := 0u32;
+    loop round in 0u32..ROUNDS {
+        let answer := solve(round % 33);
+        digest = (digest * 31 + answer) % 1000003;
+    }
+    digest as i32
+}
+
+test fn each_item_can_only_be_used_once() {
+    assert(solve(0) == 0);
+    assert(solve(4) == 8);
+    assert(solve(8) == 12);
+}

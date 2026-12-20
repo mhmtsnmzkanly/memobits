@@ -1,0 +1,58 @@
+// One invocation owns one operand stack. The limit stays independent
+// of allocator rounding. Each round must release its entire backing block.
+type Machine {
+    stack: List<u32>,
+    state: u32,
+}
+
+extend Machine {
+    fn step(share self) {
+        self.state = (self.state * 251 + 17) % 65521;
+        let op := self.state % 4;
+        let size := self.stack.len();
+        if size == 0 || (op == 0 && size < 32) {
+            self.stack.push(self.state);
+        } else if op == 1 && size < 32 {
+            let top := self.stack[size - 1];
+            self.stack.push(top);
+        } else if op == 2 && size >= 2 {
+            let right := self.stack.pop() ?? 0;
+            let left := self.stack.pop() ?? 0;
+            self.stack.push((left + right) % 65521);
+        } else {
+            let removed := self.stack.pop() ?? 0;
+        }
+    }
+}
+
+fn execute(seed: u32) -> u32 {
+    var vm := Machine { stack: List::with_capacity(32), state: seed };
+    let capacity := vm.stack.capacity();
+    loop _ in 0u32..128 {
+        vm.step();
+        if vm.stack.len() > 32 || vm.stack.capacity() != capacity { return 1000004; }
+    }
+    let length := vm.stack.len();
+    if vm.stack.try_reserve(200000) { return 1000004; }
+    if vm.stack.len() != length || vm.stack.capacity() != capacity { return 1000004; }
+    var trace := length;
+    loop let Some(value) := vm.stack.pop() {
+        trace = (trace * 31 + value) % 1000003;
+    }
+    trace
+}
+
+fn main() -> i32 {
+    var digest := 0u32;
+    loop seed in 0u32..ROUNDS {
+        let trace := execute(seed);
+        if trace > 1000003 { return -1; }
+        digest = (digest * 31 + trace) % 1000003;
+    }
+    digest as i32
+}
+
+test fn seeded_trace_is_repeatable() {
+    assert(execute(0) == 91251);
+    assert(execute(0) == 91251);
+}

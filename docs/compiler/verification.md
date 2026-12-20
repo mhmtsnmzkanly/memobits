@@ -208,3 +208,34 @@ call on a separate metered instance under the same page limit. The units
 are specific to each engine. The instruction count covers decoded operators
 in all Core function bodies. Leave `MEMOBITS_BASELINE_CLI` unset unless
 the two compilers should produce identical artifacts.
+
+## Application workloads
+
+Run the [fast checks](../../crates/memobits-cli/tests/fixtures/workloads/mod.rs)
+with the fixed package suite. On a constrained machine, run the larger case
+separately with one test thread. Each engine executes the same artifact.
+
+```sh
+cargo test --locked -p memobits-cli --test fixed_memory_packages -- --test-threads=1
+cargo test --locked -p memobits-cli --test fixed_memory_packages workloads::extended_fixed_workloads -- --ignored --test-threads=1
+```
+
+| Workload | Independent check | Expected scalar transcript |
+| --- | --- | --- |
+| Two consumers of [one HTTP router](../../crates/memobits-cli/tests/fixtures/http_router/src/router.mb) | Allow and deny middleware see a valid report, missing route and malformed request. Pack three status codes into one integer. | 200404400 and 403403400 |
+| [Knapsack solver](../../crates/memobits-cli/tests/fixtures/workloads/solver.mb) | Check the single-row dynamic program against exhaustive enumeration of 256 subsets at capacities 0 through 32. | 429797 at 66 rounds, 342130 at 4096 |
+| [Seeded stack machine](../../crates/memobits-cli/tests/fixtures/workloads/machine.mb) | Compare each final stack digest folded into the transcript against an array-based interpreter. Exercise 128 instructions per seed. | 976192 at 66 seeds, 830587 at 4096 |
+
+The solver and machine use one fixed heap page. Inspect the memory
+declaration for equal initial and maximum pages and reject any
+`memory.grow` instruction. The machine keeps capacity constant, checks
+refusal of an oversized reserve and drains the stack after refusal.
+The extended case allocates and releases 4096 stacks, enough to exceed
+the heap if each allocation leaks.
+
+Use the existing [closure ownership tests](../../crates/memobits-cli/tests/h5_owned_closures.rs),
+[HTTP parser](../../examples/apps/http11-parser/README.md),
+[generic interface tests](../../crates/memobits-cli/tests/generic_interfaces.rs)
+and [query parser](../../examples/apps/minisql/README.md) for capture
+lifetimes, framing, generic dispatch and malformed syntax. Add another
+workload only for a failure mode these checks cannot expose.

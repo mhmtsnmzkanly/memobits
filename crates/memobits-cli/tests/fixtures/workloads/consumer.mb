@@ -1,0 +1,12 @@
+use reports::dispatch;
+
+fn authorize(path: borrow string) -> bool {
+    ALLOW
+}
+
+fn main() -> i32 {
+    let report := dispatch("GET /report HTTP/1.1\r\nHost: service.example\r\n\r\n", authorize);
+    let missing := dispatch("GET /missing HTTP/1.1\r\nHost: service.example\r\n\r\n", authorize);
+    let broken := dispatch("GET /report HTTP/1.0\r\n\r\n", authorize);
+    (report * 1000000 + missing * 1000 + broken) as i32
+}
