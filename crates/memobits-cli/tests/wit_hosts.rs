@@ -72,6 +72,27 @@ fn main() -> i32 {
     else {
         panic!("expected component")
     };
+    let mut printed = wit_parser::Resolve::default();
+    let text = fs::read_to_string(f.0.join("app.wit")).unwrap();
+    let package = printed.push_str("app.wit", &text).unwrap();
+    let printed_world = printed.select_world(&[package], None).unwrap();
+    let names = |r: &wit_parser::Resolve, w: wit_parser::WorldId| {
+        let w = &r.worlds[w];
+        let keys = |map: &wit_parser::World| {
+            (
+                map.imports
+                    .keys()
+                    .map(|k| r.name_world_key(k))
+                    .collect::<Vec<_>>(),
+                map.exports
+                    .keys()
+                    .map(|k| r.name_world_key(k))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        (w.name.clone(), keys(w))
+    };
+    assert_eq!(names(&resolve, world), names(&printed, printed_world));
     let imports = &resolve.worlds[world].imports;
     assert_eq!(imports.len(), 9);
     for item in imports.values() {
@@ -154,4 +175,39 @@ fn component_text_buffers_and_file_grants_round_trip() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, "世界\nlineABResult: i32(42)\n".as_bytes());
     assert_eq!(fs::read_to_string(f.0.join("out")).unwrap(), "héllo");
+}
+
+#[test]
+fn generated_world_tracks_the_artifact_and_preserves_user_files() {
+    let f = Fixture::new("wit-publication");
+    f.write(
+        "project.toml",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    let component = ["build", "--component", "--output", "demo.wasm"];
+    let core = ["build", "--output", "demo.wasm"];
+    let bytes = |name: &str| fs::read(f.0.join(name)).unwrap();
+    assert!(f.run(&component).status.success());
+    let old = ["demo.wasm", "demo.json", "demo.wit"].map(bytes);
+    f.write("src/main.mb", "fn main() -> i32 { missing() }");
+    assert!(!f.run(&component).status.success());
+    assert_eq!(old, ["demo.wasm", "demo.json", "demo.wit"].map(bytes));
+    f.write("src/main.mb", "fn main() -> i32 { 43 }");
+    f.write("demo.wit", "// user changes");
+    for args in [&core[..], &component[..]] {
+        assert!(!f.run(args).status.success());
+        assert_eq!(bytes("demo.wasm"), old[0]);
+        assert_eq!(bytes("demo.json"), old[1]);
+        assert_eq!(bytes("demo.wit"), b"// user changes");
+    }
+    fs::write(f.0.join("demo.wit"), &old[2]).unwrap();
+    assert!(f.run(&core).status.success());
+    assert!(!f.0.join("demo.wit").exists());
+    assert!(f.run(&component).status.success());
+    assert_eq!(bytes("demo.wit"), old[2]);
+    assert!(f.run(&["build", "--component"]).status.success());
+    assert!(f.0.join("target/cli/demo.component.wit").is_file());
+    assert!(f.run(&["clean"]).status.success());
+    assert!(!f.0.join("target/cli/demo.component.wit").exists());
 }

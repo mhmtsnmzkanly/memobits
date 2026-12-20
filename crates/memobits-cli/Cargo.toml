@@ -13,6 +13,7 @@ name = "mb"
 path = "src/main.rs"
 
 [dependencies]
+wit-component = "0.239.0"
 memobits-compiler = { path = "../memobits-compiler" }
 memobits-runner = { path = "../memobits-runner", default-features = false }
 memobits-project = { path = "../memobits-project" }

@@ -133,3 +133,13 @@ missing required grants fail. An optional import can use the root's denied
 stubs only when the root requested that service. Older libraries without headers
 remain usable for host-independent code. See the
 [runner tests](../../crates/memobits-runner/tests/standalone.rs).
+
+## Generated WIT
+
+Building a Component writes a sibling `.wit` containing the decoded world
+and the interface packages it references. The runner reads the executable.
+The WIT file is for consumers and tooling. A Core build publishes Wasm
+and JSON only. Switching a destination to Core removes its generated WIT
+after verifying the previous world. A modified WIT blocks replacement.
+Publication rolls back the artifact set on a write error. This does not
+guarantee crash recovery across separate filesystem operations.

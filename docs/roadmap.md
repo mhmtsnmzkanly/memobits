@@ -79,7 +79,7 @@ for commands that work today.
 
 - [x] P1 · Bind package dependencies through the common plan. Validate
   identities, imports and permissions before instantiation.
-- [ ] P2 · Emit a sibling `.wit` for Components from the same interface
+- [x] P2 · Emit a sibling `.wit` for Components from the same interface
   used for encoding. Decode and compare the world in tests. Publish Wasm,
   WIT and JSON together and preserve prior outputs on failure. Core builds
   emit Wasm and JSON. Avoid stale generated WIT when switching formats.

@@ -102,6 +102,10 @@ pub(super) fn clean(project: &Project) -> CliResult<CommandOutcome> {
             continue;
         }
         super::publication::verify(&path, &wasm, &header)?;
+        if component && super::publication::generated_wit(&path, &wasm)? {
+            let wit = path.with_extension("wit");
+            fs::remove_file(&wit).map_err(|e| CliError::file(wit.display(), e))?;
+        }
         let sidecar = super::artifacts::dependency_directory(&path);
         if header.dependencies.iter().any(|d| d.external) {
             let deps = super::artifacts::load_external_dependencies(&path)?;

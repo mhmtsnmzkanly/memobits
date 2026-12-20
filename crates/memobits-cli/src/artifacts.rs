@@ -110,6 +110,27 @@ pub(super) fn write_build_artifact_set_atomically(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| CliError::file(parent.display(), error))?;
+    let wit = path.with_extension("wit");
+    if wit == path || path.with_extension("json") == path {
+        return Err(CliError::export(
+            "output collides with an artifact companion",
+        ));
+    }
+    let document = super::publication::wit_document(wasm)?;
+    let previous_wit = if wit.exists() || wit.is_symlink() {
+        let old = if path.is_file() && !path.is_symlink() {
+            read_bytes(path)?
+        } else {
+            Vec::new()
+        };
+        if wasmparser::Parser::is_component(&old) || document.is_some() {
+            super::publication::generated_wit(path, &old)?
+        } else {
+            false
+        }
+    } else {
+        false
+    };
     let locator = super::publication::locator(path, wasm)?;
     super::publication::check_destination(path)?;
     let sidecar = dependency_directory(path);
@@ -245,16 +266,43 @@ pub(super) fn write_build_artifact_set_atomically(
             return Err(CliError::file(sidecar.display(), error));
         }
     }
-    if let Some(json) = locator {
-        if let Err(error) = write_atomically(&path.with_extension("json"), &json) {
-            let _ = fs::remove_file(path);
-            if !dependencies.is_empty() {
-                let _ = fs::remove_dir_all(&sidecar);
+    let wit_backup = root_backup.with_extension("wit.bak");
+    let mut saved = false;
+    let mut installed = false;
+    let publish = (|| -> CliResult<()> {
+        if previous_wit {
+            if wit_backup.exists() || wit_backup.is_symlink() {
+                return Err(CliError::TemporaryOutput);
             }
-            restore_backup(&root_backup, path, root_existed);
-            restore_backup(&sidecar_backup, &sidecar, sidecar_existed);
-            return Err(error);
+            fs::rename(&wit, &wit_backup).map_err(|e| CliError::file(wit.display(), e))?;
+            saved = true;
         }
+        if let Some(text) = document {
+            write_atomically(&wit, &text)?;
+            installed = true;
+        }
+        if let Some(json) = locator {
+            write_atomically(&path.with_extension("json"), &json)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = publish {
+        if installed {
+            let _ = fs::remove_file(&wit);
+        }
+        if saved {
+            restore_backup(&wit_backup, &wit, true);
+        }
+        let _ = fs::remove_file(path);
+        if !dependencies.is_empty() {
+            let _ = fs::remove_dir_all(&sidecar);
+        }
+        restore_backup(&root_backup, path, root_existed);
+        restore_backup(&sidecar_backup, &sidecar, sidecar_existed);
+        return Err(error);
+    }
+    if saved {
+        let _ = fs::remove_file(&wit_backup);
     }
     let _ = fs::remove_file(&root_backup);
     let _ = fs::remove_dir_all(&sidecar_backup);
