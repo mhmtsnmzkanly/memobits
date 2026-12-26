@@ -178,12 +178,11 @@ fn fixed_heap_counts_constant_capacities_forwarded_by_direct_calls() {
             let values: List<u32> = List::with_capacity(n);
             values
         }
-        fn forward(n: u32) -> List<u32> { make(0, n) }
         fn main() -> u32 {
             let queue: Queue<u32> = Queue::with_capacity(SIZE);
             let keys := IntSet::with_capacity(20_000u32);
-            let a := forward(20000);
-            let b := forward(0x4e20);
+            let a := make(0, 20000);
+            let b := make(0, 0x4e20);
             assert(queue.capacity() >= SIZE);
             assert(keys.capacity() >= SIZE);
             assert(a.capacity() >= SIZE);
@@ -203,6 +202,62 @@ fn fixed_heap_counts_constant_capacities_forwarded_by_direct_calls() {
     project.set_build("allocator='fixed'\nstack_size=4096\nfixed_heap_pages=1");
     let refused = project.run(&["run"]);
     fails_with(&refused, "RE007");
+}
+
+#[test]
+fn fixed_heap_counts_immutable_capacity_aliases_per_call() {
+    let source = r#"
+        fn make(n: u32) -> List<u32> {
+            let size := n;
+            let alias := size;
+            List::with_capacity(alias)
+        }
+        fn forward(n: u32) -> List<u32> {
+            let size := n;
+            let alias := size;
+            make(alias)
+        }
+        fn main() -> u32 {
+            let size := 20000u32;
+            let alias := size;
+            let a: List<u32> = List::with_capacity(alias);
+            let b: List<u32> = List::with_capacity(alias);
+            let c := forward(20000);
+            let d := forward(0x4e20);
+            assert(a.capacity() >= 20000);
+            assert(b.capacity() >= 20000);
+            assert(c.capacity() >= 20000);
+            assert(d.capacity() >= 20000);
+            42
+        }
+    "#;
+    let project = make_fixture("allocator='fixed'\nstack_size=4096", source);
+    let bytes = project.artifact("auto.wasm");
+    let layout = shape(&bytes);
+    assert!(!layout.grows);
+    assert_eq!(layout.memory, Some((6, Some(6))));
+    let run = project.run(&["run", "auto.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+}
+
+#[test]
+fn fixed_heap_does_not_infer_mutable_or_branch_dependent_aliases() {
+    let source = r#"
+        fn make(flag: bool) -> List<u32> {
+            var size := 20000u32;
+            if flag { size = 30000; }
+            let alias := size;
+            List::with_capacity(alias)
+        }
+        fn main() -> u32 {
+            let values := make(true);
+            values.capacity()
+        }
+    "#;
+    let project = make_fixture("allocator='fixed'\nstack_size=4096", source);
+    let bytes = project.artifact("auto.wasm");
+    assert_eq!(shape(&bytes).memory, Some((2, Some(2))));
 }
 
 #[test]

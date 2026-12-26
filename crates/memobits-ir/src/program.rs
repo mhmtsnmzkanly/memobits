@@ -18,6 +18,8 @@ pub enum LocalKind {
     /// A List constructor taking its capacity from this immutable parameter.
     /// A direct caller can supply a known amount for automatic heap sizing.
     ListCapacityParameter(usize),
+    /// A constructor whose capacity comes from an immutable local alias.
+    ListCapacityLocal(LocalId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

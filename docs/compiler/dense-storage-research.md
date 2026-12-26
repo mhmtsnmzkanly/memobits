@@ -35,10 +35,27 @@ measurements are not production heap estimates.
 ## Fixed heap estimation
 
 The fixed heap estimator follows reachable direct calls. Capacity metadata can
-identify a literal or an immutable parameter. The private parameter analysis
-also follows immutable aliases and forwarded parameters through direct calls.
+identify a literal, an immutable parameter or an immutable local alias.
+Previously, a constructor using a local alias had no capacity metadata even
+when the parameter analysis could resolve that alias at a call site. The
+constructor now records the local and the analysis resolves immutable
+initializations and scalar captures to a literal or parameter.
 Each incoming call site is counted separately, including repeated equal
 arguments. Cycles are cut on repeated function/parameter pairs, with limits of
-32 aliases or call hops and 4096 incoming call inspections beyond the first hop per allocation site. Unknown
+32 origin-resolution steps, 32 call hops and 4096 incoming call inspections
+beyond the first hop per allocation site. Unknown
 values, indirect calls and dynamic iteration counts remain unestimated.
 The estimator is a sizing heuristic and does not guarantee a program fits.
+Mutable locals and branch-dependent assignments are excluded. The
+`fixed_heap_counts_immutable_capacity_aliases_per_call` and
+`fixed_heap_does_not_infer_mutable_or_branch_dependent_aliases` tests in
+[alloc_layer.rs](../../crates/memobits-cli/tests/alloc_layer.rs) cover alias
+chains, repeated equal requests and exclusion of mutable inputs. The
+existing `fixed_heap_counts_constant_capacities_forwarded_by_direct_calls`
+test retains direct-call coverage.
+
+The Segments benchmark uses `try_reserve` with loop-dependent capacities
+and nested blocks. Constructor metadata does not describe these requests,
+so forwarding constructor parameters does not fix its automatic fit.
+See the [portable round results](portable-round.md#allocator-and-sizing-evidence)
+for the explicit and automatic heap measurements.

@@ -5376,11 +5376,14 @@ impl<'a> Builder<'a> {
                         if self.function.locals[local.0 as usize].mutable {
                             return None;
                         }
-                        self.function
-                            .parameter_locals
-                            .iter()
-                            .position(|parameter| *parameter == local)
-                            .map(LocalKind::ListCapacityParameter)
+                        Some(
+                            self.function
+                                .parameter_locals
+                                .iter()
+                                .position(|parameter| *parameter == local)
+                                .map(LocalKind::ListCapacityParameter)
+                                .unwrap_or(LocalKind::ListCapacityLocal(local)),
+                        )
                     })
                     .unwrap_or(LocalKind::Ordinary);
                 let list = self.hidden_local_of_kind(

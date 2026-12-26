@@ -37,7 +37,7 @@ impl Origins {
                         result.values.insert(value, Origin::Literal(n));
                     }
                 }
-                InstructionKind::Copy { source } => {
+                InstructionKind::Copy { source } | InstructionKind::Capture(source) => {
                     if let Some(value) = instruction.output {
                         result.values.insert(value, Origin::Source(source.source));
                     }
@@ -83,6 +83,7 @@ pub(super) fn requests(
     program: &Program,
     reachable: &BTreeSet<u32>,
     sites: &HashMap<FunctionId, Vec<(usize, &Type)>>,
+    aliases: &HashMap<FunctionId, Vec<(LocalId, &Type)>>,
 ) -> Vec<(u32, Type)> {
     let origins = reachable
         .iter()
@@ -150,7 +151,22 @@ pub(super) fn requests(
         }
     }
     let mut result = Vec::new();
-    for (&target, parameters) in sites {
+    let mut parameters = sites.clone();
+    for (&target, locals) in aliases {
+        for &(local, element) in locals {
+            match origins
+                .get(&target.0)
+                .and_then(|o| o.resolve(Source::Local(local)))
+            {
+                Some(Origin::Literal(n)) => result.push((n, element.clone())),
+                Some(Origin::Parameter(index)) => {
+                    parameters.entry(target).or_default().push((index, element));
+                }
+                _ => {}
+            }
+        }
+    }
+    for (&target, parameters) in &parameters {
         // Bound work for each independent allocation site. Recursive call
         // cycles are cut at the first repeated parameter on the same path.
         for &(index, element) in parameters {

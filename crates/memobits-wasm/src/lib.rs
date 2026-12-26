@@ -191,6 +191,7 @@ pub fn estimate_fixed_heap_pages(
 
     let mut requests = Vec::new();
     let mut parameter_requests = HashMap::<FunctionId, Vec<(usize, &Type)>>::new();
+    let mut alias_requests = HashMap::<FunctionId, Vec<(LocalId, &Type)>>::new();
     for function_id in &reachable {
         let function = &program.functions[*function_id as usize];
         for local in &function.locals {
@@ -204,9 +205,23 @@ pub fn estimate_fixed_heap_pages(
                         .or_default()
                         .push((*index, element));
                 }
-                (LocalKind::ListCapacityRequest(_) | LocalKind::ListCapacityParameter(_), _) => {
-                    return Err("List capacity metadata is attached to a non-List local".into())
+                (LocalKind::ListCapacityLocal(local), Type::List(element)) => {
+                    if !function.locals.get(local.0 as usize).is_some_and(|source| {
+                        !source.mutable && source.ty == Type::Primitive(Primitive::U32)
+                    }) {
+                        return Err("List capacity alias references an invalid local".into());
+                    }
+                    alias_requests
+                        .entry(FunctionId(*function_id))
+                        .or_default()
+                        .push((*local, element));
                 }
+                (
+                    LocalKind::ListCapacityRequest(_)
+                    | LocalKind::ListCapacityParameter(_)
+                    | LocalKind::ListCapacityLocal(_),
+                    _,
+                ) => return Err("List capacity metadata is attached to a non-List local".into()),
                 _ => {}
             }
         }
@@ -224,11 +239,16 @@ pub fn estimate_fixed_heap_pages(
             }
         }
     }
-    if !parameter_requests.is_empty() {
+    if !parameter_requests.is_empty() || !alias_requests.is_empty() {
         requests.extend(
-            fixed_list_parameters::requests(program, &reachable, &parameter_requests)
-                .into_iter()
-                .map(|(capacity, element)| (capacity, element, false)),
+            fixed_list_parameters::requests(
+                program,
+                &reachable,
+                &parameter_requests,
+                &alias_requests,
+            )
+            .into_iter()
+            .map(|(capacity, element)| (capacity, element, false)),
         );
     }
     let string_requests =
