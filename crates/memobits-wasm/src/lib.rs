@@ -39,6 +39,7 @@ mod frame_layout;
 mod host_imports;
 use frame_layout::*;
 use host_imports::{console_import, host_import, is_package_module, ConsoleImport};
+mod fixed_list_parameters;
 mod fixed_string_sizes;
 mod float_format;
 mod function_values;
@@ -223,44 +224,12 @@ pub fn estimate_fixed_heap_pages(
             }
         }
     }
-    // Count each direct call site once. An indirect call or a dynamic
-    // argument supplies no estimate, just like a dynamic List constructor.
     if !parameter_requests.is_empty() {
-        for id in &reachable {
-            let function = &program.functions[*id as usize];
-            let mut constants = HashMap::new();
-            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-                match &instruction.kind {
-                    InstructionKind::Constant(Constant::Integer(text)) => {
-                        if let (Some(value), Some(n)) = (
-                            instruction.output,
-                            fixed_string_sizes::parse_integer(text)
-                                .and_then(|n| u32::try_from(n).ok()),
-                        ) {
-                            constants.insert(value, n);
-                        }
-                    }
-                    InstructionKind::Call { callee, arguments } => {
-                        let Source::Function(target) = callee.source else {
-                            continue;
-                        };
-                        let Some(sites) = parameter_requests.get(&target) else {
-                            continue;
-                        };
-                        for &(index, element) in sites {
-                            if let Some(Source::Value(value)) =
-                                arguments.get(index).map(|arg| arg.source)
-                            {
-                                if let Some(&n) = constants.get(&value) {
-                                    requests.push((n, element.clone(), false));
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        requests.extend(
+            fixed_list_parameters::requests(program, &reachable, &parameter_requests)
+                .into_iter()
+                .map(|(capacity, element)| (capacity, element, false)),
+        );
     }
     let string_requests =
         fixed_string_sizes::requests(program, &reachable.iter().copied().collect::<Vec<_>>());

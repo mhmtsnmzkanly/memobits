@@ -609,7 +609,9 @@ With `allocator = "fixed"`, List storage, Box payloads, captured closure environ
 heap-producing String operations (`concat`, `push_str`, `slice`, `to_utf8_string`)
 and runtime interpolation share a reusable pool. Set `fixed_heap_pages` to
 choose its size in 64 KiB pages. If omitted, the compiler estimates known
-requests. Dynamic allocations can still exhaust the pool. Infallible requests
+requests. Literal capacities can be forwarded through immutable parameters in
+direct calls. The bounded analysis does not resolve dynamic values or indirect
+calls. Dynamic allocations can still exhaust the pool. Infallible requests
 trap on exhaustion. Use `try_reserve` or `try_push` to handle List refusal.
 String literals and read-only string operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`,
 `validate_utf8`, `view_str`, `view_str_checked`) do not allocate; literals without placeholders

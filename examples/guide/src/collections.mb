@@ -1377,3 +1377,19 @@ test fn membership_borrows_the_collection() {
     assert(42 in seen);
     assert(42 not in 0..42);
 }
+
+// Fixed heap sizing follows immutable capacity arguments through direct calls.
+// Dynamic computations and repeated allocations in loops still need a budget.
+fn make_reserved_numbers(capacity: u32) -> List<u32> {
+    List::with_capacity(capacity)
+}
+
+fn forward_reserved_numbers(capacity: u32) -> List<u32> {
+    make_reserved_numbers(capacity)
+}
+
+test fn forwarded_reservation_preserves_requested_capacity() {
+    let numbers := forward_reserved_numbers(4);
+    assert(numbers.len() == 0);
+    assert(numbers.capacity() >= 4);
+}

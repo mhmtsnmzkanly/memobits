@@ -178,11 +178,12 @@ fn fixed_heap_counts_constant_capacities_forwarded_by_direct_calls() {
             let values: List<u32> = List::with_capacity(n);
             values
         }
+        fn forward(n: u32) -> List<u32> { make(0, n) }
         fn main() -> u32 {
             let queue: Queue<u32> = Queue::with_capacity(SIZE);
             let keys := IntSet::with_capacity(20_000u32);
-            let a := make(0, 20000);
-            let b := make(0, 0x4e20);
+            let a := forward(20000);
+            let b := forward(0x4e20);
             assert(queue.capacity() >= SIZE);
             assert(keys.capacity() >= SIZE);
             assert(a.capacity() >= SIZE);
