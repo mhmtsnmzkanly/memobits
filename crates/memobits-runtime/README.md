@@ -20,6 +20,12 @@ translated code could change which tests exhaust fuel. Bundled dependencies
 and host grants are checked per invocation. Guest isolation does not undo
 external effects of a permitted host call.
 
+For isolated Core packages, both engines use the private
+[transfer helper](src/transfer.rs). The adapters retain memory access,
+allocation, invocation and view translation. See the [release order and
+regression cases](../../docs/compiler/refactor/phase-5.md) before changing
+ownership or error handling in either adapter.
+
 For authorized imports, `run_with_capabilities` and the Wasmtime adapter
 check the module, slot types and [provider signatures](../memobits-host/src/console.rs).
 They link callbacks to the native provider and supply guest memory for

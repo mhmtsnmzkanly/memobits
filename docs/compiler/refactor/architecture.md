@@ -1,5 +1,7 @@
 # Package boundaries and validation cost
 
+See [Phase 5](phase-5.md) for subsequent package transfer and ABI work.
+
 Scope is the committed Rust workspace at `fb71d178`. Run these from the root.
 
 ```sh

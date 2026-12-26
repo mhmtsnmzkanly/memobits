@@ -1,5 +1,7 @@
 # Guest execution and ABI audit
 
+See [Phase 5](phase-5.md) for subsequent package transfer and ABI work.
+
 Baseline is `fb71d178aae27cb99a86d72d9e15fe4d2a572e2a`. This is a read-only audit of the shipped implementation. Measurements below distinguish production behavior from private experiments. No product changes are proposed as already implemented.
 
 ## Source evidence

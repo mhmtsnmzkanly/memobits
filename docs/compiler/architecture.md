@@ -651,6 +651,22 @@ value against guest memory, then releases the store. Component results use
 canonical lifting and post-return. Both runners apply the same
 [result limits](../language/component-model-contract.md#application-result-limits).
 
+### Isolated package transfers
+
+The Core [transfer helper](../../crates/memobits-runtime/src/transfer.rs)
+tracks temporary allocations within one call. Wasmi and Wasmtime keep the
+store, allocator functions, memory access and native errors. The helper
+asks an adapter to free either nested contents or a specific block. Before
+entry the bridge owns pending inputs. After entry the callee owns transferred
+payloads, including on a trap. A borrowed result keeps its input alive until
+the adapter has tried to redirect the view into caller storage.
+
+Core outcome metadata and the Component error record adapter use
+`outcome_enum` for nonempty enums with at most one common non-unit primitive
+payload type. Record and array contexts still select additional encodings,
+including supported borrowed options. See the [acceptance matrix and failure
+order](refactor/phase-5.md).
+
 ### Artifact output
 
 The [artifact header](../language/artifact-header.md) encodes the selected
