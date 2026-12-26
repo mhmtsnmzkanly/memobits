@@ -94,3 +94,29 @@ and 301 with the `timer` grant. Timers accept 10 to 86,400,000 ms, with at most
 64 active timers. Browser-only DOM, graphics and UI operations
 are unavailable in the native host. Native process and socket grants are
 trusted host capabilities, separate from browser Worker isolation.
+
+## Network and database policy
+
+HTTP requests use the `network` grant. Streaming additionally requires
+`streams`. Endpoint IDs select complete URLs from policy. The host rejects
+URL credentials, redirects, nonapproved origins and nonloopback cleartext HTTP.
+Requests and responses are bounded. Browser CORS rules apply to browser
+requests. Native requests do not use the browser's CORS enforcement.
+
+The `native-network` grant enables loopback TCP, UDP, HTTP listeners and
+WebSockets. Each route specifies an address and permitted operations such as
+`tcp-connect`, `tcp-listen`, `http-listen` and `ws-listen`. Use port zero
+for an ephemeral listener and read the assigned port from the completion.
+These listeners bind only to loopback. A route may specify a single
+`corsOrigin` for HTTP responses. Socket resources must be closed explicitly
+or are released on session exit.
+
+The `storage` grant permits key operations only for the listed keys in its
+namespace. Chunk operations additionally require `streams`. Native SQL
+operation 1300 selects an operator-approved statement from
+`storage.statements`. Each numeric ID maps to an object with `sql` and
+`mode` (`read` or `write`). The payload is a JSON array of scalar bound
+parameters. Read results contain `columns` and `rows` arrays. The operator
+must scope each approved statement to the intended tables and tenant.
+Statement IDs confer the full authority of their SQL. SQL execution has
+a VM deadline and result-size limits.
