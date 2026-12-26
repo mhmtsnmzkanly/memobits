@@ -580,7 +580,12 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             let mut buf = [0; 4096];
-            stream.read(&mut buf).unwrap();
+            let mut used = 0;
+            while !buf[..used].ends_with(b"\r\n\r\n") {
+                let count = stream.read(&mut buf[used..]).unwrap();
+                assert!(count > 0, "incomplete or oversized HTTP request headers");
+                used += count;
+            }
             wait.recv_timeout(Duration::from_secs(3)).unwrap();
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
