@@ -69,6 +69,9 @@ impl Network {
             starts: Vec::new(),
         })
     }
+    pub(super) fn delivered(&mut self, event: &Event) {
+        self.sockets.delivered(event);
+    }
     pub(super) fn poll(&mut self) -> Vec<Event> {
         self.tasks
             .retain(|_, task| !task.handle.is_finished() && !*task.completed.lock().unwrap());
@@ -136,7 +139,13 @@ impl Network {
             let ids: Vec<i32> = self
                 .tasks
                 .iter()
-                .filter(|(id, task)| **id == target || task.stream == Some(target))
+                .filter(|(id, task)| {
+                    if op == 122 {
+                        task.stream == Some(target)
+                    } else {
+                        **id == target || task.stream == Some(target)
+                    }
+                })
                 .map(|(id, _)| *id)
                 .collect();
             let mut found = !ids.is_empty();
@@ -558,6 +567,37 @@ mod tests {
             }
             worker.join().unwrap();
         }
+    }
+    #[test]
+    fn stream_close_does_not_cancel_ordinary_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (release, wait) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut buf = [0; 4096];
+            stream.read(&mut buf).unwrap();
+            wait.recv_timeout(Duration::from_secs(3)).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        });
+        let mut n = Network::new(&policy(&url)).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        n.dispatch(100, [7, 0, 1, 3000, 0, 0], vec![], false, &tx)
+            .unwrap();
+        assert_eq!(
+            n.dispatch(122, [7, 0, 0, 0, 0, 0], vec![], false, &tx)
+                .unwrap_err(),
+            2
+        );
+        release.send(()).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(4)).unwrap().data, b"ok");
+        server.join().unwrap();
     }
     #[test]
     fn pending_stream_close_then_reuse_isolated() {

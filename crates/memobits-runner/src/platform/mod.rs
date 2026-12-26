@@ -515,6 +515,7 @@ pub fn run(
                 Err(_) => return Err("platform event queue closed".into()),
             }
         };
+        broker.network.delivered(&event);
         wire.lock().map_err(|_| "wire poisoned")?.current = Some(event);
         Ok(true)
     };

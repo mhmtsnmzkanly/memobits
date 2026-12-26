@@ -23,7 +23,7 @@ struct Program {
 }
 struct Running {
     cancel: Arc<AtomicBool>,
-    done: Arc<AtomicBool>,
+    done: Arc<std::sync::Mutex<bool>>,
     signal: Arc<AtomicBool>,
     stdin: Option<SyncSender<Vec<u8>>>,
     monitor: Option<std::thread::JoinHandle<()>>,
@@ -39,6 +39,8 @@ impl Drop for Running {
 pub(super) struct Processes {
     programs: BTreeMap<i32, Program>,
     running: BTreeMap<i32, Running>,
+    #[cfg(test)]
+    exit_publication_pause: Option<mpsc::Receiver<()>>,
 }
 /// Resolve and inspect every ancestor before a trusted command is admitted.
 /// Ownership by root or the host user and no group/other write access keep the
@@ -84,6 +86,8 @@ impl Processes {
         let mut out = Self {
             programs: BTreeMap::new(),
             running: BTreeMap::new(),
+            #[cfg(test)]
+            exit_publication_pause: None,
         };
         let mut writable = Vec::new();
         if let Some(dirs) = policy["dirs"].as_object() {
@@ -191,7 +195,7 @@ impl Processes {
     ) -> Result<Option<Event>, i32> {
         let [req, key, _, _, _, _] = a;
         id(req)?;
-        self.running.retain(|_, p| !p.done.load(Ordering::SeqCst));
+        self.running.retain(|_, p| !*p.done.lock().unwrap());
         match op {
             1100 => {
                 if self.running.contains_key(&req) {
@@ -221,7 +225,7 @@ impl Processes {
                 let stderr = child.stderr.take().ok_or(3)?;
                 let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(8);
                 let cancel = Arc::new(AtomicBool::new(false));
-                let done = Arc::new(AtomicBool::new(false));
+                let done = Arc::new(std::sync::Mutex::new(false));
                 let signal = Arc::new(AtomicBool::new(false));
                 let fault = Arc::new(AtomicU8::new(0));
                 let signal_worker = signal.clone();
@@ -255,6 +259,8 @@ impl Processes {
                 );
                 let tx = tx.clone();
                 let timeout = p.timeout;
+                #[cfg(test)]
+                let publication_pause = self.exit_publication_pause.take();
                 let monitor = std::thread::spawn(move || {
                     let deadline = Instant::now() + timeout;
                     let mut status = 0;
@@ -302,15 +308,23 @@ impl Processes {
                     event.kind = 162;
                     event.x = code;
                     while !cancel_worker.load(Ordering::SeqCst) {
+                        let mut completed = done_worker.lock().unwrap();
                         match tx.try_send(event.clone()) {
-                            Ok(()) => break,
+                            Ok(()) => {
+                                *completed = true;
+                                break;
+                            }
                             Err(mpsc::TrySendError::Full(_)) => {
+                                drop(completed);
                                 std::thread::sleep(Duration::from_millis(1))
                             }
                             Err(_) => break,
                         }
                     }
-                    done_worker.store(true, Ordering::SeqCst);
+                    #[cfg(test)]
+                    if let Some(rx) = publication_pause {
+                        let _ = rx.recv_timeout(Duration::from_millis(200));
+                    }
                 });
                 self.running.insert(
                     req,
@@ -515,6 +529,26 @@ mod tests {
         assert_eq!(data, b"/\n");
     }
 
+    #[test]
+    fn exit_notification_allows_immediate_id_reuse() {
+        let mut p = Processes::new(
+            &json!({"commands":{"1":{"path":"/bin/true","args":[],"timeoutMs":2000}}}),
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::sync_channel(32);
+        let (release, pause) = mpsc::channel();
+        p.exit_publication_pause = Some(pause);
+        p.dispatch(1100, [987654, 1, 0, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        loop {
+            if rx.recv_timeout(Duration::from_secs(3)).unwrap().kind == 162 {
+                break;
+            }
+        }
+        let result = p.dispatch(1100, [987654, 1, 0, 0, 0, 0], vec![], false, &tx);
+        let _ = release.send(());
+        assert!(result.is_ok(), "exit must release the process ID");
+    }
     #[test]
     fn fixed_command_io_and_shutdown() {
         let mut p = Processes::new(

@@ -99,7 +99,8 @@ operations are denied.
 | 1404 | none | End session |
 
 Process output arrives as binary events 160 (stdout) and 161 (stderr).
-Event 162 follows output and carries the exit code in x. A process is bounded
+Event 162 follows output and carries the exit code in x. Publication releases
+the process ID for immediate reuse. A process is bounded
 to 1 MiB per output stream. Timer events have kind 50 and use operations 300
 and 301 with the `timer` grant. Timers accept 10 to 86,400,000 ms, with at most
 64 active timers. Browser-only DOM, graphics and UI operations

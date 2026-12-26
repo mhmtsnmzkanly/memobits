@@ -57,7 +57,11 @@ require `websocket`, an exact `sockets` endpoint and matching HTTP `origins` ent
 For this native adapter only numeric loopback `ws:` endpoints are accepted.
 The request ID is the socket handle for these three commands. `Network::poll`
 returns kind31 messages and kind32 closure events automatically for these clients.
-Opening emits kind30. Native WebSocket server sockets use explicit opcode1232.
+Opening emits kind30 before any message or close event for that client.
+Client close before delivery of kind30 is rejected. Explicit client IDs do not
+advance the automatic socket handle allocator. Only accepted server sockets
+use explicit receive (1232). Client handles reject it with status 2 so the
+automatic reader handles every incoming message and close.
 
 Connect and WebSocket handshake I/O has a 100 ms socket timeout; regular reads,
 accepts and writes are nonblocking. A successful WebSocket send may be buffered
@@ -97,7 +101,7 @@ Streaming additionally requires `streams`:
   its own completion reports success. This opcode is native-only.
 
 Stream reads have a ten-second timeout, and each stream has a 64 MiB cumulative
-limit. One pull per stream may be outstanding. Cancellation aborts and joins
+limit. One pull per stream may be outstanding. Stream close only affects tasks belonging to the stream. Cancellation aborts and joins
 matching tasks before releasing the handle for reuse. Completion publication is
 synchronized with request-ID release. Shutdown aborts all tasks, drops responses,
 and shuts the async runtime down with a 200 ms bound. Queue backpressure waits

@@ -43,6 +43,7 @@ pub(super) struct Sockets {
     resources: HashMap<i32, Resource>,
     next: i32,
     clients: std::collections::HashSet<i32>,
+    pending_clients: std::collections::HashSet<i32>,
 }
 fn io_status(e: std::io::Error) -> i32 {
     if matches!(
@@ -76,6 +77,7 @@ impl Sockets {
             resources: HashMap::new(),
             next: 1,
             clients: Default::default(),
+            pending_clients: Default::default(),
         }
     }
     fn grant(&self, name: &str) -> Result<(), i32> {
@@ -107,10 +109,24 @@ impl Sockets {
         if self.resources.len() >= MAX {
             return Err(4);
         }
-        let id = self.next;
-        self.next = self.next.checked_add(1).ok_or(4)?;
+        // Explicit WebSocket IDs share the resource table but never advance
+        // the allocator. Wrap and skip occupied IDs.
+        let mut id = self.next;
+        while self.resources.contains_key(&id) {
+            id = id.checked_add(1).unwrap_or(1);
+        }
+        self.next = id.checked_add(1).unwrap_or(1);
         self.resources.insert(id, resource);
         Ok(id)
+    }
+    pub(super) fn delivered(&mut self, event: &Event) {
+        if event.kind == 30
+            && event.status == 0
+            && self.pending_clients.remove(&event.id)
+            && matches!(self.resources.get(&event.id), Some(Resource::Ws(_)))
+        {
+            self.clients.insert(event.id);
+        }
     }
     pub(super) fn poll(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
@@ -270,6 +286,9 @@ impl Sockets {
                     event.x = stream.write(&data).map_err(io_status)? as i32;
                 }
                 1205 | 1234 => {
+                    if self.pending_clients.contains(&a) {
+                        return Err(2);
+                    }
                     let resource = self.resources.get(&a).ok_or(2)?;
                     if op == 1234
                         && !matches!(resource, Resource::Ws(_) | Resource::Listener(_, 1230, _))
@@ -372,6 +391,9 @@ impl Sockets {
                     if !(200..=599).contains(&b) {
                         return Err(2);
                     }
+                    if !matches!(self.resources.get(&a), Some(Resource::Http(..))) {
+                        return Err(2);
+                    }
                     let Some(Resource::Http(mut stream, _, cors)) = self.resources.remove(&a)
                     else {
                         return Err(2);
@@ -441,8 +463,8 @@ impl Sockets {
                             .map_err(|_| 3)?;
                     socket.get_ref().set_nonblocking(true).map_err(io_status)?;
                     self.resources.insert(id, Resource::Ws(Box::new(socket)));
-                    self.clients.insert(id);
-                    self.next = self.next.max(id.checked_add(1).ok_or(4)?);
+                    self.pending_clients.insert(id);
+
                     event.kind = 30;
                     event.x = id;
                 }
@@ -468,7 +490,9 @@ impl Sockets {
                 }
                 103 => {
                     self.grant("websocket")?;
-                    if !matches!(self.resources.get(&id), Some(Resource::Ws(_))) {
+                    if !self.clients.contains(&id)
+                        || !matches!(self.resources.get(&id), Some(Resource::Ws(_)))
+                    {
                         return Err(2);
                     }
                     self.resources.remove(&id);
@@ -476,6 +500,11 @@ impl Sockets {
                     event.kind = 32;
                 }
                 1232 => {
+                    // Automatic clients have a single reader. A second reader
+                    // could consume their close and leave a stale polling ID.
+                    if self.pending_clients.contains(&a) || self.clients.contains(&a) {
+                        return Err(2);
+                    }
                     let Some(Resource::Ws(socket)) = self.resources.get_mut(&a) else {
                         return Err(2);
                     };
@@ -661,6 +690,83 @@ mod tests {
         assert_eq!(call(&mut s, 1234, connection.x, 0, &[]).status, 0);
     }
     #[test]
+    fn rejected_http_response_preserves_listener() {
+        let mut s = Sockets::new(&policy());
+        let listener = call(&mut s, 1220, 1, 0, &[]);
+        assert_eq!(call(&mut s, 1222, listener.x, 200, &[]).status, 2);
+        assert_eq!(call(&mut s, 1221, listener.x, 0, &[]).status, 5);
+    }
+    fn client_fixture(id: i32) -> (Sockets, Event) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.send(Message::Text("hello".into())).unwrap();
+            ready_tx.send(()).unwrap();
+        });
+        let mut p = policy();
+        p["sockets"] = serde_json::json!({"1":format!("ws://{addr}/")});
+        p["origins"] = serde_json::json!([format!("http://{addr}")]);
+        let mut s = Sockets::new(&p);
+        let opened = s
+            .dispatch(101, [id, 1, 0, 0, 0, 0], vec![], false)
+            .unwrap()
+            .unwrap();
+        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        server.join().unwrap();
+        (s, opened)
+    }
+    #[test]
+    fn websocket_open_precedes_ready_message() {
+        let (mut s, opened) = client_fixture(42);
+        assert_eq!(opened.status, 0);
+        assert!(s.poll().is_empty(), "open has not been delivered");
+    }
+    #[test]
+    fn websocket_delivery_enables_poll_without_allowing_early_close() {
+        let (mut s, opened) = client_fixture(42);
+        assert_eq!(
+            s.dispatch(103, [42, 0, 0, 0, 0, 0], vec![], false)
+                .unwrap()
+                .unwrap()
+                .status,
+            2
+        );
+        assert_eq!(call(&mut s, 1234, 42, 0, &[]).status, 2);
+        assert_eq!(call(&mut s, 1232, 42, 0, &[]).status, 2);
+        s.delivered(&opened);
+        assert_eq!(call(&mut s, 1232, 42, 0, &[]).status, 2);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let events = loop {
+            let events = s.poll();
+            if !events.is_empty() {
+                break events;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(events[0].kind, 31);
+        assert_eq!(events[0].data, b"hello");
+    }
+    #[test]
+    fn websocket_boundary_ids_preserve_allocator() {
+        for id in [i32::MAX - 1, i32::MAX] {
+            let (mut s, opened) = client_fixture(id);
+            assert_eq!(opened.status, 0);
+            s.delivered(&opened);
+            assert_eq!(
+                s.dispatch(103, [id, 0, 0, 0, 0, 0], vec![], false)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                0
+            );
+            assert_eq!(call(&mut s, 1201, 1, 0, &[]).status, 0);
+        }
+    }
+    #[test]
     fn websocket_client_poll_and_wrong_kind_close() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -677,6 +783,7 @@ mod tests {
         let opened = call(&mut s, 101, 1, 0, &[]);
         assert_eq!(opened.status, 0);
         assert_eq!(opened.kind, 30);
+        s.delivered(&opened);
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
             let events = s.poll();
