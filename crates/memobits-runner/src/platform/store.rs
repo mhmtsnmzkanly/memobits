@@ -100,7 +100,9 @@ impl Storage {
              COMMIT;",
         )
         .map_err(|e| e.to_string())?;
-        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 1048576);
+        // SQLite counts the namespace, key and record header in its row limit.
+        // Keep the wire value ceiling independent of that storage overhead.
+        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 1048576 + 256);
         db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_SQL_LENGTH, 65536);
         db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 128);
         out.db = Some(db);
@@ -111,7 +113,7 @@ impl Storage {
         op: i32,
         args: [i32; 6],
         data: Vec<u8>,
-        _binary: bool,
+        binary: bool,
         _tx: &SyncSender<Event>,
     ) -> Result<Option<Event>, i32> {
         if matches!(op, 125..=127) && !self.streams {
@@ -157,13 +159,16 @@ impl Storage {
                         .optional()
                         .map_err(|_| 3)?;
                     event.data = value.ok_or(5)?;
+                    if event.data.len() > 1048576 {
+                        return Err(4);
+                    }
                     event.binary = mode == 1;
                     if mode == 0 && std::str::from_utf8(&event.data).is_err() {
                         return Err(3);
                     }
                 }
                 111 => {
-                    if mode != 0 && mode != 1 {
+                    if !matches!(mode, 0 | 1) || (!data.is_empty() && binary != (mode == 1)) {
                         return Err(2);
                     }
                     db.execute("INSERT INTO mb_values VALUES(?1,?2,?3) ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value",params![self.namespace,key,data]).map_err(|_|3)?;
@@ -195,6 +200,9 @@ impl Storage {
                     event.binary = true;
                 }
                 114 => {
+                    if !binary {
+                        return Err(2);
+                    }
                     let mut p = 0;
                     let mut records = Vec::new();
                     while p < data.len() {
@@ -235,6 +243,9 @@ impl Storage {
                     tx.commit().map_err(|_| 3)?;
                 }
                 125..=127 => {
+                    if !binary && !data.is_empty() {
+                        return Err(2);
+                    }
                     if !(0..65536).contains(&mode) || data.len() > 65536 {
                         return Err(2);
                     }
@@ -392,6 +403,17 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[test]
+    fn wire_value_limit_excludes_sqlite_row_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Storage::new(&policy(&dir.path().join("quota.sqlite"))).unwrap();
+        assert_eq!(call(&mut s, 111, 1, 0, b"binary").unwrap().status, 2);
+        let payload = vec![255; 1048576];
+        assert_eq!(call(&mut s, 111, 1, 1, &payload).unwrap().status, 0);
+        assert_eq!(call(&mut s, 110, 1, 1, &[]).unwrap().data, payload);
+        assert_eq!(call(&mut s, 110, 1, 0, &[]).unwrap().status, 3);
+        assert_eq!(call(&mut s, 111, 1, 1, &vec![0; 1048577]).unwrap_err(), 4);
+    }
     #[test]
     fn persistent_kv_chunks_permissions_and_namespace() {
         let file = tempfile::NamedTempFile::new().unwrap();
