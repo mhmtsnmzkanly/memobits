@@ -679,6 +679,7 @@ dependencies = [
  "wasm-encoder 0.263.0",
  "wasmi",
  "wasmparser 0.263.0",
+ "wat",
 ]
 
 [[package]]
