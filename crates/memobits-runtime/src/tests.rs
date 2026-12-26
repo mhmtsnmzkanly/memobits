@@ -715,3 +715,77 @@ fn write_str_traps_on_oob_overflow_invalid_utf8_and_missing_memory() {
         })
     );
 }
+
+#[test]
+fn event_turns_retain_globals_reset_fuel_and_stop_on_failure() {
+    use wasm_encoder::{ConstExpr, GlobalSection, GlobalType};
+    let mut module = Module::new();
+    let mut ty = TypeSection::new();
+    ty.ty().function([], [ValType::I32]);
+    let mut functions = FunctionSection::new();
+    functions.function(0);
+    let mut globals = GlobalSection::new();
+    globals.global(
+        GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        },
+        &ConstExpr::i32_const(0),
+    );
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 0);
+    let mut body = Function::new([]);
+    for op in [
+        Instruction::GlobalGet(0),
+        Instruction::I32Const(1),
+        Instruction::I32Add,
+        Instruction::GlobalSet(0),
+        Instruction::GlobalGet(0),
+        Instruction::End,
+    ] {
+        body.instruction(&op);
+    }
+    let mut code = CodeSection::new();
+    code.function(&body);
+    module
+        .section(&ty)
+        .section(&functions)
+        .section(&globals)
+        .section(&exports)
+        .section(&code);
+    let bytes = module.finish();
+    let host = super::Host::default();
+    let options = RunOptions { fuel: Some(100) };
+    macro_rules! check {
+        ($run:path) => {{
+            let mut count = 0;
+            let result = $run(&bytes, "main", &options, &host, |value| {
+                count += 1;
+                assert_eq!(value, count);
+                Ok(count < 200)
+            });
+            assert_eq!(result, Ok(200));
+            assert_eq!(
+                $run(&bytes, "main", &options, &host, |value| {
+                    assert_eq!(value, 1);
+                    Err("cancelled".into())
+                }),
+                Err(RunError::Trap("cancelled".into()))
+            );
+            assert_eq!(
+                $run(
+                    &bytes,
+                    "main",
+                    &RunOptions { fuel: Some(0) },
+                    &host,
+                    |_| panic!("out of fuel")
+                ),
+                Err(RunError::FuelExhausted)
+            );
+        }};
+    }
+    check!(super::run_turns_with_host);
+    #[cfg(feature = "wasmtime")]
+    check!(super::exec_turns_with_host);
+}

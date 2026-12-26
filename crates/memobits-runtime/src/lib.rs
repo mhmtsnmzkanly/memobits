@@ -320,11 +320,43 @@ pub fn run_with_capabilities(
     )
 }
 
+#[cfg(feature = "wasmtime")]
+pub use wasmtime_engine::run_turns_with_host as exec_turns_with_host;
+
+type TurnCallback<'a> = dyn FnMut(i32) -> Result<bool, String> + 'a;
+
 pub fn run_with_host(
     bytes: &[u8],
     export: &str,
     options: &RunOptions,
     host: &Host,
+) -> Result<RunValue, RunError> {
+    drive_core(bytes, export, options, host, None)
+}
+
+/// Invoke a scalar Core export on one instance until the host stops the session.
+/// The first fuel allowance includes startup. Each subsequent turn receives a
+/// fresh allowance. A trap or callback failure drops the instance immediately.
+/// The host controls the overall event count, cancellation and wall clock.
+pub fn run_turns_with_host(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
+    mut after_turn: impl FnMut(i32) -> Result<bool, String>,
+) -> Result<i32, RunError> {
+    match drive_core(bytes, export, options, host, Some(&mut after_turn))? {
+        RunValue::I32(value) => Ok(value),
+        _ => unreachable!("turn signatures validated before instantiation"),
+    }
+}
+
+fn drive_core(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
+    mut after_turn: Option<&mut TurnCallback<'_>>,
 ) -> Result<RunValue, RunError> {
     let capabilities = &host.capabilities;
     let bundled = memobits_package_abi::bundled_dependencies(bytes)
@@ -410,6 +442,15 @@ pub fn run_with_host(
         }
     }
 
+    if after_turn.is_some()
+        && (metadata.is_some()
+            || !function_type.params().is_empty()
+            || function_type.results() != [ValType::I32])
+    {
+        return Err(RunError::Signature(
+            "event handlers require () -> i32".into(),
+        ));
+    }
     let mut store = Store::new(&engine, ());
     if let Some(fuel) = options.fuel {
         store
@@ -604,23 +645,39 @@ pub fn run_with_host(
         .copied()
         .map(Val::default_for_ty)
         .collect::<Vec<_>>();
-    if let Err(error) = function.call(&mut store, &[], &mut results) {
-        // Stack exhaustion sets an exported flag global before trapping, which
-        // is how it is told apart from other `unreachable` traps.
-        let overflowed = instance
-            .get_global(&store, STACK_OVERFLOW_EXPORT)
-            .is_some_and(|flag| flag.get(&store).i32() == Some(1));
-        let record = instance
-            .get_global(&store, traps::TRAP_EXPORT)
-            .and_then(|global| global.get(&store).i32())
-            .unwrap_or(0);
-        return Err(
-            if overflowed && error.as_trap_code() != Some(TrapCode::OutOfFuel) {
-                RunError::StackOverflow
-            } else {
-                checked_trap(&error, record, bytes).unwrap_or_else(|| classify_call(error))
-            },
-        );
+    loop {
+        if let Err(error) = function.call(&mut store, &[], &mut results) {
+            // Stack exhaustion sets an exported flag global before trapping, which
+            // is how it is told apart from other `unreachable` traps.
+            let overflowed = instance
+                .get_global(&store, STACK_OVERFLOW_EXPORT)
+                .is_some_and(|flag| flag.get(&store).i32() == Some(1));
+            let record = instance
+                .get_global(&store, traps::TRAP_EXPORT)
+                .and_then(|global| global.get(&store).i32())
+                .unwrap_or(0);
+            return Err(
+                if overflowed && error.as_trap_code() != Some(TrapCode::OutOfFuel) {
+                    RunError::StackOverflow
+                } else {
+                    checked_trap(&error, record, bytes).unwrap_or_else(|| classify_call(error))
+                },
+            );
+        }
+        let Some(next) = after_turn.as_mut() else {
+            break;
+        };
+        let [Val::I32(value)] = results.as_slice() else {
+            unreachable!("validated event handler");
+        };
+        if !next(*value).map_err(RunError::Trap)? {
+            break;
+        }
+        if let Some(fuel) = options.fuel {
+            store
+                .set_fuel(fuel)
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        }
     }
     if let Some(metadata) = metadata {
         let [Val::I32(address), Val::I32(size)] = results.as_slice() else {

@@ -10,6 +10,33 @@ pub fn run_with_host(
     options: &RunOptions,
     host: &Host,
 ) -> Result<RunValue, RunError> {
+    drive_core(bytes, export, options, host, None)
+}
+
+/// Invoke a scalar Core export on one instance until the host stops the session.
+/// The first fuel allowance includes startup. Each subsequent turn receives a
+/// fresh allowance. A trap or callback failure drops the instance immediately.
+/// The host controls the overall event count, cancellation and wall clock.
+pub fn run_turns_with_host(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
+    mut after_turn: impl FnMut(i32) -> Result<bool, String>,
+) -> Result<i32, RunError> {
+    match drive_core(bytes, export, options, host, Some(&mut after_turn))? {
+        RunValue::I32(value) => Ok(value),
+        _ => unreachable!("turn signatures validated before instantiation"),
+    }
+}
+
+fn drive_core(
+    bytes: &[u8],
+    export: &str,
+    options: &RunOptions,
+    host: &Host,
+    mut after_turn: Option<&mut TurnCallback<'_>>,
+) -> Result<RunValue, RunError> {
     let capabilities = &host.capabilities;
     let bundled = memobits_package_abi::bundled_dependencies(bytes)
         .map_err(|error| RunError::Validate(error.to_string()))?;
@@ -83,6 +110,15 @@ pub fn run_with_host(
                 )));
             }
         }
+    }
+    if after_turn.is_some()
+        && (metadata.is_some()
+            || !params.is_empty()
+            || !matches!(result_types.as_slice(), [ValType::I32]))
+    {
+        return Err(RunError::Signature(
+            "event handlers require () -> i32".into(),
+        ));
     }
     let mut store = Store::new(&engine, ());
     if let Some(fuel) = options.fuel {
@@ -282,39 +318,55 @@ pub fn run_with_host(
         .iter()
         .map(|ty| Val::default_for_ty(ty).expect("validated scalar result"))
         .collect();
-    if let Err(error) = function.call(&mut store, &[], &mut results) {
-        let trap = error.downcast_ref::<Trap>().copied();
-        if trap == Some(Trap::OutOfFuel) {
-            return Err(RunError::FuelExhausted);
-        }
-        let overflowed = instance
-            .get_global(&mut store, STACK_OVERFLOW_EXPORT)
-            .and_then(|g| g.get(&mut store).i32())
-            == Some(1);
-        if overflowed {
-            return Err(RunError::StackOverflow);
-        }
-        let record = instance
-            .get_global(&mut store, traps::TRAP_EXPORT)
-            .and_then(|g| g.get(&mut store).i32())
-            .unwrap_or(0) as u32;
-        let reason = match (trap, (record & 0xff) as u8) {
-            (Some(Trap::UnreachableCodeReached), code) => TrapReason::from_explicit_code(code),
-            (Some(Trap::IntegerDivisionByZero), 5) => Some(TrapReason::DivisionByZero),
-            (Some(Trap::IntegerDivisionByZero), 6) => Some(TrapReason::RemainderByZero),
-            (Some(Trap::IntegerOverflow), 5) => Some(TrapReason::DivisionOverflow),
-            _ => None,
-        };
-        if let (Some(reason), Some(table)) = (
-            reason,
-            custom_section(bytes, TRAP_SECTION).and_then(TrapTable::decode),
-        ) {
-            return Err(RunError::Checked {
+    loop {
+        if let Err(error) = function.call(&mut store, &[], &mut results) {
+            let trap = error.downcast_ref::<Trap>().copied();
+            if trap == Some(Trap::OutOfFuel) {
+                return Err(RunError::FuelExhausted);
+            }
+            let overflowed = instance
+                .get_global(&mut store, STACK_OVERFLOW_EXPORT)
+                .and_then(|g| g.get(&mut store).i32())
+                == Some(1);
+            if overflowed {
+                return Err(RunError::StackOverflow);
+            }
+            let record = instance
+                .get_global(&mut store, traps::TRAP_EXPORT)
+                .and_then(|g| g.get(&mut store).i32())
+                .unwrap_or(0) as u32;
+            let reason = match (trap, (record & 0xff) as u8) {
+                (Some(Trap::UnreachableCodeReached), code) => TrapReason::from_explicit_code(code),
+                (Some(Trap::IntegerDivisionByZero), 5) => Some(TrapReason::DivisionByZero),
+                (Some(Trap::IntegerDivisionByZero), 6) => Some(TrapReason::RemainderByZero),
+                (Some(Trap::IntegerOverflow), 5) => Some(TrapReason::DivisionOverflow),
+                _ => None,
+            };
+            if let (Some(reason), Some(table)) = (
                 reason,
-                location: table.get(record >> 8).cloned(),
-            });
+                custom_section(bytes, TRAP_SECTION).and_then(TrapTable::decode),
+            ) {
+                return Err(RunError::Checked {
+                    reason,
+                    location: table.get(record >> 8).cloned(),
+                });
+            }
+            return Err(RunError::Trap(format!("{error:#}")));
         }
-        return Err(RunError::Trap(format!("{error:#}")));
+        let Some(next) = after_turn.as_mut() else {
+            break;
+        };
+        let [Val::I32(value)] = results.as_slice() else {
+            unreachable!("validated event handler");
+        };
+        if !next(*value).map_err(RunError::Trap)? {
+            break;
+        }
+        if let Some(fuel) = options.fuel {
+            store
+                .set_fuel(fuel)
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        }
     }
     if let Some(metadata) = metadata {
         let [Val::I32(address), Val::I32(size)] = results.as_slice() else {
