@@ -177,6 +177,14 @@ pub fn append(heap: Heap) -> Function {
 }
 
 pub fn reserve(heap: Heap) -> Function {
+    reserve_with_tail_growth(heap, |_, _, _, _| {})
+}
+
+/// Reserve with an optional backend-specific in-place tail extension.
+pub fn reserve_with_tail_growth(
+    heap: Heap,
+    extend_tail: fn(&mut Function, u32, u32, u32),
+) -> Function {
     const OWNER: u32 = 0;
     const WIDTH: u32 = 1;
     const ADDITIONAL: u32 = 2;
@@ -243,6 +251,7 @@ pub fn reserve(heap: Heap) -> Function {
         .i32_const(1)
         .return_()
         .end();
+    extend_tail(&mut body, OLD, REQUIRED, WIDE);
     body.instructions()
         .local_get(REQUIRED)
         .call(heap.reserve)

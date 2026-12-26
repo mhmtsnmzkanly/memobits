@@ -912,7 +912,10 @@ pub(super) fn encode_frames_traced(
             code.function(&string_heap::append(copy + 2, copy + 1));
         }
         if has_list_reserve {
-            code.function(&list_descriptor::reserve(list_heap));
+            code.function(&list_descriptor::reserve_with_tail_growth(
+                list_heap,
+                string_heap::extend_list_tail,
+            ));
         }
         if has_list_shrink {
             code.function(&list_descriptor::shrink(list_heap));
