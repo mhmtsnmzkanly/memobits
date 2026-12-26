@@ -10,14 +10,20 @@ fn drain(pending: share Queue<Event>, totals: share IntMap<i32>, report: share R
         match pending.dequeue() {
             None => { break; }
             Some(event) => {
-                // IntMap has no borrowing lookup for an owned value. Keep
-                // counters scalar and read the old value before replacement.
-                let old := totals.get_or(event.account, 0);
-                match old.checked_add(event.amount) {
-                    None => { report.overflow += 1; }
-                    Some(next) => {
-                        // A refused insertion leaves the old map intact.
-                        match totals.try_put(event.account, next) {
+                let amount := event.amount;
+                // A hit is updated in place. A failed checked addition leaves
+                // the original balance unchanged.
+                let updated := totals.update(event.account, fn(balance) => {
+                    match balance.checked_add(amount) {
+                        None => false,
+                        Some(next) => { balance = next; true }
+                    }
+                });
+                match updated {
+                    Some(true) => { report.applied += 1; }
+                    Some(false) => { report.overflow += 1; }
+                    None => {
+                        match totals.try_put(event.account, amount) {
                             None => { report.applied += 1; }
                             Some(_) => { report.storage += 1; }
                         }
@@ -29,12 +35,16 @@ fn drain(pending: share Queue<Event>, totals: share IntMap<i32>, report: share R
 }
 
 fn replay<const N: u32>(events: array<Event, N>, account: u32) -> Report {
-    var pending: Queue<Event> = Queue::with_capacity(CAPACITY);
+    var pending: Queue<Event> = Queue::new();
     var totals: IntMap<i32> = IntMap::new();
     var report := Report { applied: 0, full: 0, overflow: 0, unordered: 0, storage: 0, balance: 0 };
     var clock := 0u32;
     loop i in 0u32..N {
-        let event := Event { at: events[i].at, account: events[i].account, amount: events[i].amount };
+        let event := Event {
+            at: events[i].at,
+            account: events[i].account,
+            amount: events[i].amount,
+        };
         if event.at < clock {
             report.unordered += 1;
         } else {
@@ -47,7 +57,7 @@ fn replay<const N: u32>(events: array<Event, N>, account: u32) -> Report {
             } else {
                 match pending.try_enqueue(event) {
                     None => {}
-                    Some(_) => { report.full += 1; }
+                    Some(_) => { report.storage += 1; }
                 }
             }
         }
