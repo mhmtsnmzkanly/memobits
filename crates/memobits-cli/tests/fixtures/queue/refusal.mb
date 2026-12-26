@@ -1,0 +1,14 @@
+fn main() -> i32 {
+    var queue: Queue<string> = Queue::with_capacity(2730);
+    let capacity := queue.capacity();
+    loop i in 0u32..capacity { queue.enqueue("x"); }
+    loop i in 0u32..16384u32 {
+        match queue.try_enqueue("keep".concat(" me")) {
+            Some(value) => assert(value.starts_with("keep me")),
+            None => assert(false),
+        }
+    }
+    assert(queue.len() == capacity);
+    match queue.dequeue() { Some(value) => assert(value.starts_with("x")), None => assert(false) }
+    42
+}

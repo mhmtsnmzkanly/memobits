@@ -202,7 +202,8 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
 `shrink`. To handle allocation refusal, start with `new()` and check
 `try_reserve(n)`. The backing Lists are private.
 
-- `Queue<T>` removes the oldest item and shifts remaining items. A refused
+- `Queue<T>` removes the oldest item and shifts remaining items. See [Queue measurements](../../docs/compiler/queue-measurements.md) for
+  the cost of shifting and the storage decision. A refused
   `try_enqueue` returns the original value in `Some`.
 - `IntSet` scans u32 keys. `try_insert` returns `Some(true)` on insertion,
   `Some(false)` for a duplicate and `None` on refusal.

@@ -291,3 +291,23 @@ test fn temporary_and_projected_core_receivers() {
     assert(holder.map.borrow().get_or(1, 0) == 42);
     assert(holder.map.len() == 1);
 }
+
+// Removing and adding entries preserves FIFO order, including after refill.
+test fn queue_refill_visits_fifo_order() {
+    var queue: Queue<i32> = Queue::new();
+    queue.enqueue(1);
+    queue.enqueue(2);
+    queue.enqueue(3);
+    queue.dequeue();
+    queue.dequeue();
+    queue.enqueue(4);
+    queue.enqueue(5);
+    var digits := 0;
+    assert(queue.visit(fn(value) => {
+        digits = digits * 10 + value.copy();
+        true
+    }));
+    assert(digits == 345);
+    assert(match queue.dequeue() { Some(value) => value == 3, None => false });
+    assert(queue.len() == 2);
+}

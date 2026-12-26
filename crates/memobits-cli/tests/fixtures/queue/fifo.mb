@@ -1,0 +1,37 @@
+fn main() -> i32 {
+    var queue: Queue<string> = Queue::with_capacity(4);
+    queue.enqueue("first".concat("!"));
+    queue.enqueue("second");
+    queue.enqueue("third");
+    match queue.dequeue() {
+        Some(value) => assert(value.starts_with("first!")),
+        None => assert(false),
+    }
+    queue.enqueue("fourth");
+    queue.enqueue("fifth");
+    assert(queue.try_reserve(32));
+    queue.shrink();
+    var seen := 0u32;
+    assert(queue.visit(fn(value) => {
+        if seen == 0 { assert(value.starts_with("second")); }
+        if seen == 1 { assert(value.starts_with("third")); }
+        if seen == 2 { assert(value.starts_with("fourth")); }
+        if seen == 3 { assert(value.starts_with("fifth")); }
+        seen += 1;
+        true
+    }));
+    assert(seen == 4);
+    loop i in 0u32..16384u32 {
+        match queue.dequeue() {
+            Some(value) => { assert(value.len() > 0); },
+            None => assert(false),
+        }
+        queue.enqueue("reused".concat("!"));
+    }
+    assert(queue.len() == 4);
+    loop i in 0u32..4u32 {
+        match queue.dequeue() { Some(value) => assert(value.starts_with("reused!")), None => assert(false) }
+    }
+    assert(queue.dequeue().is_none());
+    42
+}
