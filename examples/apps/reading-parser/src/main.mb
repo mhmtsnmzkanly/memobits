@@ -1,0 +1,158 @@
+// A bounded sensor batch contains UTF-8 labels and unsigned decimal readings.
+// Records end in LF or CRLF. The final record may omit its line ending.
+type ReadingError: Error { offset: u32 }
+
+// Return a sentinel outside the byte range at end of input.
+fn byte(input: borrow string, offset: u32) -> u32 {
+    match input.byte_at(offset) {
+        Some(value) => value as u32,
+        None => 256,
+    }
+}
+
+// Codes 1 through 5 mean size, label, decimal, overflow and line ending.
+fn sum_readings(input: borrow string) -> i32 ! ReadingError {
+    let length := input.len();
+    if length > 64 { return Err(ReadingError { code: 1, offset: 64 }); }
+    var position := 0u32;
+    var total := 0;
+    loop if position < length {
+        let label_start := position;
+        loop if position < length {
+            let current := byte(input, position);
+            if current == 61 { break; }
+            if current == 10 || current == 13 {
+                return Err(ReadingError { code: 2, offset: position });
+            }
+            position += 1;
+        }
+        if position == label_start || position == length {
+            return Err(ReadingError { code: 2, offset: position });
+        }
+        position += 1;
+        let digits_start := position;
+        var value := 0;
+        loop if position < length {
+            let current := byte(input, position);
+            if current < 48 || current > 57 { break; }
+            let digit := (current - 48) as i32;
+            let shifted := try value.checked_mul(10) else {
+                return Err(ReadingError { code: 4, offset: position });
+            };
+            value = try shifted.checked_add(digit) else {
+                return Err(ReadingError { code: 4, offset: position });
+            };
+            position += 1;
+        }
+        if position == digits_start {
+            return Err(ReadingError { code: 3, offset: position });
+        }
+        total = try total.checked_add(value) else {
+            return Err(ReadingError { code: 4, offset: digits_start });
+        };
+        if position < length {
+            if byte(input, position) == 13 {
+                position += 1;
+                if byte(input, position) != 10 {
+                    return Err(ReadingError { code: 5, offset: position });
+                }
+            } else if byte(input, position) != 10 {
+                return Err(ReadingError { code: 5, offset: position });
+            }
+            position += 1;
+        }
+    }
+    Ok(total)
+}
+
+// Raw device packets are validated before parsing. Invalid UTF-8 is code 6.
+fn sum_packet(bytes: borrow array<u8, 64>, length: i32) -> i32 ! ReadingError {
+    if length < 0 || length > 64 {
+        return Err(ReadingError { code: 1, offset: 0 });
+    }
+    match bytes.view_str(0, length as u32) {
+        Some(input) => sum_readings(input),
+        None => {
+            // The range is valid, so ask for the first invalid UTF-8 byte.
+            match bytes.validate_utf8(length) {
+                Err(error) => {
+                    let offset := match error.offset {
+                        Some(position) => position as u32,
+                        None => 0u32,
+                    };
+                    Err(ReadingError { code: 6, offset })
+                }
+                Ok(_) => Err(ReadingError { code: 6, offset: 0 }),
+            }
+        }
+    }
+}
+
+fn main() -> i32 {
+    let batch := "温度=12\r\npressure=18\nflow=12";
+    match sum_readings(batch.borrow()) {
+        Ok(total) => total,
+        Err(_) => -1,
+    }
+}
+
+fn error_code(input: borrow string) -> u32 {
+    match sum_readings(input) {
+        Ok(_) => 0,
+        Err(error) => error.code,
+    }
+}
+
+test fn sums_utf8_labels_and_mixed_line_endings() {
+    match sum_readings("温度=12\r\npressure=18\nflow=12".borrow()) {
+        Ok(total) => assert(total == 42),
+        Err(_) => assert(false),
+    }
+    match sum_readings("".borrow()) {
+        Ok(total) => assert(total == 0),
+        Err(_) => assert(false),
+    }
+}
+
+test fn rejects_missing_labels_and_decimal_fields() {
+    assert(error_code("=1".borrow()) == 2);
+    assert(error_code("sensor\n".borrow()) == 2);
+    assert(error_code("sensor=".borrow()) == 3);
+    assert(error_code("sensor=-1".borrow()) == 3);
+    assert(error_code("sensor=1x".borrow()) == 5);
+    assert(error_code("sensor=1\r".borrow()) == 5);
+}
+
+test fn checks_decimal_and_aggregate_overflow() {
+    assert(error_code("x=2147483648".borrow()) == 4);
+    assert(error_code("x=2147483647\ny=1".borrow()) == 4);
+    assert(error_code("x=2147483647".borrow()) == 0);
+}
+
+test fn packet_validation_precedes_parsing() {
+    var bytes: array<u8, 64> = [0; 64];
+    bytes[0] = 120;
+    bytes[1] = 61;
+    bytes[2] = 52;
+    bytes[3] = 50;
+    bytes[4] = 255;
+    match sum_packet(bytes.borrow(), 4) {
+        Ok(total) => assert(total == 42),
+        Err(_) => assert(false),
+    }
+    match sum_packet(bytes.borrow(), 5) {
+        Ok(_) => assert(false),
+        Err(error) => {
+            assert(error.code == 6);
+            assert(error.offset == 4);
+        }
+    }
+    match sum_packet(bytes.borrow(), -1) {
+        Ok(_) => assert(false),
+        Err(error) => assert(error.code == 1),
+    }
+    match sum_packet(bytes.borrow(), 65) {
+        Ok(_) => assert(false),
+        Err(error) => assert(error.code == 1),
+    }
+}
