@@ -1,0 +1,111 @@
+// Replay arrivals in timestamp order. Events at the same time retain input
+// order. The pending queue is drained before advancing to the next time.
+type Event { at: u32, account: u32, amount: i32 }
+type Report { applied: u32, full: u32, overflow: u32, unordered: u32, storage: u32, balance: i32 }
+
+const CAPACITY: u32 = 3;
+
+fn drain(pending: share Queue<Event>, totals: share IntMap<i32>, report: share Report) {
+    loop {
+        match pending.dequeue() {
+            None => { break; }
+            Some(event) => {
+                // IntMap has no borrowing lookup for an owned value. Keep
+                // counters scalar and read the old value before replacement.
+                let old := totals.get_or(event.account, 0);
+                match old.checked_add(event.amount) {
+                    None => { report.overflow += 1; }
+                    Some(next) => {
+                        // A refused insertion leaves the old map intact.
+                        match totals.try_put(event.account, next) {
+                            None => { report.applied += 1; }
+                            Some(_) => { report.storage += 1; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn replay<const N: u32>(events: array<Event, N>, account: u32) -> Report {
+    var pending: Queue<Event> = Queue::with_capacity(CAPACITY);
+    var totals: IntMap<i32> = IntMap::new();
+    var report := Report { applied: 0, full: 0, overflow: 0, unordered: 0, storage: 0, balance: 0 };
+    var clock := 0u32;
+    loop i in 0u32..N {
+        let event := Event { at: events[i].at, account: events[i].account, amount: events[i].amount };
+        if event.at < clock {
+            report.unordered += 1;
+        } else {
+            if event.at > clock {
+                drain(pending.share(), totals.share(), report.share());
+                clock = event.at;
+            }
+            if pending.len() >= CAPACITY {
+                report.full += 1;
+            } else {
+                match pending.try_enqueue(event) {
+                    None => {}
+                    Some(_) => { report.full += 1; }
+                }
+            }
+        }
+    }
+    drain(pending.share(), totals.share(), report.share());
+    report.balance = totals.get_or(account, 0);
+    report
+}
+
+fn main() -> i32 {
+    let events: array<Event, 6> = [
+        Event { at: 1, account: 7, amount: 40 },
+        Event { at: 1, account: 7, amount: 2 },
+        Event { at: 1, account: 8, amount: 1 },
+        Event { at: 1, account: 7, amount: 99 },
+        Event { at: 2, account: 7, amount: 2147483647 },
+        Event { at: 0, account: 7, amount: 9 },
+    ];
+    let report := replay(events, 7);
+    report.balance as i32
+}
+
+test fn ties_capacity_and_overflow() {
+    let events: array<Event, 6> = [
+        Event { at: 1, account: 7, amount: 40 },
+        Event { at: 1, account: 7, amount: 2 },
+        Event { at: 1, account: 8, amount: 1 },
+        Event { at: 1, account: 7, amount: 99 },
+        Event { at: 2, account: 7, amount: 2147483647 },
+        Event { at: 0, account: 7, amount: 9 },
+    ];
+    let report := replay(events, 7);
+    assert(report.balance == 42);
+    assert(report.applied == 3);
+    assert(report.full == 1);
+    assert(report.overflow == 1);
+    assert(report.unordered == 1);
+}
+
+test fn same_timestamp_preserves_input_order() {
+    let events: array<Event, 2> = [
+        Event { at: 0, account: 1, amount: 2147483647 },
+        Event { at: 0, account: 1, amount: 1 },
+    ];
+    let report := replay(events, 1);
+    assert(report.balance == 2147483647);
+    assert(report.applied == 1);
+    assert(report.overflow == 1);
+    assert(report.storage == 0);
+}
+
+test fn empty_replay_has_no_effects() {
+    let events: array<Event, 0> = [];
+    let report := replay(events, 42);
+    assert(report.balance == 0);
+    assert(report.applied == 0);
+    assert(report.full == 0);
+    assert(report.overflow == 0);
+    assert(report.unordered == 0);
+    assert(report.storage == 0);
+}
