@@ -36,8 +36,25 @@ fn signatures(parsed: ParseResult) -> Vec<String> {
 fn rust_core_preserves_collection_and_byte_signatures() {
     let id = SourceId(0);
     let mut expected = Vec::new();
+    // The frozen clients predate scoped IntMap access (b4342e45).
+    // Include its two public signatures in the expected extension while
+    // continuing to compare every other signature and layout in full.
+    let collections =
+        include_str!("../../memobits-cli/tests/fixtures/legacy-core/collections/src/api.mb");
+    let extension = "pub type IntMap<V> { entries: List<MapEntry<V>> } extend {";
+    assert_eq!(collections.matches(extension).count(), 1);
+    let collections = collections.replacen(
+        extension,
+        &format!(
+            "{extension}
+    pub fn read<R>(borrow self, key: u32, reader: borrow fn(borrow V) -> R) -> R? {{ None }}
+    pub fn update<R>(share self, key: u32, writer: borrow fn(share V) -> R) -> R? {{ None }}
+"
+        ),
+        1,
+    );
     for text in [
-        include_str!("../../memobits-cli/tests/fixtures/legacy-core/collections/src/api.mb"),
+        collections.as_str(),
         include_str!("../../memobits-cli/tests/fixtures/legacy-core/byte_io/src/api.mb"),
     ] {
         expected.extend(signatures(parse(id, text)));
