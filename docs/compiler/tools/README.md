@@ -128,8 +128,9 @@ ten samples per command. JSON records include wall time in nanoseconds
 bytes and artifact hashes. Repeated commands must have identical output.
 Compare hashes only at identical source paths. The fixtures cover arithmetic,
 arrays, generic operators, a fixed List, Core text, CSV and regex compilation.
-The regex CLI imports a host operation outside the component profile.
-That row measures rejection (PE006) and checks that no artifact appears.
+The current regex fixture builds both Core and Component artifacts. The
+older PE006 result in the research table is historical. See the [pinned
+baseline](../refactor/baseline.md) for updated measurements.
 
 The final step runs the [repeated map test](../verification.md#repeated-map-measurements)
 with a release build. It reports Core and component bytes, Core function

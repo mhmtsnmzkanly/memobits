@@ -1,5 +1,9 @@
 # Memobits roadmap
 
+See the [performance baseline and refactor plan](compiler/refactor/README.md)
+for measured priorities, independent review and acceptance criteria.
+The plan records proposed work without changing shipped language rules.
+
 ## Work list
 
 Phases G through R are complete within their documented scope. The
