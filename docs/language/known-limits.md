@@ -56,7 +56,9 @@ a code can have several causes.
   provides text and byte input. `read_line` needs `allocator = "growable"`. In fixed
   memory use `read_into` or `read_line_into` with a `share array<u8, N>`.
   The host does not validate those bytes. `buffer.view_str(start, end)`
-  checks UTF-8 and lends the range as a `string`. This view cannot be
+  checks UTF-8 and lends the range as a `string`. Use
+  `buffer.view_str_checked(start, end, validation.share())` with a mutable
+  `Utf8Error` to obtain the error offset in the same pass. This view cannot be
   returned because `from` requires a `string` parameter as its source.
 - The editor server has bounded navigation/completion and diagnostics; see
   [LSP](lsp.md). Check current formatter rules in [formatting](formatting.md).

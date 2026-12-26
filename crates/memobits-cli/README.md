@@ -371,6 +371,9 @@ to decode a Unicode scalar at a byte offset as `u32?`.
 a scalar count or a typed error with a byte offset.
 `bytes.view_str(start, end)` validates a range and borrows it as a `string`
 without copying (it also works with `[host.cli] allocator = "fixed"`).
+Use `bytes.view_str_checked(start, end, validation.share())` to write status
+and a range-relative error offset into a mutable `Utf8Error` record. Success
+sets code 0 and offset `None`; invalid bounds set code 1 and offset `None`.
 `bytes.to_utf8_string(length)` validates the same prefix and copies it
 into an owned String on success. Its Result uses the immediate consuming
 match rules for heap Strings. See the
@@ -609,7 +612,7 @@ choose its size in 64 KiB pages. If omitted, the compiler estimates known
 requests. Dynamic allocations can still exhaust the pool. Infallible requests
 trap on exhaustion. Use `try_reserve` or `try_push` to handle List refusal.
 String literals and read-only string operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`,
-`validate_utf8`, `view_str`) do not allocate; literals without placeholders
+`validate_utf8`, `view_str`, `view_str_checked`) do not allocate; literals without placeholders
 stay static. Fixed-memory modules omit `memory.grow` and set the memory
 maximum to its minimum. The setting applies to `check`, `build`, `run` and `test`
 for the selected target. See `examples/topics/core-only` and

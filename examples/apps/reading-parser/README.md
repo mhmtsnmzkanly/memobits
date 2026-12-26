@@ -10,14 +10,15 @@ Error codes 1 through 6 mean size, label, decimal, overflow, line ending
 and invalid UTF-8. Both individual readings and the sum are checked for
 overflow. Raw packets use a fixed byte array and a logical length. The
 UTF-8 view validates the successful path without allocating. On failure,
-the validator supplies the offending byte offset.
+the checked view supplies the offending byte offset.
 
 The first implementation used an explicit decimal limit and repeated
 the byte lookup in the label loop. Checked multiplication and addition
 now express the overflow checks directly, and each label byte is read
 once. Byte access still returns an option, so the local helper supplies
-an out-of-range sentinel for the end of input. UTF-8 view failure does
-not carry an offset, so the error path calls the validator.
+an out-of-range sentinel for the end of input. The checked view writes
+validation status into a reusable `Utf8Error` record,
+so the error path obtains the offset without validating the range again.
 
 Run from the repository root with a built `mb`.
 

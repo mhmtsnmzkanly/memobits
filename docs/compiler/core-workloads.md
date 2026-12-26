@@ -26,8 +26,23 @@ Event replay similarly updates a present balance in place and inserts only
 on a miss. It uses `try_enqueue` and `try_put` to count storage refusals.
 The parser uses checked integer multiplication and addition and caches the
 current byte in the label and digit loops. Byte access returns an option, and a local helper maps
-absence to a value outside the byte range. UTF-8 view failure requires a
-separate validation call to obtain the error offset.
+absence to a value outside the byte range. The checked UTF-8 view writes
+validation status and the error offset in a single pass. For a 64-byte
+packet whose final byte is invalid, the previous failure path inspected
+64 bytes twice (128 byte inspections), while the checked view inspects
+64 bytes once. The successful path still validates once.
+
+The validator call counts were measured using the same current compiler to
+build the previous source at af1d7d97 and the current source. A mutable Wasm
+global counted entries into the generated validator in instrumented copies
+executed in Node. Each harness checked the result and offset and returned 42.
+The parity artifacts remain uninstrumented.
+
+| Packet | Before | After |
+| --- | ---: | ---: |
+| Valid 64 bytes | 1 | 1 |
+| Invalid byte at offset 63 | 2 | 1 |
+| Length 65 | 0 | 0 |
 
 The ledger calls IntMap methods directly on its stock field, including
 `len` and `try_reserve`. The reservation test verifies that refusal
@@ -104,11 +119,13 @@ if current == 10 || current == 13 {
 | --- | --- | --- |
 | [HashMap](https://doc.rust-lang.org/std/collections/struct.HashMap.html) and its entry API | IntMap scans u32 keys; scoped callbacks read or update a hit. Insertion can return the refused value. | Measure larger key sets before considering hashed storage. It adds hashing, memory and deterministic behavior requirements. |
 | [BTreeMap](https://doc.rust-lang.org/std/collections/struct.BTreeMap.html) | Maps visit in insertion order. Ordered lookup and range queries are not provided by IntMap. | Consider a separate library if sorted traversal or range queries recur. Tree nodes add allocation and implementation costs. |
-| [VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html) | Queue preserves FIFO order using a List and shifts on removal. | Measure sustained dequeue workloads before selecting ring storage. A ring changes capacity and layout considerations. |
-| [str](https://doc.rust-lang.org/core/primitive.str.html) | Byte access, UTF-8 views and validation support the bounded parser. Error offsets are obtained by validation. | Consider a result carrying the offset if repeated validation matters. Decide the API and ownership behavior first. |
+| [VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html) | Queue preserves FIFO order using a List and shifts on removal. | Measurements support retaining List storage for now. See [Queue measurements](queue-measurements.md) for costs and representation tradeoffs. |
+| [str](https://doc.rust-lang.org/core/primitive.str.html) | Byte access, UTF-8 views and validation support the bounded parser. The checked view writes error offsets into a shared record. | Measure validation cost for larger inputs. |
 | Rust mutable references and map entry handles | Scoped callbacks keep access within a call. They do not expose a persistent entry handle. | Prefer the existing scoped contract for current workloads. Persistent handles would need separate lifetime and mutation rules. |
 
-Collect measurements for collection size, dequeue frequency and validation cost.
+A general deque still needs a storage design that preserves ownership and
+fixed-pool capacity through wrapped growth. Larger streaming inputs would
+also warrant measurements of validation throughput and chunk boundaries.
 Additional collection representations and persistent entry handles need
 separate design decisions. Host I/O, clocks and filesystem access remain
 host capabilities. Network clients and application-specific parsing belong
@@ -131,7 +148,7 @@ same instance. Source and Component builds are separate artifacts.
 | --- | --- |
 | Stock ledger | `a7d1d79098d13b8d91f9a4b3da1562e0fc133b19c432bf1d2d145347cad2e667` |
 | Event replay | `0d7a8ae5e1d0dec5dbc767f01dc0aba8f72083e9405e86f8c4674a1c87cb691e` |
-| Sensor reading parser | `d2e63af66a299b66357750b6165155e27afd857d49401110d5d7f29d487ca4b5` |
+| Sensor reading parser | `ccd74ef1de4dd307321aaa8bdc52ffee360b280bd014c1dd25b0d5cbacb14445` |
 
 From the repository root, build the default CLI and descriptor tool with
 `cargo build --locked -p memobits-cli --bin mb` and

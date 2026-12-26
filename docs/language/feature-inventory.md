@@ -145,7 +145,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | STR-07 | Deferred | Alternative string representations require measurements and a value-semantics contract. | [optimization gates](../roadmap.md#compiler-decision-gates) |
 | STR-08 | Shipped | `starts_with`, `ends_with` and `find` with UTF-8 byte offsets. | [string_prefix_and_find](../../examples/guide/src/text.mb), [string_ends_with](../../examples/guide/src/text.mb) |
 | STR-09 | Shipped | `split_next` reports field boundaries and delimiter presence, retaining empty fields. | [delimiter_splitting](../../examples/guide/src/text.mb) |
-| STR-10 | Partial | Borrow a checked range with `view` or validate and borrow bytes with `view_str`. See OUT-03 for returned views. | [string_views](../../examples/guide/src/text.mb), [view_str_rejects_invalid_utf8](../../examples/guide/src/text.mb) |
+| STR-10 | Partial | Borrow a checked range with `view` or validate and borrow bytes with `view_str` and `view_str_checked`. The latter writes validation status to a shared record. See OUT-03 for returned views. | [string_views](../../examples/guide/src/text.mb), [view_str_rejects_invalid_utf8](../../examples/guide/src/text.mb), [checked_byte_view_reports_and_resets_status](../../examples/guide/src/text.mb) |
 
 ## Modules, packages, CLI and artifacts
 

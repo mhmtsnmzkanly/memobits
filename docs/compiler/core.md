@@ -14,7 +14,7 @@ See [Core receiver coverage](core-receivers.md) for receiver forms and regressio
 | Checked arithmetic | [34 integer methods](#current-integer-path) include checked shifts, negation and division, wrapping, saturation and overflow flags. | Distinguish an optional result from a trapping operator. Check widths and constant evaluation together. |
 | Conversions | Explicit `as`, `byte.to_u32()` on a `u8` and `char::from_u32`. | Define failure for out-of-range input and lossy float conversion before adding more fallible forms. |
 | Comparison | Primitive operators, `core::ops` interfaces and source key equality. | Sorting needs an ordering contract. A partial order alone does not resolve unordered float pairs. |
-| UTF-8 | Byte-array validation, copying and views, byte offsets and character boundaries. | Keep invalid offsets distinct from allocation failure. Preserve zero-copy loans. |
+| UTF-8 | Byte-array validation, copying and views, byte offsets and character boundaries. The checked view writes status and range-relative offsets into a shared record. | Keep invalid offsets distinct from allocation failure. Preserve zero-copy loans. See the [checked view guide](../../examples/guide/src/text.mb). |
 | Characters | Scalar literals, conversion, string iteration and scalar reads. | Unicode case conversion may expand a single scalar. Tables would affect artifact size. |
 | Text | [String methods](#string-operations) include `starts_with`, `ends_with`, `split_next`, `view` and `slice`. | State empty-pattern and boundary semantics for each new operation. |
 | Formatting | [Interpolation](../../examples/guide/src/text.mb) accepts expressions and format specifications. | A formatter writing into a fixed buffer needs a truncation or failure policy and UTF-8 boundary checks. |
@@ -38,7 +38,7 @@ See [Core receiver coverage](core-receivers.md) for receiver forms and regressio
 | Hashing | Linear equality maps and sets, plus an [application table](../../examples/apps/lru-cache/src/hashmap.mb). | The [B13 measurements](#hashing-demand-decision) leave general hashing conditional on workload size, collision policy and iteration order. |
 | Search | String `find`, `contains` and `index_of` on numeric or bool arrays and non-Unit primitive Lists, key lookup. | A binary search must define sorted input, duplicate handling and the insertion point. |
 | Sorting | [Scheduler algorithms](../../examples/apps/generic-scheduler/src/algo.mb) include stable insertion sorting. | Compare stable and in-place costs, comparator access and movement of owners. |
-| Deque | FIFO Queue and a [bounded application ring](../../examples/apps/generic-scheduler/src/ring.mb). | Specify both ends, empty behavior and ownership on capacity refusal. |
+| Deque | FIFO Queue and a [bounded application ring](../../examples/apps/generic-scheduler/src/ring.mb). The Queue retains List storage after [measurement](queue-measurements.md). | A general deque needs contracts for both ends, empty behavior and ownership on capacity refusal. |
 | Priority queue | [Scheduler heap](../../examples/apps/generic-scheduler/src/heap.mb) uses a local ranking interface. | Define tie order and comparator requirements before sharing it across applications. |
 | Deterministic random | [Seeded generators](../../examples/apps/prng-harness/src/rng.mb) and [repeatability tests](../../examples/apps/prng-harness/src/props.mb). | A public generator fixes the algorithm, seed mapping and stream vectors. Entropy belongs to a separately granted platform service. |
 
