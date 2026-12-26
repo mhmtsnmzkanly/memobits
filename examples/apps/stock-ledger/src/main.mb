@@ -12,62 +12,61 @@ extend StockLedger {
 
     // A missing SKU has zero available units.
     fn available(borrow self, sku: u32) -> i32 {
-        self.stock.get_or(sku, 0)
+        self.stock.read(sku, fn(value) => value.copy()) ?? 0
     }
 
     fn receive(share self, sku: u32, units: i32) -> bool {
         if units <= 0 {
             return false;
         }
-        let previous := self.stock.get_or(sku, -1);
-        if previous < 0 && sku_count(self.stock.borrow()) >= 3 {
+        // A hit updates in place. A rejected arithmetic operation returns
+        // Some(false), so it cannot be mistaken for an absent SKU.
+        let updated := self.stock.update(sku, fn(value: share i32) => {
+            let Some(next) := value.copy().checked_add(units) else {
+                return false;
+            };
+            value = next;
+            true
+        });
+        if let Some(accepted) := updated {
+            return accepted;
+        }
+        if sku_count(self.stock.borrow()) >= 3 {
             return false;
         }
-        let current := if previous < 0 { 0 } else { previous };
-        let Some(next) := current.checked_add(units) else {
-            return false;
-        };
-        self.stock.try_put(sku, next).is_none()
+        self.stock.try_put(sku, units).is_none()
     }
 
     fn ship(share self, sku: u32, units: i32) -> bool {
         if units <= 0 {
             return false;
         }
-        let current := self.stock.get_or(sku, -1);
-        if current < units {
-            return false;
-        }
-        self.stock.try_put(sku, current - units).is_none()
+        self.stock.update(sku, fn(value: share i32) => {
+            if value.copy() < units {
+                return false;
+            }
+            value = value.copy() - units;
+            true
+        }) ?? false
     }
 
-    // Validate both balances before changing either. Insertion can fail,
-    // so update the existing source only after the destination is stored.
+    // Validate the source before receiving at the destination. A successful
+    // receipt cannot remove the source, so its subsequent shipment succeeds.
     fn transfer(share self, from: u32, to: u32, units: i32) -> bool {
         if from == to || units <= 0 {
             return false;
         }
-        let source := self.stock.get_or(from, -1);
-        if source < units {
-            return false;
-        }
-        let destination := self.stock.get_or(to, -1);
-        if destination < 0 && sku_count(self.stock.borrow()) >= 3 {
-            return false;
-        }
-        let current := if destination < 0 { 0 } else { destination };
-        let Some(next) := current.checked_add(units) else {
+        let Some(source) := self.stock.read(from, fn(value) => value.copy()) else {
             return false;
         };
-        if self.stock.try_put(to, next).is_some() {
+        if source < units || !self.receive(to, units) {
             return false;
         }
-        self.stock.put(from, source - units);
-        true
+        self.ship(from, units)
     }
 }
 
-fn main() -> i32 ! Error {
+fn run_demo() -> i32 ! Error {
     var ledger := StockLedger::new();
     if !ledger.receive(101, 30) || !ledger.receive(202, 20) {
         return Err(Error { code: 1 });
@@ -76,6 +75,13 @@ fn main() -> i32 ! Error {
         return Err(Error { code: 2 });
     }
     Ok(ledger.available(101) + ledger.available(202))
+}
+
+fn main() -> i32 {
+    match run_demo() {
+        Ok(total) => total,
+        Err(_) => -1,
+    }
 }
 
 test fn receiving_and_shipping_preserve_units() {
