@@ -16,3 +16,16 @@ conversion instructions.
 
 Run the focused checks with `cargo test -p memobits-core --test numeric_reference`
 and `cargo test -p memobits-analysis integer_to_f32_rounds_once`.
+
+## Integer language matrix
+
+The [CLI matrix](../../crates/memobits-cli/tests/numeric_matrix.rs) generates
+bounded programs for all signed and unsigned widths. It checks every integer
+cast pair at seven boundary values against modular arithmetic, and checks
+division, remainder and shifts against independently calculated results.
+Successful programs run from source and as baseline and optimized Core Wasm.
+Separate cases check static diagnostics and dynamic traps for overflow, zero
+divisors and out-of-range shift counts.
+
+Run `cargo test --locked -p memobits-cli --test numeric_matrix` for the matrix.
+The checks cover selected boundaries, not every possible operand pair.
