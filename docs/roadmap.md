@@ -2,7 +2,8 @@
 
 See the [performance baseline and refactor plan](compiler/refactor/README.md)
 for measured priorities, independent review and acceptance criteria.
-The plan records proposed work without changing shipped language rules.
+The [Phase 2 measurements](compiler/refactor/phase-2.md) cover the loan
+checker and isolated test runner. Shipped language rules are unchanged.
 
 ## Work list
 
