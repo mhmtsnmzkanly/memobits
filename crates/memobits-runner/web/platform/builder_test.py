@@ -24,6 +24,24 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return self.root / dest
 
+    def test_worker_routes_are_selected_by_grants(self):
+        path = self.project / "policy.json"
+        policy = json.loads(path.read_text())
+        policy["push"] = {"title": "Test title", "id": 1}
+        policy["background"] = {"1": "./notice.txt"}
+        path.write_text(json.dumps(policy))
+        worker = (self.build("denied") / "offline.js").read_text()
+        self.assertNotIn("Test title", worker)
+        self.assertNotIn("./notice.txt", worker)
+        policy["grants"].extend(["advanced.push", "advanced.background"])
+        path.write_text(json.dumps(policy))
+        worker = (self.build("allowed") / "offline.js").read_text()
+        self.assertIn("Test title", worker)
+        self.assertIn("./notice.txt", worker)
+        policy["background"]["1"] = "https://example.invalid/notice.txt"
+        path.write_text(json.dumps(policy))
+        self.build("remote", False)
+
     def test_distribution_and_cache_versions(self):
         public = self.project / "public"
         public.mkdir()

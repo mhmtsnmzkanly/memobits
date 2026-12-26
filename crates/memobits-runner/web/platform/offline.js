@@ -14,7 +14,7 @@ self.addEventListener('install',event=>{
 });
 self.addEventListener('activate',event=>{
   event.waitUntil((async()=>{
-    for(const key of await caches.keys()) if(key.startsWith(PREFIX) && key!==CACHE && key!==PREFIX+"background" && key!==PREFIX+"push") await caches.delete(key);
+    for(const key of await caches.keys()) if(key.startsWith(PREFIX) && key!==CACHE && key!==PREFIX+"background" && key!==PREFIX+"push" && key!==PREFIX+"push") await caches.delete(key);
     await self.clients.claim();
   })());
 });

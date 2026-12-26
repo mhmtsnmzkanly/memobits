@@ -121,15 +121,15 @@ def main():
             for name in names:
                 digest.update(name.encode()); digest.update(hashlib.sha256((dist / name).read_bytes()).digest())
             script = template.replace("/* FILES */ []", json.dumps(names)).replace("/* VERSION */ " + chr(34) * 2, json.dumps(digest.hexdigest()))
-            background = policy.get("background", {})
+            background = policy.get("background", {}) if "advanced.background" in policy["grants"] else {}
             if not isinstance(background, dict) or len(background) > 16:
                 raise ValueError("invalid background routes")
             for key, route in background.items():
                 if not re.fullmatch(r"[1-9][0-9]{0,5}", key) or not isinstance(route, str) or not re.fullmatch(r"\./[A-Za-z0-9_-]+\.txt", route):
                     raise ValueError("background routes must be local text files")
-            push = policy.get("push")
+            push = policy.get("push") if "advanced.push" in policy["grants"] else None
             if push is not None and (not isinstance(push, dict) or
-                not isinstance(push.get("id"), int) or not 1 <= push["id"] <= 999999 or
+                type(push.get("id")) is not int or not 1 <= push["id"] <= 999999 or
                 not isinstance(push.get("title"), str) or not 1 <= len(push["title"]) <= 80):
                 raise ValueError("invalid push policy")
             script = script.replace("/* PUSH */ null", json.dumps(push))

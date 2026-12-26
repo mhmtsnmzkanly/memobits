@@ -42,7 +42,11 @@ export function install(ctx) {
         if (typeof policy.namespace !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(policy.namespace)) throw 1;
         return "memobits-" + policy.namespace;
     }
-    async function disposeDevice(kind, resource) {
+    async function disposeDevice(kind, resource, reader) {
+        if (reader) {
+            try { await reader.cancel(); } catch {}
+            try { reader.releaseLock(); } catch {}
+        }
         if (!resource) return;
         try {
             if (kind === "bluetooth") resource.gatt?.disconnect();
@@ -221,14 +225,17 @@ export function install(ctx) {
                             !spec.filters.length || !Number.isInteger(spec.baudRate) ||
                             spec.baudRate < 1200 || spec.baudRate > 115200) throw 1;
                         resource = await navigator.serial.requestPort({filters:spec.filters});
+                        if (closed || signal.aborted || devices.get(b) !== reservation) throw 3;
                         await resource.open({baudRate:spec.baudRate});
                     } else if (spec.kind === "usb") {
                         if (!navigator.usb || !Array.isArray(spec.filters) || !spec.filters.length) throw 1;
                         resource = await navigator.usb.requestDevice({filters:spec.filters});
+                        if (closed || signal.aborted || devices.get(b) !== reservation) throw 3;
                         await resource.open();
                     } else {
                         if (!navigator.bluetooth || typeof spec.service !== "string") throw 1;
                         resource = await navigator.bluetooth.requestDevice({filters:[{services:[spec.service]}]});
+                        if (closed || signal.aborted || devices.get(b) !== reservation) throw 3;
                         await resource.gatt.connect();
                     }
                     if (closed || signal.aborted || devices.get(b) !== reservation) throw 3;
@@ -246,16 +253,18 @@ export function install(ctx) {
             if (!dev || dev.opening) throw 2;
             run(id, async () => {
                 devices.delete(a);
-                await disposeDevice(dev.kind,dev.resource);
+                await disposeDevice(dev.kind,dev.resource,dev.reader);
                 return "";
             });
         } else if (op === 652) {
             ctx.need("advanced.devices");
             const dev = devices.get(a);
-            if (!dev || dev.kind !== "bluetooth" || typeof dev.spec.characteristic !== "string") throw 2;
+            if (!dev || dev.opening || dev.kind !== "bluetooth" || typeof dev.spec.characteristic !== "string") throw 2;
             run(id, async signal => {
                 const service = await dev.resource.gatt.getPrimaryService(dev.spec.service);
+                if (signal.aborted || devices.get(a) !== dev) throw 3;
                 const characteristic = await service.getCharacteristic(dev.spec.characteristic);
+                if (signal.aborted || devices.get(a) !== dev) throw 3;
                 const value = await characteristic.readValue();
                 if (signal.aborted || devices.get(a) !== dev) throw 3;
                 if (value.byteLength > 512) throw 4;
@@ -265,12 +274,13 @@ export function install(ctx) {
         } else if (op === 653) {
             ctx.need("advanced.devices");
             const dev = devices.get(a);
-            if (!dev || !["serial","usb"].includes(dev.kind) || b < 1 || b > 512) throw 2;
+            if (!dev || dev.opening || !["serial","usb"].includes(dev.kind) || b < 1 || b > 512) throw 2;
             run(id, async signal => {
                 let bytes;
                 if (dev.kind === "serial") {
                     if (!dev.resource.readable || dev.resource.readable.locked) throw 2;
                     const reader = dev.resource.readable.getReader();
+                    dev.reader = reader;
                     const abort = () => void reader.cancel().catch(() => {});
                     signal.addEventListener("abort",abort,{once:true});
                     try {
@@ -279,15 +289,33 @@ export function install(ctx) {
                         bytes = value;
                     } finally {
                         signal.removeEventListener("abort",abort);
+                        dev.reader = undefined;
                         reader.releaseLock();
                     }
                 } else {
                     const {interfaceNumber,endpointNumber} = dev.spec;
                     if (!Number.isInteger(interfaceNumber) || interfaceNumber < 0 || interfaceNumber > 255 ||
                         !Number.isInteger(endpointNumber) || endpointNumber < 1 || endpointNumber > 15) throw 1;
-                    await dev.resource.claimInterface(interfaceNumber);
-                    const result = await dev.resource.transferIn(endpointNumber,b);
+                    const abort = () => {
+                        if (devices.get(a) === dev) {
+                            devices.delete(a);
+                            void disposeDevice(dev.kind,dev.resource);
+                        }
+                    };
+                    signal.addEventListener("abort",abort,{once:true});
+                    let result;
+                    try {
+                        if (!dev.resource.configuration)
+                            await dev.resource.selectConfiguration(dev.spec.configurationValue ?? 1);
+                        if (signal.aborted || devices.get(a) !== dev) throw 3;
+                        await dev.resource.claimInterface(interfaceNumber);
+                        if (signal.aborted || devices.get(a) !== dev) throw 3;
+                        result = await dev.resource.transferIn(endpointNumber,b);
+                    } finally {
+                        signal.removeEventListener("abort",abort);
+                    }
                     if (result.status !== "ok" || !result.data) throw 3;
+                    if (result.data.byteLength > b) throw 4;
                     bytes = new Uint8Array(result.data.buffer,result.data.byteOffset,result.data.byteLength);
                 }
                 if (signal.aborted || devices.get(a) !== dev) throw 3;
@@ -299,6 +327,7 @@ export function install(ctx) {
             run(id, async signal => {
                 // The trusted application supplies fresh challenge and RP options.
                 const publicKey = await ctx.hostServices.publicKey(a, signal, op === 661 ? "create" : "get");
+                if (signal.aborted) throw 3;
                 const credential = op === 661 ? await navigator.credentials.create({publicKey,signal}) :
                     await navigator.credentials.get({publicKey,signal});
                 if (!credential || credential.type !== "public-key") throw 3;
@@ -363,7 +392,13 @@ export function install(ctx) {
                     if (signal.aborted || closed || screens.get(a) !== reservation) throw 3;
                     video = document.createElement("video");
                     video.muted = true; video.srcObject = stream;
-                    await video.play();
+                    const abort = () => {
+                        stream.getTracks().forEach(t=>t.stop());
+                        video.srcObject = null;
+                    };
+                    signal.addEventListener("abort",abort,{once:true});
+                    try { await video.play(); }
+                    finally { signal.removeEventListener("abort",abort); }
                     if (signal.aborted || closed || screens.get(a) !== reservation) throw 3;
                     screens.set(a,{stream,video});
                     return "";
@@ -493,6 +528,7 @@ export function install(ctx) {
                     return value;
                 }
                 const existing = await registration.pushManager.getSubscription();
+                if (signal.aborted) throw 3;
                 if (op === 694) {
                     if (existing) {
                         await ctx.hostServices.push(a,{action:"unsubscribe",subscription:existing.toJSON()},signal);
@@ -546,5 +582,5 @@ export function install(ctx) {
             run(id, async () => await navigator.storage.persist() ? "granted" : "denied");
         } else throw 2;
     }
-    return {command, close() { closed = true; for (const ac of tasks.values()) { clearTimeout(ac.timer); ac.abort(); } tasks.clear(); for (const dev of devices.values()) void disposeDevice(dev.kind,dev.resource); devices.clear(); for (const {stream,video} of screens.values()) { stream?.getTracks().forEach(t=>t.stop()); if (video) video.srcObject = null; } screens.clear(); }};
+    return {command, close() { closed = true; for (const ac of tasks.values()) { clearTimeout(ac.timer); ac.abort(); } tasks.clear(); for (const dev of devices.values()) void disposeDevice(dev.kind,dev.resource,dev.reader); devices.clear(); for (const {stream,video} of screens.values()) { stream?.getTracks().forEach(t=>t.stop()); if (video) video.srcObject = null; } screens.clear(); }};
 }
