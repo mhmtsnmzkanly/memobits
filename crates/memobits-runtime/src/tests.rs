@@ -86,6 +86,256 @@ fn bundled_binary_function_imports_run_through_wasmi() {
     );
 }
 
+#[test]
+fn prepared_core_restarts_globals_and_memory_after_success_and_trap() {
+    use wasm_encoder::{ConstExpr, GlobalSection, GlobalType};
+
+    let mut module = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], []);
+    types.ty().function([], [ValType::I32]);
+    let mut functions = FunctionSection::new();
+    functions.function(0); // start
+    functions.function(1); // read and increment
+    functions.function(0); // mutate and trap
+    let mut globals = GlobalSection::new();
+    globals.global(
+        GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        },
+        &ConstExpr::i32_const(0),
+    );
+    let mut memories = wasm_encoder::MemorySection::new();
+    memories.memory(wasm_encoder::MemoryType {
+        minimum: 1,
+        maximum: Some(1),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    let word = wasm_encoder::MemArg {
+        offset: 0,
+        align: 2,
+        target: wasm_encoder::MemArgTarget::Memory(0),
+        ordering: None,
+    };
+    let mut exports = ExportSection::new();
+    exports.export("read", ExportKind::Func, 1);
+    exports.export("trap", ExportKind::Func, 2);
+    let mut code = CodeSection::new();
+    let mut start = Function::new([]);
+    start.instruction(&Instruction::I32Const(10));
+    start.instruction(&Instruction::GlobalSet(0));
+    start.instruction(&Instruction::End);
+    code.function(&start);
+    let mut read = Function::new([]);
+    read.instruction(&Instruction::GlobalGet(0));
+    read.instruction(&Instruction::I32Const(1));
+    read.instruction(&Instruction::I32Add);
+    read.instruction(&Instruction::GlobalSet(0));
+    read.instruction(&Instruction::I32Const(0));
+    read.instruction(&Instruction::I32Const(0));
+    read.instruction(&Instruction::I32Load(word));
+    read.instruction(&Instruction::I32Const(1));
+    read.instruction(&Instruction::I32Add);
+    read.instruction(&Instruction::I32Store(word));
+    read.instruction(&Instruction::GlobalGet(0));
+    read.instruction(&Instruction::I32Const(0));
+    read.instruction(&Instruction::I32Load(word));
+    read.instruction(&Instruction::I32Add);
+    read.instruction(&Instruction::End);
+    code.function(&read);
+    let mut trap = Function::new([]);
+    trap.instruction(&Instruction::I32Const(99));
+    trap.instruction(&Instruction::GlobalSet(0));
+    trap.instruction(&Instruction::I32Const(0));
+    trap.instruction(&Instruction::I32Const(99));
+    trap.instruction(&Instruction::I32Store(word));
+    trap.instruction(&Instruction::Unreachable);
+    trap.instruction(&Instruction::End);
+    code.function(&trap);
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&memories)
+        .section(&globals)
+        .section(&exports)
+        .section(&StartSection { function_index: 0 })
+        .section(&code);
+    let bytes = module.finish();
+    for fuel in [Some(1000), None] {
+        let options = RunOptions { fuel };
+        let mut prepared = super::PreparedCore::new(&bytes, &options).unwrap();
+        let host = super::Host::default();
+        assert_eq!(prepared.exported_functions(), ["read", "trap"]);
+        assert_eq!(prepared.run_with_host("read", &host), Ok(RunValue::I32(12)));
+        assert!(matches!(
+            prepared.run_with_host("trap", &host),
+            Err(RunError::Trap(_))
+        ));
+        assert_eq!(prepared.run_with_host("read", &host), Ok(RunValue::I32(12)));
+    }
+}
+
+#[test]
+fn prepared_core_resets_fuel_and_runs_bundled_modules() {
+    let bytes = bundled_package_guest();
+    let host = super::Host::default();
+    let options = RunOptions { fuel: Some(100) };
+    let mut prepared = super::PreparedCore::new(&bytes, &options).unwrap();
+    for _ in 0..10 {
+        assert_eq!(prepared.run_with_host("main", &host), Ok(RunValue::I32(42)));
+    }
+    let mut exhausted = super::PreparedCore::new(&bytes, &RunOptions { fuel: Some(1) }).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            exhausted.run_with_host("main", &host),
+            Err(RunError::FuelExhausted)
+        );
+    }
+}
+
+#[test]
+fn prepared_core_rejects_an_invalid_unused_function() {
+    let mut module = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], [ValType::I32]);
+    let mut functions = FunctionSection::new();
+    functions.function(0);
+    functions.function(0);
+    let mut exports = ExportSection::new();
+    exports.export("entry", ExportKind::Func, 0);
+    let mut code = CodeSection::new();
+    let mut valid = Function::new([]);
+    valid.instruction(&Instruction::I32Const(42));
+    valid.instruction(&Instruction::End);
+    code.function(&valid);
+    let mut invalid = Function::new([]);
+    invalid.instruction(&Instruction::End);
+    code.function(&invalid);
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&exports)
+        .section(&code);
+    assert!(matches!(
+        super::PreparedCore::new(&module.finish(), &RunOptions::default()),
+        Err(RunError::Validate(_))
+    ));
+}
+
+#[test]
+fn validated_root_reparses_text_with_the_checked_constructor() {
+    let bytes = b"(module (func (export \"entry\") (result i32) i32.const 42))";
+    let mut root =
+        super::validated_root::ValidatedRoot::new(bytes, &RunOptions::default()).unwrap();
+    for _ in 0..2 {
+        let (_, module) = root.next().unwrap();
+        assert!(matches!(
+            module.get_export("entry"),
+            Some(super::ExternType::Func(_))
+        ));
+    }
+}
+
+#[test]
+fn prepared_core_checks_each_invocations_host_grants() {
+    let bytes = write_str_module(true, None, 0, 0);
+    let mut prepared = super::PreparedCore::new(&bytes, &RunOptions::default()).unwrap();
+    let allowed = super::Host {
+        capabilities: vec![super::HostCapability::ConsoleWriteStr],
+        ..super::Host::default()
+    };
+    let denied = super::Host::default();
+    assert!(matches!(
+        prepared.run_with_host("entry", &denied),
+        Err(RunError::UnsupportedImport { .. })
+    ));
+    assert_eq!(
+        prepared.run_with_host("entry", &allowed),
+        Ok(RunValue::Unit)
+    );
+    assert!(matches!(
+        prepared.run_with_host("entry", &denied),
+        Err(RunError::UnsupportedImport { .. })
+    ));
+}
+
+#[test]
+fn prepared_core_matches_cold_fuel_for_shared_helpers() {
+    let mut module = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], [ValType::I32]);
+    let mut functions = FunctionSection::new();
+    for _ in 0..3 {
+        functions.function(0);
+    }
+    let mut exports = ExportSection::new();
+    exports.export("first", ExportKind::Func, 1);
+    exports.export("second", ExportKind::Func, 2);
+    let mut code = CodeSection::new();
+    let mut helper = Function::new([]);
+    helper.instruction(&Instruction::I32Const(40));
+    helper.instruction(&Instruction::I32Const(2));
+    helper.instruction(&Instruction::I32Add);
+    helper.instruction(&Instruction::End);
+    code.function(&helper);
+    for _ in 0..2 {
+        let mut caller = Function::new([]);
+        caller.instruction(&Instruction::Call(0));
+        caller.instruction(&Instruction::End);
+        code.function(&caller);
+    }
+    module
+        .section(&types)
+        .section(&functions)
+        .section(&exports)
+        .section(&code);
+    let bytes = module.finish();
+    let host = super::Host::default();
+    for fuel in 1..100 {
+        let options = RunOptions { fuel: Some(fuel) };
+        let mut prepared = super::PreparedCore::new(&bytes, &options).unwrap();
+        for name in ["first", "second", "first", "second"] {
+            assert_eq!(
+                prepared.run_with_host(name, &host),
+                run_with(&bytes, name, &options),
+                "fuel {fuel}, export {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn single_call_and_turns_preserve_bundle_validation_errors() {
+    let mut module = Module::new();
+    module.section(&wasm_encoder::CustomSection {
+        name: std::borrow::Cow::Borrowed(memobits_package_abi::BUNDLED_DEPENDENCY_SECTION),
+        data: std::borrow::Cow::Borrowed(&[255, 255]),
+    });
+    let bytes = module.finish();
+    let error = memobits_package_abi::bundled_dependencies(&bytes).unwrap_err();
+    let expected = Err(RunError::Validate(error.to_string()));
+    let options = RunOptions::default();
+    let host = super::Host::default();
+    assert_eq!(run_with(&bytes, "entry", &options), expected);
+    assert_eq!(
+        super::run_turns_with_host(&bytes, "entry", &options, &host, |_| Ok(false)),
+        Err(RunError::Validate(error.to_string()))
+    );
+    let error = memobits_package_abi::bundled_dependencies(b"bad").unwrap_err();
+    assert_eq!(
+        run_with(b"bad", "entry", &options),
+        Err(RunError::Validate(error.to_string()))
+    );
+    assert_eq!(
+        super::run_turns_with_host(b"bad", "entry", &options, &host, |_| Ok(false)),
+        Err(RunError::Validate(error.to_string()))
+    );
+}
+
 fn module(result: Option<(ValType, Instruction<'static>)>) -> Vec<u8> {
     let mut module = Module::new();
     let mut types = TypeSection::new();

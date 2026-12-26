@@ -331,7 +331,121 @@ pub fn run_with_host(
     options: &RunOptions,
     host: &Host,
 ) -> Result<RunValue, RunError> {
-    drive_core(bytes, export, options, host, None)
+    drive_core(bytes, export, options, host, None, None)
+}
+
+// Keep the validation proof and the exact immutable input together. No caller
+// can construct this type or replace its bytes or configuration.
+mod validated_root {
+    use super::{Config, Engine, Module, RunError, RunOptions};
+
+    pub(super) struct ValidatedRoot<'a> {
+        bytes: &'a [u8],
+        config: Config,
+        first: Option<(Engine, Module)>,
+        binary_validated: bool,
+    }
+
+    fn config(options: &RunOptions) -> Config {
+        let mut config = Config::default();
+        config.consume_fuel(options.fuel.is_some());
+        config.ignore_custom_sections(true);
+        config.compilation_mode(wasmi::CompilationMode::LazyTranslation);
+        config
+    }
+
+    pub(super) fn checked(
+        bytes: &[u8],
+        options: &RunOptions,
+    ) -> Result<(Engine, Module), RunError> {
+        let engine = Engine::new(&config(options));
+        let module =
+            Module::new(&engine, bytes).map_err(|error| RunError::Validate(error.to_string()))?;
+        Ok((engine, module))
+    }
+
+    impl<'a> ValidatedRoot<'a> {
+        pub(super) fn new(bytes: &'a [u8], options: &RunOptions) -> Result<Self, RunError> {
+            let config = config(options);
+            let engine = Engine::new(&config);
+            let module = Module::new(&engine, bytes)
+                .map_err(|error| RunError::Validate(error.to_string()))?;
+            Ok(Self {
+                bytes,
+                config,
+                first: Some((engine, module)),
+                binary_validated: bytes.starts_with(b"\0asm"),
+            })
+        }
+
+        pub(super) fn first_module(&self) -> &Module {
+            &self.first.as_ref().expect("discovery precedes execution").1
+        }
+
+        pub(super) fn next(&mut self) -> Result<(Engine, Module), RunError> {
+            if let Some(first) = self.first.take() {
+                return Ok(first);
+            }
+            let engine = Engine::new(&self.config);
+            let module = if self.binary_validated {
+                // SAFETY: Module::new validated these exact binary bytes in
+                // new(), using the same engine configuration. The borrowed
+                // slice is immutable for this object's lifetime. Text input
+                // never takes this path. A fresh engine avoids sharing lazy
+                // translation state and fuel charges between invocations.
+                unsafe { Module::new_unchecked(&engine, self.bytes) }
+            } else {
+                Module::new(&engine, self.bytes)
+            }
+            .map_err(|error| RunError::Validate(error.to_string()))?;
+            Ok((engine, module))
+        }
+    }
+}
+
+/// A validated Core module for repeated calls. Each invocation receives a
+/// fresh engine, module, store, linker, instance and host bindings. The first
+/// invocation uses the module validated during discovery.
+pub struct PreparedCore<'a> {
+    bytes: &'a [u8],
+    options: RunOptions,
+    root: validated_root::ValidatedRoot<'a>,
+    exports: Vec<String>,
+}
+
+impl<'a> PreparedCore<'a> {
+    /// Validate the root. Bundle metadata is checked on each invocation.
+    pub fn new(bytes: &'a [u8], options: &RunOptions) -> Result<Self, RunError> {
+        let root = validated_root::ValidatedRoot::new(bytes, options)?;
+        let exports = root
+            .first_module()
+            .exports()
+            .filter(|export| matches!(export.ty(), ExternType::Func(_)))
+            .map(|export| export.name().to_owned())
+            .collect();
+        Ok(Self {
+            bytes,
+            options: *options,
+            root,
+            exports,
+        })
+    }
+
+    pub fn run_with_host(&mut self, export: &str, host: &Host) -> Result<RunValue, RunError> {
+        drive_core(
+            self.bytes,
+            export,
+            &self.options,
+            host,
+            None,
+            Some(&mut self.root),
+        )
+    }
+
+    /// Function export names in module order.
+    pub fn exported_functions(&self) -> &[String] {
+        &self.exports
+    }
 }
 
 /// Invoke a scalar Core export on one instance until the host stops the session.
@@ -345,7 +459,7 @@ pub fn run_turns_with_host(
     host: &Host,
     mut after_turn: impl FnMut(i32) -> Result<bool, String>,
 ) -> Result<i32, RunError> {
-    match drive_core(bytes, export, options, host, Some(&mut after_turn))? {
+    match drive_core(bytes, export, options, host, Some(&mut after_turn), None)? {
         RunValue::I32(value) => Ok(value),
         _ => unreachable!("turn signatures validated before instantiation"),
     }
@@ -357,10 +471,15 @@ fn drive_core(
     options: &RunOptions,
     host: &Host,
     mut after_turn: Option<&mut TurnCallback<'_>>,
+    root: Option<&mut validated_root::ValidatedRoot<'_>>,
 ) -> Result<RunValue, RunError> {
-    let capabilities = &host.capabilities;
     let bundled = memobits_package_abi::bundled_dependencies(bytes)
         .map_err(|error| RunError::Validate(error.to_string()))?;
+    let (engine, module) = match root {
+        Some(root) => root.next()?,
+        None => validated_root::checked(bytes, options)?,
+    };
+    let capabilities = &host.capabilities;
     let bundled_exports = bundled
         .iter()
         .map(|dependency| {
@@ -374,13 +493,6 @@ fn drive_core(
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    let mut config = Config::default();
-    config.consume_fuel(options.fuel.is_some());
-    config.ignore_custom_sections(true);
-    let engine = Engine::new(&config);
-    let module =
-        Module::new(&engine, bytes).map_err(|error| RunError::Validate(error.to_string()))?;
-
     for import in module.imports() {
         let enabled = provider_import_enabled(&import, host)
             || (matches!(import.ty(), ExternType::Func(_))

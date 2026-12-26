@@ -19,9 +19,11 @@ fn run_test_artifact(
     options: &memobits_runtime::RunOptions,
     capabilities: &Host,
 ) -> CliResult<CommandReport> {
-    let mut tests: Vec<(String, String)> = memobits_runtime::exported_functions(bytes)
-        .map_err(runtime_error)?
-        .into_iter()
+    let mut prepared =
+        memobits_runtime::PreparedCore::new(bytes, options).map_err(runtime_error)?;
+    let mut tests: Vec<(String, String)> = prepared
+        .exported_functions()
+        .iter()
         .filter_map(|export| {
             export
                 .strip_prefix(TEST_EXPORT_PREFIX)
@@ -33,7 +35,7 @@ fn run_test_artifact(
     tests.retain(|(name, _)| filter.is_none_or(|filter| name.contains(filter)));
     let mut report = TestReport::new(total - tests.len());
     for (name, export) in tests {
-        let failure = memobits_runtime::run_with_host(bytes, &export, options, capabilities).err();
+        let failure = prepared.run_with_host(&export, capabilities).err();
         report.record(name, failure);
     }
     Ok(CommandReport::Test(report))

@@ -6,6 +6,20 @@ scalar result is `Unit`, `I32`, `I64`, `F32`, or `F64`, matching the Wasm
 representation. Standalone scalar results carry no source-level signedness
 or narrow integer type.
 
+For a batch of independent calls such as `mb test`, use
+`PreparedCore::new(bytes, &options)`, inspect `exported_functions()` and call
+`run_with_host` on the mutable preparation. Discovery validates every
+function. The first call consumes the discovery module. Later calls parse
+the same immutable binary with the same configuration and reuse that
+validation. The private Wasmi reparse path accepts no replacement bytes
+or configuration. Text input never uses the binary shortcut.
+
+Each call has a fresh engine, module, store, instance and fuel allowance.
+Wasmi charges lazy function translation to the executing store. Sharing
+translated code could change which tests exhaust fuel. Bundled dependencies
+and host grants are checked per invocation. Guest isolation does not undo
+external effects of a permitted host call.
+
 For authorized imports, `run_with_capabilities` and the Wasmtime adapter
 check the module, slot types and [provider signatures](../memobits-host/src/console.rs).
 They link callbacks to the native provider and supply guest memory for
