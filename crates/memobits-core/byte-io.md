@@ -23,6 +23,11 @@ retains its position when switching buffers.
 
 - `view.len()` counts bytes. `view.get(data.borrow(), i)` returns a copy
   in `Some` for a relative index below that length and `None` otherwise.
+- `view.is_empty()` tests whether the range contains no bytes.
+- `view.slice(start, end)` returns a checked subview using offsets relative
+  to the current view. It returns `None` unless `start <= end <= view.len()`.
+  Empty subviews at the end are valid. The subview uses the same buffer length
+  and does not copy bytes.
 - `view.find(data.borrow(), byte)` returns the first matching relative byte
   offset as `u32?`.
   Missing bytes and empty views return `None`. The scan does not allocate.

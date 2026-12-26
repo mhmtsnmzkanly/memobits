@@ -1,0 +1,47 @@
+// Packet format: 0xFF, payload length, readings, 0xFF.
+// The caller supplies the logical length of the fixed-capacity buffer.
+fn sum_readings(packet: borrow array<u8, 6>, length: u32) -> i32? {
+    if length < 3 || length > 6 { return None; }
+    let all: ByteView<6> = ByteView::all();
+    if (all.get(packet.borrow(), 0) ?? 0) != 255 { return None; }
+    let count := (all.get(packet.borrow(), 1) ?? 0) as u32;
+    if count > 3 || length != count + 3 { return None; }
+    if (all.get(packet.borrow(), length - 1) ?? 0) != 255 { return None; }
+    let payload := try all.slice(2, 2 + count) else { return None; };
+    var total := 0;
+    loop index in 0..payload.len() {
+        let reading := try payload.get(packet.borrow(), index) else { return None; };
+        total += reading as i32;
+    }
+    Some(total)
+}
+
+fn main() -> i32 {
+    let packet: array<u8, 6> = [255, 3, 12, 18, 12, 255];
+    sum_readings(packet.borrow(), 6) ?? 0
+}
+
+test fn sums_only_payload() {
+    let packet: array<u8, 6> = [255, 3, 12, 18, 12, 255];
+    assert((sum_readings(packet.borrow(), 6) ?? 0) == 42);
+}
+
+test fn accepts_empty_payload() {
+    let packet: array<u8, 6> = [255, 0, 255, 0, 0, 0];
+    assert(sum_readings(packet.borrow(), 3).is_some());
+    assert((sum_readings(packet.borrow(), 3) ?? 99) == 0);
+}
+
+test fn rejects_invalid_framing_and_truncation() {
+    let packet: array<u8, 6> = [255, 3, 12, 18, 12, 255];
+    let bad: array<u8, 6> = [255, 2, 12, 18, 0, 0];
+    assert(sum_readings(packet.borrow(), 5).is_none());
+    assert(sum_readings(packet.borrow(), 7).is_none());
+    assert(sum_readings(packet.borrow(), 0).is_none());
+    assert(sum_readings(bad.borrow(), 5).is_none());
+}
+
+test fn handles_shorter_payload() {
+    let packet: array<u8, 6> = [255, 2, 20, 22, 255, 99];
+    assert((sum_readings(packet.borrow(), 5) ?? 0) == 42);
+}

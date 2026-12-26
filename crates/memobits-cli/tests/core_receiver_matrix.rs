@@ -85,6 +85,9 @@ fn cases() -> Vec<Case> {
             init: "ByteView::all()",
             calls: vec![
                 "len()",
+                "is_empty()",
+                "slice(1, 3)",
+                "find(data.borrow(), 0)",
                 "get(data.borrow(), 0)",
                 "visit(data.borrow(), fn(x) => true)",
                 "cursor()",
@@ -244,6 +247,9 @@ fn main() -> i32 {{\n"
                 _ => "",
             };
             let action = match method {
+                "is_empty" => format!("assert(!{expr});"),
+                "slice" => format!("assert({expr}.is_some());"),
+                "find" => format!("assert(({expr} ?? 9) == 0);"),
                 "capacity" => format!("assert({expr} >= 1);"),
                 "get" => format!("assert(({expr} ?? 9) == 0);"),
                 "dequeue" => format!("assert(({expr} ?? 0) == 42);"),

@@ -60,6 +60,34 @@ pub(super) fn build() -> Vec<Declaration> {
         ),
         length("len", "start"),
         method(
+            "is_empty",
+            Borrow,
+            vec![],
+            ty("bool"),
+            vec![Result(offset("start").binary("==", offset("end")))],
+        ),
+        method(
+            "slice",
+            Borrow,
+            vec![owned("start", "u32"), owned("end", "u32")],
+            optional(ty("Self")),
+            vec![
+                guard(
+                    Var("start")
+                        .binary(">", Var("end"))
+                        .binary("||", Var("end").binary(">", this().call("len", []))),
+                    none(),
+                ),
+                Result(some(Value::Record(
+                    view(),
+                    vec![
+                        ("start", offset("start").binary("+", Var("start"))),
+                        ("end", offset("start").binary("+", Var("end"))),
+                    ],
+                ))),
+            ],
+        ),
+        method(
             "get",
             Borrow,
             vec![bytes(), owned("index", "u32")],

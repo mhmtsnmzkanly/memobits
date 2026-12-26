@@ -53,7 +53,7 @@ fn rust_core_preserves_collection_and_byte_signatures() {
         ),
         1,
     );
-    // The frozen ByteView predates find (25d06fda).
+    // The frozen ByteView predates find, slice and is_empty.
     let byte_io = include_str!("../../memobits-cli/tests/fixtures/legacy-core/byte_io/src/api.mb");
     let extension = "pub type ByteView<const N: u32> { start: u32, end: u32 } extend {";
     assert_eq!(byte_io.matches(extension).count(), 1);
@@ -61,6 +61,8 @@ fn rust_core_preserves_collection_and_byte_signatures() {
         extension,
         &format!(
             "{extension}
+    pub fn slice(borrow self, start: u32, end: u32) -> Self? {{ None }}
+    pub fn is_empty(borrow self) -> bool {{ false }}
     pub fn find(borrow self, bytes: borrow array<u8, N>, needle: u8) -> u32? {{ None }}
 "
         ),
