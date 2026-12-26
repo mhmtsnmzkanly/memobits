@@ -1,5 +1,9 @@
 # Portability audit
 
+For current implementation status, see the [Core review](language/core-capability-review.md)
+and [native and browser acceptance](compiler/embedded-hosts.md). The
+observations below retain the original baseline for comparison.
+
 ## Scope and baseline
 
 Baseline `ed493972500f020ddad7f057c35b3c84e165c7ca`. The goal is one compiled

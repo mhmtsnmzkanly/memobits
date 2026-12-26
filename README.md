@@ -58,6 +58,9 @@ and the tests that check their output.
 
 - Built-in `drop` consumes a whole named `string`, `List<T>` or `Box<T>`
   owner after its loans end. See the [ownership examples](examples/guide/src/ownership.mb).
+- [Embed text and binary assets](docs/language/static-resources.md) at build time.
+  The [browser and Worker host](crates/memobits-runner/web/README.md) accepts
+  the same standalone Core module as the native runner for supported imports.
 - Core collections include `Queue`, `IntSet`, `IntMap` and the supported
   `Map` and `Set` specializations. [Core collections](crates/memobits-core/collections.md) also
   provide `KeyIdentity`, `KeySet` and `KeyMap` for records with stable
@@ -77,6 +80,7 @@ and the tests that check their output.
 - [Documentation index](docs/README.md) and [language rules](docs/language/rules.md)
 - [Compiler architecture](docs/compiler/architecture.md) and [Core](docs/compiler/core.md)
 - [Compiler research](docs/compiler/research.md) and [verification](docs/compiler/verification.md)
+- [Embedded hosts](docs/compiler/embedded-hosts.md) and [Core capability review](docs/language/core-capability-review.md)
 - [Roadmap and priorities](docs/roadmap.md#work-list)
 
 ## Workspace

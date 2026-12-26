@@ -27,7 +27,10 @@ through it. The regression checks observable values and mutations across
 these forms.
 
 The [Core collection and byte receiver matrix](../../crates/memobits-cli/tests/core_receiver_matrix.rs)
-covers maps, sets, queues, byte views and cursors.
+covers maps, sets, queues, byte views and cursors. Window queries include
+`slice`, `is_empty` and `find` on locals, fields, nested fields and through
+borrowed owners. [Embedded resources](../language/static-resources.md) carry
+their own immutable storage and take no separate array argument.
 
 ## Receiver selection and lowering
 

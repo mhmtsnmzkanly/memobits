@@ -21,6 +21,14 @@ run only as Wasm.
 - The default manifest is `project.toml`; `--project PATH` selects another.
   Sources are rooted at `[package].src`, default `./src`, resolved relative to
   the manifest's directory. Source files map to modules by path.
+- In file-backed project modules, unshadowed `embed_bytes("path")` and
+  `embed_text("path")` take one literal relative to the declaring package's
+  manifest directory. The regular file must remain inside that directory.
+  Resolution rejects invalid paths and non-UTF-8 text. Binary data yields
+  an immutable, copyable `EmbeddedBytes` handle with byte length and checked
+  `byte_at`. Text follows string literal value semantics. Neither exposes a
+  writable reference to the static data or requires a runtime file grant.
+  See [limits and examples](static-resources.md).
 - `[package]` holds `name`, optional `version`, `src` and `default_host`
   (default `cli`). Names and versions use ASCII letters, digits, dots,
   underscores, plus and minus. The components `.` and `..` are reserved.
@@ -840,6 +848,8 @@ setting, including operations that allocate. The alloc layer requires
   Only tokens after `--` are guest arguments. Grant them with `--allow args`.
   Each `--allow-env NAME` grants one exact key. Even `--allow all` requires
   explicit environment names. Invalid UTF-8 in selected inputs stops startup.
+  An explicit `--allow-cwd NAME` may instead bind a distinct key to the
+  launch directory snapshot. It grants no file or directory operations.
   A missing entry returns `None`, an empty entry returns `Some("")`, and an
   ungranted optional service returns a permission error.
 - The [native console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole)

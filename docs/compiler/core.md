@@ -22,6 +22,11 @@ See [Core receiver coverage](core-receivers.md) for receiver forms and regressio
 
 ## Traversal, outcomes and storage
 
+[Static files](../language/static-resources.md) use compiler intrinsics.
+Use `EmbeddedBytes` for immutable resource data. A `ByteView<N>` instead
+stores offsets into a separately supplied array. Its checked `slice` takes
+relative endpoints and `is_empty` recognizes coincident endpoints.
+
 | Family | Available now | Decision before expansion |
 | --- | --- | --- |
 | Slices | UTF-8 string views and [byte windows](../../crates/memobits-core/byte-io.md) with checked offsets. | General slices need lifetime, mutation and overlap rules. The view borrows the array on each operation. |

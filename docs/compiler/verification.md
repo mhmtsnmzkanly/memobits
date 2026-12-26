@@ -10,6 +10,10 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+For static resources, native grants and the browser adapter, run the
+[embedded host probes](embedded-hosts.md#reproduce) and
+`cargo test --locked -p memobits-cli --test embedded_resources --test process_inputs`.
+
 The [documented examples test](../../crates/memobits-cli/tests/examples_documented.rs)
 covers the guide and each project directly under `examples/topics` or
 `examples/apps`, including [mini-games](../../examples/apps/mini-games/README.md).

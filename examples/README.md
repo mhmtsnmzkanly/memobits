@@ -14,6 +14,14 @@ examples/
   analysis/   single-file inputs for the analyze and ownership commands
 ```
 
+## Run the same Core bytes across hosts
+
+The [host verification guide](../docs/compiler/embedded-hosts.md) runs the
+[packet](apps/batch-summary/README.md), [JSON](apps/embedded-config/README.md)
+and [image](apps/embedded-image/README.md) projects on native engines,
+Chromium and a Worker. It also checks denial for a native-only capability.
+Keep each assets directory beside its project manifest.
+
 ## Start here
 
 A suggested reading path, from the language itself to larger programs:
@@ -85,12 +93,14 @@ Interactive examples read standard input. The results below use empty input
 | [args](apps/args/README.md) | Getopt-style command-line parser: short clusters, long options, error enum | `Result: Ok(i32(0))` |
 | [csv](apps/csv/README.md) | CSV field scanning with UTF-8 byte spans | `Result: Ok(i32(4))` |
 | [diff](apps/diff/README.md) | Line diff with Myers and LCS algorithms and unified hunks | `Result: Ok(i32(0))` |
+| [embedded-config](apps/embedded-config/README.md) | Compile-time UTF-8 JSON fixture and decimal scanning | `Result: i32(42)` |
 | [enf-lexer](apps/enf-lexer/README.md) | Bounded ENF byte lexer fixture | `Result: Ok(i32(0))` |
 | [http11-parser](apps/http11-parser/README.md) | Zero-copy HTTP/1.1 request-head parser under `[host.cli] allocator = "fixed"` with the CLI host (interactive) | `Result: i32(0)` |
 | [ini-config](apps/ini-config/README.md) | INI configuration reader, layered resolver, editor, and schema validator (error tour) | `Result: Ok(i32(0))` |
 | [log-analyzer](apps/log-analyzer/README.md) | Structured log parser and UNIX-style `grep / sort / uniq -c` pipeline over `List<string>` | `Result: Ok(i32(0))` |
 | [markdown](apps/markdown/README.md) | Markdown to HTML converter with block and inline ASTs, HTML escaping, AST transforms, and strict error reporting | `Result: Ok(i32(0))` |
 | [regex-dfa](apps/regex-dfa/README.md) | Interactive minimized DFA and bounded ASCII NFA with leftmost-longest search | `Result: i32(0)` |
+| [reading-parser](apps/reading-parser/README.md) | Bounded UTF-8 sensor batch parser with checked decimal arithmetic | `Result: i32(42)` |
 | [semver-resolver](apps/semver-resolver/README.md) | SemVer parser, constraint matcher and dependency resolver | `Result: Ok(i32(0))` |
 | [text-io](apps/text-io/README.md) | UTF-8 echo using the scalar console API (interactive) | `Result: i32(0)` |
 | [utf8-validator](apps/utf8-validator/README.md) | Unicode scalar validation with byte offsets | `Result: Ok(i32(0))` |
@@ -100,6 +110,8 @@ Interactive examples read standard input. The results below use empty input
 | Example | What it shows | Result line |
 |---|---|---|
 | [btree-tx](apps/btree-tx/README.md) | B+Tree index in one flat `u64` arena with an undo log: `BEGIN`, `INSERT`, `SELECT`, `ROLLBACK`, `COMMIT` (interactive) | `Result: i32(0)` |
+| [batch-summary](apps/batch-summary/README.md) | Sensor packet processing using checked byte slices | `Result: i32(42)` |
+| [event-replay](apps/event-replay/README.md) | Deterministic account event replay | `Result: i32(42)` |
 | [fs-tree](apps/fs-tree/README.md) | In-memory POSIX-style directory tree with `du` (disk usage) and `find` (glob, type, size, depth, and boolean predicate queries) | `Result: Ok(i32(0))` |
 | [generic-scheduler](apps/generic-scheduler/README.md) | Discrete-event build scheduler over a generic `Heap<T> where T: Ranked`, `Ring<T, const N>`, and `fold` / `map` / `sort_by_rank` | `Result: Ok(i32(0))` |
 | [ledger](apps/ledger/README.md) | Double-entry ledger over integer cents with `T ?! E` errors | `Result: Ok(i32(0))` |
@@ -108,6 +120,7 @@ Interactive examples read standard input. The results below use empty input
 | [order-book](apps/order-book/README.md) | Price-time priority limit order book and matching engine using sorted `List<Order>` sides with `List::insert` / `List::remove` | `Result: Ok(i32(0))` |
 | [repl](apps/repl/README.md) | Mini LISP REPL over a recursive `Box<Expr>` tree (interactive) | `Result: i32(0)` |
 | [tree](apps/tree/README.md) | Binary search tree with `Box<T>`, lower bounds and duplicate-aware range queries | `Result: i32(3235)` |
+| [stock-ledger](apps/stock-ledger/README.md) | Bounded stock transfers and shipping | `Result: i32(42)` |
 
 ### Encoding, hashing and numbers
 
@@ -117,6 +130,7 @@ Interactive examples read standard input. The results below use empty input
 | [crc-base64](apps/crc-base64/README.md) | Zero-allocation CRC-32 + Base64 + hex helpers | `Result: Ok(i32(0))` |
 | [cron](apps/cron/README.md) | Zero-allocation five-field cron expression parser and next-run calculator | `Result: Ok(i32(42))` |
 | [hashing](apps/hashing/README.md) | Const-generic FNV-1a, DJB2, Adler-32 and checked big-endian SHA-256 | `Result: Ok(i32(0))` |
+| [embedded-image](apps/embedded-image/README.md) | Compile-time PNG bytes and a byte checksum | `Result: i32(4282)` |
 | [matrix-lu](apps/matrix-lu/README.md) | LU decomposition with pivoting: determinant, solve and inverse | `Result: Ok(i32(0))` |
 | [prng-harness](apps/prng-harness/README.md) | xorshift32, SplitMix64 and PCG32 checked against reference outputs | `Result: Ok(i32(42))` |
 | [rle-delta](apps/rle-delta/README.md) | Time-series encoder: delta, run-length and varint | `Result: Ok(i32(0))` |

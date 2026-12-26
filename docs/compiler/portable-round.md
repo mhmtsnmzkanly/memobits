@@ -172,3 +172,16 @@ refusals and 1,024 successful growths. Each reported 2,048 reservation calls
 and 3,343,974,400 requested bytes. No unexpected growth refusal was observed,
 so the growth-refusal integrity branch was not exercised in this run.
 Raw output is in `mb-round-fragmentation-final.jsonl`.
+
+## Related research and decisions
+
+| Package | Findings and validation | Open work |
+| --- | --- | --- |
+| A · Allocation | [Dense storage research](dense-storage-research.md) covers private ring ownership, failure and reuse tests, plus bounded direct-call capacity estimation. | The ring remains experimental. Replacing Queue or introducing compiler-owned dense descriptors needs a design decision and production safety and performance gates. Automatic sizing remains a heuristic and excludes loop-driven Segments requests. |
+| B · Language consistency | [Language consistency review](language-consistency-review.md) records baseline and candidate probes. Borrowed nested Box matches now lower without panicking. Ownership regressions and the runnable guide cover the fix. | Reference-valued block results and owned matches through multiple Box levels retain their existing restrictions. Changing the language contract requires owner approval. |
+| C · Numeric safety | [Numeric verification](numeric-verification.md) covers independent integer boundaries, casts and traps. The constant evaluator now rounds directly to f32. | The matrix samples boundaries and does not enumerate all operands. |
+| D · Portable Core | [Portable Core research](portable-core-research.md) compares traversal and storage contracts, bounded keys and HTTP byte search. The HTTP parser retained its original loop after the trial showed slower runtime and larger artifacts. | General borrowed slices and iterator adapters need a lifetime and workload decision. General hash storage and public bounded-key collections remain unshipped. |
+| E · Robustness and hosts | [Differential generation](differential-generation.md) covers parser mutations, ownership, IR and Core execution. This report records workload and host checks with artifact identity and capability limits. | The corpus is bounded. The [later browser SDK](embedded-hosts.md) defines a trusted guest contract. Game and untrusted execution remain separate work. |
+| F · Measurement and delivery | This report describes timing, artifact size, linear pages and reservation instrumentation, including measurement limitations. | Reservation counts do not establish copied bytes or live allocation size. Compare measurements under the documented conditions. |
+
+The round keeps existing language and public storage contracts. Proposals affecting those contracts require owner decisions. See the [roadmap](../roadmap.md#work-list) and [verification contract](verification.md).

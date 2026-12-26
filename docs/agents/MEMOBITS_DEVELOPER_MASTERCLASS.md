@@ -434,6 +434,14 @@ assertions that require time to advance or random samples to differ.
 For exact expected values, inject [scripted samples](../../crates/memobits-host/README.md#scripted-samples).
 The [guide](../../examples/guide/src/host_services.mb) checks each grant separately.
 
+For a file distributed with the program, use a manifest-relative
+[embedded resource](../language/static-resources.md). The
+[configuration reader](../../examples/apps/embedded-config/README.md) checks
+fields after compile-time UTF-8 validation. The [PNG reader](../../examples/apps/embedded-image/README.md)
+uses `byte_at` on the binary handle. Neither needs permission to read files
+at runtime. For [shared Core execution](../compiler/embedded-hosts.md), build
+with `--core` and give each host the same artifact.
+
 For file conversion, import `use host::cli::fs;`. Bind `source` and `report` separately with
 [runner grants](../../crates/memobits-cli/README.md#file-grants).
 Handle a missing `fs::read("source")` before processing the text.
@@ -445,7 +453,9 @@ To accept configuration, request `args` and `env` under `[host.cli]`.
 With required access, `args::get(0) ?? "demo"` defaults only when the
 first argument is absent. An explicit empty string stays empty.
 Pass `--allow args --allow-env MODE -- demo` to expose one argument and
-the selected variable. Use `env::get("MODE")` to read it.
+the selected variable. Use `env::get("MODE")` to read it. A native host
+can also provide `--allow-cwd WORKDIR`. Read that snapshot through
+`env::get("WORKDIR")`. The name alone grants no file operations.
 For optional access, handle denial before choosing a default for a
 missing value. See the [executable checks](../../examples/guide/src/host_services.mb).
 

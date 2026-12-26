@@ -24,6 +24,16 @@ ships. Check the [inventory](language/feature-inventory.md) and
 | Q | CLI and runtime selection | Source runs stay on Wasmi. Artifact runs choose the engine by format. |
 | R | [Dependency memory](language/package-dependencies.md#dependency-memory) | Verify mixed graphs, metadata and isolated calls in Core and Component builds. |
 
+## Core, embedded resources and hosts
+
+The current round covers host-independent data processing, compile-time
+resources, explicit native capabilities and browser/Worker execution.
+See the [Core review](language/core-capability-review.md) and
+[embedded host contract](compiler/embedded-hosts.md) for scope and evidence.
+Verify shared Core artifacts across hosts with identical inputs and hashes.
+Record unsupported capabilities and resource limits with the host tests.
+Keep production deployment and game-engine integration outside this round.
+
 ## Core and Component delivery
 
 The checkboxes record the scope of each delivery step. See the [current CLI](../crates/memobits-cli/README.md)

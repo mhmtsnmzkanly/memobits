@@ -142,6 +142,14 @@ metadata, packaging and runtime selection.
 
 ### Project loading, syntax, and resolution
 
+For [static resources](../language/static-resources.md), resolution uses
+the declaring package root and expands unshadowed calls in reachable
+file-backed modules after removing excluded tests. Text enters the normal
+literal path. Binary payloads use shared immutable buffers through syntax
+and typed IR. The emitter pools equal text and binary contents by byte value.
+Only length and checked byte reads accept the opaque binary descriptor.
+A static address stays internal to the instance and needs no owner cleanup.
+
 1. `memobits-project` reads the manifest and discovers source modules. The
    default source root is `src`, so the file `src/main.mb` supplies module
    `main`. The configured `main::main` selects the function in that module.
@@ -362,7 +370,6 @@ all eight widths (`memobits-wasm/src/numerics.rs`):
   mask the count with `width - 1`; `checked_shl`/`checked_shr` return `None`.
   `<<` discards the high bits (re-normalized for narrow widths) and `>>` is
   arithmetic for signed types (`shr_s`) and zero-filling for unsigned types.
-
 
 ### Function values
 
@@ -631,8 +638,8 @@ therefore produce different embedded Core bytes for the same source.
 Host profiles select available services. The `cli` profile supplies the
 console service via `host::cli::io`. The freestanding `core` profile
 disallows host calls. Selecting a Core Wasm file format does not remove
-a CLI application's permissions. The [migration plan](../roadmap.md#core-and-component-delivery)
-describes the planned CLI service tree under `host::cli` and command changes.
+a CLI application's permissions. The [host comparison](embedded-hosts.md#host-boundary)
+lists native and web providers. A grant applies only to a requested service.
 
 ### Aggregate application results
 

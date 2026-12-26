@@ -158,6 +158,10 @@ For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
 then `var cursor := view.cursor();`. A call such as
 `cursor.read_u16_be(data.borrow())` returns an optional value.
 A failed read or write leaves the position unchanged.
+Use `view.slice(1, 3)` for a checked relative subrange and `view.is_empty()`
+for a zero-length test. For [embedded files](static-resources.md), write
+`let logo := embed_bytes("assets/pixel.png");` and read `logo.byte_at(0)`.
+Use `embed_text("assets/config.json")` for compile-time UTF-8 validation.
 
 ## Command line
 

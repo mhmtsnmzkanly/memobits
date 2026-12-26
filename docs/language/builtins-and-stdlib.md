@@ -175,6 +175,13 @@ then `var cursor := view.cursor();`. A call such as
 A failed read or write leaves the position unchanged.
 `view.find(data.borrow(), byte)` returns the first matching offset relative
 to the view as `u32?`. It scans the selected bytes without allocating.
+`view.slice(start, end)` checks relative bounds and returns a subview or
+`None`. `view.is_empty()` checks for a zero-length range.
+
+For [static inputs](static-resources.md), `embed_bytes("path")` provides
+`EmbeddedBytes.len() -> u32` and `byte_at(offset: u32) -> u8?` without a
+separate array. `embed_text("path")` yields a validated string literal.
+Both paths start in the declaring package's manifest directory.
 
 ### Integer-keyed map scoped access
 
@@ -480,6 +487,10 @@ An individual name can still be absent. See the
 Under `[host.cli]` set `permissions.required = ["args", "env"]` and import
 `use host::cli::{args, env};`. Use `permissions.optional` for recoverable denial.
 The [guide](../../examples/guide/src/host_services.mb) shows both outcomes.
+
+Grant exact environment keys with `--allow-env NAME`. Use `--allow-cwd WORKDIR`
+to expose the UTF-8 launch directory under `env::get("WORKDIR")`. A snapshot
+is limited to 32,768 bytes for that alias. The guest has no path-based access.
 
 | Required call | Result | Meaning |
 | --- | --- | --- |

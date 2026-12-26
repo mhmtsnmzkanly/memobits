@@ -84,7 +84,10 @@ typed query so a program cannot enumerate unrelated provider configuration.
 Generated optional wrappers return a permission error before attempting I/O.
 
 The `args` and `env` requests carry no values or names. The runner builds
-the snapshot at launch. Both modules expose `granted`, `get_len` and
+the snapshot at launch. This includes any explicit `--allow-cwd NAME`
+alias. No working directory is serialized into the header. Compile-time
+[static files](static-resources.md) occupy guest data and add no runtime
+permission. Both modules expose `granted`, `get_len` and
 `get_copy`. Only `memobits:args` exposes `count`. Length uses an index
 or a UTF-8 key pointer and byte length. A missing value returns -1.
 Copy repeats the lookup with the same inputs followed by destination

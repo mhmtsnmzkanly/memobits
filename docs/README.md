@@ -13,6 +13,7 @@ and [application catalog](../examples/README.md).
 | Configure a project or editor | [CLI](../crates/memobits-cli/README.md) · [Packages](language/package-dependencies.md) · [Formatting](language/formatting.md) · [LSP](language/lsp.md) |
 | Link a library | [Memory and placement](language/package-dependencies.md#dependency-memory) · [Component transfers](language/component-model-contract.md#linking-local-packages) · [Runnable codec](../examples/apps/binary-package/README.md) |
 | Upgrade a project | [Compatibility and migration](compatibility.md) |
+| Run on native or browser hosts | [Embedded hosts](compiler/embedded-hosts.md) · [Native runner](../crates/memobits-runner/README.md) · [Browser host](../crates/memobits-runner/web/README.md) |
 | Ship a Wasm artifact | [Header and permissions](language/artifact-header.md) · [Component contract](language/component-model-contract.md) |
 
 ## Change the compiler
@@ -24,7 +25,9 @@ Changing a rule requires an owner decision.
 
 | Task | Reference |
 | --- | --- |
-| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) · [Portable round index](compiler/portable-round-index.md) |
+| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) · [Portable round evidence](compiler/portable-round.md#related-research-and-decisions) |
 | Trace a program | [Architecture](compiler/architecture.md) · [Compiler API](../crates/memobits-compiler/README.md) · [Typed IR](compiler/typed-ir.md) · [Owned heap](compiler/architecture.md#owner-cleanup) |
-| Investigate a design | [Feature inventory](language/feature-inventory.md) · [Core](compiler/core.md) · [Experiments](compiler/research.md) |
+| Investigate a design | [Feature inventory](language/feature-inventory.md) · [Core](compiler/core.md) · [Core capability review](language/core-capability-review.md) · [Experiments](compiler/research.md) |
 | Verify a change | [Repository instructions](../AGENTS.md) · [Verification](compiler/verification.md) · [Tools](compiler/tools/README.md) · [CI](../.github/CI.md) |
+
+The [portability audit](memobits-portability-audit.md) records the historical baseline and Rust comparisons. Use the current inventory and host contracts for shipped behavior.
