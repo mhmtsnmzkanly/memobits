@@ -1,0 +1,16 @@
+use wire;
+
+pub type Route { id: i32 }
+pub type File { id: i32 }
+pub fn route(id: i32) -> Route { Route { id: id } }
+pub fn file(id: i32) -> File { File { id: id } }
+
+pub fn request(id: i32, route: Route, item: i32, body: borrow string) {
+    wire::send(600, id, route.id, item, 0, 0, 0, body);
+}
+pub fn read(id: i32, file: File) { wire::send(610, id, file.id, 0, 0, 0, 0, ""); }
+pub fn write(id: i32, file: File, value: borrow string) { wire::send(611, id, file.id, 0, 0, 0, 0, value); }
+pub fn remove(id: i32, file: File) { wire::send(612, id, file.id, 0, 0, 0, 0, ""); }
+pub fn location(id: i32) { wire::send(620, id, 0, 0, 0, 0, 0, ""); }
+pub fn gamepad(id: i32, index: i32) { wire::send(621, id, index, 0, 0, 0, 0, ""); }
+pub fn persist(id: i32) { wire::send(630, id, 0, 0, 0, 0, 0, ""); }

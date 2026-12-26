@@ -3,6 +3,7 @@ import * as services from "./services.mjs";
 import * as graphics from "./graphics.mjs";
 import * as system from "./system.mjs";
 import * as gpu from "./gpu.mjs";
+import * as advanced from "./advanced.mjs";
 const MAX = 1048576;
 const i32 = (n) => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
 function payload(text, bytes) {
@@ -46,7 +47,8 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}) {
     }
     function add(id, parent, kind, el, cleanup = () => {}) {
         if (!i32(id) || id <= 0 || handles.has(id)) throw 2;
-        if (handles.size >= 1024) throw 4;
+        const limit = p.limits?.handles ?? 1024;
+        if (!Number.isInteger(limit) || limit < 1 || limit > 1024 || handles.size >= limit) throw 4;
         const parentNode = parent === 0 ? null : node(parent);
         if (
             parentNode &&
@@ -89,6 +91,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}) {
         graphics.install(ctx),
         system.install(ctx),
         gpu.install(ctx),
+        advanced.install(ctx),
     ];
     function command(req = {}) {
         let id = 0;
