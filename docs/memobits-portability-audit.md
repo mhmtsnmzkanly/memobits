@@ -49,6 +49,27 @@ Rust comparisons use the Reference chapters on
 | Macros, procedural macros, unsafe and raw pointers | Absent as general facilities | Language. Keep these outside the portable surface unless a concrete need justifies a safety contract. |
 | Modules, visibility and packages | Partial, PKG-03–05 | Language/tooling. Local dependency graphs support internal or isolated memory; binary interfaces restrict supported values. |
 
+### Numeric and ownership boundaries
+
+Rust provides i8–i128 and u8–u128 plus pointer-sized isize and usize.
+Memobits provides i8–i64 and u8–u64, f32 and f64, bool, char and unit.
+The [Rust numeric reference](https://doc.rust-lang.org/reference/types/numeric.html)
+and [Memobits integer kinds](../crates/memobits-core/src/integer.rs)
+show the width distinction. Rust overflow checks depend on compiler settings
+and Cargo profiles, with signed division and remainder by -1 checked even
+when overflow checks are disabled. See [Rust operators](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow)
+and [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks).
+Memobits specifies checked ordinary integer arithmetic, static rejection of
+proven violations and dynamic traps. Explicit checked methods return an
+option, and wrapping and saturating methods have separate contracts. See
+[arithmetic](../crates/memobits-core/src/arithmetic.rs),
+[overflow](../crates/memobits-core/src/overflow.rs) and
+[integer methods](language/builtins-and-stdlib.md#integer-methods-i8i64-u8u64).
+This distinction matters when porting algorithms that rely on wrapping.
+Rust ownership includes explicit lifetime parameters and a destructor model;
+Memobits access modes and supported provenance constrain what may cross a
+boundary. Neither model implies that resource exhaustion cannot occur.
+
 ## Library comparison
 
 Rust categories follow the linked crate indexes and the official source roots
@@ -71,6 +92,23 @@ an exhaustive inventory of every stable method.
 | std thread, sync, mpsc | Absent as portable guest facilities | Host adapter. Scheduling, cancellation and shared state need an explicit concurrency contract. |
 | std path, ffi, os, arch | Host-specific or absent | Host adapter. Keep native paths, OS handles and architecture intrinsics outside portable values. Map approved names at the boundary. |
 | std collections, iterators, algorithms | Partial, [shared algorithms](compiler/core.md#shared-algorithms) | Independent library/Core. Portable algorithms can be built without host authority. Introduce additional data structures only for measured demand. |
+
+### Implementation evidence
+
+The [Core registry](../crates/memobits-core/src/registry.rs) and
+[intrinsics](../crates/memobits-core/src/intrinsics.rs) define compiler-known
+operations. [String operations](../crates/memobits-core/src/string.rs),
+[List descriptors](../crates/memobits-core/src/list_descriptor.rs) and
+[collection source](../crates/memobits-core/src/library/collections.rs)
+show why text, allocation and collection behavior need separate review.
+The [host declarations](../crates/memobits-core/src/host.rs) describe imports;
+the [host contract](language/component-model-contract.md#host-imports-v1)
+describes their versioned boundary. Host implementation and permissions
+remain outside portable Core operations. Rust's [alloc source](https://doc.rust-lang.org/src/alloc/lib.rs.html)
+includes Rc and Arc, whereas the Memobits Box contract provides a single
+owner. Rust's [std source](https://doc.rust-lang.org/src/std/lib.rs.html)
+includes platform I/O and threading; these do not imply portable guest
+authority or shared-memory threads in Memobits.
 
 ## Decisions for owner review
 
