@@ -792,3 +792,33 @@ test fn share_primitive_places() {
     increase_slot(values[0].share());
     assert(values[0] == 42);
 }
+
+// A generic function transfers an entire owner. Checked arithmetic can fail
+// without trapping, and the local List is released on either return path.
+// The binary-package example covers the separate isolated-memory boundary.
+fn transfer_owner<T>(value: T) -> T { value }
+
+fn checked_owned_sum(values: List<u8>) -> u8 ! Error {
+    var sum := 0u8;
+    loop i in 0u32..values.len() {
+        let value := try values.get(i) else { return Err(Error { code: 1 }); };
+        sum = try sum.checked_add(value) else { return Err(Error { code: 2 }); };
+    }
+    Ok(sum)
+}
+
+test fn generic_owner_checked_sum() {
+    var small: List<u8> = [];
+    small.push(40);
+    small.push(2);
+    let moved := transfer_owner(small);
+    assert(match checked_owned_sum(moved) { Ok(value) => value == 42, Err(_) => false });
+
+    var large: List<u8> = [];
+    large.push(255);
+    large.push(1);
+    assert(match checked_owned_sum(transfer_owner(large)) {
+        Err(error) => error.code == 2,
+        Ok(_) => false,
+    });
+}
