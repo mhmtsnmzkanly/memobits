@@ -17,6 +17,11 @@ exercise local HTTP, OPFS, safe HTML, CSS, SVG, VP8 encoding and local
 WebRTC. The same runner checks simulated geolocation and WebAuthn registration
 and authentication with a Chromium virtual authenticator. Run them with `node crates/memobits-runner/web/platform/check-advanced.cjs`.
 
+Run `node crates/memobits-runner/web/platform/advanced-audit.cjs` for the
+local signalling, credential routing, simulated device cleanup and job
+lifecycle checks. The [physical device checklist](advanced-hardware/README.md)
+covers manual tests with real hardware.
+
 ## Policy and operations
 
 | Grant | Operations | Limits and requirements |
