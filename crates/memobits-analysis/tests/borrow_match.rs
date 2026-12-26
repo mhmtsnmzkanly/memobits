@@ -368,3 +368,29 @@ fn borrowing_match_binds_list_payloads_as_borrowed_references() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn borrowed_nested_boxes_match_through_reference_expressions() {
+    accepted(
+        "let x := Box(Box(make(1))); \
+         match x.borrow() { Shape::Rect(w, h) => w + h, _ => 0 }",
+    );
+    accepted(
+        "var x := Box(Box(make(1))); \
+         match x.share() { Shape::Rect(w, h) => w + h, _ => 0 }",
+    );
+    accepted(
+        "let x := Box(Box(make(1))); let r := x.borrow(); \
+         match r { Shape::Rect(w, h) => w + h, _ => 0 }",
+    );
+}
+
+#[test]
+fn nested_box_payload_loan_blocks_replacement() {
+    rejected(
+        "var x := Box(Box(make(1))); \
+         match x.borrow() { Shape::Poly(p, _) => { x = Box(Box(make(2))); p.x }, _ => 0 }",
+        "BE005",
+        "borrowed",
+    );
+}

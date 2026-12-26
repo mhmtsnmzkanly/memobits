@@ -143,7 +143,19 @@ impl<'a> Builder<'a> {
                 || (matches!(scrutinee.kind, ExprKind::Path(_))
                     && matches!(scrutinee_ty, Some(Type::Enum(_))))
             {
-                let (root, mut projections) = self.lower_place(scrutinee)?;
+                // A reference-producing call or block is already a place
+                // handle. Evaluate it once before addressing its boxed value.
+                let (root, mut projections) =
+                    if matches!(self.ty(scrutinee), Some(Type::Reference { .. }))
+                        && !matches!(
+                            scrutinee.kind,
+                            ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Field { .. }
+                        )
+                    {
+                        (self.lower_expr(scrutinee)?, Vec::new())
+                    } else {
+                        self.lower_place(scrutinee)?
+                    };
                 for _ in 0..depth {
                     projections.push(Projection::Deref);
                 }

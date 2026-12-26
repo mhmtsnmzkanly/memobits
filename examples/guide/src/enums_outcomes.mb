@@ -1404,3 +1404,11 @@ test fn optional_owner_destinations() {
 pub extend ErrorStage {
     pub fn initial() -> ErrorStage { ErrorStage::Queued }
 }
+
+// A borrowed match can inspect through nested boxes without moving the owner.
+test fn match_borrowed_nested_boxes() {
+    let value := Box(Box(Some(42u32)));
+    let result := match value.borrow() { Some(n) => n, None => 0 };
+    assert(result == 42);
+    assert((match value.borrow() { Some(n) => n, None => 0 }) == 42);
+}
