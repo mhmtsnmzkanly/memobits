@@ -1,14 +1,28 @@
 fn main() -> i32 {
     var queue: Queue<string> = Queue::with_capacity(2730);
     let capacity := queue.capacity();
-    loop i in 0u32..capacity { queue.enqueue("x"); }
+    queue.enqueue("first");
+    queue.enqueue("second");
+    loop i in 2u32..capacity { queue.enqueue("x"); }
+    assert(!queue.try_reserve(1));
+    assert(queue.capacity() == capacity);
+    assert(queue.len() == capacity);
     loop i in 0u32..16384u32 {
         match queue.try_enqueue("keep".concat(" me")) {
             Some(value) => assert(value.starts_with("keep me")),
             None => assert(false),
         }
     }
+    let refused := try queue.try_enqueue("keep".concat(" me")) else { return -1; };
+    assert(queue.capacity() == capacity);
     assert(queue.len() == capacity);
-    match queue.dequeue() { Some(value) => assert(value.starts_with("x")), None => assert(false) }
+    match queue.dequeue() { Some(value) => assert(value.starts_with("first")), None => assert(false) }
+    assert(queue.try_enqueue(refused).is_none());
+    match queue.dequeue() { Some(value) => assert(value.starts_with("second")), None => assert(false) }
+    loop i in 2u32..capacity {
+        match queue.dequeue() { Some(value) => assert(value.starts_with("x")), None => assert(false) }
+    }
+    match queue.dequeue() { Some(value) => assert(value.starts_with("keep me")), None => assert(false) }
+    assert(queue.dequeue().is_none());
     42
 }
