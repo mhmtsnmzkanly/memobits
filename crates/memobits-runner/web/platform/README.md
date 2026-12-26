@@ -50,6 +50,9 @@ Use the dedicated modules for operations outside the typed subset. They
 also expose integer IDs, options and raw event tags. Declaring an ID in a
 guest never grants authority over the associated resource.
 
+See [Advanced browser services](advanced.md) for optional browser capabilities,
+policy, job workers and verification.
+
 ## How to handle an event
 
 The host invokes `main() -> i32` once at startup and again for each event.

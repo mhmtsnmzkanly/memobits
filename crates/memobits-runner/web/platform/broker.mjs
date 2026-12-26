@@ -4,6 +4,7 @@ import * as graphics from "./graphics.mjs";
 import * as system from "./system.mjs";
 import * as gpu from "./gpu.mjs";
 import * as advanced from "./advanced.mjs";
+import {install as installAudio} from "./audio.mjs";
 const MAX = 1048576;
 const i32 = (n) => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
 function payload(text, bytes) {
@@ -92,6 +93,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
         system.install(ctx),
         gpu.install(ctx),
         advanced.install(ctx),
+        installAudio(ctx),
     ];
     function command(req = {}) {
         let id = 0;
@@ -101,7 +103,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
             if (closed) throw 1;
             if (!i32(op) || !Array.isArray(args) || args.length !== 6 || !args.every(i32)) throw 2;
             payload(text, bytes);
-            const index = op >= 500 && op < 600 ? 4 : op >= 600 && op < 700 ? 5 : Math.floor(op / 100);
+            const index = op >= 700 && op < 710 ? 6 : op >= 500 && op < 600 ? 4 : op >= 600 && op < 700 ? 5 : Math.floor(op / 100);
             if (index < 0 || index >= modules.length) throw 2;
             return modules[index].command(op, args, text, bytes);
         } catch (error) {

@@ -636,6 +636,18 @@ export function install(ctx) {
             ctx.release(id);
             return 0;
         }
+        if (op === 514) {
+            const r = get(id,"texture"), s = r.device;
+            const firstRow = integer(a,0,r.height-1), rows = integer(b,1,r.height-firstRow);
+            if (!(bytes instanceof Uint8Array) || bytes.length !== r.width * rows * 4) invalid();
+            if (s.backend) submit(s,id,()=>s.deviceGPU.queue.writeTexture(
+                {texture:r.obj,origin:{x:0,y:firstRow,z:0}},bytes,{bytesPerRow:r.width*4},[r.width,rows]));
+            else {
+                s.gl.bindTexture(s.gl.TEXTURE_2D,r.obj);
+                s.gl.texSubImage2D(s.gl.TEXTURE_2D,0,0,firstRow,r.width,rows,s.gl.RGBA,s.gl.UNSIGNED_BYTE,bytes);
+            }
+            return 0;
+        }
         if (op === 511) {
             const r = get(id, "texture"),
                 s = r.device;

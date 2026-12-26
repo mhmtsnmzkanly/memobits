@@ -78,6 +78,8 @@ void main() { color=tint*texture(image,vec2(0.5)); }`,
             check("uniform buffer", send(501, [4, 1, 3, 16]) === 0);
             send(502, [4, 0], "", floats([1, 1, 1, 1]));
             check("texture", send(503, [5, 1, 1, 1], "", new Uint8Array([255, 0, 0, 255])) === 0);
+            check("texture row upload", send(514, [5, 0, 1], "", new Uint8Array([255,0,0,255])) === 0);
+            check("texture row bounds", send(514, [5, 1, 1], "", new Uint8Array(4)) === -2);
             check("sampler", send(504, [6, 1, 0]) === 0);
             check("pipeline", send(505, [7, 1, 3], "mesh") === 0);
             check(

@@ -49,7 +49,7 @@ pub fn close_screen(handle: i32) { wire::send(673, handle, 0, 0, 0, 0, 0, ""); }
 pub fn rtc_echo(request: i32, value: borrow string) { wire::send(674, request, 0, 0, 0, 0, 0, value); }
 
 pub fn job(request: i32, program: i32, input: borrow string) {
-    wire::send(680, request, program, 0, 0, 0, input);
+    wire::send(680, request, program, 0, 0, 0, 0, input);
 }
 
 pub fn register(request: i32, challenge: i32) {
@@ -59,3 +59,19 @@ pub fn register(request: i32, challenge: i32) {
 pub fn rtc_exchange(request: i32, route: i32, value: borrow string) {
     wire::send(675, request, route, 0, 0, 0, 0, value);
 }
+
+pub fn html(id: i32, parent: i32, tag: i32, value: borrow string) {
+    wire::send(643, id, parent, tag, 0, 0, 0, value);
+}
+pub fn html_text(id: i32, value: borrow string) { wire::send(644, id, 0, 0, 0, 0, 0, value); }
+pub fn css(id: i32, property: i32, value: i32) { wire::send(645, id, property, value, 0, 0, 0, ""); }
+
+pub fn refresh(request: i32, route: i32) { wire::send(690, request, route, 0, 0, 0, 0, ""); }
+pub fn cached(request: i32, route: i32) { wire::send(691, request, route, 0, 0, 0, 0, ""); }
+pub fn clear_cached(request: i32, route: i32) { wire::send(692, request, route, 0, 0, 0, 0, ""); }
+
+pub fn release(id: i32) { wire::send(646, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn subscribe(request: i32, route: i32) { wire::send(693, request, route, 0, 0, 0, 0, ""); }
+pub fn unsubscribe(request: i32, route: i32) { wire::send(694, request, route, 0, 0, 0, 0, ""); }
+pub fn push_message(request: i32, route: i32) { wire::send(695, request, route, 0, 0, 0, 0, ""); }

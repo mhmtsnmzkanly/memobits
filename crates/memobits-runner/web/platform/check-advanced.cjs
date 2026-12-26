@@ -15,6 +15,11 @@ const server=http.createServer((req,res)=>{
         const page=await browser.newPage();
         await page.goto("http://127.0.0.1:"+server.address().port+"/test.html");
         await require("./advanced.cjs")({page,assert});
+        await require("./location.cjs")({page,assert});
+        const authPage=await browser.newPage();
+        await authPage.goto("http://localhost:"+server.address().port+"/test.html");
+        try { await require("./webauthn.cjs")({page:authPage,assert}); }
+        finally { await authPage.close(); }
         console.log("advanced Chromium checks passed");
     } finally {await browser.close(); server.close();}
 })().catch(e=>{console.error(e); server.close(); process.exitCode=1;});

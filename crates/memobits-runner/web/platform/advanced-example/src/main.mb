@@ -7,6 +7,8 @@ fn main() -> i32 {
         ui::button(1, 0, "Save");
         ui::on_click(1);
         ui::text(2, 0, "Ready");
+        ui::button(3, 0, "Count");
+        ui::on_click(3);
     }
     if wire::kind() == 10 && wire::id() == 1 {
         advanced::write(10, advanced::file(1), "Hello from Memobits");
@@ -18,6 +20,15 @@ fn main() -> i32 {
         match wire::event_text() {
             Ok(value) => { ui::update(2, value.borrow()); }
             Err(_) => { ui::update(2, "Read failed"); }
+        }
+    }
+    if wire::kind() == 10 && wire::id() == 3 {
+        advanced::job(12, 1, "Hello");
+    }
+    if wire::kind() == 2 && wire::id() == 12 {
+        match wire::event_text() {
+            Ok(value) => { ui::update(2, value.borrow()); }
+            Err(_) => { ui::update(2, "Job failed"); }
         }
     }
     if wire::kind() == 3 { ui::update(2, "Operation denied"); }

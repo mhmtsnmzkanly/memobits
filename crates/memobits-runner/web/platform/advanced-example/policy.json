@@ -1,5 +1,6 @@
 {
   "title": "Browser file example",
-  "grants": ["ui", "advanced.files"],
+  "grants": ["ui", "advanced.files", "advanced.jobs"],
+  "jobs": {"1": "count.mb"},
   "advanced": {"namespace": "example", "files": {"1": "note"}}
 }

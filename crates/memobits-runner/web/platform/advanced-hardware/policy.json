@@ -1,0 +1,11 @@
+{
+  "title": "Advanced device diagnostics",
+  "grants": ["ui","canvas","advanced.location","advanced.gamepad","advanced.devices","advanced.screen"],
+  "advanced": {
+    "devices": {
+      "1": {"kind":"serial","filters":[{"usbVendorId":65535}],"baudRate":9600},
+      "2": {"kind":"usb","filters":[{"vendorId":65535}],"interfaceNumber":0,"endpointNumber":1},
+      "3": {"kind":"bluetooth","service":"battery_service","characteristic":"battery_level"}
+    }
+  }
+}

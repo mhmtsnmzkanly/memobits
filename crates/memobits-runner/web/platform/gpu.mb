@@ -138,3 +138,8 @@ pub const Ready: i32 = 40;
 pub const Failed: i32 = 41;
 pub const Readback: i32 = 60;
 pub const Flushed: i32 = 61;
+
+// Start a binary row upload, append exactly width * rows * 4 bytes, then end it.
+pub fn texture_rows(texture: i32, first_row: i32, rows: i32) {
+    wire::binary_begin(514, texture, first_row, rows, 0, 0, 0);
+}
