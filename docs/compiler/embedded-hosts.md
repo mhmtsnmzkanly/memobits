@@ -112,6 +112,8 @@ new static resources nor this alias changes the artifact format.
 
 ## Host boundary
 
+For a trusted, stateful UI and asynchronous services, see [browser applications](browser-applications.md). The table below covers the general-purpose adapters.
+
 | Service | Native CLI | Browser and Worker |
 | --- | --- | --- |
 | Startup | Header requirements intersect with explicit grants. | Trusted descriptor, SHA-256, explicit allow list and actual providers. |

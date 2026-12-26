@@ -445,6 +445,8 @@ calls return a permission error when no registry was supplied. Check
 [reporter](../../examples/topics/optional-console/README.md) and the
 [Rust SDK](../../crates/memobits-runner/README.md).
 
+The [browser example](../compiler/browser-applications.md) uses required custom imports to submit UI commands and asynchronous requests. Its adapter dispatches completion events through the existing entry on the same instance.
+
 ### Clocks and randomness
 
 Request the services you use under `[host.cli]`. For example, set

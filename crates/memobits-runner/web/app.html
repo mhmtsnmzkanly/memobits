@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser services · Memobits</title>
+<style>
+:root { color-scheme: light; font: 17px/1.5 system-ui, sans-serif; color: #172b3d; background: #f1f5f7; }
+body { max-width: 50rem; margin: clamp(1rem, 5vw, 4rem) auto; padding: 0 1rem; }
+header { border-bottom: 3px solid #2468ac; padding-bottom: 1rem; }
+h1 { font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.1; margin: .25rem 0; }
+.kicker { color: #315978; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; font-size: .8rem; }
+main { background: white; border: 1px solid #c7d6df; border-radius: 1rem; padding: 1.5rem; margin-top: 1.5rem; }
+#app { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+button { background: #174e80; color: white; border: 0; border-radius: .5rem; padding: .75rem 1.25rem; font: inherit; cursor: pointer; }
+button:focus-visible { outline: 3px solid #d17a00; outline-offset: 3px; }
+canvas { display: block; border: 1px solid #9ab0be; border-radius: .25rem; }
+output { display: block; color: #9a3412; }
+</style>
+<header>
+  <div class="kicker">Memobits · Browser host</div>
+  <h1>Browser services</h1>
+  <p>Read a local response and save it in this browser. The application also draws a red rectangle in Canvas 2D and a red triangle on a green WebGL surface.</p>
+</header>
+<main>
+  <h2>Live application</h2>
+  <div id="app" aria-live="polite" aria-label="Application controls and graphics"></div>
+  <output id="error" role="status"></output>
+</main>
+<script type="module">
+import {startWebApp} from "./web-services.mjs";
+const error = document.querySelector("#error");
+try {
+    const [bytes, descriptor] = await Promise.all([
+        fetch("./app.wasm").then(r => r.arrayBuffer()),
+        fetch("./app.web.json").then(r => r.json()),
+    ]);
+    const app = await startWebApp(bytes, descriptor, document.querySelector("#app"), {
+        grants: ["dom", "canvas", "webgl", "network", "storage"],
+        endpoints: {1: "./app-data.txt"},
+        storage: {namespace: "example", keys: [1]},
+    }, {worker: !new URL(location.href).searchParams.has("main"), onError: e => { error.value = e.message; }});
+    window.addEventListener("pagehide", () => app.close(), {once: true});
+} catch (e) { error.value = e.message; }
+</script>
+</html>

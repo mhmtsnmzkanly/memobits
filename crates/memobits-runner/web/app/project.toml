@@ -1,0 +1,34 @@
+[package]
+name = "web-app"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+permissions.required = ["custom"]
+
+[host.cli.custom]
+event_kind = { params = [], result = "i32" }
+event_id = { params = [], result = "i32" }
+event_status = { params = [], result = "i32" }
+event_len = { params = [], result = "i32" }
+event_byte = { params = ["i32"], result = "i32" }
+text_reset = { params = [], result = "unit" }
+text_byte = { params = ["i32"], result = "unit" }
+button = { params = ["i32", "i32"], result = "unit" }
+label = { params = ["i32", "i32"], result = "unit" }
+canvas = { params = ["i32", "i32", "i32", "i32"], result = "unit" }
+gl_canvas = { params = ["i32", "i32", "i32", "i32"], result = "unit" }
+set_text = { params = ["i32"], result = "unit" }
+set_color = { params = ["i32"], result = "unit" }
+set_background = { params = ["i32"], result = "unit" }
+set_font_size = { params = ["i32", "i32"], result = "unit" }
+listen = { params = ["i32"], result = "unit" }
+draw_color = { params = ["i32"], result = "unit" }
+rect = { params = ["i32", "i32", "i32", "i32", "i32"], result = "unit" }
+gl_clear = { params = ["i32", "i32"], result = "unit" }
+release = { params = ["i32"], result = "unit" }
+fetch_start = { params = ["i32", "i32"], result = "unit" }
+store_put = { params = ["i32", "i32"], result = "unit" }
+store_get = { params = ["i32", "i32"], result = "unit" }
+store_delete = { params = ["i32", "i32"], result = "unit" }
+gl_triangle = { params = ["i32", "i32", "i32", "i32", "i32", "i32", "i32", "i32"], result = "unit" }

@@ -1,5 +1,7 @@
 # Browser host
 
+For a [browser application](../../../docs/compiler/browser-applications.md) with a button, Canvas 2D, WebGL, fetch and IndexedDB, open `app.html` after building. The [guest](app/src/main.mb) uses the same bytes in page and Worker modes.
+
 For the shared native and browser contract, capability boundaries and
 acceptance procedure, see [Embedded hosts](../../../docs/compiler/embedded-hosts.md).
 

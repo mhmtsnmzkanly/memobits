@@ -1,3 +1,7 @@
+// Browser applications use the trusted custom callbacks in
+// crates/memobits-runner/web/app. Their DOM, graphics, network and storage
+// behavior requires a browser host and cannot run through the CLI alone.
+// See docs/compiler/browser-applications.md for setup and limits.
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.

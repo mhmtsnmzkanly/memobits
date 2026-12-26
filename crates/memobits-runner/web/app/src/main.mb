@@ -1,0 +1,47 @@
+// One bounded step per browser event. Handles are stable guest-chosen IDs.
+use web;
+use web::{Node, GlColor};
+
+fn main() -> i32 {
+    match web::event_kind() {
+        Start => {
+            let button := web::button(1, 0);
+            button.text("Read and save");
+            button.listen();
+            let title := web::label(2, 0);
+            title.text("Ready");
+            title.color("#2468ac");
+            title.font_size(24);
+            let canvas := web::canvas(3, 0, 100, 60);
+            canvas.color("#ff0000");
+            canvas.rect(0, 0, 50, 40);
+            let gl := web::gl_canvas(4, 0, 32, 32);
+            gl.clear(GlColor::Green);
+            gl.triangle(0, 0, 32, 0, 0, 32, GlColor::Red);
+        }
+        Click => {
+            if web::event_id() == 1 {
+                let title := Node { id: 2 };
+                title.text("Loading");
+                title.background("#eeeeee");
+                web::fetch(10, 1);
+            }
+        }
+        Complete => {
+            let title := Node { id: 2 };
+            match web::status() {
+                Ok => {
+                    if web::event_id() == 10 { web::put_event(11, 1); }
+                    if web::event_id() == 11 { web::get(12, 1); }
+                    if web::event_id() == 12 {
+                        title.event_text();
+                        title.color("#008800");
+                    }
+                }
+                _ => { title.text("Request failed"); }
+            }
+        }
+        Failure => { return 1; }
+    }
+    42
+}

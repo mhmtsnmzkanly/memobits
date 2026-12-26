@@ -1,0 +1,152 @@
+// Typed facade for the trusted browser service imports. Handles are chosen by
+// the guest (1..64), unique until released. Parent 0 is the application root.
+use host::cli::custom;
+
+pub type Node { pub id: i32 }
+
+pub extend Node {
+    pub fn text(borrow self, value: borrow string) {
+        send_text(value);
+        custom::set_text(self.id);
+    }
+    pub fn color(borrow self, value: borrow string) {
+        send_text(value);
+        custom::set_color(self.id);
+    }
+    pub fn background(borrow self, value: borrow string) {
+        send_text(value);
+        custom::set_background(self.id);
+    }
+    pub fn font_size(borrow self, pixels: i32) { custom::set_font_size(self.id, pixels); }
+    pub fn listen(borrow self) { custom::listen(self.id); }
+    pub fn release(self) { custom::release(self.id); }
+    pub fn event_text(borrow self) {
+        send_event_text();
+        custom::set_text(self.id);
+    }
+}
+
+pub type Canvas { pub id: i32 }
+
+pub extend Canvas {
+    pub fn color(borrow self, value: borrow string) {
+        send_text(value);
+        custom::draw_color(self.id);
+    }
+    pub fn rect(borrow self, x: i32, y: i32, width: i32, height: i32) {
+        custom::rect(self.id, x, y, width, height);
+    }
+    pub fn release(self) { custom::release(self.id); }
+}
+
+pub type GlCanvas { pub id: i32 }
+
+pub extend GlCanvas {
+    pub fn clear(borrow self, color: GlColor) { custom::gl_clear(self.id, color_code(color)); }
+    pub fn triangle(
+        borrow self,
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        x3: i32,
+        y3: i32,
+        color: GlColor,
+    ) {
+        custom::gl_triangle(self.id, x1, y1, x2, y2, x3, y3, color_code(color));
+    }
+    pub fn release(self) { custom::release(self.id); }
+}
+
+pub type GlColor = enum [Black, Red, Green, Blue, White];
+
+fn color_code(color: GlColor) -> i32 {
+    match color { Black => 0, Red => 1, Green => 2, Blue => 3, White => 4 }
+}
+
+pub fn button(id: i32, parent: i32) -> Node {
+    custom::button(id, parent);
+    Node { id: id }
+}
+
+pub fn label(id: i32, parent: i32) -> Node {
+    custom::label(id, parent);
+    Node { id: id }
+}
+
+pub fn canvas(id: i32, parent: i32, width: i32, height: i32) -> Canvas {
+    custom::canvas(id, parent, width, height);
+    Canvas { id: id }
+}
+
+pub fn gl_canvas(id: i32, parent: i32, width: i32, height: i32) -> GlCanvas {
+    custom::gl_canvas(id, parent, width, height);
+    GlCanvas { id: id }
+}
+
+pub type EventKind = enum [Start, Click, Complete, Failure];
+pub type Status = enum [Ok, Denied, Invalid, Failed, Limited, Missing];
+
+pub fn event_kind() -> EventKind {
+    let k := custom::event_kind();
+    if k == 1 { return Click; }
+    if k == 2 { return Complete; }
+    if k == 3 { return Failure; }
+    Start
+}
+
+pub fn event_id() -> i32 { custom::event_id() }
+
+pub fn status() -> Status {
+    let s := custom::event_status();
+    if s == 1 { return Denied; }
+    if s == 2 { return Invalid; }
+    if s == 3 { return Failed; }
+    if s == 4 { return Limited; }
+    if s == 5 { return Missing; }
+    Ok
+}
+
+pub fn fetch(request: i32, endpoint: i32) { custom::fetch_start(request, endpoint); }
+
+pub fn put(request: i32, key: i32, value: borrow string) {
+    send_text(value);
+    custom::store_put(request, key);
+}
+
+pub fn put_event(request: i32, key: i32) {
+    send_event_text();
+    custom::store_put(request, key);
+}
+
+pub fn get(request: i32, key: i32) { custom::store_get(request, key); }
+pub fn delete(request: i32, key: i32) { custom::store_delete(request, key); }
+
+fn send_text(value: borrow string) {
+    custom::text_reset();
+    var i := 0u32;
+    loop if i < value.len() {
+        match value.byte_at(i) {
+            Some(b) => { custom::text_byte(b as i32); }
+            None => { return; }
+        }
+        i = i + 1u32;
+    }
+}
+
+fn send_event_text() {
+    custom::text_reset();
+    var i := 0;
+    loop if i < custom::event_len() {
+        custom::text_byte(custom::event_byte(i));
+        i = i + 1;
+    }
+}
+
+pub fn event_len() -> i32 { custom::event_len() }
+
+pub fn event_byte(index: i32) -> u8? {
+    let b := custom::event_byte(index);
+    if b < 0 || b > 255 { return None; }
+    Some(b as u8)
+}
