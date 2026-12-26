@@ -1,5 +1,5 @@
 // Trusted build descriptor and trusted, bounded guests only.
-export async function createHost(bytes, descriptor, {allow = [], write, custom, writableRegions = []} = {}) {
+export async function createHost(bytes, descriptor, {allow = [], write, writeByte, custom, writableRegions = []} = {}) {
     const regions = writableRegions.map(({offset, length}) => {
         if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
             offset < 0 || length < 0 || !Number.isSafeInteger(offset + length)) {
@@ -20,9 +20,17 @@ export async function createHost(bytes, descriptor, {allow = [], write, custom, 
     const origin = performance.now();
     const providers = {
         console: {
-            write_i32: value => write(`Host i32: ${value}\n`),
+            write_i32: value => {
+                if (typeof write !== "function") throw Error("missing text output");
+                write(`Host i32: ${value}\n`);
+            },
+            ...(typeof writeByte === "function" ? {write_byte(value) {
+                if (!Number.isInteger(value) || value < 0 || value > 255) throw RangeError("invalid byte");
+                writeByte(value);
+            }} : {}),
             write_scalar(value) {
                 if (value >= 0xd800 && value <= 0xdfff) throw Error("invalid scalar");
+                if (typeof write !== "function") throw Error("missing text output");
                 write(String.fromCodePoint(value));
             },
             flush(stream) {
@@ -44,7 +52,7 @@ export async function createHost(bytes, descriptor, {allow = [], write, custom, 
         }
         providers.custom = callbacks;
     }
-    if (typeof write !== "function") grants.delete("console");
+    if (typeof write !== "function" && typeof writeByte !== "function") grants.delete("console");
     for (const name of required) {
         if (!Object.hasOwn(providers, name) || !grants.has(name)) throw Error(`missing ${name}`);
     }

@@ -9,4 +9,4 @@ for guest in pulse keys; do
     target/debug/mb build --core --project "$web/$guest/project.toml" --output "$out/$guest.wasm"
     target/debug/examples/web_descriptor "$out/$guest.wasm" > "$out/$guest.web.json"
 done
-cp "$web/host.mjs" "$web/index.html" "$web/keys.html" "$web/keys.mjs" "$out/"
+cp "$web"/isolated*.mjs "$web/host.mjs" "$web/index.html" "$web/keys.html" "$web/keys.mjs" "$out/"

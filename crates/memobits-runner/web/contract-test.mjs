@@ -76,5 +76,26 @@ export async function contractTest() {
     const trapped = await createHost(trapping.bytes, trapping.descriptor);
     await rejects(() => trapped.call("main"), "unreachable");
     await rejects(() => trapped.call("main"), "closed");
+    const str = s => [s.length, ...new TextEncoder().encode(s)];
+    const section = (id, data) => [id, data.length, ...data];
+    const binary = new Uint8Array([0,97,115,109,1,0,0,0,
+        ...section(1, [2,0x60,0,1,0x7f,0x60,1,0x7f,0]),
+        ...section(2, [1,...str("memobits:console"),...str("write_byte"),0,1]),
+        ...section(3, [1,0]), ...section(7, [1,...str("main"),0,1]),
+        ...section(10, [1,8,0,0x41,0x7f,0x10,0,0x41,42,0x0b])]);
+    // The signed LEB above represents -1 and must be rejected as an unsigned byte.
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", binary));
+    const binaryDescriptor = {sha256: Array.from(digest, n => n.toString(16).padStart(2, "0")).join(""),
+        required: ["console"], optional: []};
+    const invalidByte = await createHost(binary, binaryDescriptor, {allow:["console"], writeByte() {}});
+    await rejects(() => invalidByte.call("main"), "invalid byte");
+    binary[binary.length - 6] = 63;
+    const validDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", binary));
+    const validDescriptor = {...binaryDescriptor, sha256: Array.from(validDigest, n => n.toString(16).padStart(2, "0")).join("")};
+    const received = [];
+    const byteHost = await createHost(binary, validDescriptor, {allow:["console"], writeByte: value => received.push(value)});
+    check(byteHost.call("main") === 42 && received[0] === 63, "binary console output");
+    byteHost.close();
+    await rejects(() => createHost(binary, validDescriptor, {allow:["console"], write() {}}), "unsupported operation");
     return checks;
 }

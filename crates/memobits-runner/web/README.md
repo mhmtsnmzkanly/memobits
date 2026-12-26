@@ -70,7 +70,7 @@ nonterminal queries. Elapsed time starts at launch. Converting the browser
 clock to nanoseconds preserves the unit, with no guarantee of nanosecond
 precision. Unsupported imports fail before instantiation.
 
-## Browser limits
+## Synchronous browser limits
 
 Use trusted, bounded, dependency-free core Wasm applications with a
 zero-argument `main::main` returning a plain i32. The SDK reuses
@@ -189,3 +189,76 @@ For a negative capability test, replace the result argument with
 `deny:env` and supply a descriptor requiring `env`. The probe checks the
 specific startup error in both contexts. The [acceptance script](../../../docs/compiler/tools/embedded_hosts.py)
 builds such a native guest and tests its grant and denial paths.
+
+## Isolated execution
+
+For a single potentially faulty Core module, use the one-shot worker API.
+
+```js
+import {runIsolated} from "./isolated.mjs";
+
+const controller = new AbortController();
+const {result, output} = await runIsolated(bytes, descriptor, {
+    allow: ["console"],
+    signal: controller.signal,
+    timeoutMs: 2000,
+    moduleBytes: 4 * 1024 * 1024,
+    memoryPages: 256,
+    outputBytes: 65536,
+});
+```
+
+The deadline includes worker startup, compilation and execution. Cancellation,
+timeout, traps and protocol errors terminate the worker and reject the promise.
+Each invocation creates a fresh instance and returns a signed i32 and UTF-8
+text output. The descriptor must come from a trusted build. Grants are explicit.
+Custom callbacks, binary output, guest memory access and persistent instances
+are unavailable through this API.
+
+The worker checks the module size and requires at most one declared,
+unshared 32-bit memory with an explicit maximum within the page budget.
+Imported memories and tables, and declared tables, are rejected. Growth beyond
+the declared maximum follows Wasm semantics and returns -1. The worker limits
+text output in UTF-8 bytes. This provides a termination boundary and limits
+linear memory. Browser engine compilation and other engine allocations have
+no hard process memory quota. Browser scheduling can delay timeout delivery.
+Use process isolation for strict operating-system resource limits.
+
+Run the Chromium checks with Playwright on the Node module path.
+
+```sh
+node crates/memobits-runner/web/isolated-test.cjs
+```
+
+The isolated ABI requires `main: () -> i32`. It accepts scalar function
+types and the following imports with their exact signatures.
+
+| Import module | Function | Signature |
+| --- | --- | --- |
+| memobits:console | write_i32, write_scalar, flush | (i32) → () |
+| memobits:console | is_terminal | (i32) → i32 |
+| memobits:console | console_granted | () → i32 |
+| memobits:wall | unix_ms | () → i64 |
+| memobits:monotonic | elapsed_ns | () → i64 |
+| memobits:random | next_u32 | () → i32 |
+| memobits:wall, memobits:monotonic, memobits:random | granted | () → i32 |
+
+Run the isolated checks against an additional trusted artifact with
+
+```sh
+node crates/memobits-runner/web/isolated-test.cjs app.wasm app.web.json 42
+```
+
+## Binary console output
+
+The trusted SDK accepts an optional `writeByte` callback for
+`memobits:console.write_byte`. Grant `console` explicitly and supply the
+callback to receive integers in the range 0–255. Text output still requires
+`write`. Bulk writes from guest memory are unsupported.
+
+The PNG acceptance harness captures bytes on the page and in a module worker,
+checks their SHA-256 digest and decodes the image in Chromium.
+
+```sh
+node crates/memobits-runner/web/verify-png.cjs app.wasm app.web.json EXPECTED_PNG_SHA256
+```

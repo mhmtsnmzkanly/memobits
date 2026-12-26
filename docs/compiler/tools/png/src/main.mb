@@ -1,0 +1,10 @@
+fn main() -> i32 {
+    let image := embed_bytes("assets/pixel.png");
+    let view := EmbeddedByteView::all(image);
+    var buffer: array<u8, 69> = [0; 69];
+    if !view.copy_to(image, buffer.share(), 0) { return 1; }
+    loop index in 0..view.len() {
+        host::cli::io::write_byte(buffer[index] as u32);
+    }
+    0
+}

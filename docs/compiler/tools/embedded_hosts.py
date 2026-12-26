@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import os
 import argparse
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-BIN = ROOT / "target/debug"
+BIN = Path(os.environ.get("MB_BIN_DIR", ROOT / "target/debug")).resolve()
 WEB = ROOT / "crates/memobits-runner/web"
 MB = BIN / "mb"
 
@@ -45,12 +46,37 @@ def memory_limits(module):
 
 
 def verify(name, expected, folder):
-    project = folder / name
+    project = folder / "examples/apps" / name
     shutil.copytree(ROOT / "examples/apps" / name, project,
                     ignore=shutil.ignore_patterns("target"))
     source = ["--project", project / "project.toml"]
     result = f"Result: i32({expected})"
     assert run(MB, "run", *source, cwd=folder) == result
+    # Recompilation must observe changes to resource files alone.
+    assets = list((project / "assets").glob("*"))
+    if assets:
+        asset = assets[0]
+        original = asset.read_bytes()
+        if asset.suffix == ".png":
+            changed = original[:-1] + bytes([original[-1] ^ 1])
+        else:
+            changed = original.replace(b"12", b"13", 1)
+        assert changed != original
+        probe = folder / f"{name}.resource-probe.wasm"
+        try:
+            run(MB, "build", "--core", *source, "--output", probe, cwd=folder)
+            original_digest = sha256(probe.read_bytes()).digest()
+            asset.write_bytes(changed)
+            run(MB, "build", "--core", *source, "--output", probe, cwd=folder)
+            assert sha256(probe.read_bytes()).digest() != original_digest
+            changed_result = expected + (sum(changed) - sum(original) if asset.suffix == ".png" else 1)
+            assert run(MB, "run", *source, cwd=folder) == f"Result: i32({changed_result})"
+            for engine in ("wasmi", "wasmtime"):
+                assert run(MB, "run", probe, "--engine", engine, cwd=folder) == f"Result: i32({changed_result})"
+        finally:
+            asset.write_bytes(original)
+            probe.unlink(missing_ok=True)
+            probe.with_suffix(".json").unlink(missing_ok=True)
     wasm = folder / f"{name}.wasm"
     component = folder / f"{name}.component.wasm"
     run(MB, "build", "--core", *source, "--output", wasm, cwd=folder)
@@ -68,6 +94,8 @@ def verify(name, expected, folder):
         else:
             assert sum(json.loads(content).values()) == expected
     shutil.rmtree(project)
+    if name == "embedded-config":
+        shutil.rmtree(folder / "crates/memobits-core/portable")
     descriptor = folder / f"{name}.web.json"
     descriptor.write_text(run(BIN / "examples/web_descriptor", wasm, cwd=folder))
     assert json.loads(descriptor.read_text()) == dict(sha256=digest, required=[], optional=[])
@@ -79,6 +107,55 @@ def verify(name, expected, folder):
     assert browser["sha256"] == sha256(wasm.read_bytes()).hexdigest() == digest
     browser.update(artifact=wasm.name, inputs=inputs, size=len(module),
                    pages=memory_limits(module))
+    return browser
+
+
+def verify_png(folder):
+    project = folder / "docs/compiler/tools/png"
+    shutil.copytree(ROOT / "docs/compiler/tools/png", project,
+                    ignore=shutil.ignore_patterns("target", "assets"))
+    asset = project / "assets/pixel.png"
+    asset.parent.mkdir()
+    original = (ROOT / "examples/apps/embedded-image/assets/pixel.png").read_bytes()
+    asset.write_bytes(original)
+    source = ["--project", project / "project.toml"]
+    denied = subprocess.run([MB, "run", *source, "--exit-code"], cwd=folder,
+                            capture_output=True, timeout=120)
+    assert denied.returncode and b"missing required capability 'console'" in denied.stderr
+    def output(*args):
+        result = subprocess.run([MB, "run", *args, "--allow", "console", "--exit-code"],
+                                cwd=folder, capture_output=True, timeout=120, check=True)
+        assert not result.stderr, result.stderr
+        return result.stdout
+    assert output(*source) == original
+    changed = original[:-1] + bytes([original[-1] ^ 1])
+    probe = folder / "png-resource-probe.wasm"
+    try:
+        run(MB, "build", "--core", *source, "--output", probe, cwd=folder)
+        original_digest = sha256(probe.read_bytes()).digest()
+        asset.write_bytes(changed)
+        run(MB, "build", "--core", *source, "--output", probe, cwd=folder)
+        assert sha256(probe.read_bytes()).digest() != original_digest
+        assert output(*source) == changed
+        for engine in ("wasmi", "wasmtime"):
+            assert output(probe, "--engine", engine) == changed
+    finally:
+        asset.write_bytes(original)
+        probe.unlink(missing_ok=True)
+        probe.with_suffix(".json").unlink(missing_ok=True)
+    wasm = folder / "png-output.wasm"
+    run(MB, "build", "--core", *source, "--output", wasm, cwd=folder)
+    digest = sha256(original).hexdigest()
+    descriptor = folder / "png-output.web.json"
+    descriptor.write_text(run(BIN / "examples/web_descriptor", wasm, cwd=folder))
+    assert json.loads(descriptor.read_text())["required"] == ["console"]
+    shutil.rmtree(project)
+    for engine in ("wasmi", "wasmtime"):
+        assert output(wasm, "--engine", engine) == original
+    browser = json.loads(run("node", WEB / "verify-png.cjs", wasm, descriptor, digest, cwd=folder))
+    browser.update(artifact=wasm.name, sha256=sha256(wasm.read_bytes()).hexdigest(),
+                   inputs={"pixel.png": digest}, size=wasm.stat().st_size,
+                   pages=memory_limits(wasm.read_bytes()))
     return browser
 
 
@@ -117,9 +194,13 @@ if __name__ == "__main__":
         options.save.mkdir()
     records = []
     with tempfile.TemporaryDirectory() as temp:
+        portable = Path(temp) / "crates/memobits-core/portable"
+        shutil.copytree(ROOT / "crates/memobits-core/portable", portable,
+                        ignore=shutil.ignore_patterns("target"))
         for case, value in [("batch-summary", 42), ("embedded-config", 42),
                             ("embedded-image", 4282)]:
             records.append(verify(case, value, Path(temp)))
+        records.append(verify_png(Path(temp)))
         records.append(verify_denial(Path(temp)))
         for record in records:
             print(json.dumps(record))
