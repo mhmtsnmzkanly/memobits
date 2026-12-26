@@ -517,6 +517,15 @@ or enclosing record transport privileges.
   internal call can use `.borrow()` or `.share()` on a supported temporary
   owner or projection. The owner stays alive for the operation and is
   released afterwards, including on early exit.
+- A read-only method can query a temporary owner or a field projected
+  through a loan, as in `make_map().len()` and `h.borrow().map.len()`.
+  The receiver is evaluated once and stays alive through the call.
+  A projected receiver retains the access rights of its source. A fresh
+  owned temporary can receive a `share self` method through a scoped mutable
+  temporary. Named immutable owners and borrowed projections cannot acquire
+  exclusive access. Exclusive projections permit mutation and disjoint
+  access under the ordinary loan rules. Consuming methods transfer ownership
+  according to the ordinary move rules.
 - `.borrow()` of a primitive field, tuple slot or element is a read-only loan
   on its owner. A named mutable owner or a `share` parameter can lend a
   primitive field, tuple slot or element exclusively via `.share()` as

@@ -76,6 +76,7 @@ evaluation and is released on completion or early exit.
 | Lend a temporary owner, field or element | Use `.borrow()` or `.share()` as an immediate argument to a direct internal call. Primitive fields and elements allow only `.borrow()`. For a stored loan, an indirect call or a string view, bind the owner first (TE017). |
 | Assign to a temporary field or index | Bind the owner with `var` before assigning (TE006). |
 | Read a temporary List | Direct calls, indirect calls and block results support `len()`, `capacity()` and primitive `get(i)`. The List stays alive through index evaluation. Bind the result before lending it to an indirect call. |
+| Call a temporary or projected receiver | Read-only methods support forms such as `make_map().len()` and `h.borrow().map.len()`. Fresh owned temporaries can receive `share self` methods. Named immutable owners and borrowed projections cannot be mutated (BE005). Exclusive projections retain the source loan's access rights. |
 | Move a field | Reference-free temporary structs, tuples, nested Boxes and a temporary List index support moves such as `bag().items[i].name`. Named owners and fixed-array elements remain protected (TE022). Use whole-owner destructuring or `replace` on a mutable place. |
 
 See the [temporary owner tests](../../crates/memobits-cli/tests/f04_temporary_fields.rs),

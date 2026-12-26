@@ -31,11 +31,13 @@ covers maps, sets, queues, byte views and cursors.
 
 ## Receiver selection and lowering
 
-Inherent receiver recognition previously looked only at bare local names.
-A projected Core type could consequently be routed to a built-in String or
-List operation with the same name. Selected-call lowering also staged some
-reference operands as owned records. Receiver selection now examines the
-type of supported places, and call lowering preserves reference operands.
+The original `h.map.len()` symptom was TE017 for a String receiver.
+`h.map.try_reserve(2)` similarly reported TE017 for a mutable List receiver.
+The checker used the method name before establishing the projected receiver's
+type. The [type checker](../../crates/memobits-analysis/src/types.rs)
+now resolves inherent methods using the checked receiver type and passes that
+type to built-in checking when needed. This also avoids checking the receiver
+twice. Selected-call lowering preserves reference operands.
 
 For example, this program returns 42.
 
@@ -52,17 +54,44 @@ fn main() -> i32 {
 }
 ```
 
-The baseline reported TE017 for the String receiver of `len` and the mutable
-List receiver of `try_reserve`. The matrix also exercises explicit loans,
+The matrix also exercises explicit loans,
 including `h.map.borrow().get_or(1, 0)`, and checks rejected writes through
 borrows, immutable owners and overlapping loans.
 
-## Current limits
+## Temporary and projected receivers
 
-Bind a returned map to a local before querying it. Direct
-`make_map().len()` and `h.borrow().map.len()` are unsupported receiver forms.
-A named borrowed parameter or local supports field queries, as does borrowing
-the field itself with `h.map.borrow().len()`.
+The remaining minimal cases were `make_map().len()` and
+`h.borrow().map.len()`. The former could miss inherent-method selection
+because the place-only lookup did not recognize call results. The latter
+could report that a temporary field receiver must be an owned aggregate
+because the field checker excluded references to aggregates. The checker
+now uses the checked receiver type and admits aggregate references for
+field access. [Place lowering](../../crates/memobits-analysis/src/lower.rs)
+preserves the reference result as the projection root.
+
+Read-only calls such as `make_map().len()` keep the returned owner alive
+until the call completes, then release it. In `h.borrow().map.len()`, the
+field is accessed through the original loan. The call cannot move or mutate
+the field through that read-only loan.
+
+Fresh owned values can also receive custom `share self` methods, such as
+`make_counter().increment()`. The call uses a scoped mutable temporary.
+An immutable named owner or a borrowed projection cannot be mutated.
+An exclusive projection permits mutation and disjoint access under the
+ordinary loan rules.
+
+The receiver is evaluated once before the call. Temporary owners are
+released on completion or early exit. A temporary loan cannot be stored
+or returned, and a returned text view requires an explicit source. Bind
+the owner first when a longer-lived loan is needed. Consuming methods
+transfer ownership under the ordinary move rules. Borrowed projections
+cannot be consumed.
+
+The [Core guide checks](../../examples/guide/src/core_collections.mb) and
+[custom method checks](../../examples/guide/src/collections.mb) exercise
+temporary and projected receivers.
+The [receiver regression tests](../../crates/memobits-cli/tests/temporary_receivers.rs)
+cover rejection, evaluation and cleanup boundaries.
 
 Box field and inherent-method forwarding are covered by the
 [Box acceptance tests](../../crates/memobits-cli/tests/h4_box.rs).
