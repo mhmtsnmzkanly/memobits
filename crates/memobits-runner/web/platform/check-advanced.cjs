@@ -17,6 +17,7 @@ const server=http.createServer((req,res)=>{
         await require("./advanced.cjs")({page,assert});
         await require("./location.cjs")({page,assert});
         await require("./devices.cjs")({page,assert});
+        await require("./push.cjs")({page,assert});
         const authPage=await browser.newPage();
         await authPage.goto("http://localhost:"+server.address().port+"/test.html");
         try { await require("./webauthn.cjs")({page:authPage,assert}); }

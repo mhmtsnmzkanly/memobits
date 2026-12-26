@@ -3,7 +3,7 @@ export function install(ctx) {
     const policy = ctx.policy.advanced ?? {};
     const tasks = new Map(), inflight = new Set(), devices = new Map(), screens = new Map(), html = new Set(), svg = new Set();
     let starts = [];
-    let closed = false;
+    let closed = false, pushBusy = false;
     const enc = new TextEncoder();
     function run(id, fn) {
         if (id <= 0 || tasks.has(id)) throw 2;
@@ -513,11 +513,21 @@ export function install(ctx) {
         } else if ([693,694,695].includes(op)) {
             ctx.need("advanced.push");
             const push = ctx.policy.push;
-            if (!ctx.policy.pwa || !push || String(a) !== String(push.id) ||
-                typeof ctx.hostServices.push !== "function") throw 1;
+            if (ctx.policy.pwa !== true || !push || String(a) !== String(push.id) ||
+                (op !== 695 && typeof ctx.hostServices.push !== "function")) throw 1;
+            if (op !== 695 && pushBusy) throw 4;
             run(id, async signal => {
-                const registration = await navigator.serviceWorker?.getRegistration(new URL("./",location.href).href);
-                if (!registration?.pushManager || signal.aborted) throw 1;
+                try {
+                    return await subscriptionAction(signal);
+                } finally {
+                    if (op !== 695) pushBusy = false;
+                }
+            });
+            if (op !== 695) pushBusy = true;
+            async function subscriptionAction(signal) {
+                const appScope = new URL("./",location.href).href;
+                const registration = await navigator.serviceWorker?.getRegistration(appScope);
+                if (registration?.scope !== appScope || !registration.pushManager || signal.aborted) throw 1;
                 if (op === 695) {
                     const scope = registration.scope;
                     const cache = await caches.open("memobits-v2:"+encodeURIComponent(scope)+":push");
@@ -539,6 +549,10 @@ export function install(ctx) {
                 if (typeof push.key !== "string" || !/^[A-Za-z0-9_-]{80,100}$/.test(push.key)) throw 2;
                 const key = Uint8Array.from(atob(push.key.replace(/-/g,"+").replace(/_/g,"/")),
                     c=>c.charCodeAt(0));
+                if (existing) {
+                    const current = new Uint8Array(existing.options?.applicationServerKey ?? []);
+                    if (current.length !== key.length || current.some((v,i) => v !== key[i])) throw 1;
+                }
                 const subscription = existing ?? await registration.pushManager.subscribe({
                     userVisibleOnly:true, applicationServerKey:key});
                 try {
@@ -550,7 +564,7 @@ export function install(ctx) {
                     throw error;
                 }
                 return "";
-            });
+            }
         } else if ([690,691,692].includes(op)) {
             ctx.need("advanced.background");
             if (!ctx.policy.pwa || !Object.hasOwn(ctx.policy.background ?? {},String(a))) throw 1;
@@ -561,7 +575,7 @@ export function install(ctx) {
                 const cacheName = "memobits-v2:"+encodeURIComponent(scope.href)+":background";
                 if (op === 690) {
                     const registration = await navigator.serviceWorker.getRegistration(scope.href);
-                    if (!registration?.sync || signal.aborted) throw 1;
+                    if (registration?.scope !== scope.href || !registration.sync || signal.aborted) throw 1;
                     await registration.sync.register("memobits-refresh-"+a);
                     return "";
                 }

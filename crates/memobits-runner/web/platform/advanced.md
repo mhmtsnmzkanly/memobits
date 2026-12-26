@@ -92,7 +92,12 @@ action and subscription and must return JSON. The server must authenticate
 requests and manage subscription secrets. Public delivery requires an external
 push service. The [notice board](../../platform/bulletin/src/main.mb)
 tests the service worker with a locally injected Chromium event. Unsubscribe explicitly
-to remove a persistent subscription.
+to remove a persistent subscription. The broker checks the registration
+scope and existing application server key before reuse. At most one
+subscription change can be in flight. A failed registration rolls back a
+newly acquired subscription. The [subscription adapter test](push.cjs)
+uses a simulated PushManager, while local message delivery uses the full
+Chromium channel and a real service worker.
 
 ## Budgets and isolation
 

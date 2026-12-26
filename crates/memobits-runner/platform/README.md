@@ -13,6 +13,9 @@ until closed, aborted or failed.
 ## Run the examples
 
 Use Python 3, stable Rust and Node with Playwright and Chromium installed.
+Install both Chromium and Chromium Headless Shell for the Playwright
+version used by Node. The bulletin suite selects the full Chromium channel
+because Headless Shell exposes SyncManager but rejects registration.
 Run these commands in the workspace root on Linux. Use a fresh output path.
 The verification driver uses isolated temporary directories, loopback servers
 and a trusted fixed Python subprocess. Its two-engine checks require the
@@ -81,6 +84,18 @@ It never subscribes to a public push service. The OS may suppress a
 notification, and the browser decides when to execute background work.
 Use the [deployment requirements](../web/platform/advanced.md) for
 authentication, push registration and remote WebRTC signalling.
+
+## Portable artifact evidence
+
+The local Chromium 161.0.8219.4 run exercised both page and Worker with
+the same file used by Wasmi and Wasmtime. Hashes identify the compiled
+guest, excluding the host policy, SDK JavaScript and response fixtures.
+Rebuild the descriptor whenever the module changes.
+
+| Guest | SHA-256 | Result in all four executions |
+| --- | --- | --- |
+| Inventory | `3b9b8d742a03066fb61d9f445f4aebeb4afcce2efe348417c7a0b0b8aea5101a` | 42 |
+| CSV | `8cf7c0849b8d611cd1cb12704438fcf61af9d4c7d6a95272d093c8f05b90610c` | 160000 for 1,120,000 bytes, −2 for a malformed field, −3 for an incomplete record |
 
 ## API boundaries
 

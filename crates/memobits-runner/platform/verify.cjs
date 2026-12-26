@@ -3,7 +3,8 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const [mode, base, expected, count] = process.argv.slice(2);
 (async () => {
-    const browser = await chromium.launch();
+    // Chromium Headless Shell exposes SyncManager but disables registration.
+    const browser = await chromium.launch(mode === "bulletin" ? {channel:"chromium"} : {});
     try {
         const page = await browser.newPage();
         const errors = [];
