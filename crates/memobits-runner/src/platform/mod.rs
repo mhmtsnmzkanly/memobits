@@ -57,7 +57,7 @@ struct Wire {
 }
 impl Wire {
     fn begin(&mut self, a: &[Value]) -> Result<(), String> {
-        let n = ints(a)?;
+        let n = ints::<8>(a)?;
         if self.current.is_none() || self.pending.is_some() || !matches!(n[7], 0 | 1) {
             return Err("invalid wire begin".into());
         }
@@ -70,8 +70,7 @@ impl Wire {
         Ok(())
     }
     fn push(&mut self, a: &[Value]) -> Result<(), String> {
-        let n = ints(a)?;
-        let (word, count) = (n[0], n[1]);
+        let [word, count] = ints::<2>(a)?;
         if !(1..=3).contains(&count) || word < 0 || (word as u32) >= (1 << (8 * count)) {
             return Err("invalid wire word".into());
         }
@@ -86,9 +85,9 @@ impl Wire {
         Ok(())
     }
     fn forward(&mut self, a: &[Value]) -> Result<(), String> {
-        let n = ints(a)?;
-        let start = usize::try_from(n[0]).map_err(|_| "invalid forward offset")?;
-        let count = usize::try_from(n[1]).map_err(|_| "invalid forward count")?;
+        let [offset, length] = ints::<2>(a)?;
+        let start = usize::try_from(offset).map_err(|_| "invalid forward offset")?;
+        let count = usize::try_from(length).map_err(|_| "invalid forward count")?;
         let event = self.current.as_ref().ok_or("wire outside turn")?;
         let p = self.pending.as_mut().ok_or("wire forward without begin")?;
         if event.binary != p.binary {
@@ -117,13 +116,25 @@ impl Wire {
     }
     fn read(&self, name: &str, a: &[Value]) -> Result<i32, String> {
         let event = self.current.as_ref().ok_or("wire outside turn")?;
-        let i = if a.is_empty() { 0 } else { ints(a)?[0] };
-        let byte = |i: i32| {
-            usize::try_from(i)
+        if matches!(name, "wire_byte" | "wire_word") {
+            let [index] = ints::<1>(a)?;
+            let tail = usize::try_from(index)
                 .ok()
-                .and_then(|i| event.data.get(i))
-                .copied()
-        };
+                .and_then(|index| event.data.get(index..))
+                .filter(|bytes| !bytes.is_empty());
+            return Ok(match (name, tail) {
+                ("wire_byte", Some(bytes)) => i32::from(bytes[0]),
+                ("wire_word", Some(bytes)) => {
+                    let mut word = 0;
+                    for (index, byte) in bytes.iter().take(3).enumerate() {
+                        word |= i32::from(*byte) << (8 * index);
+                    }
+                    word
+                }
+                _ => -1,
+            });
+        }
+        ints::<0>(a)?;
         Ok(match name {
             "wire_kind" => event.kind,
             "wire_id" => event.id,
@@ -132,31 +143,20 @@ impl Wire {
             "wire_y" => event.y,
             "wire_len" => event.data.len() as i32,
             "wire_mode" => i32::from(event.binary),
-            "wire_byte" => byte(i).map_or(-1, i32::from),
-            "wire_word" => {
-                if byte(i).is_none() {
-                    -1
-                } else {
-                    (0..3)
-                        .filter_map(|d| {
-                            i.checked_add(d)
-                                .and_then(byte)
-                                .map(|b| i32::from(b) << (8 * d))
-                        })
-                        .sum()
-                }
-            }
             _ => return Err("unknown wire function".into()),
         })
     }
 }
-fn ints(a: &[Value]) -> Result<Vec<i32>, String> {
-    a.iter()
-        .map(|v| match v {
-            Value::I32(n) => Ok(*n),
-            _ => Err("invalid wire type".into()),
-        })
-        .collect()
+fn ints<const N: usize>(a: &[Value]) -> Result<[i32; N], String> {
+    let a: &[Value; N] = a.try_into().map_err(|_| "invalid wire arity")?;
+    let mut decoded = [0; N];
+    for (out, value) in decoded.iter_mut().zip(a) {
+        let Value::I32(n) = value else {
+            return Err("invalid wire type".into());
+        };
+        *out = *n;
+    }
+    Ok(decoded)
 }
 fn registry(wire: Arc<Mutex<Wire>>) -> Result<Registry, String> {
     let mut reg = Registry::default();
@@ -673,6 +673,58 @@ mod tests {
             timers.command(300, [n, 10, 0, 0, 0, 0]).unwrap();
         }
         assert!(timers.command(300, [65, 10, 0, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn wire_fixed_arity_decoding_checks_types_and_lengths() {
+        assert!(ints::<0>(&[]).unwrap().is_empty());
+        assert_eq!(
+            ints::<2>(&[Value::I32(-1), Value::I32(i32::MAX)]).unwrap(),
+            [-1, i32::MAX]
+        );
+        assert!(ints::<2>(&[Value::I32(1)]).is_err());
+        assert!(ints::<1>(&[Value::I32(1), Value::I32(2)]).is_err());
+        assert!(ints::<2>(&[Value::I32(1), Value::I64(2)]).is_err());
+    }
+
+    #[test]
+    fn wire_indexed_reads_cover_tails_and_invalid_offsets() {
+        let w = Wire {
+            current: Some(Event {
+                data: vec![0x12, 0x34, 0x56, 0xff],
+                ..Event::result(1, 0)
+            }),
+            ..Wire::default()
+        };
+        for (offset, expected) in [
+            (0, 0x563412),
+            (1, 0xff5634),
+            (2, 0xff56),
+            (3, 0xff),
+            (4, -1),
+            (-1, -1),
+            (i32::MAX, -1),
+        ] {
+            assert_eq!(
+                w.read("wire_word", &[Value::I32(offset)]).unwrap(),
+                expected
+            );
+        }
+        assert_eq!(w.read("wire_byte", &[Value::I32(3)]).unwrap(), 255);
+        assert_eq!(w.read("wire_byte", &[Value::I32(4)]).unwrap(), -1);
+        assert!(w.read("wire_byte", &[Value::I64(0)]).is_err());
+        assert!(w.read("wire_byte", &[]).is_err());
+        assert!(w.read("wire_word", &[]).is_err());
+        assert!(w.read("wire_kind", &[Value::I32(0)]).is_err());
+        assert_eq!(w.read("wire_kind", &[]).unwrap(), 2);
+        assert!(w
+            .read("wire_byte", &[Value::I32(0), Value::I32(1)])
+            .is_err());
+        let empty = Wire {
+            current: Some(Event::result(1, 0)),
+            ..Wire::default()
+        };
+        assert_eq!(empty.read("wire_word", &[Value::I32(0)]).unwrap(), -1);
     }
 
     #[test]
