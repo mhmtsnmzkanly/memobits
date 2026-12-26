@@ -10,9 +10,11 @@ last i32 result. `--exit-code` uses it as the process status. Fuel applies to
 each turn. An idle session fails after 30 seconds by default.
 
 The artifact must be a standalone CLI application requesting only `custom`.
-Its memory must have an explicit maximum of at most 256 pages. Start functions,
+Its memory must have an explicit maximum of at most 256 pages by default. Start functions,
 tables, tags, other imports, components and package dependencies are rejected.
-The existing `run` command and its grants remain unchanged. A custom import is
+The trusted policy may raise the module limit to 16 MiB and the memory limit to
+4096 pages. Queue capacity is at most 128 events and the turn limit is at most
+1,000,000. Invalid limits are rejected. The existing `run` command and its grants remain unchanged. A custom import is
 a host capability. Run only artifacts you intend to authorize with this host.
 
 ## Policy
@@ -88,6 +90,7 @@ operations are denied.
 Process output arrives as binary events 160 (stdout) and 161 (stderr).
 Event 162 follows output and carries the exit code in x. A process is bounded
 to 1 MiB per output stream. Timer events have kind 50 and use operations 300
-and 301 with the `timer` grant. Browser-only DOM, graphics and UI operations
+and 301 with the `timer` grant. Timers accept 10 to 86,400,000 ms, with at most
+64 active timers. Browser-only DOM, graphics and UI operations
 are unavailable in the native host. Native process and socket grants are
 trusted host capabilities, separate from browser Worker isolation.

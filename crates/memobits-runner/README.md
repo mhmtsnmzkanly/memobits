@@ -1,5 +1,7 @@
 # Native embedding SDK
 
+Run persistent event applications with the [native platform host](../../docs/agents/native-platform-host.md).
+
 Use the [Web platform](web/platform/README.md) to build a browser application from Memobits sources and a declarative policy.
 
 See the [embedded host contract](../../docs/compiler/embedded-hosts.md) for shared capability boundaries and browser verification.

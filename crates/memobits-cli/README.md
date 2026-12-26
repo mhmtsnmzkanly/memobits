@@ -1,5 +1,7 @@
 # mb
 
+The [native platform host](../../docs/agents/native-platform-host.md) runs persistent event applications with `mb platform`.
+
 | Command | Default engine |
 | --- | --- |
 | `mb run` and `mb test` | Wasmi |

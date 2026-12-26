@@ -222,11 +222,13 @@ impl Timers {
             self.active.remove(&key);
             return Ok(None);
         }
-        if !(1..=30000).contains(&ms) || !matches!(repeat, 0 | 1) || self.active.contains_key(&key)
+        if !(10..=86400000).contains(&ms)
+            || !matches!(repeat, 0 | 1)
+            || self.active.contains_key(&key)
         {
             return Err(2);
         }
-        if self.active.len() >= 16 {
+        if self.active.len() >= 64 {
             return Err(4);
         }
         let duration = Duration::from_millis(ms as u64);
@@ -331,6 +333,22 @@ impl Broker {
         }
     }
 }
+fn positive_limit(
+    value: &Json,
+    name: &str,
+    default: u64,
+    min: u64,
+    max: u64,
+) -> Result<u64, String> {
+    match value.get(name) {
+        None => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (min..=max).contains(n))
+            .ok_or_else(|| format!("invalid {name} limit")),
+    }
+}
+
 /// Run a policy-scoped Core module as a persistent event session.
 pub fn run(
     path: &Path,
@@ -349,13 +367,24 @@ pub fn run(
     }
     let policy: Json = serde_json::from_slice(&policy_bytes).map_err(|e| e.to_string())?;
     let limits = &policy["limits"];
-    let module_limit = limits["moduleBytes"]
-        .as_u64()
-        .unwrap_or(4 * 1024 * 1024)
-        .clamp(8, 4 * 1024 * 1024) as usize;
-    let pages = limits["pages"].as_u64().unwrap_or(256).clamp(1, 256);
-    let queue = limits["queue"].as_u64().unwrap_or(128).clamp(1, 128) as usize;
-    let max_turns = limits["turns"].as_u64().unwrap_or(100000).clamp(1, 100000) as usize;
+    if !limits.is_null() && !limits.is_object() {
+        return Err("limits must be an object".into());
+    }
+    let module_limit =
+        positive_limit(limits, "moduleBytes", 4 * 1024 * 1024, 8, 16 * 1024 * 1024)? as usize;
+    let pages = positive_limit(limits, "pages", 256, 1, 4096)?;
+    let queue = positive_limit(limits, "queue", 128, 1, 128)? as usize;
+    let max_turns = positive_limit(limits, "turns", 100000, 1, 1000000)? as usize;
+    let idle = positive_limit(&policy, "idleMs", 30000, 1, 300000)?;
+    let stop = match policy.get("stopOnResult") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_i64()
+                .filter(|n| i32::try_from(*n).is_ok())
+                .ok_or("invalid stopOnResult")?,
+        ),
+    };
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .map_err(|e| e.to_string())?
@@ -397,8 +426,6 @@ pub fn run(
         custom: memobits_host::inputs::Access::Granted(registry(wire.clone())?),
         ..Host::default()
     };
-    let idle = policy["idleMs"].as_u64().unwrap_or(30000).clamp(1, 300000);
-    let stop = policy["stopOnResult"].as_i64();
     let mut turns = 0usize;
     let after = |value: i32| -> Result<bool, String> {
         turns += 1;
@@ -414,6 +441,13 @@ pub fn run(
             w.total = 0;
             std::mem::take(&mut w.commands)
         };
+        if commands
+            .iter()
+            .take(commands.len().saturating_sub(1))
+            .any(|c| c.op == 1404)
+        {
+            return Err("shutdown must be the final command in a turn".into());
+        }
         for command in commands {
             broker.command(command, &tx);
         }
@@ -547,4 +581,80 @@ pub fn command(args: Vec<std::ffi::OsString>) -> Result<(i32, bool), String> {
         run(&path, &policy.ok_or(usage)?, engine, &options)?,
         exit_code,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn policy_limits_reject_invalid_values() {
+        assert_eq!(
+            positive_limit(&json!({}), "pages", 256, 1, 4096).unwrap(),
+            256
+        );
+        assert_eq!(
+            positive_limit(&json!({"pages":4096}), "pages", 256, 1, 4096).unwrap(),
+            4096
+        );
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(4097),
+            json!("256"),
+            json!(null),
+            json!(1.5),
+        ] {
+            assert!(positive_limit(&json!({"pages":value}), "pages", 256, 1, 4096).is_err());
+        }
+    }
+
+    #[test]
+    fn timers_validate_cancel_and_repeat_without_threads() {
+        let mut timers = Timers::new();
+        assert!(timers.command(300, [1, 9, 0, 0, 0, 0]).is_err());
+        timers.command(300, [1, 86400000, 1, 0, 0, 0]).unwrap();
+        assert!(timers.command(300, [1, 10, 0, 0, 0, 0]).is_err());
+        timers.active.get_mut(&1).unwrap().0 = Instant::now();
+        assert_eq!(timers.due().unwrap().kind, 50);
+        assert!(timers.next().is_some());
+        timers.command(301, [1, 0, 0, 0, 0, 0]).unwrap();
+        assert!(timers.next().is_none());
+        for n in 1..=64 {
+            timers.command(300, [n, 10, 0, 0, 0, 0]).unwrap();
+        }
+        assert!(timers.command(300, [65, 10, 0, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn wire_forward_checks_mode_ranges_and_budget() {
+        let mut w = Wire {
+            current: Some(Event {
+                kind: 2,
+                id: 1,
+                status: 0,
+                x: 0,
+                y: 0,
+                data: vec![0, 255, 1],
+                binary: true,
+            }),
+            pending: Some(Command {
+                op: 111,
+                args: [0; 6],
+                data: vec![],
+                binary: true,
+            }),
+            ..Wire::default()
+        };
+        assert!(w.forward(&[Value::I32(-1), Value::I32(1)]).is_err());
+        assert!(w.forward(&[Value::I32(1), Value::I32(3)]).is_err());
+        w.forward(&[Value::I32(1), Value::I32(2)]).unwrap();
+        assert_eq!(w.pending.as_ref().unwrap().data, [255, 1]);
+        w.pending.as_mut().unwrap().binary = false;
+        assert!(w.forward(&[Value::I32(0), Value::I32(1)]).is_err());
+        w.pending.as_mut().unwrap().binary = true;
+        w.total = LIMIT;
+        assert!(w.forward(&[Value::I32(0), Value::I32(1)]).is_err());
+    }
 }
