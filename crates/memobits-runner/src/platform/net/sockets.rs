@@ -7,7 +7,28 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     time::Duration,
 };
+use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tungstenite::{Message, WebSocket};
+
+// WebSocket handshakes are not protected by Fetch CORS. An unconfigured
+// listener accepts clients with no Origin header only.
+struct OriginCheck(Option<String>);
+impl Callback for OriginCheck {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        let mut values = request.headers().get_all("origin").iter();
+        let matches = match (self.0, values.next()) {
+            (Some(expected), Some(actual)) => actual.as_bytes() == expected.as_bytes(),
+            (None, None) => true,
+            _ => false,
+        };
+        if matches && values.next().is_none() {
+            return Ok(response);
+        }
+        let mut denied = ErrorResponse::new(None);
+        *denied.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+        Err(denied)
+    }
+}
 const LIMIT: usize = 65536;
 const MAX: usize = 32;
 enum Resource {
@@ -170,9 +191,11 @@ impl Sockets {
                     let listener = TcpListener::bind(addr).map_err(io_status)?;
                     listener.set_nonblocking(true).map_err(io_status)?;
                     event.y = listener.local_addr().map_err(io_status)?.port() as i32;
-                    let cors = self.policy["nativeNetwork"]["routes"][a.to_string()]["corsOrigin"]
-                        .as_str()
-                        .map(str::to_owned);
+                    let field = if op == 1230 { "wsOrigin" } else { "corsOrigin" };
+                    let cors = self.policy["nativeNetwork"]["routes"][a.to_string()]
+                        .get(field)
+                        .map(|v| v.as_str().map(str::to_owned).ok_or(2))
+                        .transpose()?;
                     if let Some(origin) = &cors {
                         let url = reqwest::Url::parse(origin).map_err(|_| 2)?;
                         if url.origin().ascii_serialization() != *origin
@@ -208,8 +231,12 @@ impl Sockets {
                             .write_buffer_size(0)
                             .max_message_size(Some(LIMIT))
                             .max_frame_size(Some(LIMIT));
-                        let socket =
-                            tungstenite::accept_with_config(stream, Some(config)).map_err(|_| 3)?;
+                        let socket = tungstenite::accept_hdr_with_config(
+                            stream,
+                            OriginCheck(cors),
+                            Some(config),
+                        )
+                        .map_err(|_| 3)?;
                         socket.get_ref().set_nonblocking(true).map_err(io_status)?;
                         Resource::Ws(Box::new(socket))
                     } else {
@@ -569,6 +596,33 @@ mod tests {
         );
         assert!(response.ends_with("42"));
         assert_eq!(call(&mut s, 1223, request.x, 0, &[]).status, 2);
+    }
+    #[test]
+    fn websocket_origins_are_exact_and_opt_in() {
+        let origin = "http://127.0.0.1:8140";
+        for (expected, supplied, accepted) in [
+            (None, None, true),
+            (None, Some(origin), false),
+            (Some(origin), None, false),
+            (Some(origin), Some("null"), false),
+            (Some(origin), Some("http://127.0.0.1:8141"), false),
+            (Some(origin), Some(origin), true),
+        ] {
+            let mut req = Request::new(());
+            if let Some(value) = supplied {
+                req.headers_mut().insert("origin", value.parse().unwrap());
+            }
+            let check =
+                OriginCheck(expected.map(str::to_owned)).on_request(&req, Response::new(()));
+            assert_eq!(check.is_ok(), accepted);
+        }
+        let mut req = Request::new(());
+        for _ in 0..2 {
+            req.headers_mut().append("origin", origin.parse().unwrap());
+        }
+        assert!(OriginCheck(Some(origin.to_owned()))
+            .on_request(&req, Response::new(()))
+            .is_err());
     }
     #[test]
     fn websocket_server_real_handshake_and_bounded_message() {

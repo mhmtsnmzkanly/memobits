@@ -553,7 +553,7 @@ fn inspect(bytes: &[u8], limit: usize, pages: u64) -> Result<(), String> {
                     let m = m.map_err(|e| e.to_string())?;
                     memories += 1;
                     if m.memory64 || m.shared || m.maximum.is_none_or(|n| n > pages) {
-                        return Err("platform memory must be bounded to 256 pages".into());
+                        return Err(format!("platform memory must be bounded to {pages} pages"));
                     }
                 }
             }

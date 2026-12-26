@@ -78,8 +78,6 @@ impl Storage {
         let db = Connection::open(path).map_err(|e| e.to_string())?;
         db.busy_timeout(std::time::Duration::from_millis(100))
             .map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS mb_values(namespace TEXT NOT NULL,key INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(namespace,key));").map_err(|e|e.to_string())?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS mb_chunks(namespace TEXT NOT NULL,key INTEGER NOT NULL,chunk INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(namespace,key,chunk));").map_err(|e|e.to_string())?;
         let page_size: u64 = db
             .query_row("PRAGMA page_size", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -90,6 +88,18 @@ impl Storage {
         if actual > pages {
             return Err("existing database exceeds storage quota".into());
         }
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF;
+             BEGIN;
+             CREATE TABLE IF NOT EXISTS mb_values(
+               namespace TEXT NOT NULL, key INTEGER NOT NULL, value BLOB NOT NULL,
+               PRIMARY KEY(namespace,key));
+             CREATE TABLE IF NOT EXISTS mb_chunks(
+               namespace TEXT NOT NULL, key INTEGER NOT NULL, chunk INTEGER NOT NULL,
+               value BLOB NOT NULL, PRIMARY KEY(namespace,key,chunk));
+             COMMIT;",
+        )
+        .map_err(|e| e.to_string())?;
         db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 1048576);
         db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_SQL_LENGTH, 65536);
         db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 128);

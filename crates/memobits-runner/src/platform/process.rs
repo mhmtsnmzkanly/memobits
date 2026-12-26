@@ -133,7 +133,10 @@ impl Processes {
                     .file_name()
                     .is_some_and(|n| n == "bin" || n == "sbin" || n == "libexec")
                 {
-                    parent.parent().unwrap_or(parent)
+                    parent
+                        .parent()
+                        .filter(|p| p.parent().is_some())
+                        .unwrap_or(parent)
                 } else {
                     parent
                 };

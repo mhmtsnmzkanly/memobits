@@ -46,15 +46,24 @@ async fn emit(tx: SyncSender<Event>, mut event: Event, completed: Arc<Mutex<bool
 }
 impl Network {
     pub(super) fn new(policy: &Value) -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
+        let runtime = if policy["grants"]
+            .as_array()
+            .is_some_and(|grants| grants.iter().any(|g| g == "network"))
+        {
+            Some(
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            None
+        };
         Ok(Self {
             sockets: sockets::Sockets::new(policy),
             policy: policy.clone(),
-            runtime: Some(runtime),
+            runtime,
             tasks: HashMap::new(),
             streams: Default::default(),
             starts: Vec::new(),

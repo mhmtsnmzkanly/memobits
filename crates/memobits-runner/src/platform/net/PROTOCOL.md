@@ -12,6 +12,11 @@ An HTTP listener's optional `corsOrigin` must be one exact HTTP(S) origin. Its
 responses include that origin and `Vary: Origin`. Wildcards, custom guest headers,
 credentialed CORS, and automatic preflight handling are not supported.
 
+For a WebSocket listener set `wsOrigin` to the exact HTTP(S) origin of
+the browser application. The handshake then requires exactly that Origin
+header. Without `wsOrigin`, only clients omitting Origin are accepted.
+This check cannot authenticate nonbrowser clients.
+
 Arguments are `[requestId,a,b,c,d,e]`; unused arguments are zero. Byte payloads
 are at most 65,536 bytes. Completion events have kind 2, the request ID, status,
 x/y values, and optional bytes. Status 1 denies authority, 2 rejects malformed
