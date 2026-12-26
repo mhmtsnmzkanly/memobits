@@ -1,0 +1,296 @@
+//! Release ordering for Core package calls. The adapters own all engine handles.
+use memobits_package_abi::ValueType;
+
+pub(super) enum Release<'a> {
+    Block(u32),
+    Contents(u32, &'a ValueType),
+}
+
+struct Input {
+    descriptor: u32,
+    block: u32,
+    ty: ValueType,
+    transferred: bool,
+}
+
+pub(super) struct Transfer {
+    strings: Vec<(u32, u32)>,
+    inputs: Vec<Input>,
+}
+
+pub(super) struct ResultCell {
+    pub block: u32,
+    pub view: Option<u32>,
+}
+
+pub(super) fn needs_view(ty: &ValueType) -> bool {
+    ty.borrowed_string_option().is_some()
+        || ty.borrowed_string_record().is_some()
+        || ty.borrowed_string_array().is_some()
+        || ty.borrowed_string_enum().is_some()
+}
+
+impl Transfer {
+    pub fn new(strings: usize, inputs: usize) -> Self {
+        Self {
+            strings: Vec::with_capacity(strings),
+            inputs: Vec::with_capacity(inputs),
+        }
+    }
+
+    pub fn string(&mut self, data: u32, cell: u32) {
+        self.strings.push((data, cell));
+    }
+
+    pub fn input(&mut self, descriptor: u32, block: u32, ty: ValueType, transferred: bool) {
+        self.inputs.push(Input {
+            descriptor,
+            block,
+            ty,
+            transferred,
+        });
+    }
+
+    // Before entry even the inputs intended for transfer are still ours.
+    // A malformed nested descriptor must not prevent releasing its outer block.
+    pub fn rollback<E>(
+        self,
+        mut release: impl FnMut(Release<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for input in self.inputs {
+            if input.ty.is_owned_aggregate() {
+                let _ = release(Release::Contents(input.descriptor, &input.ty));
+            }
+            release(Release::Block(input.block))?;
+        }
+        for (data, cell) in self.strings {
+            release(Release::Block(cell))?;
+            release(Release::Block(data))?;
+        }
+        Ok(())
+    }
+
+    fn release_inputs<E>(
+        &mut self,
+        mut release: impl FnMut(Release<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for input in self.inputs.drain(..) {
+            let contents = if !input.transferred && input.ty.is_owned_aggregate() {
+                release(Release::Contents(input.descriptor, &input.ty))
+            } else {
+                Ok(())
+            };
+            // Attempt both, reporting the contents error first.
+            let block = release(Release::Block(input.block));
+            contents?;
+            block?;
+        }
+        Ok(())
+    }
+
+    pub fn after_call<E>(
+        &mut self,
+        call: Result<(), E>,
+        result: Option<ResultCell>,
+        mut release: impl FnMut(Release<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for (_, cell) in self.strings.drain(..) {
+            release(Release::Block(cell))?;
+        }
+        if let Err(error) = call {
+            self.release_inputs(&mut release)?;
+            if let Some(cell) = result {
+                release(Release::Block(cell.block))?;
+                if let Some(view) = cell.view {
+                    release(Release::Block(view))?;
+                }
+            }
+            return Err(error);
+        }
+        if !result.is_some_and(|cell| cell.view.is_some()) {
+            self.release_inputs(release)?;
+        }
+        Ok(())
+    }
+
+    // Always attempt both cleanup stages. Block and deferred input failures
+    // override copy/rehome errors, which in turn override contents errors.
+    pub fn finish_aggregate<E>(
+        self,
+        descriptor: u32,
+        ty: &ValueType,
+        cell: ResultCell,
+        copied: Result<(), E>,
+        mut release: impl FnMut(Release<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let contents = release(Release::Contents(descriptor, ty));
+        if let Some(view) = cell.view {
+            self.finish_borrow(cell.block, view, release)?;
+        } else {
+            release(Release::Block(cell.block))?;
+        }
+        copied.and(contents)
+    }
+
+    // Keep source storage alive until the adapter has attempted to rehome the view.
+    pub fn finish_borrow<E>(
+        mut self,
+        block: u32,
+        view: u32,
+        mut release: impl FnMut(Release<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        release(Release::Block(block))?;
+        release(Release::Block(view))?;
+        self.release_inputs(release)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending() -> Transfer {
+        let mut transfer = Transfer::new(2, 2);
+        transfer.string(1, 2);
+        transfer.string(3, 4);
+        let nested = ValueType::List(Box::new(ValueType::String));
+        transfer.input(13, 5, nested.clone(), true);
+        transfer.input(14, 6, nested, false);
+        transfer
+    }
+
+    // Descriptors and block IDs are disjoint so each trace identifies both.
+    fn record(trace: &mut Vec<u32>, failures: &[u32], action: Release<'_>) -> Result<(), u32> {
+        let id = match action {
+            Release::Contents(descriptor, _) => descriptor,
+            Release::Block(block) => block,
+        };
+        trace.push(id);
+        if failures.contains(&id) {
+            Err(id)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn borrowed() -> ResultCell {
+        ResultCell {
+            block: 7,
+            view: Some(8),
+        }
+    }
+
+    #[test]
+    fn rollback_attempts_all_contents_and_stops_at_first_block_failure() {
+        let mut trace = vec![];
+        pending()
+            .rollback(|a| record(&mut trace, &[13, 14], a))
+            .unwrap();
+        assert_eq!(trace, [13, 5, 14, 6, 2, 1, 4, 3]);
+        trace.clear();
+        assert_eq!(
+            pending().rollback(|a| record(&mut trace, &[13, 5], a)),
+            Err(5)
+        );
+        assert_eq!(trace, [13, 5]);
+        trace.clear();
+        assert_eq!(pending().rollback(|a| record(&mut trace, &[2], a)), Err(2));
+        assert_eq!(trace, [13, 5, 14, 6, 2]);
+    }
+
+    #[test]
+    fn ordinary_return_keeps_transferred_contents_and_drops_borrows() {
+        assert!(!needs_view(&ValueType::String));
+        let mut trace = vec![];
+        pending()
+            .after_call(Ok(()), None, |a| record(&mut trace, &[], a))
+            .unwrap();
+        assert_eq!(trace, [2, 4, 5, 14, 6]);
+    }
+
+    #[test]
+    fn borrowed_result_keeps_inputs_until_rehome_then_releases_cells_first() {
+        assert!(needs_view(&ValueType::BorrowedStringOption {
+            source_parameter: 0
+        }));
+        let mut trace = vec![];
+        let mut transfer = pending();
+        transfer
+            .after_call(Ok(()), Some(borrowed()), |a| record(&mut trace, &[], a))
+            .unwrap();
+        assert_eq!(trace, [2, 4]);
+        transfer
+            .finish_borrow(7, 8, |a| record(&mut trace, &[], a))
+            .unwrap();
+        assert_eq!(trace, [2, 4, 7, 8, 5, 14, 6]);
+    }
+
+    #[test]
+    fn result_block_failure_overrides_copy_then_contents_errors() {
+        let ty = ValueType::List(Box::new(ValueType::String));
+        for (copied, failures, expected) in [
+            (Ok(()), &[][..], Ok(())),
+            (Ok(()), &[15], Err(15)),
+            (Err(99), &[15], Err(99)),
+            (Err(99), &[15, 7], Err(7)),
+        ] {
+            let mut trace = vec![];
+            let result = Transfer::new(0, 0).finish_aggregate(
+                15,
+                &ty,
+                ResultCell {
+                    block: 7,
+                    view: None,
+                },
+                copied,
+                |a| record(&mut trace, failures, a),
+            );
+            assert_eq!(trace, [15, 7]);
+            assert_eq!(result, expected);
+        }
+    }
+
+    #[test]
+    fn failed_rehome_still_releases_result_and_borrowed_inputs() {
+        let mut trace = vec![];
+        let mut transfer = pending();
+        transfer
+            .after_call(Ok(()), Some(borrowed()), |a| record(&mut trace, &[], a))
+            .unwrap();
+        let result = transfer.finish_aggregate(
+            15,
+            &ValueType::BorrowedStringOptionRecord {
+                source_parameter: 0,
+                depth: 1,
+                module: "api".into(),
+                name: "View".into(),
+                field_path: vec![0],
+            },
+            borrowed(),
+            Err(99),
+            |a| record(&mut trace, &[15, 14], a),
+        );
+        assert_eq!(trace, [2, 4, 15, 7, 8, 5, 14, 6]);
+        assert_eq!(result, Err(14));
+    }
+
+    #[test]
+    fn trap_releases_inputs_before_result_and_cleanup_errors_take_precedence() {
+        for (failures, error, expected) in [
+            (&[][..], 99, &[2, 4, 5, 14, 6, 7, 8][..]),
+            (&[14, 6], 14, &[2, 4, 5, 14, 6]),
+            (&[6], 6, &[2, 4, 5, 14, 6]),
+            (&[7], 7, &[2, 4, 5, 14, 6, 7]),
+            (&[4], 4, &[2, 4]),
+        ] {
+            let mut trace = vec![];
+            assert_eq!(
+                pending().after_call(Err(99), Some(borrowed()), |a| record(
+                    &mut trace, failures, a
+                )),
+                Err(error)
+            );
+            assert_eq!(trace, expected);
+        }
+    }
+}

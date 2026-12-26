@@ -594,10 +594,26 @@ fn string_package_bridge(
                     wasmtime::Error::msg("caller is missing its package release export")
                 })?;
             let mut target_parameters = parameters.to_vec();
-            let mut temporary_allocations = Vec::with_capacity(string_parameters.len() + 1);
-            let mut temporary_lists = Vec::with_capacity(
+            let mut transfer = transfer::Transfer::new(
+                string_parameters.len() + 1,
                 list_parameters.len() + record_parameters.len() + reference_parameters.len(),
             );
+            let release_value =
+                |caller: &mut Caller<'_, ()>, action: transfer::Release<'_>| match action {
+                    transfer::Release::Block(block) => release_package(caller, release, block),
+                    transfer::Release::Contents(descriptor, ty) => {
+                        memobits_package_abi::release_owned_value_with_aggregates(
+                            &mut WasmtimePackageAccess { caller },
+                            memory,
+                            descriptor,
+                            release,
+                            ty,
+                            &package_types,
+                            &package_enums,
+                        )
+                        .map_err(wasmtime::Error::msg)
+                    }
+                };
 
             for &index in &string_parameters {
                 let source = match parameters.get(index) {
@@ -620,35 +636,19 @@ fn string_package_bridge(
                 let (descriptor, data_block, cell_block) = match copied {
                     Ok(copied) => copied,
                     Err(error) => {
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(error);
                     }
                 };
                 target_parameters[index] = Val::I32(descriptor as i32);
-                temporary_allocations.push((data_block, cell_block));
+                transfer.string(data_block, cell_block);
             }
 
             for (index, list_type) in &list_parameters {
                 let source = match parameters.get(*index) {
                     Some(Val::I32(pointer)) => *pointer as u32,
                     _ => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(wasmtime::Error::msg(
                             "List package argument is not an i32 pointer",
                         ));
@@ -662,19 +662,7 @@ fn string_package_bridge(
                 ) {
                     Ok(block) => block,
                     Err(error) => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(error);
                     }
                 };
@@ -682,19 +670,7 @@ fn string_package_bridge(
                     Some(descriptor) => descriptor,
                     None => {
                         release_package(&mut caller, release, block)?;
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(wasmtime::Error::msg("List descriptor address overflow"));
                     }
                 };
@@ -718,15 +694,7 @@ fn string_package_bridge(
                 };
                 if let Err(error) = copied {
                     release_package(&mut caller, release, block)?;
-                    release_pending_list_inputs(
-                        &mut caller,
-                        memory,
-                        release,
-                        &mut temporary_lists,
-                        &package_types,
-                        &package_enums,
-                    )?;
-                    release_pending_string_inputs(&mut caller, release, &temporary_allocations)?;
+                    transfer.rollback(|action| release_value(&mut caller, action))?;
                     return Err(wasmtime::Error::msg(error));
                 }
                 {
@@ -745,7 +713,7 @@ fn string_package_bridge(
                     .map_err(wasmtime::Error::msg)?;
                 }
                 target_parameters[*index] = Val::I32(descriptor as i32);
-                temporary_lists.push((descriptor, block, list_type.clone(), true));
+                transfer.input(descriptor, block, list_type.clone(), true);
             }
 
             for (index, record_type) in &record_parameters {
@@ -767,19 +735,7 @@ fn string_package_bridge(
                     match reserve_package(&mut caller, reserve, size, "callee record argument") {
                         Ok(block) => block,
                         Err(error) => {
-                            release_pending_list_inputs(
-                                &mut caller,
-                                memory,
-                                release,
-                                &mut temporary_lists,
-                                &package_types,
-                                &package_enums,
-                            )?;
-                            release_pending_string_inputs(
-                                &mut caller,
-                                release,
-                                &temporary_allocations,
-                            )?;
+                            transfer.rollback(|action| release_value(&mut caller, action))?;
                             return Err(error);
                         }
                     };
@@ -806,15 +762,7 @@ fn string_package_bridge(
                 };
                 if let Err(error) = copied {
                     release_package(&mut caller, release, block)?;
-                    release_pending_list_inputs(
-                        &mut caller,
-                        memory,
-                        release,
-                        &mut temporary_lists,
-                        &package_types,
-                        &package_enums,
-                    )?;
-                    release_pending_string_inputs(&mut caller, release, &temporary_allocations)?;
+                    transfer.rollback(|action| release_value(&mut caller, action))?;
                     return Err(wasmtime::Error::msg(error));
                 }
                 {
@@ -833,26 +781,14 @@ fn string_package_bridge(
                     .map_err(wasmtime::Error::msg)?;
                 }
                 target_parameters[*index] = Val::I32(pointer as i32);
-                temporary_lists.push((pointer, block, record_type.clone(), true));
+                transfer.input(pointer, block, record_type.clone(), true);
             }
 
             for (index, reference_type) in &reference_parameters {
                 let source = match parameters.get(*index) {
                     Some(Val::I32(pointer)) => *pointer as u32,
                     _ => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(wasmtime::Error::msg(
                             "borrowed package argument is not an i32 pointer",
                         ));
@@ -872,19 +808,7 @@ fn string_package_bridge(
                 ) {
                     Ok(block) => block,
                     Err(error) => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(error);
                     }
                 };
@@ -911,38 +835,18 @@ fn string_package_bridge(
                 };
                 if let Err(error) = copied {
                     release_package(&mut caller, release, block)?;
-                    release_pending_list_inputs(
-                        &mut caller,
-                        memory,
-                        release,
-                        &mut temporary_lists,
-                        &package_types,
-                        &package_enums,
-                    )?;
-                    release_pending_string_inputs(&mut caller, release, &temporary_allocations)?;
+                    transfer.rollback(|action| release_value(&mut caller, action))?;
                     return Err(wasmtime::Error::msg(error));
                 }
                 target_parameters[*index] = Val::I32(pointer as i32);
-                temporary_lists.push((pointer, block, reference_type.clone(), false));
+                transfer.input(pointer, block, reference_type.clone(), false);
             }
 
             let result_cell = if let Some(result_type) = owned_result.as_ref() {
                 let output = match parameters.get(parameter_count) {
                     Some(Val::I32(pointer)) => *pointer as u32,
                     _ => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(wasmtime::Error::msg(
                             "owned aggregate package result is missing its output cell",
                         ));
@@ -962,19 +866,7 @@ fn string_package_bridge(
                 ) {
                     Ok(block) => block,
                     Err(error) => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(error);
                     }
                 };
@@ -982,47 +874,19 @@ fn string_package_bridge(
                     Some(descriptor) => descriptor,
                     None => {
                         release_package(&mut caller, release, block)?;
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
+                        transfer.rollback(|action| release_value(&mut caller, action))?;
                         return Err(wasmtime::Error::msg(
                             "owned aggregate result address overflow",
                         ));
                     }
                 };
                 target_parameters[parameter_count] = Val::I32(descriptor as i32);
-                let borrowed_view = if result_type.borrowed_string_option().is_some()
-                    || result_type.borrowed_string_record().is_some()
-                    || result_type.borrowed_string_array().is_some()
-                    || result_type.borrowed_string_enum().is_some()
-                {
+                let borrowed_view = if transfer::needs_view(result_type) {
                     let caller_view = match parameters.get(parameter_count + 1) {
                         Some(Val::I32(pointer)) => *pointer as u32,
                         _ => {
                             release_package(&mut caller, release, block)?;
-                            release_pending_list_inputs(
-                                &mut caller,
-                                memory,
-                                release,
-                                &mut temporary_lists,
-                                &package_types,
-                                &package_enums,
-                            )?;
-                            release_pending_string_inputs(
-                                &mut caller,
-                                release,
-                                &temporary_allocations,
-                            )?;
+                            transfer.rollback(|action| release_value(&mut caller, action))?;
                             return Err(wasmtime::Error::msg(
                                 "borrowed String result is missing its view output cell",
                             ));
@@ -1041,19 +905,7 @@ fn string_package_bridge(
                         Ok(block) => block,
                         Err(error) => {
                             release_package(&mut caller, release, block)?;
-                            release_pending_list_inputs(
-                                &mut caller,
-                                memory,
-                                release,
-                                &mut temporary_lists,
-                                &package_types,
-                                &package_enums,
-                            )?;
-                            release_pending_string_inputs(
-                                &mut caller,
-                                release,
-                                &temporary_allocations,
-                            )?;
+                            transfer.rollback(|action| release_value(&mut caller, action))?;
                             return Err(error);
                         }
                     };
@@ -1084,45 +936,16 @@ fn string_package_bridge(
             };
 
             let call_result = target.call(&mut caller, &target_parameters, results);
-            if let Err(error) = call_result {
-                for (_, cell_block) in temporary_allocations {
-                    release_package(&mut caller, release, cell_block)?;
-                }
-                release_borrowed_package_inputs(
-                    &mut caller,
-                    memory,
-                    release,
-                    &mut temporary_lists,
-                    &package_types,
-                    &package_enums,
-                )?;
-                if let Some((_, block, _, _, borrowed_view)) = result_cell {
-                    release_package(&mut caller, release, block)?;
-                    if let Some((_, view_block, _)) = borrowed_view {
-                        release_package(&mut caller, release, view_block)?;
-                    }
-                }
-                return Err(error);
-            }
-            for (_, cell_block) in temporary_allocations {
-                release_package(&mut caller, release, cell_block)?;
-            }
-            let borrowed_result = result_cell.as_ref().is_some_and(|(_, _, _, ty, _)| {
-                ty.borrowed_string_option().is_some()
-                    || ty.borrowed_string_record().is_some()
-                    || ty.borrowed_string_array().is_some()
-                    || ty.borrowed_string_enum().is_some()
-            });
-            if !borrowed_result {
-                release_borrowed_package_inputs(
-                    &mut caller,
-                    memory,
-                    release,
-                    &mut temporary_lists,
-                    &package_types,
-                    &package_enums,
-                )?;
-            }
+            transfer.after_call(
+                call_result,
+                result_cell
+                    .as_ref()
+                    .map(|(_, block, _, _, view)| transfer::ResultCell {
+                        block: *block,
+                        view: view.as_ref().map(|(_, block, _)| *block),
+                    }),
+                |action| release_value(&mut caller, action),
+            )?;
 
             if let Some((descriptor, block, output, result_type, borrowed_view)) = result_cell {
                 match result_type {
@@ -1137,44 +960,6 @@ fn string_package_bridge(
                         caller_release,
                         output,
                     )?,
-                    ValueType::List(element) => {
-                        let result_type = ValueType::List(element);
-                        let copied = {
-                            let mut access = WasmtimePackageAccess {
-                                caller: &mut caller,
-                            };
-                            memobits_package_abi::copy_owned_value_with_aggregates(
-                                &mut access,
-                                memory,
-                                descriptor,
-                                caller_memory,
-                                caller_reserve,
-                                caller_release,
-                                output,
-                                &result_type,
-                                &package_types,
-                                &package_enums,
-                            )
-                            .map_err(|error| format!("caller result copy: {error}"))
-                        };
-                        let cleanup = {
-                            let mut access = WasmtimePackageAccess {
-                                caller: &mut caller,
-                            };
-                            memobits_package_abi::release_owned_value_with_aggregates(
-                                &mut access,
-                                memory,
-                                descriptor,
-                                release,
-                                &result_type,
-                                &package_types,
-                                &package_enums,
-                            )
-                        };
-                        release_package(&mut caller, release, block)?;
-                        copied.map_err(wasmtime::Error::msg)?;
-                        cleanup.map_err(wasmtime::Error::msg)?;
-                    }
                     ValueType::BorrowedStringOptionRecord {
                         source_parameter,
                         depth,
@@ -1241,33 +1026,16 @@ fn string_package_bridge(
                         } else {
                             Ok(())
                         };
-                        let cleanup = {
-                            let mut access = WasmtimePackageAccess {
-                                caller: &mut caller,
-                            };
-                            memobits_package_abi::release_owned_value_with_aggregates(
-                                &mut access,
-                                memory,
-                                descriptor,
-                                release,
-                                &result_type,
-                                &package_types,
-                                &package_enums,
-                            )
-                        };
-                        release_package(&mut caller, release, block)?;
-                        release_package(&mut caller, release, view_block)?;
-                        release_borrowed_package_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
+                        transfer.finish_aggregate(
+                            descriptor,
+                            &result_type,
+                            transfer::ResultCell {
+                                block,
+                                view: Some(view_block),
+                            },
+                            copied.and(rehomed).map_err(wasmtime::Error::msg),
+                            |action| release_value(&mut caller, action),
                         )?;
-                        copied.map_err(wasmtime::Error::msg)?;
-                        rehomed.map_err(wasmtime::Error::msg)?;
-                        cleanup.map_err(wasmtime::Error::msg)?;
                     }
                     ValueType::BorrowedStringOptionEnum {
                         source_parameter,
@@ -1337,33 +1105,16 @@ fn string_package_bridge(
                         } else {
                             Ok(())
                         };
-                        let cleanup = {
-                            let mut access = WasmtimePackageAccess {
-                                caller: &mut caller,
-                            };
-                            memobits_package_abi::release_owned_value_with_aggregates(
-                                &mut access,
-                                memory,
-                                descriptor,
-                                release,
-                                &result_type,
-                                &package_types,
-                                &package_enums,
-                            )
-                        };
-                        release_package(&mut caller, release, block)?;
-                        release_package(&mut caller, release, view_block)?;
-                        release_borrowed_package_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
+                        transfer.finish_aggregate(
+                            descriptor,
+                            &result_type,
+                            transfer::ResultCell {
+                                block,
+                                view: Some(view_block),
+                            },
+                            copied.and(rehomed).map_err(wasmtime::Error::msg),
+                            |action| release_value(&mut caller, action),
                         )?;
-                        copied.map_err(wasmtime::Error::msg)?;
-                        rehomed.map_err(wasmtime::Error::msg)?;
-                        cleanup.map_err(wasmtime::Error::msg)?;
                     }
                     ValueType::BorrowedStringOptionArray {
                         source_parameter,
@@ -1406,19 +1157,15 @@ fn string_package_bridge(
                                 length,
                             )
                         };
-                        release_package(&mut caller, release, block)?;
-                        release_package(&mut caller, release, view_block)?;
-                        release_borrowed_package_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
+                        transfer.finish_borrow(block, view_block, |action| {
+                            release_value(&mut caller, action)
+                        })?;
                         rehomed.map_err(wasmtime::Error::msg)?;
                     }
-                    ValueType::Record { .. } | ValueType::Enum { .. } | ValueType::Array { .. } => {
+                    ValueType::List(_)
+                    | ValueType::Record { .. }
+                    | ValueType::Enum { .. }
+                    | ValueType::Array { .. } => {
                         let copied = {
                             let mut access = WasmtimePackageAccess {
                                 caller: &mut caller,
@@ -1437,23 +1184,13 @@ fn string_package_bridge(
                             )
                             .map_err(|error| format!("caller result copy: {error}"))
                         };
-                        let cleanup = {
-                            let mut access = WasmtimePackageAccess {
-                                caller: &mut caller,
-                            };
-                            memobits_package_abi::release_owned_value_with_aggregates(
-                                &mut access,
-                                memory,
-                                descriptor,
-                                release,
-                                &result_type,
-                                &package_types,
-                                &package_enums,
-                            )
-                        };
-                        release_package(&mut caller, release, block)?;
-                        copied.map_err(wasmtime::Error::msg)?;
-                        cleanup.map_err(wasmtime::Error::msg)?;
+                        transfer.finish_aggregate(
+                            descriptor,
+                            &result_type,
+                            transfer::ResultCell { block, view: None },
+                            copied.map_err(wasmtime::Error::msg),
+                            |action| release_value(&mut caller, action),
+                        )?;
                     }
                     ty if ty.borrowed_string_option().is_some() => {
                         let (source_parameter, depth) = ty.borrowed_string_option().unwrap();
@@ -1492,16 +1229,9 @@ fn string_package_bridge(
                                 depth,
                             )
                         };
-                        release_package(&mut caller, release, block)?;
-                        release_package(&mut caller, release, view_block)?;
-                        release_borrowed_package_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
+                        transfer.finish_borrow(block, view_block, |action| {
+                            release_value(&mut caller, action)
+                        })?;
                         rehome.map_err(wasmtime::Error::msg)?;
                     }
                     _ => unreachable!("only aggregate result types use the bridge"),
@@ -1589,18 +1319,6 @@ fn reserve_package(
 
 fn release_package(caller: &mut Caller<'_, ()>, release: Func, block: u32) -> wasmtime::Result<()> {
     release.call(caller, &[Val::I32(block as i32)], &mut [])
-}
-
-fn release_pending_string_inputs(
-    caller: &mut Caller<'_, ()>,
-    release: Func,
-    allocations: &[(u32, u32)],
-) -> wasmtime::Result<()> {
-    for &(data, cell) in allocations {
-        release_package(caller, release, cell)?;
-        release_package(caller, release, data)?;
-    }
-    Ok(())
 }
 
 fn copy_string_into_package(
@@ -1786,68 +1504,6 @@ impl memobits_package_abi::GuestMemory for WasmtimePackageAccess<'_, '_> {
     fn release(&mut self, _memory: Memory, release: Func, block: u32) -> Result<(), String> {
         release_package(self.caller, release, block).map_err(|error| error.to_string())
     }
-}
-
-fn release_pending_list_inputs(
-    caller: &mut Caller<'_, ()>,
-    memory: Memory,
-    release: Func,
-    allocations: &mut Vec<(u32, u32, memobits_package_abi::ValueType, bool)>,
-    package_types: &[memobits_package_abi::PackageType],
-    package_enums: &[memobits_package_abi::PackageEnum],
-) -> wasmtime::Result<()> {
-    for (descriptor, block, ty, _) in allocations.drain(..) {
-        if ty.is_owned_aggregate() {
-            let mut access = WasmtimePackageAccess { caller };
-            let _ = memobits_package_abi::release_owned_value_with_aggregates(
-                &mut access,
-                memory,
-                descriptor,
-                release,
-                &ty,
-                package_types,
-                package_enums,
-            );
-        }
-        release_package(caller, release, block)?;
-    }
-    Ok(())
-}
-
-fn release_borrowed_package_inputs(
-    caller: &mut Caller<'_, ()>,
-    memory: Memory,
-    release: Func,
-    allocations: &mut Vec<(u32, u32, memobits_package_abi::ValueType, bool)>,
-    package_types: &[memobits_package_abi::PackageType],
-    package_enums: &[memobits_package_abi::PackageEnum],
-) -> wasmtime::Result<()> {
-    for (descriptor, block, ty, transferred) in allocations.drain(..) {
-        let cleanup_error = if !transferred && ty.is_owned_aggregate() {
-            let mut access = WasmtimePackageAccess { caller };
-            memobits_package_abi::release_owned_value_with_aggregates(
-                &mut access,
-                memory,
-                descriptor,
-                release,
-                &ty,
-                package_types,
-                package_enums,
-            )
-            .err()
-            .map(wasmtime::Error::msg)
-        } else {
-            None
-        };
-        let block_error = release_package(caller, release, block).err();
-        if let Some(error) = cleanup_error {
-            return Err(error);
-        }
-        if let Some(error) = block_error {
-            return Err(error);
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn custom_signature(

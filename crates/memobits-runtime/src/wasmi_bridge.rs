@@ -82,18 +82,6 @@ pub(super) fn release_package(
     release.call(caller, &[Val::I32(block as i32)], &mut [])
 }
 
-pub(super) fn release_pending_string_inputs(
-    caller: &mut Caller<'_, ()>,
-    release: Func,
-    allocations: &[(u32, u32)],
-) -> Result<(), WasmiError> {
-    for &(data, cell) in allocations {
-        release_package(caller, release, cell)?;
-        release_package(caller, release, data)?;
-    }
-    Ok(())
-}
-
 pub(super) fn copy_string_into_package(
     caller: &mut Caller<'_, ()>,
     caller_memory: Memory,
@@ -277,68 +265,6 @@ impl memobits_package_abi::GuestMemory for WasmiPackageAccess<'_, '_> {
     fn release(&mut self, _memory: Memory, release: Func, block: u32) -> Result<(), String> {
         release_package(self.caller, release, block).map_err(|error| error.to_string())
     }
-}
-
-pub(super) fn release_pending_list_inputs(
-    caller: &mut Caller<'_, ()>,
-    memory: Memory,
-    release: Func,
-    allocations: &mut Vec<(u32, u32, memobits_package_abi::ValueType, bool)>,
-    package_types: &[memobits_package_abi::PackageType],
-    package_enums: &[memobits_package_abi::PackageEnum],
-) -> Result<(), WasmiError> {
-    for (descriptor, block, ty, _) in allocations.drain(..) {
-        if ty.is_owned_aggregate() {
-            let mut access = WasmiPackageAccess { caller };
-            let _ = memobits_package_abi::release_owned_value_with_aggregates(
-                &mut access,
-                memory,
-                descriptor,
-                release,
-                &ty,
-                package_types,
-                package_enums,
-            );
-        }
-        release_package(caller, release, block)?;
-    }
-    Ok(())
-}
-
-pub(super) fn release_borrowed_package_inputs(
-    caller: &mut Caller<'_, ()>,
-    memory: Memory,
-    release: Func,
-    allocations: &mut Vec<(u32, u32, memobits_package_abi::ValueType, bool)>,
-    package_types: &[memobits_package_abi::PackageType],
-    package_enums: &[memobits_package_abi::PackageEnum],
-) -> Result<(), WasmiError> {
-    for (descriptor, block, ty, transferred) in allocations.drain(..) {
-        let cleanup_error = if !transferred && ty.is_owned_aggregate() {
-            let mut access = WasmiPackageAccess { caller };
-            memobits_package_abi::release_owned_value_with_aggregates(
-                &mut access,
-                memory,
-                descriptor,
-                release,
-                &ty,
-                package_types,
-                package_enums,
-            )
-            .err()
-            .map(WasmiError::new)
-        } else {
-            None
-        };
-        let block_error = release_package(caller, release, block).err();
-        if let Some(error) = cleanup_error {
-            return Err(error);
-        }
-        if let Some(error) = block_error {
-            return Err(error);
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn custom_signature(ty: &wasmi::FuncType) -> Option<memobits_host::custom::Signature> {
