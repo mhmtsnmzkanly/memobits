@@ -154,6 +154,8 @@ pub enum Type {
     Primitive(Primitive),
     /// Owned UTF-8 text. Its storage representation is private to the backend.
     String,
+    /// Opaque pointer to a static, immutable byte descriptor in this module.
+    EmbeddedBytes,
     /// Owned homogeneous list with private descriptor storage.
     List(Box<Type>),
     /// Single-owner heap box: one pointer word to a heap block that holds a
@@ -183,10 +185,13 @@ pub enum Type {
 }
 
 impl Type {
-    /// A value copied implicitly by reading it: a primitive or a function
+    /// A primitive, static handle or internal function
     /// value (an index into the function table plus an environment word).
     pub fn is_scalar(&self) -> bool {
-        matches!(self, Type::Primitive(_) | Type::Function(_))
+        matches!(
+            self,
+            Type::Primitive(_) | Type::Function(_) | Type::EmbeddedBytes
+        )
     }
 }
 

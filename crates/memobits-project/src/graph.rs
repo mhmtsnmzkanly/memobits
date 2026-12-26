@@ -121,6 +121,8 @@ pub struct PackageCompilation {
     /// resolver and type-checker surface.
     pub binary_module_sources: BTreeMap<String, String>,
     pub package_for_module: BTreeMap<String, String>,
+    /// Manifest directories for file-backed modules, used to confine resource reads.
+    pub resource_roots: BTreeMap<String, PathBuf>,
     pub namespace_for_module: BTreeMap<String, String>,
     /// Alternate paths to the same source or binary package.
     pub namespace_aliases: BTreeMap<String, String>,
@@ -438,6 +440,7 @@ impl PackageGraph {
                     .unwrap_or_default(),
             ));
         }
+        let mut resource_roots = BTreeMap::new();
         let mut package_for_module = BTreeMap::new();
         let mut namespace_for_module = BTreeMap::new();
         let mut preludes = BTreeMap::new();
@@ -445,6 +448,9 @@ impl PackageGraph {
             package_for_module.insert(module.name.clone(), package_key(&module.package));
             namespace_for_module.insert(module.name.clone(), module.namespace.clone());
             if let Some(node) = package_at_namespace(&self.root, &module.namespace) {
+                if let Some(root) = node.project.manifest_path.parent() {
+                    resource_roots.insert(module.name.clone(), root.to_owned());
+                }
                 preludes.insert(
                     module.name.clone(),
                     node.project
@@ -532,6 +538,7 @@ impl PackageGraph {
             binary_artifacts,
             binary_module_sources,
             package_for_module,
+            resource_roots,
             namespace_for_module,
             package_namespaces,
             namespace_aliases,

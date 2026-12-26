@@ -804,6 +804,24 @@ fn resolve_with_packages(
                 .items
                 .retain(|item| !matches!(item.kind, ItemKind::Function { test: true, .. }));
         }
+        // Resource paths are rooted at the declaring package manifest.
+        if !loaded.path.as_os_str().is_empty() && loaded.text.contains("embed_") {
+            let root = match packages {
+                Some(packages) => packages.resource_roots.get(&module).map(|p| p.as_path()),
+                None => project.manifest_path.parent(),
+            };
+            if let Some(root) = root {
+                let prelude = packages
+                    .and_then(|p| p.preludes.get(&module))
+                    .unwrap_or(&project.manifest.prelude);
+                memobits_project::expand_resources(
+                    &mut parsed.module,
+                    root,
+                    prelude,
+                    &mut result.diagnostics,
+                );
+            }
+        }
         defaults.register(&module, &mut parsed.module);
         let mut names = BTreeSet::new();
         for item in &parsed.module.items {

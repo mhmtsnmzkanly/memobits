@@ -539,6 +539,7 @@ impl CallDesugarer<'_> {
             }
             ExprKind::Number(_)
             | ExprKind::TypedNumber { .. }
+            | ExprKind::EmbeddedBytes(_)
             | ExprKind::StringLiteral(_)
             | ExprKind::CharLiteral(_)
             | ExprKind::Bool(_)

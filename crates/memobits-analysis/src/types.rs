@@ -169,10 +169,10 @@ fn access_name(access: IrAccess) -> &'static str {
         IrAccess::Share => "share",
     }
 }
-/// A value copied implicitly: a primitive. A function value is an owner (see
+/// Primitives and static handles copy implicitly. A function value is an owner (see
 /// `owned_fn`) and is never copied.
 fn is_scalar(ty: &Ty) -> bool {
-    matches!(ty, Ty::Primitive(_))
+    matches!(ty, Ty::Primitive(_) | Ty::EmbeddedBytes)
 }
 /// A function type with the `var` marker cleared: lending to a `borrow fn` or
 /// `share fn` parameter compares signatures only.
@@ -408,6 +408,7 @@ fn literal_text(literal: &Expr) -> String {
         ExprKind::Unary { operand, .. } => format!("-{}", literal_text(operand)),
         ExprKind::Bool(value) => value.to_string(),
         ExprKind::CharLiteral(value) => format!("{value:?}"),
+        ExprKind::EmbeddedBytes(bytes) => format!("<{} bytes>", bytes.len()),
         ExprKind::StringLiteral(text) => format!("{text:?}"),
         _ => "_".into(),
     }
@@ -440,6 +441,7 @@ fn name_of(ty: &Ty) -> String {
 fn name(ty: &Ty) -> String {
     match ty {
         Ty::Primitive(s) => s.to_string(),
+        Ty::EmbeddedBytes => "EmbeddedBytes".into(),
         Ty::String => "string".into(),
         Ty::List(element) => format!("List<{}>", name(element)),
         Ty::Box(inner) => format!("Box<{}>", name(inner)),
@@ -662,6 +664,7 @@ fn flow_expr(expr: &Expr) -> Flow {
     match &expr.kind {
         ExprKind::Number(_)
         | ExprKind::TypedNumber { .. }
+        | ExprKind::EmbeddedBytes(_)
         | ExprKind::StringLiteral(_)
         | ExprKind::CharLiteral(_)
         | ExprKind::Bool(_)
@@ -1147,7 +1150,7 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                     | InterpolationPart::FormattedValue(value, _) if expr_has(value, name, shadowed))
             }),
             ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::TypedNumber { .. }
-            | ExprKind::StringLiteral(_) | ExprKind::CharLiteral(_) | ExprKind::Bool(_) => false,
+            | ExprKind::EmbeddedBytes(_) | ExprKind::StringLiteral(_) | ExprKind::CharLiteral(_) | ExprKind::Bool(_) => false,
         }
     }
 
@@ -4645,6 +4648,13 @@ impl Checker {
             return Ty::Error;
         }
         match receiver {
+            Ty::EmbeddedBytes if op == StrOp::Len => U32,
+            Ty::EmbeddedBytes if op == StrOp::ByteAt && diverges => Ty::Never,
+            Ty::EmbeddedBytes if op == StrOp::ByteAt => self.table.instantiate_enum(
+                registry::by_id(registry::TemplateId::Option),
+                vec![ResolvedArgument::Type(U8)],
+                expression.span,
+            ),
             Ty::String if diverges => Ty::Never,
             Ty::String if op == StrOp::Boundary => BOOL,
             Ty::String if matches!(op, StrOp::StartsWith | StrOp::EndsWith) => BOOL,
@@ -8672,6 +8682,7 @@ impl Checker {
                 chosen
             }
             ExprKind::TypedNumber { ty, .. } => self.type_path(ty),
+            ExprKind::EmbeddedBytes(_) => Ty::EmbeddedBytes,
             ExprKind::StringLiteral(_) => Ty::String,
             ExprKind::Interpolation(parts) => {
                 for part in parts {
@@ -12787,7 +12798,7 @@ impl memobits_ir::OwnerTypeModel for TyOwnerModel<'_> {
         use memobits_ir::OwnerTyView as View;
         match ty {
             Ty::String | Ty::List(_) | Ty::Box(_) => View::String,
-            Ty::Primitive(_) => View::Primitive,
+            Ty::Primitive(_) | Ty::EmbeddedBytes => View::Primitive,
             Ty::Enum(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::HeapEnum,
             Ty::Tuple(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::Heap,
             Ty::Enum(..) | Ty::Tuple(..) => View::Primitive,

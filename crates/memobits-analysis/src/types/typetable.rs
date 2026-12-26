@@ -439,6 +439,7 @@ impl TypeTable {
     pub(super) fn stable_identity(&self, ty: &Ty) -> String {
         match ty {
             Ty::Primitive(name) => (*name).to_owned(),
+            Ty::EmbeddedBytes => "EmbeddedBytes".into(),
             Ty::String => "string".to_owned(),
             Ty::List(element) => format!("List<{}>", self.stable_identity(element)),
             Ty::Box(element) => format!("Box<{}>", self.stable_identity(element)),
@@ -2265,6 +2266,12 @@ impl TypeTable {
             ));
         }
         if let [name] = ty.path.as_slice() {
+            if name == "EmbeddedBytes"
+                && ty.arguments.is_empty()
+                && self.lookup_definition(module, ty).is_none()
+            {
+                return Ok(Ty::EmbeddedBytes);
+            }
             if name == "string" {
                 return Ok(Ty::String);
             }

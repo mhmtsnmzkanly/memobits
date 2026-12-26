@@ -1,3 +1,7 @@
 # Keep Memobits source bytes consistent across Git checkouts.
 # Raw strings preserve newlines, and formatter checks compare source bytes.
 *.mb text eol=lf
+# The acceptance fixtures are inputs to artifact digests.
+examples/apps/embedded-config/assets/config.json text eol=lf
+examples/apps/embedded-image/assets/pixel.png binary
+examples/guide/assets/title.txt text eol=lf

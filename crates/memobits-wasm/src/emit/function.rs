@@ -49,7 +49,7 @@ pub(crate) fn compile_function(
     observe: bool,
     structs: &[StructLayout],
     stack_size: u32,
-    strings: &BTreeMap<&str, u32>,
+    strings: &BTreeMap<&[u8], u32>,
     heap_locals: &HashSet<LocalId>,
     heap_copy_index: Option<u32>,
     string_append_index: Option<u32>,

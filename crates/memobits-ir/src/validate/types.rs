@@ -237,7 +237,7 @@ pub(super) fn validate_type_shape(
     match ty {
         Type::List(element) | Type::Box(element) => match element.as_ref() {
             Type::Primitive(kind) if *kind != Primitive::Unit => {}
-            Type::String => {}
+            Type::String | Type::EmbeddedBytes => {}
             Type::Array { .. }
             | Type::Struct(_)
             | Type::Enum(_)
@@ -246,7 +246,7 @@ pub(super) fn validate_type_shape(
             | Type::Function(_) => validate_type_shape(type_count, element, errors, id, context),
             _ => push(errors, id, None, "unsupported List element type"),
         },
-        Type::Primitive(_) | Type::String => {}
+        Type::Primitive(_) | Type::String | Type::EmbeddedBytes => {}
         Type::Struct(type_id) | Type::Enum(type_id) => {
             if type_id.0 as usize >= type_count {
                 push(

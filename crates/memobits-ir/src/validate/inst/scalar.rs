@@ -110,6 +110,7 @@ pub(super) fn validate(
                 ) | (Constant::Bool(_), Some(Type::Primitive(Primitive::Bool)))
                     | (Constant::Unit, Some(Type::Primitive(Primitive::Unit)))
                     | (Constant::String(_), Some(Type::String))
+                    | (Constant::Bytes(_), Some(Type::EmbeddedBytes))
             );
             let valid_char = match (value, out) {
                 (Constant::Integer(text), Some(Type::Primitive(Primitive::Char))) => {
@@ -183,7 +184,7 @@ pub(super) fn validate(
                         );
                     }
                 }
-                Some(Type::Primitive(_) | Type::Function(_)) => {
+                Some(Type::Primitive(_) | Type::Function(_) | Type::EmbeddedBytes) => {
                     if out.is_some_and(|output| Some(output) != input.as_ref()) {
                         push(
                             errors,

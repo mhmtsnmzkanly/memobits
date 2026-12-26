@@ -13,6 +13,7 @@ use super::owned_fn;
 pub(in crate::types) enum Ty {
     Primitive(&'static str),
     String,
+    EmbeddedBytes,
     List(Box<Ty>),
     /// Core `Box<T>`: a single-owner heap box. The IR stores it
     /// as a one-element list, so every list owner rule applies to it.
@@ -65,7 +66,8 @@ impl Ty {
     pub(in crate::types) fn canonical_eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Primitive(a), Self::Primitive(b)) => a == b,
-            (Self::String, Self::String)
+            (Self::EmbeddedBytes, Self::EmbeddedBytes)
+            | (Self::String, Self::String)
             | (Self::Never, Self::Never)
             | (Self::Error, Self::Error) => true,
             (Self::List(a), Self::List(b)) | (Self::Box(a), Self::Box(b)) => a.canonical_eq(b),
@@ -188,6 +190,7 @@ pub(in crate::types) fn ir_type(ty: &Ty) -> Option<IrType> {
         Ty::Struct(id, _) | Ty::Tuple(id, _, _) => IrType::Struct(TypeId(*id)),
         Ty::Enum(id, _) => IrType::Enum(TypeId(*id)),
         Ty::String => IrType::String,
+        Ty::EmbeddedBytes => IrType::EmbeddedBytes,
         Ty::Never | Ty::Error => return None,
     })
 }

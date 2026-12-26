@@ -287,6 +287,8 @@ pub enum ExprKind {
     /// it, so user-written array literals keep their existing place gates.
     ConstArray(Box<Expr>),
     StringLiteral(String),
+    /// Compiler-expanded immutable project resource.
+    EmbeddedBytes(std::sync::Arc<[u8]>),
     CharLiteral(char),
     Bool(bool),
     /// A string literal with at least one `{name}` placeholder. Parts keep

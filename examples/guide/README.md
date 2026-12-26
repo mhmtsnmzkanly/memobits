@@ -9,6 +9,11 @@ small program that combines a few guide features and returns `Ok(42)`. The
 guide is the reference for current syntax, together with the accepted rules in
 [language rules](../../docs/language/rules.md).
 
+The [byte examples](src/byte_io_examples.mb) read [title.txt](assets/title.txt)
+as both UTF-8 and raw bytes. Keep the assets directory alongside the manifest.
+See the [portable host examples](../../docs/compiler/embedded-hosts.md) for
+the same compiled artifact running in a browser and Worker.
+
 Follow [aggregates](src/aggregates.mb) for constructors and record updates,
 [enums and outcomes](src/enums_outcomes.mb) for conditional and repeated
 bindings, fallback patterns and lazy `??=`, and [generics](src/generics.mb)
@@ -74,7 +79,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 406 passed; 0 failed; 0 filtered out
+test result: ok. 407 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

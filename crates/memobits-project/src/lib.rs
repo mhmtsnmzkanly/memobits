@@ -4,6 +4,8 @@
 
 mod abi_bridge;
 mod discover;
+mod embed;
+pub use embed::expand as expand_resources;
 mod graph;
 mod hosts;
 pub use hosts::Permissions;

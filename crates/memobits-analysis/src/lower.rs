@@ -1007,7 +1007,7 @@ impl memobits_ir::OwnerTypeModel for FactOwnerModel<'_> {
         use memobits_ir::OwnerTyView as View;
         match ty {
             Type::String | Type::List(_) | Type::Box(_) => View::String,
-            Type::Primitive(_) | Type::Function(_) => View::Primitive,
+            Type::Primitive(_) | Type::Function(_) | Type::EmbeddedBytes => View::Primitive,
             Type::Enum(_) if is_string_owner_aggregate_type(self.0, ty) => View::HeapEnum,
             Type::Enum(_) => View::Primitive,
             Type::Struct(id)
@@ -1575,8 +1575,10 @@ impl<'a> Builder<'a> {
         let primitive = matches!(
             self.operand_type(operand),
             Some(Type::Primitive(kind)) if kind != Primitive::Unit
-        ) || matches!(self.operand_type(operand), Some(Type::Function(_)))
-            || self.is_copy_enum(self.operand_type(operand).as_ref());
+        ) || matches!(
+            self.operand_type(operand),
+            Some(Type::Function(_) | Type::EmbeddedBytes)
+        ) || self.is_copy_enum(self.operand_type(operand).as_ref());
         match operand.source {
             Source::Local(_) if primitive => self.copy_of(operand),
             Source::Value(id) if primitive && self.loaded.contains(&id.0) => self.copy_of(operand),
@@ -2510,7 +2512,23 @@ impl<'a> Builder<'a> {
             } else {
                 self.lower_with_temporary_owner(base)?
             };
-            let instruction = if string_search {
+            // A static descriptor has no owner to borrow. Snapshot its address
+            // before evaluating the index, including for a reference receiver.
+            let embedded = matches!(self.operand_type(receiver), Some(Type::EmbeddedBytes))
+                || matches!(self.operand_type(receiver), Some(Type::Reference { inner, .. }) if *inner == Type::EmbeddedBytes);
+            let instruction = if embedded {
+                let value = self.scalar(receiver)?;
+                let source = read(self.owned(value)?);
+                if string == Some(StrOp::Len) {
+                    InstructionKind::StringLen { source }
+                } else {
+                    let index = self.lower_expr(&arguments[0])?;
+                    InstructionKind::StringByteAt {
+                        source,
+                        offset: read(self.scalar(index)?),
+                    }
+                }
+            } else if string_search {
                 let needle = self.lower_read_receiver(&arguments[0])?;
                 let start = if string == Some(StrOp::SplitNext) {
                     let value = self.lower_expr(&arguments[1])?;
@@ -5212,6 +5230,11 @@ impl<'a> Builder<'a> {
                 Type::Primitive(Primitive::Char),
             ),
             ExprKind::Interpolation(parts) => self.lower_interpolation(expr, parts),
+            ExprKind::EmbeddedBytes(bytes) => self.constant(
+                expr.span,
+                Constant::Bytes(bytes.clone()),
+                Type::EmbeddedBytes,
+            ),
             ExprKind::StringLiteral(text) => {
                 self.constant(expr.span, Constant::String(text.clone()), Type::String)
             }

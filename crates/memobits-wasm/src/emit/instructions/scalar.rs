@@ -43,12 +43,18 @@ pub(super) fn compile(
     let utf8 = *utf8;
     let fmt = *fmt;
     match &instruction.kind {
+        InstructionKind::Constant(Constant::Bytes(bytes)) => {
+            let output = output.ok_or("Embedded bytes lack an output")?;
+            let address = *strings.get(&bytes[..]).ok_or("Missing embedded bytes")?;
+            body.instruction(&WasmInstruction::I32Const(address as i32));
+            body.instruction(&WasmInstruction::LocalSet(output));
+        }
         InstructionKind::Constant(Constant::String(text)) => {
             let value = instruction.output.ok_or("String literal lacks an output")?;
             let cell = array_cell_of(layout, Slot::Value(value.0))?;
             let frame = frame.ok_or("String literal requires a frame")?;
             let address = *strings
-                .get(text.as_str())
+                .get(text.as_bytes())
                 .ok_or("missing String literal data")?;
             emit_address(body, frame, cell.offset);
             body.instruction(&WasmInstruction::I32Const(address as i32));

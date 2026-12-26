@@ -1217,7 +1217,7 @@ fn wasm_type(ty: &Type) -> ValType {
         // Unit has no exported slot but occupies an internal i32 sentinel.
         Type::Primitive(p) => abi::primitive_abi(*p).core.unwrap_or(ValType::I32),
         Type::Function(_) => unreachable!("unsupported function type checked before encoding"),
-        Type::Reference { .. } => ValType::I32,
+        Type::Reference { .. } | Type::EmbeddedBytes => ValType::I32,
         // Array slots keep an unused Wasm local; their authoritative storage is
         // a frame cell and operands push the cell address.
         Type::String

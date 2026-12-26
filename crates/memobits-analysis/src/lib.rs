@@ -105,6 +105,7 @@ fn check_expr(expr: &Expr, loop_depth: usize, diagnostics: &mut Vec<Diagnostic>)
     match &expr.kind {
         ExprKind::Number(_)
         | ExprKind::TypedNumber { .. }
+        | ExprKind::EmbeddedBytes(_)
         | ExprKind::StringLiteral(_)
         | ExprKind::CharLiteral(_)
         | ExprKind::Bool(_)

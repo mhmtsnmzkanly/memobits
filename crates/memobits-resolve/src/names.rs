@@ -72,8 +72,21 @@ pub(crate) fn check(
         }
     }
     let mut types: BTreeSet<String> = [
-        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool", "String",
-        "string", "char",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "f32",
+        "f64",
+        "bool",
+        "String",
+        "string",
+        "char",
+        "EmbeddedBytes",
     ]
     .into_iter()
     .map(str::to_owned)

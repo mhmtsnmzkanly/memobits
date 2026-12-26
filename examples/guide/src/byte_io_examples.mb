@@ -136,3 +136,22 @@ test fn byte_view_slices_are_relative_and_checked() {
     assert(empty.is_empty());
     assert(empty.len() == 0);
 }
+
+// Paths are relative to this package's manifest. See apps/embedded-image
+// for a PNG and apps/embedded-config for a UTF-8 JSON input.
+fn title_bytes() -> EmbeddedBytes {
+    embed_bytes("assets/title.txt")
+}
+
+test fn embedded_resources_are_static_and_byte_indexed() {
+    let bytes := title_bytes();
+    let copy := bytes;
+    let title := embed_text("assets/title.txt");
+    assert(title.len() == 5);
+    assert(title.starts_with("Mémo"));
+    assert(bytes.len() == 5);
+    assert((copy.byte_at(1) ?? 0) == 0xC3);
+    assert((bytes.byte_at(2) ?? 0) == 0xA9);
+    assert(bytes.byte_at(5).is_none());
+    assert(bytes.byte_at(0xFFFFFFFF).is_none());
+}

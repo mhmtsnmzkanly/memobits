@@ -1,0 +1,27 @@
+// Checksum every byte of a compile-time embedded PNG, including NUL bytes.
+fn image_checksum() -> i32 {
+    let image := embed_bytes("assets/pixel.png");
+    var total := 0;
+    loop index in 0..image.len() {
+        let byte := image.byte_at(index) ?? 0;
+        total += byte as i32;
+    }
+    total
+}
+
+fn main() -> i32 {
+    image_checksum()
+}
+
+test fn png_bytes_have_expected_checksum() {
+    assert(image_checksum() == 4282);
+}
+
+test fn embedded_png_preserves_signature_and_nul() {
+    let image := embed_bytes("assets/pixel.png");
+    assert(image.len() == 69);
+    assert((image.byte_at(0) ?? 0) == 137);
+    assert((image.byte_at(1) ?? 0) == 80);
+    assert((image.byte_at(8) ?? 255) == 0);
+    assert(image.byte_at(69).is_none());
+}

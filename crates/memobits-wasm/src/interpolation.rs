@@ -692,7 +692,7 @@ pub(super) fn emit(
     cursor: u32,
     layout: &FrameLayout,
     frame: Option<FrameState>,
-    strings: &BTreeMap<&str, u32>,
+    strings: &BTreeMap<&[u8], u32>,
     heap_copy_index: Option<u32>,
     helpers: Option<u32>,
     traps: &mut Traps,
@@ -804,7 +804,7 @@ pub(super) fn emit(
         match part {
             InterpolationPart::Text(text) => {
                 let descriptor = *strings
-                    .get(text.as_str())
+                    .get(text.as_bytes())
                     .ok_or("missing interpolation text data")?;
                 body.instruction(&I::LocalGet(cursor));
                 body.instruction(&I::I32Const((descriptor + string_descriptor::SIZE) as i32));

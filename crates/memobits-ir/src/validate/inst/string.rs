@@ -218,6 +218,12 @@ pub(super) fn validate(
                 });
             if !input.as_ref().is_some_and(|ty| {
                 byte_buffer_view
+                    || (matches!(ty, Type::EmbeddedBytes)
+                        && matches!(
+                            instruction.kind,
+                            InstructionKind::StringLen { .. }
+                                | InstructionKind::StringByteAt { .. }
+                        ))
                     || matches!(ty, Type::String)
                     || matches!(ty, Type::Reference { inner, .. } if **inner == Type::String)
             }) || source.mode != UseMode::Read

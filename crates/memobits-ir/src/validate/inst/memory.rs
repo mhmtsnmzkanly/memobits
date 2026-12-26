@@ -74,6 +74,7 @@ pub(super) fn validate(
                 // A function value is lent like a primitive (it is a scalar).
                 Type::Primitive(_)
                 | Type::Function(_)
+                | Type::EmbeddedBytes
                 | Type::String
                 | Type::Array { .. }
                 | Type::Struct(_)

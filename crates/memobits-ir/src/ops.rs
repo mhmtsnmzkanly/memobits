@@ -28,6 +28,8 @@ pub struct Operand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Constant {
     String(String),
+    /// Immutable static project resource.
+    Bytes(std::sync::Arc<[u8]>),
     Integer(String),
     Float(String),
     Bool(bool),

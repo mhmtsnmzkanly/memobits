@@ -302,6 +302,7 @@ impl Resolver {
             ExprKind::Number(_)
             | ExprKind::TypedNumber { .. }
             | ExprKind::StringLiteral(_)
+            | ExprKind::EmbeddedBytes(_)
             | ExprKind::CharLiteral(_)
             | ExprKind::Bool(_) => {}
             ExprKind::Path(path) => {

@@ -637,6 +637,7 @@ pub(super) fn primitive_signature<'a>(
             matches!(
                 p.ty,
                 Type::Primitive(_)
+                    | Type::EmbeddedBytes
                     | Type::String
                     | Type::List(_)
                     | Type::Box(_)
@@ -656,6 +657,7 @@ pub(super) fn primitive_signature<'a>(
     }) && matches!(
         result,
         Type::Primitive(_)
+            | Type::EmbeddedBytes
             | Type::String
             | Type::List(_)
             | Type::Box(_)
@@ -667,7 +669,7 @@ pub(super) fn primitive_signature<'a>(
 
 pub(super) fn supported_type(ty: &Type) -> bool {
     match ty {
-        Type::Primitive(_) => true,
+        Type::Primitive(_) | Type::EmbeddedBytes => true,
         // A struct or enum is an inline frame-cell value, passed internally by address.
         Type::String | Type::Struct(_) | Type::Enum(_) => true,
         Type::List(element) | Type::Box(element) => supported_type(element),

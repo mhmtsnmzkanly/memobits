@@ -53,7 +53,9 @@ source package nodes, and rejects source cycles, duplicate package identities,
 conflicting alias selections, missing exports, and exports that are not public
 top-level functions, types or source interfaces. `PackageGraph::compilation` produces an
 alias-qualified source module view, selected export mapping, package identities,
-and package-local preludes for the resolver. Core Wasm builds can resolve and
+package-local preludes and canonical resource roots for the resolver.
+[Resource expansion](../../docs/language/static-resources.md) and lock
+verification share one scoped traversal and the same file access checks. Core Wasm builds can resolve and
 bundle direct source package functions and types through that view. It also
 exposes selected, validated binary export signatures to the linking stage.
 Core Wasm library builds attach versioned `memobits.package.interface` metadata

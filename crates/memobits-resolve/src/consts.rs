@@ -2401,6 +2401,7 @@ impl Rewriter<'_, '_> {
             ExprKind::Number(_)
             | ExprKind::TypedNumber { .. }
             | ExprKind::ConstArray(_)
+            | ExprKind::EmbeddedBytes(_)
             | ExprKind::StringLiteral(_)
             | ExprKind::CharLiteral(_)
             | ExprKind::Bool(_) => {}

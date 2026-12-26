@@ -76,12 +76,12 @@ pub(super) fn encode_frames(
     .map(|(bytes, _)| bytes)
 }
 
-/// A private literal table. Each entry is a String descriptor with static
-/// provenance, followed by the UTF-8 bytes. Guest code copies only
-/// the descriptor into its frame; no language operation can write the bytes.
+/// A pooled static descriptor followed by its payload. Text is validated
+/// before emission. Binary handles point at the same layout without claiming
+/// UTF-8. Guest code may copy the handle but cannot write the payload.
 pub(super) struct StringData<'a> {
     start: Option<u32>,
-    offsets: BTreeMap<&'a str, u32>,
+    offsets: BTreeMap<&'a [u8], u32>,
     bytes: Vec<u8>,
 }
 
@@ -94,12 +94,13 @@ impl<'a> StringData<'a> {
         };
         for function in functions {
             for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-                let texts: Vec<&'a String> = match &instruction.kind {
-                    InstructionKind::Constant(Constant::String(text)) => vec![text],
+                let texts: Vec<&'a [u8]> = match &instruction.kind {
+                    InstructionKind::Constant(Constant::String(text)) => vec![text.as_bytes()],
+                    InstructionKind::Constant(Constant::Bytes(bytes)) => vec![bytes.as_ref()],
                     InstructionKind::InitInterpolatedString { parts, .. } => parts
                         .iter()
                         .filter_map(|part| match part {
-                            memobits_ir::InterpolationPart::Text(text) => Some(text),
+                            memobits_ir::InterpolationPart::Text(text) => Some(text.as_bytes()),
                             memobits_ir::InterpolationPart::Value(_)
                             | memobits_ir::InterpolationPart::FormattedValue(_, _) => None,
                         })
@@ -107,10 +108,10 @@ impl<'a> StringData<'a> {
                     _ => continue,
                 };
                 for text in texts {
-                    if data.offsets.contains_key(text.as_str()) {
+                    if data.offsets.contains_key(text) {
                         continue;
                     }
-                    let layout_error = "String literals exceed the supported Wasm memory size";
+                    let layout_error = "Static data exceeds the supported Wasm memory size";
                     let len = u32::try_from(text.len()).map_err(|_| layout_error)?;
                     let size = string_descriptor::SIZE
                         .checked_add(len)
@@ -118,9 +119,9 @@ impl<'a> StringData<'a> {
                     let descriptor = layout.reserve(size).map_err(|_| layout_error)?;
                     let address = descriptor + string_descriptor::SIZE;
                     data.start.get_or_insert(descriptor);
-                    data.offsets.insert(text.as_str(), descriptor);
+                    data.offsets.insert(text, descriptor);
                     data.bytes.extend(string_descriptor::encode(address, len));
-                    data.bytes.extend(text.as_bytes());
+                    data.bytes.extend(text);
                 }
             }
         }

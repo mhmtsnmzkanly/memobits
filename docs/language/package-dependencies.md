@@ -125,7 +125,8 @@ writing. Project builds, checks, runs and tests validate an existing lock.
 Lock format v2 records the root identity and edges sorted by parent and
 alias. Each edge includes the dependency kind, path, target identity,
 imports, resolved memory and placement. The lock hashes source manifests
-and modules, plus the exact bytes of binary inputs, including a library
+and modules, [embedded files](static-resources.md) referenced by those modules
+(including tests), plus the exact bytes of binary inputs, including a library
 under `target/` if selected explicitly. Moving the workspace preserves
 relative paths. Refresh the lock when these inputs change.
 

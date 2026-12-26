@@ -175,27 +175,52 @@ fn source_digest(project: &Project) -> Result<String, Error> {
                     module.name
                 ))
             })?;
-        hash_file(
+        let source = hash_file(
             &mut hasher,
             &format!("module:{}", module.name),
             &module.path,
         )?;
         hash_bytes(&mut hasher, relative.to_string_lossy().as_bytes());
+        // Preserve existing digests for projects without resource calls.
+        // Lock all source modules, including test-only and unreachable inputs.
+        if let Ok(text) = std::str::from_utf8(&source) {
+            if text.contains("embed_") {
+                let mut parsed = memobits_syntax::parse(memobits_diagnostics::SourceId(0), text);
+                let root = project
+                    .manifest_path
+                    .parent()
+                    .ok_or_else(|| Error::Invalid("resource manifest has no directory".into()))?;
+                let mut errors = Vec::new();
+                crate::embed::visit(
+                    &mut parsed.module,
+                    root,
+                    &project.manifest.prelude,
+                    &mut errors,
+                    Some(&mut hasher),
+                );
+                if let Some(error) = errors.first() {
+                    return Err(Error::Invalid(format!(
+                        "module '{}': {}",
+                        module.name, error.message
+                    )));
+                }
+            }
+        }
     }
     Ok(hex(hasher.finalize().as_slice()))
 }
 
-fn hash_file(hasher: &mut Sha256, label: &str, path: &Path) -> Result<(), Error> {
+fn hash_file(hasher: &mut Sha256, label: &str, path: &Path) -> Result<Vec<u8>, Error> {
     let bytes = fs::read(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
     })?;
     hash_bytes(hasher, label.as_bytes());
     hash_bytes(hasher, &bytes);
-    Ok(())
+    Ok(bytes)
 }
 
-fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
+pub(crate) fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update((bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
 }
