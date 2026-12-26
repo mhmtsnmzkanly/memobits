@@ -1,6 +1,8 @@
 # Host and wire boundary audit
 
-## Current architecture
+This audit records the Phase 0 baseline at `fb71d178`. See [Phase 3](phase-3.md) for the implemented native changes and measurements.
+
+## Baseline architecture
 
 The portable artifact remains a standalone CLI application with custom imports. The native platform rejects other header shapes and verifies the artifact before constructing its registry ([native entry](../../../crates/memobits-runner/src/platform/mod.rs#L402-L441)). Browser transport separately checks Wasm import signatures and rejects start sections ([inspection](../../../crates/memobits-runner/web/platform/transport.mjs#L25-L120)). The typed Web facade wraps integer identifiers and maps status and event codes ([Web API](../../../crates/memobits-runner/web/platform/web.mb#L6-L50)). Those wrappers do not confer authority.
 

@@ -3,8 +3,8 @@
 Phases 0 and 1 cover measurement and independent review of `fb71d178`.
 [Phase 2 results](phase-2.md) cover the first two experiments on top of
 `a287c3ec`. The runner reuses validated binary input. Each invocation
-needs fresh Wasmi translation state to preserve fuel accounting. Items
-3 through 8 remain proposals.
+needs fresh Wasmi translation state to preserve fuel accounting. [Phase 3](phase-3.md) covers
+native transfer and allocation costs. Items 4 through 8 remain proposals.
 
 ## Evidence
 
@@ -35,7 +35,7 @@ number of clients affected. Risk refers to changing existing semantics.
 | --- | --- | --- | --- |
 | 1 | High | Ownership. Implemented block-local liveness boundaries, adjacent active-loan reuse and monotone provenance joins. Packed bits remain a separate experiment. | Compare 10, 30 and 100 moved-string blocks, simple helpers and guide tests. Require lower peak memory or time with identical move/loan diagnostics. Stop on any alias, drop, control-flow or diagnostic divergence. |
 | 2 | Medium | Test runner. Implemented one root validation per test command. Create a fresh engine, module, store and instance for every selected export. | Compare one artifact with zero, one, thirteen and all tests. Check traps, fuel reset, initialization, grants, memory, ordering and filters. Reject state leakage or a material small-selection regression. |
-| 3 | Low to medium | Native wire. Compare hoisting the input length and decoding three bytes per existing word import against the CSV baseline. Independently replace argument vectors for fixed arities with checked slice matching. | Compare bytes per second, allocation requests and call counts in both engines. Test 0–3 byte tails, split records, malformed input, fixed budgets and denied capabilities. Preserve the scalar ABI. |
+| 3 | Low to medium | Native wire. Implemented checked fixed arities, typed integer callbacks and one length read per CSV chunk. Packed reads remain available for binary fields. | Compare bytes per second, allocation requests and call counts in both engines. Test 0–3 byte tails, split records, malformed input, fixed budgets and denied capabilities. Preserve the scalar ABI. |
 | 4 | Medium | Semantic data. Group borrowed facts per module, index locals by existing identity and share immutable environment maps. Profile type interning separately. | Verify the same IDs, order, specialization bounds, shadowing, default results and diagnostics in type-only, full and editor paths. No syntax addresses may survive their snapshot. |
 | 5 | High | Runtime and packaging. Extract the verified release order for package transfers into engine-independent helpers. Keep engine handles and memory access in adapters. Add common acceptance tables for Core and Component shapes. | Exercise nested owners, borrowed results, refusal, invalid descriptors, early return, partial transfer and post-return cleanup. Require identical bytes for pure extraction. Keep separate predicates for intentional ABI differences. |
 | 6 | Medium | Browser. First measure per-turn working set and message sizes. Prototype lazy command buffers and ownership transfer of exact, private binary buffers. | Compare page and Worker separately. Check sender detachment, cancellation, closed sessions, queue overflow, memory growth, stale handles and ID reuse. Never transfer guest memory or retained caller storage. |

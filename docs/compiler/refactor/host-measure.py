@@ -1,4 +1,5 @@
 """Measure real event sessions using two existing guests on loopback."""
+import argparse
 import functools
 import hashlib
 import http.server
@@ -73,11 +74,11 @@ def measure(site, base, policy, config, guest):
                                   heap=heap(cmd, f"Result: i32({2*n})"))), flush=True)
 
 
-def run(guest):
+def run(guest, runner=RUNNER):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp) / "site"
-        subprocess.run(["python3", RUNNER / "web/platform/build.py",
-                        RUNNER / "platform" / guest, site], check=True)
+        subprocess.run(["python3", runner / "web/platform/build.py",
+                        runner / "platform" / guest, site], check=True, stdout=subprocess.DEVNULL)
         digest = hashlib.sha256((site / "app.wasm").read_bytes()).hexdigest()
         if digest != json.loads((site / "app.web.json").read_text())["sha256"]:
             raise RuntimeError("descriptor hash mismatch")
@@ -97,5 +98,11 @@ def run(guest):
 
 
 if __name__ == "__main__":
-    run("inventory")
-    run("csv")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--guest-runner", type=Path, default=RUNNER,
+                        help="Trusted memobits-runner source tree containing the guest and SDK")
+    parser.add_argument("--csv-only", action="store_true")
+    args = parser.parse_args()
+    if not args.csv_only:
+        run("inventory", args.guest_runner)
+    run("csv", args.guest_runner)
