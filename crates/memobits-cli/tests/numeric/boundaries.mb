@@ -1,0 +1,45 @@
+fn to_f32(x: u64) -> f32 {
+    x as f32
+}
+fn signed_to_f32(x: i64) -> f32 {
+    x as f32
+}
+fn from_f64(x: f64) -> i8 {
+    x as i8
+}
+fn main() -> i32 ! Error {
+    let n := 9223372586610589697u64;
+    let direct := 9223372586610589697u64 as f32;
+    assert(direct == to_f32(n));
+    assert((direct as u64) == 9223373136366403584u64);
+    let signed := -4611686293305294849i64;
+    assert((-4611686293305294849i64 as f32) == signed_to_f32(signed));
+    assert((signed_to_f32(signed) as i64) == -4611686568183201792i64);
+    assert((255u16 as i8) == -1i8);
+    assert((-1i8 as u64) == 18446744073709551615u64);
+    assert((18446744073709551615u64 as i64) == -1i64);
+    match 255u8.checked_add(1u8) {
+        None => {},
+        Some(_) => { assert(false); },
+    }
+    match (-128i8).checked_div(-1i8) {
+        None => {},
+        Some(_) => { assert(false); },
+    }
+    let small := 16777217f32;
+    assert((small as u32) == 16777216u32);
+    assert(from_f64(1e100) == 127i8);
+    assert(from_f64(-1e100) == -128i8);
+    assert(from_f64(1.9) == 1i8);
+    assert(from_f64(-1.9) == -1i8);
+    assert(from_f64(0.0 / 0.0) == 0i8);
+    assert(from_f64(1.0 / 0.0) == 127i8);
+    assert(from_f64(-1.0 / 0.0) == -128i8);
+    let z := -0.0;
+    assert(1.0 / z < 0.0);
+    let minimum := -9223372036854775808i64;
+    let minus_one := -1i64;
+    assert(minimum % minus_one == 0i64);
+    assert(18446744073709551615u64.wrapping_add(1u64) == 0u64);
+    Ok(42)
+}

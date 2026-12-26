@@ -35,6 +35,34 @@ struct StaticFact {
 }
 
 fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
+    let is_f32 = matches!(
+        types
+            .get(&(expr as *const Expr as usize))
+            .and_then(|fact| fact.ty.as_ref()),
+        Some(Type::Primitive(Primitive::F32))
+    );
+    if is_f32 {
+        let raw = match &expr.kind {
+            ExprKind::Number(raw) if raw.is_float() => Some(raw.as_str()),
+            ExprKind::TypedNumber { raw, .. } => Some(raw.as_str()),
+            _ => None,
+        };
+        if let Some(raw) = raw {
+            if let Ok(number) = raw.replace('_', "").parse::<f32>() {
+                return Value::Float(number as f64);
+            }
+        }
+    }
+    let value = evaluate_inner(expr, types);
+    if let Value::Float(number) = value {
+        if is_f32 {
+            return Value::Float((number as f32) as f64);
+        }
+    }
+    value
+}
+
+fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
     match &expr.kind {
         ExprKind::Number(raw) if !raw.is_float() => raw
             .replace('_', "")
@@ -150,6 +178,24 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
             match evaluate(source_expr, types) {
                 Value::Integer(value) => {
                     if matches!(target_name, "f32" | "f64") {
+                        // Convert directly to f32 to avoid double rounding through f64.
+                        if target_name == "f32" {
+                            let number = match types
+                                .get(&(source_expr.as_ref() as *const Expr as usize))
+                                .and_then(|fact| fact.ty.as_ref())
+                            {
+                                Some(Type::Primitive(Primitive::I8)) => (value as i8) as f32,
+                                Some(Type::Primitive(Primitive::I16)) => (value as i16) as f32,
+                                Some(Type::Primitive(Primitive::I32)) => (value as i32) as f32,
+                                Some(Type::Primitive(Primitive::I64)) => (value as i64) as f32,
+                                Some(Type::Primitive(Primitive::U8)) => (value as u8) as f32,
+                                Some(Type::Primitive(Primitive::U16)) => (value as u16) as f32,
+                                Some(Type::Primitive(Primitive::U32)) => (value as u32) as f32,
+                                Some(Type::Primitive(Primitive::U64)) => (value as u64) as f32,
+                                _ => value as f32,
+                            };
+                            return Value::Float(number as f64);
+                        }
                         let number = match types
                             .get(&(source_expr.as_ref() as *const Expr as usize))
                             .and_then(|fact| fact.ty.as_ref())
@@ -164,11 +210,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
                             Some(Type::Primitive(Primitive::U64)) => (value as u64) as f64,
                             _ => value as f64,
                         };
-                        if target_name == "f32" {
-                            Value::Float((number as f32) as f64)
-                        } else {
-                            Value::Float(number)
-                        }
+                        Value::Float(number)
                     } else {
                         integer_cast(value, target_name)
                             .map(Value::Integer)
@@ -629,5 +671,34 @@ mod tests {
 
         let (overflow, types) = widened_sum("4294967295");
         assert_eq!(evaluate(&overflow, &types), Value::Overflow);
+    }
+
+    #[test]
+    fn integer_to_f32_rounds_once() {
+        let source = Box::new(Expr {
+            span: span(),
+            kind: ExprKind::Number("9223372586610589697".into()),
+        });
+        let types = HashMap::from([(
+            &*source as *const Expr as usize,
+            super::StaticFact {
+                ty: Some(IrType::Primitive(Primitive::U64)),
+                method: None,
+            },
+        )]);
+        let cast = Expr {
+            span: span(),
+            kind: ExprKind::Cast {
+                value: source,
+                target: SyntaxType {
+                    span: span(),
+                    path: vec!["f32".into()],
+                    arguments: vec![],
+                },
+            },
+        };
+        let expected = (9223372586610589697u64 as f32) as f64;
+        assert_ne!(expected, ((9223372586610589697u64 as f64) as f32) as f64);
+        assert_eq!(evaluate(&cast, &types), Value::Float(expected));
     }
 }
