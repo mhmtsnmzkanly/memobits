@@ -253,6 +253,12 @@ fn formatting_scrambled_examples_preserves_behavior() {
     assert!(projects.len() >= 13);
     let fixture = scratch("scrambled");
     let temp = &fixture.0;
+    // These examples import the bundled portable source package by a path
+    // relative to their manifests. Preserve that layout in the scratch tree.
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../memobits-core/portable"),
+        &temp.join("crates/memobits-core/portable"),
+    );
     let mut failures = Vec::new();
     for project in &projects {
         let name = project.file_name().unwrap().to_str().unwrap();

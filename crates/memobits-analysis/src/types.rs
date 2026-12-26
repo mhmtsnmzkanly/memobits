@@ -10010,6 +10010,21 @@ impl Checker {
                         self.allow_array_value(base);
                         let raw = self.expr(base, hint);
                         let receiver = read_type(raw.clone());
+                        if integer(&receiver)
+                            && operation != memobits_core::float::FloatOperation::Abs
+                            && !self.extension_candidates.iter().any(|candidate| {
+                                candidate.interface.is_none()
+                                    && candidate.methods.contains_key(name)
+                                    && candidate.target == receiver
+                            })
+                        {
+                            self.error(
+                                7,
+                                base.span,
+                                format!("{name}() requires a floating-point receiver"),
+                            );
+                            return Ty::Error;
+                        }
                         if floating(&receiver) {
                             if self.extension_candidates.iter().any(|candidate| {
                                 candidate.interface.is_none()
@@ -10029,8 +10044,16 @@ impl Checker {
                                 );
                             }
                             *builtin_method = Some(BuiltinMethod::Float(operation));
-                            if !arguments.is_empty() || !type_arguments.is_empty() {
-                                self.error(7, expr.span, "float operation takes no arguments");
+                            if !arguments.is_empty() {
+                                self.error(10, expr.span, format!("{name}() expects 0 arguments"));
+                                return Ty::Error;
+                            }
+                            if !type_arguments.is_empty() {
+                                self.error(
+                                    10,
+                                    expr.span,
+                                    format!("{name}() expects no type arguments"),
+                                );
                                 return Ty::Error;
                             }
                             return if operation.predicate() {

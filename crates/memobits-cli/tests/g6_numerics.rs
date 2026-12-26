@@ -922,9 +922,19 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "abs() requires a signed integer receiver",
         ),
         (
-            "fn main() -> i32 { let a: f64 = -2.0; let c := a.abs(); 0 }",
+            "fn main() -> i32 { let a: f64 = -2.0; let c := a.abs(1); 0 }",
+            "TE010",
+            "abs() expects 0 arguments",
+        ),
+        (
+            "fn main() -> i32 { let a: f32 = 2.0; let c := a.sqrt(1); 0 }",
+            "TE010",
+            "sqrt() expects 0 arguments",
+        ),
+        (
+            "fn main() -> i32 { let a: u8 = 2; let c := a.sqrt(); 0 }",
             "TE007",
-            "abs() requires an integer receiver",
+            "sqrt() requires a floating-point receiver",
         ),
         (
             "fn main() -> i32 { let a: i8 = 2; let c := a.abs(1); 0 }",
@@ -1520,4 +1530,25 @@ fn static_bit_counts_use_receiver_width_before_division_checks() {
         let source = format!("fn main() -> u32 {{ 1u32 / ({width}u32 - (0{ty}).count_zeros()) }}");
         rejects(&source, "LE002");
     }
+}
+
+#[test]
+fn float_absolute_and_sqrt_preserve_ieee_zero_signs() {
+    let source = r#"
+test fn float_absolute_and_sqrt() {
+    assert((-2.0f64).abs() == 2.0f64);
+    let negative_zero := -0.0f64;
+    assert(1.0f64 / negative_zero.sqrt() < 0.0f64);
+    assert(1.0f64 / negative_zero.abs() > 0.0f64);
+}
+fn main() -> i32 { 0 }
+"#;
+    let f = make_fixture(source);
+    let report = f.run(&["test"]);
+    let stdout = text(&report.stdout);
+    assert!(
+        report.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}{}",
+        text(&report.stderr)
+    );
 }
