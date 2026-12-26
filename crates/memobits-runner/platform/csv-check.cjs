@@ -6,7 +6,7 @@ const guest = new WebAssembly.Module(moduleBytes);
 const packed = WebAssembly.Module.imports(guest).some(i => i.name === "wire_word");
 
 function replay(chunks, expected, startId = 4) {
-    let id = startId, data, last, command;
+    let id = startId, data, last, command, finished;
     let lengths = 0, reads = 0;
     const wire = {
         wire_kind: () => 2, wire_id: () => id, wire_status: () => 0,
@@ -24,14 +24,20 @@ function replay(chunks, expected, startId = 4) {
         },
         wire_begin(...args) { assert.equal(command, undefined); command = args; },
         wire_push() { assert.fail("unexpected stream command payload"); },
-        wire_finish() { assert.ok(command); },
+        wire_finish() {
+            assert.ok(command);
+            assert.equal(finished, false);
+            finished = true;
+        },
     };
     const { main } = new WebAssembly.Instance(guest, {"memobits:custom": wire}).exports;
     for (const [index, chunk] of chunks.entries()) {
         data = chunk;
         last = index === chunks.length - 1;
         command = undefined;
+        finished = false;
         const result = main();
+        assert.equal(finished, true);
         if (last || result < 0) {
             assert.equal(result, expected);
             assert.deepEqual(command, [122, 1, 0, 0, 0, 0, 0, 0]);

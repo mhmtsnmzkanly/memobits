@@ -72,6 +72,11 @@ def verify_stream(site, cases):
         cfg.update(grants=["network"], stopOnResult=-1)
         for tool, engine in [(MB, "wasmi"), (RUNTIME, "wasmtime")]:
             guest(tool, wasm, policy(private, cfg), engine, -1)
+        public = site / "policy.json"
+        browser = json.loads(public.read_text())
+        browser["grants"] = ["network"]
+        public.write_text(json.dumps(browser))
+        run("node", HERE / "verify.cjs", "stream", base, digest, -1)
         assert hashlib.sha256(wasm.read_bytes()).hexdigest() == digest
 
 
@@ -118,7 +123,10 @@ def verify(root):
     ]
     verify_stream(root / "csv", cases)
     run(sys.executable, WEB / "build.py", HERE / "fixtures/wire-word", root / "wire-word")
-    verify_stream(root / "wire-word", [(bytes([0, 255, 128, 65, 53]), 42)])
+    payload = bytes([0, 255, 128, 65, 53])
+    verify_stream(root / "wire-word", [
+        (payload, 42), (payload[:-1], -2), (payload + b"x", -2), (b"x" + payload[1:], -2),
+    ])
 
     cfg = json.loads((HERE / "ledger/policy.json").read_text())
     cfg["storage"]["path"] = str(root / "ledger.sqlite")

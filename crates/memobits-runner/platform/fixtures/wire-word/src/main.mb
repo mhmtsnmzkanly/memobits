@@ -11,17 +11,32 @@ fn main() -> i32 {
         services::stream_close(1);
         return -1;
     }
-    if wire::id() == 1 {
+    let id := wire::id();
+    if id == 1 {
         services::stream_pull(4, 1, 65536);
         return 0;
     }
     let size := wire::len();
+    let seen := id - 4;
+    if seen < 0 || seen > 5 || size > 5 - seen {
+        services::stream_close(1);
+        return -2;
+    }
     if wire::word(-1) != -1 || wire::word(size) != -1 {
         services::stream_close(1);
         return -2;
     }
     var i := 0;
     loop if i < size {
+        let position := seen + i;
+        var value := 53;
+        if position == 0 { value = 0; } else if position == 1 { value = 255; } else if position == 2 {
+            value = 128;
+        } else if position == 3 { value = 65; }
+        if wire::byte(i) != value {
+            services::stream_close(1);
+            return -2;
+        }
         var expected := 0;
         var factor := 1;
         var j := 0;
@@ -38,8 +53,9 @@ fn main() -> i32 {
     }
     if wire::x() == 1 {
         services::stream_close(1);
+        if seen + size != 5 { return -2; }
         return 42;
     }
-    services::stream_pull(4, 1, 65536);
+    services::stream_pull(4 + seen + size, 1, 65536);
     0
 }
