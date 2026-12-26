@@ -181,6 +181,25 @@ unverified in this environment. The prototype exposes a bounded set of host
 services and callbacks. It does not establish general browser support for
 all CLI capabilities or Component execution.
 
+### Selected Rust integration suites
+
+With default features, debug information disabled and one Cargo build job,
+the following selected suites passed on the integrated checkout. The filters
+on the CLI test binary select individual groups.
+
+| Command after `cargo test --locked` | Passed | Coverage |
+| --- | ---: | --- |
+| `-p memobits-cli --test examples_documented` | 8 | Documented examples and transcripts |
+| `-p memobits-cli --test cli engine_parity` | 3 | Engine parity |
+| `-p memobits-cli --test cli components::` | 72 | Components, checked traps, stack overflow and post-return cleanup |
+| `-p memobits-cli --test custom_host` | 3 | Captures, success, trap and validation |
+| `-p memobits-cli --test d1_cleanup` | 7 | Cleanup under capped memory |
+| `-p memobits-cli --test host_capability_cli` | 20 | Optional denial before I/O |
+| `-p memobits-runner --test standalone` | 13 | Denied raw imports and HTTP cancellation |
+
+All 126 selected tests passed. These checks do not cover the full workspace.
+The native default-feature binaries were restored after the light web build.
+
 ## Decisions for owner review
 
 1. **Core API** — Retain the current small surface while collecting real
