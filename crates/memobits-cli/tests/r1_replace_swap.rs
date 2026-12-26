@@ -554,3 +554,59 @@ fn main() -> i32 {
         b"Result: i32(84)\n",
     );
 }
+
+#[test]
+fn shared_list_swap_tracks_only_the_referent() {
+    let f = Fixture::new("memobits-shared-swap-referent");
+    project(
+        &f,
+        "shared-swap",
+        r#"
+type Point { x: i32 }
+type Signal [On, Off]
+fn take<T>(slots: share List<T?>, index: u32) -> T? {
+    replace(slots[index], None)
+}
+fn exchange<T>(slots: share List<T?>, a: u32, b: u32) {
+    swap(slots[a], slots[b]);
+}
+fn main() -> i32 {
+    var numbers: List<i32?> = [Some(42), Some(7)];
+    exchange(numbers.share(), 0, 1);
+    match take(numbers.share(), 0) { Some(n) => assert(n == 7), None => assert(false) }
+    match numbers[1] { Some(n) => assert(n == 42), None => assert(false) }
+    var points: List<Point?> = [Some(Point { x: 1 }), Some(Point { x: 2 })];
+    exchange(points.share(), 0, 1);
+    match take(points.share(), 0) { Some(p) => assert(p.x == 2), None => assert(false) }
+    var signals: List<Signal?> = [Some(Signal::On), Some(Signal::Off)];
+    exchange(signals.share(), 0, 1);
+    match take(signals.share(), 0) { Some(Signal::Off) => {}, _ => assert(false) }
+    let first := "first".concat("!");
+    let second := "second".concat("!");
+    var words: List<string?> = [Some(first), Some(second)];
+    exchange(words.share(), 0, 1);
+    match take(words.share(), 0) { Some(s) => assert(s.starts_with("second!")), None => assert(false) }
+    assert(words[0].is_none());
+    match words[1] { Some(s) => assert(s.starts_with("first!")), None => assert(false) }
+    42
+}
+"#,
+    );
+    run_source_and_wasm(
+        &f,
+        "shared-swap.wasm",
+        b"Result: i32(42)\n",
+        b"Result: i32(42)\n",
+    );
+    rejects(
+        &f,
+        r#"fn main() -> i32 {
+    var slots: List<i32?> = [Some(1), Some(2)];
+    let held := slots[0].borrow();
+    swap(slots[0], slots[1]);
+    match held { Some(n) => n, None => 0 }
+}"#,
+        "BE005",
+        "borrowed",
+    );
+}

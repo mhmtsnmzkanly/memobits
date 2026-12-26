@@ -31,6 +31,11 @@ built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`, and Core 
 | `Box(value: T) -> Box<T>` | `core` | Moves `value` into a single-owner heap box. Works in both allocation modes and can trap when the guest heap is exhausted. `use alloc::Box;` remains accepted for compatibility. Cannot hold references (`borrow`/`share`), `Unit`, or un-admitted `(borrow T)?`. |
 | `unbox(b: Box<T>) -> T` | `core` | Consumes an owned `Box<T>` and moves `T` out, releasing the box header. |
 
+An indexed optional slot can be cleared while transferring its previous owner
+to the caller. For example, `replace(slots[i], None)` returns the old
+`T?` and leaves `None` at that index. This also works for scalar slots.
+See the runnable [ownership guide](../../examples/guide/src/ownership.mb).
+
 ### Suffix ownership and copy conversions
 
 | Expression | Result | Layer | Behavior and rules |

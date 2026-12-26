@@ -520,6 +520,20 @@ impl<'a> HeapStringCollector<'a> {
         left: &Operand,
         right: &Operand,
     ) {
+        // A swap transfers the addressed values, not their containing owners.
+        // In particular, swapping scalar elements of a shared List must not
+        // mark unrelated locals as String owners.
+        let referent = match left.source {
+            Source::Local(local) => function.locals.get(local.0 as usize).map(|local| &local.ty),
+            Source::Value(value) => function.values.get(value.0 as usize),
+            Source::Function(_) => None,
+        };
+        if !referent.is_some_and(|ty| match ty {
+            Type::Reference { inner, .. } => owns_string_storage(self.program, inner),
+            _ => false,
+        }) {
+            return;
+        }
         let slots = [left, right].map(|reference| {
             swap_root(function, reference).map(|(local, shared)| {
                 (

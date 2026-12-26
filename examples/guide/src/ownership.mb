@@ -822,3 +822,51 @@ test fn generic_owner_checked_sum() {
         Ok(_) => false,
     });
 }
+
+// Replacing an indexed optional owner returns the old value and leaves the
+// replacement in the List. The same generic function works for scalar values.
+fn take_optional_slot<T>(slots: share List<T?>, index: u32) -> T? {
+    replace(slots[index], None)
+}
+
+type SlotPoint { x: i32 }
+type SlotSignal [On, Off]
+
+test fn replace_optional_list_slots_preserves_both_owners() {
+    var points: List<SlotPoint?> = [Some(SlotPoint { x: 1 }), Some(SlotPoint { x: 2 })];
+    swap(points[0], points[1]);
+    match take_optional_slot(points.share(), 0) {
+        Some(point) => assert(point.x == 2),
+        None => assert(false),
+    }
+    var signals: List<SlotSignal?> = [Some(SlotSignal::On), Some(SlotSignal::Off)];
+    swap(signals[0], signals[1]);
+    match take_optional_slot(signals.share(), 0) {
+        Some(SlotSignal::Off) => {}
+        _ => assert(false),
+    }
+    var numbers: List<i32?> = [Some(42), Some(7)];
+    match take_optional_slot(numbers.share(), 0) {
+        Some(value) => assert(value == 42),
+        None => assert(false),
+    }
+    assert(numbers[0].is_none());
+    match numbers[1] {
+        Some(value) => assert(value == 7),
+        None => assert(false),
+    }
+    let first := "first".concat("!");
+    let second := "second".concat("!");
+    var words: List<string?> = [Some(first), Some(second)];
+    swap(words[0], words[1]);
+    swap(words[0], words[1]);
+    match take_optional_slot(words.share(), 0) {
+        Some(value) => assert(value.starts_with("first!")),
+        None => assert(false),
+    }
+    assert(words[0].is_none());
+    match words[1] {
+        Some(value) => assert(value.starts_with("second!")),
+        None => assert(false),
+    }
+}
