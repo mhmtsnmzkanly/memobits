@@ -1,5 +1,5 @@
 import { createBroker } from "./broker.mjs";
-import { createTransport, inspectV2, validEvent, MAX_COMMANDS, MAX_TURN_BYTES } from "./transport.mjs";
+import { createTransport, inspectV2, validEvent, MAX_COMMANDS, MAX_TURN_BYTES, budget } from "./transport.mjs";
 
 // A Worker is retained across turns so guest-owned state survives. Each turn has
 // a deadline, and a failed session is permanently closed.
@@ -8,7 +8,7 @@ export async function start(
     descriptor,
     root,
     policy,
-    { worker = true, timeoutMs = 2000, signal, onResult, onError } = {},
+    { worker = true, timeoutMs = 2000, signal, onResult, onError, hostServices = {} } = {},
 ) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)
         throw RangeError("invalid timeout");
@@ -20,7 +20,9 @@ export async function start(
               : null;
     if (!view || view.byteLength > 4 * 1024 * 1024) throw Error("module budget exceeded");
     const copy = view.slice().buffer;
-    inspectV2(copy, descriptor);
+    const limits = structuredClone(policy?.limits ?? {});
+    const turnBytes = budget(limits.turnBytes, MAX_TURN_BYTES, 4 * MAX_TURN_BYTES);
+    inspectV2(copy, descriptor, limits);
     let closed = false,
         busy = false,
         scheduled = false,
@@ -112,7 +114,7 @@ export async function start(
                 )
                     throw Error("invalid command");
                 size += c.bytes.length + new TextEncoder().encode(c.text).length;
-                if (size > MAX_TURN_BYTES) throw Error("turn byte budget exceeded");
+                if (size > turnBytes) throw Error("turn byte budget exceeded");
             }
             clearTimeout(timer);
             for (const c of commands) broker.command(c);
@@ -141,7 +143,7 @@ export async function start(
         }
     }
     try {
-        broker = createBroker(root, policy, enqueue);
+        broker = createBroker(root, policy, enqueue, hostServices);
         if (worker) {
             thread = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
             await new Promise((resolve, reject) => {
@@ -160,11 +162,11 @@ export async function start(
                     else if (data?.type === "error") fail(Error(String(data.error).slice(0, 1024)));
                     else fail(Error("invalid worker message"));
                 };
-                thread.postMessage({ type: "init", bytes: copy, descriptor }, [copy]);
+                thread.postMessage({ type: "init", bytes: copy, descriptor, limits }, [copy]);
             });
         } else {
             // Trusted mode cannot interrupt synchronous Wasm. Use a Worker for untrusted code.
-            transport = await createTransport(copy, descriptor);
+            transport = await createTransport(copy, descriptor, limits);
         }
         enqueue({ kind: 0, id: 0, status: 0, text: "" });
         if (closed) throw Error("session closed");

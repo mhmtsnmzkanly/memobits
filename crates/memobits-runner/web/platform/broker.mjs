@@ -14,7 +14,7 @@ function payload(text, bytes) {
     )
         throw 2;
 }
-export function createBroker(root, policy = {}, emitEventObject = () => {}) {
+export function createBroker(root, policy = {}, emitEventObject = () => {}, hostServices = {}) {
     const p = structuredClone(policy),
         grants = new Set(p.grants || []),
         handles = new Map(),
@@ -84,7 +84,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}) {
         n.disposers.add(fn);
         return () => n.disposers.delete(fn);
     }
-    const ctx = { root, policy: p, need, node, add, release, onRelease, emit, signal: ac.signal };
+    const ctx = { root, hostServices, policy: p, need, node, add, release, onRelease, emit, signal: ac.signal };
     const modules = [
         ui.install(ctx),
         services.install(ctx),
@@ -101,7 +101,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}) {
             if (closed) throw 1;
             if (!i32(op) || !Array.isArray(args) || args.length !== 6 || !args.every(i32)) throw 2;
             payload(text, bytes);
-            const index = op >= 500 && op < 600 ? 4 : Math.floor(op / 100);
+            const index = op >= 500 && op < 600 ? 4 : op >= 600 && op < 700 ? 5 : Math.floor(op / 100);
             if (index < 0 || index >= modules.length) throw 2;
             return modules[index].command(op, args, text, bytes);
         } catch (error) {

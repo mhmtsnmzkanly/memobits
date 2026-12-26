@@ -14,3 +14,48 @@ pub fn remove(id: i32, file: File) { wire::send(612, id, file.id, 0, 0, 0, 0, ""
 pub fn location(id: i32) { wire::send(620, id, 0, 0, 0, 0, 0, ""); }
 pub fn gamepad(id: i32, index: i32) { wire::send(621, id, index, 0, 0, 0, 0, ""); }
 pub fn persist(id: i32) { wire::send(630, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn svg(id: i32, parent: i32, width: i32, height: i32) {
+    wire::send(640, id, parent, width, height, 0, 0, "");
+}
+pub fn rectangle(svg: i32, x: i32, y: i32, width: i32, height: i32, color: borrow string) {
+    wire::send(641, 0, svg, x, y, width, height, color);
+}
+pub fn label(svg: i32, value: borrow string) {
+    wire::send(642, svg, 0, 0, 0, 0, 0, value);
+}
+
+pub fn open_device(request: i32, device: i32, handle: i32) {
+    wire::send(650, request, device, handle, 0, 0, 0, "");
+}
+pub fn close_device(request: i32, handle: i32) {
+    wire::send(651, request, handle, 0, 0, 0, 0, "");
+}
+pub fn read_bluetooth(request: i32, handle: i32) {
+    wire::send(652, request, handle, 0, 0, 0, 0, "");
+}
+pub fn authenticate(request: i32, challenge: i32) {
+    wire::send(660, request, challenge, 0, 0, 0, 0, "");
+}
+
+pub fn read_device(request: i32, handle: i32, limit: i32) {
+    wire::send(653, request, handle, limit, 0, 0, 0, "");
+}
+
+pub fn encode_canvas(request: i32, canvas: i32) { wire::send(670, request, canvas, 0, 0, 0, 0, ""); }
+pub fn screen(request: i32, handle: i32) { wire::send(671, request, handle, 0, 0, 0, 0, ""); }
+pub fn draw_screen(handle: i32, canvas: i32) { wire::send(672, handle, canvas, 0, 0, 0, 0, ""); }
+pub fn close_screen(handle: i32) { wire::send(673, handle, 0, 0, 0, 0, 0, ""); }
+pub fn rtc_echo(request: i32, value: borrow string) { wire::send(674, request, 0, 0, 0, 0, 0, value); }
+
+pub fn job(request: i32, program: i32, input: borrow string) {
+    wire::send(680, request, program, 0, 0, 0, input);
+}
+
+pub fn register(request: i32, challenge: i32) {
+    wire::send(661, request, challenge, 0, 0, 0, 0, "");
+}
+
+pub fn rtc_exchange(request: i32, route: i32, value: borrow string) {
+    wire::send(675, request, route, 0, 0, 0, 0, value);
+}

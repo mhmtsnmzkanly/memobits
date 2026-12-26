@@ -119,7 +119,7 @@ function inspectAbi(bytes) {
         throw Error("invalid main signature");
 }
 
-export function inspectV2(bytes, descriptor) {
+export function inspectV2(bytes, descriptor, limits = {}) {
     if (
         !descriptor ||
         !Array.isArray(descriptor.required) ||
@@ -131,7 +131,7 @@ export function inspectV2(bytes, descriptor) {
     )
         throw Error("invalid web descriptor");
     if (bytes.byteLength > 4 * 1024 * 1024) throw Error("module budget exceeded");
-    inspectMemory(bytes, 256);
+    inspectMemory(bytes, budget(limits.memoryPages, 256, 1024));
     inspectAbi(bytes);
 }
 
@@ -147,8 +147,14 @@ export function validEvent(e) {
     );
 }
 
-export async function createTransport(bytes, descriptor) {
-    inspectV2(bytes, descriptor);
+export function budget(value, fallback, ceiling) {
+    if (value === undefined) return fallback;
+    if (!Number.isSafeInteger(value) || value < 1 || value > ceiling) throw RangeError("invalid budget");
+    return value;
+}
+export async function createTransport(bytes, descriptor, limits = {}) {
+    inspectV2(bytes, descriptor, limits);
+    const turnBytes = budget(limits.turnBytes, MAX_TURN_BYTES, 4 * MAX_TURN_BYTES);
     let input = new Uint8Array(),
         mode = 0,
         pending = null,
@@ -175,7 +181,7 @@ export async function createTransport(bytes, descriptor) {
                 word >= 256 ** count
             )
                 throw Error("invalid word");
-            if (total + count > MAX_TURN_BYTES) throw Error("turn byte budget exceeded");
+            if (total + count > turnBytes) throw Error("turn byte budget exceeded");
             const needed = pending.size + count;
             if (needed > pending.data.length) {
                 const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
@@ -189,7 +195,7 @@ export async function createTransport(bytes, descriptor) {
             if (!active || !pending || pending.mode !== mode || !int(offset) || !int(count) ||
                 offset < 0 || count < 0 || offset > input.length || count > input.length - offset)
                 throw Error("invalid forward");
-            if (total + count > MAX_TURN_BYTES) throw Error("turn byte budget exceeded");
+            if (total + count > turnBytes) throw Error("turn byte budget exceeded");
             const needed = pending.size + count;
             if (needed > pending.data.length) {
                 const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));

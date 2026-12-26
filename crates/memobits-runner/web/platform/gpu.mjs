@@ -14,6 +14,8 @@ const integer = (n, lo, hi) => {
 };
 export function install(ctx) {
     const records = new Map();
+    const gpuBytes = ctx.policy.limits?.gpuBytes ?? 64 * 1024 * 1024;
+    if (!Number.isSafeInteger(gpuBytes) || gpuBytes < 1 || gpuBytes > 256 * 1024 * 1024) throw 2;
     let allocated = 0,
         pending = 0,
         submissions = 0;
@@ -26,7 +28,7 @@ export function install(ctx) {
         return get(id, "surface");
     }
     function reserve(cost) {
-        if (records.size >= 64 || allocated + cost > 64 * 1024 * 1024) limit();
+        if (records.size >= 64 || allocated + cost > gpuBytes) limit();
     }
     function register(id, type, device, cost, el, dispose) {
         reserve(cost);
@@ -262,8 +264,8 @@ export function install(ctx) {
         if (op === 503) {
             const s = surface(a);
             if (!s.ready) fail();
-            integer(b, 1, 1024);
-            integer(c, 1, 1024);
+            integer(b, 1, ctx.policy.limits?.largeSurfaces === true ? 2048 : 1024);
+            integer(c, 1, ctx.policy.limits?.largeSurfaces === true ? 2048 : 1024);
             const size = b * c * 4;
             reserve(size);
             if (bytes && bytes.length && bytes.length !== size) invalid();

@@ -82,6 +82,12 @@ module.exports = async ({ page, base, assert }) => {
             ["wire_finish", 0, false],
         ],
     );
+    const forwarding = fixture([...begin, 65, 1, 65, 2, 16, 1, 16, 2, 65, 0], [
+        ["wire_begin", 8, false], ["wire_forward", 2, false], ["wire_finish", 0, false],
+    ]);
+    const badForward = fixture([...begin, 65, 127, 65, 1, 16, 1, 65, 0], [
+        ["wire_begin", 8, false], ["wire_forward", 2, false],
+    ]);
     const incomplete = fixture([...begin, 65, 0], [["wire_begin", 8, false]]);
     const commandQuota = fixture(
         [
@@ -177,6 +183,24 @@ module.exports = async ({ page, base, assert }) => {
     assert.equal(result.aborted, true);
     assert.match(result.errors[3], /cancelled/);
     assert.ok(result.timings.every(Number.isFinite));
+    const forwarded = await page.evaluate(async ({forwarding,badForward}) => {
+        const {createTransport} = await import("./transport.mjs");
+        const event = {kind:2,id:1,status:0,text:"abcd"};
+        const open = (f,limits) => createTransport(Uint8Array.from(f.bytes),f.descriptor,limits);
+        const t = await open(forwarding);
+        const text = t.step(event).commands[0].text;
+        t.close();
+        let range=false, quota=false, mode=false;
+        const bad = await open(badForward);
+        try { bad.step(event); } catch { range=true; } finally { bad.close(); }
+        const limited = await open(forwarding,{turnBytes:1});
+        try { limited.step(event); } catch { quota=true; } finally { limited.close(); }
+        const binary = await open(forwarding);
+        try { binary.step({...event,text:undefined,bytes:new Uint8Array([1,2,3])}); }
+        catch { mode=true; } finally { binary.close(); }
+        return {text,range,quota,mode};
+    },{forwarding,badForward});
+    assert.deepEqual(forwarded,{text:"bc",range:true,quota:true,mode:true});
     const rejectedTurns = await page.evaluate(
         async (fixtures) => {
             const { start } = await import("./session.mjs");

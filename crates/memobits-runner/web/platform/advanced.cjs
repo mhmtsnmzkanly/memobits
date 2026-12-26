@@ -6,7 +6,7 @@ module.exports = async ({ page, assert }) => {
             grants:["advanced.files","advanced.network"],
             limits:{handles:2},
             advanced:{namespace:"acceptance",files:{1:"sample"},
-                routes:{1:{url:"./test.html",method:"GET"}}}
+                routes:{1:{url:"./test.html",method:"GET",items:[42]}}}
         }, e => events.push(e));
         const cmd = (op,id,a=0,b=0,text="") => broker.command({op,args:[id,a,b,0,0,0],text});
         const wait = async id => {
