@@ -51,9 +51,10 @@ stack and other static memory. Reported pages are total linear memory pages
 of a separate instrumented instance after execution.
 
 A separate instance instruments the guest allocator reservation helper.
-Counters report calls and requested payload bytes, including string
-construction, verification, and growth. They exclude allocator headers,
-rounding, reuse and any in-place extensions that bypass the helper.
+Counters report helper calls and requested payload bytes, including string
+construction, verification, and growth. Requests count even when a block is
+reused or a request fails. They do not measure physical allocations, headers,
+rounding, bytes copied, or in-place extensions that bypass the helper.
 A known List<u32> allocation checks the counter at startup. The helper
 signature is tied to the current Wasm emitter and the script fails if it
 cannot identify it. Compare successful runs only. Errors are emitted
@@ -70,22 +71,38 @@ The baseline is e2d7a246. The final candidate executable and prototype source ha
 
 All 288 combinations passed FIFO checks. The environment was AMD Ryzen 9 9950X 16-Core Processor, Linux x86-64, Node v20.20.2. The compiler builds are debug executables. Node executes stripped Core Wasm using its native WebAssembly engine. The JSONL includes raw sorted samples, minimum, maximum, median and artifact size.
 
-Growable cycle medians in milliseconds follow. Core refers to the candidate compiler.
+Growable cycle medians in milliseconds follow. Core baseline and candidate
+use their respective compilers. The prototypes use the candidate compiler.
 
-| Element | Depth | Core | Ring | Stacks |
-| --- | ---: | ---: | ---: | ---: |
-| u32 | 3 | 0.702 | 0.818 | 1.496 |
-| u32 | 128 | 0.685 | 0.811 | 2.614 |
-| u32 | 1024 | 1.341 | 0.834 | 1.513 |
-| u32 | 8192 | 5.472 | 1.217 | 2.765 |
-| wide | 3 | 1.907 | 1.847 | 2.602 |
-| wide | 128 | 2.715 | 1.745 | 2.394 |
-| wide | 1024 | 6.147 | 1.933 | 2.553 |
-| wide | 8192 | 59.973 | 2.549 | 3.263 |
-| string | 3 | 4.784 | 4.701 | 5.466 |
-| string | 128 | 5.117 | 4.549 | 5.626 |
-| string | 1024 | 6.352 | 4.753 | 5.620 |
-| string | 8192 | 27.439 | 6.012 | 7.051 |
+| Element | Depth | Core baseline | Core candidate | Ring | Stacks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| u32 | 3 | 0.655 | 0.702 | 0.818 | 1.496 |
+| u32 | 128 | 0.868 | 0.685 | 0.811 | 2.614 |
+| u32 | 1024 | 1.346 | 1.341 | 0.834 | 1.513 |
+| u32 | 8192 | 5.654 | 5.472 | 1.217 | 2.765 |
+| wide | 3 | 2.309 | 1.907 | 1.847 | 2.602 |
+| wide | 128 | 2.627 | 2.715 | 1.745 | 2.394 |
+| wide | 1024 | 6.156 | 6.147 | 1.933 | 2.553 |
+| wide | 8192 | 60.033 | 59.973 | 2.549 | 3.263 |
+| string | 3 | 4.783 | 4.784 | 4.701 | 5.466 |
+| string | 128 | 5.089 | 5.117 | 4.549 | 5.626 |
+| string | 1024 | 6.414 | 6.352 | 4.753 | 5.620 |
+| string | 8192 | 27.866 | 27.439 | 6.012 | 7.051 |
+
+Fixed-heap cycle medians at the smallest and largest depths follow.
+
+| Element | Depth | Core baseline | Core candidate | Ring | Stacks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| u32 | 3 | 0.704 | 0.686 | 0.846 | 1.566 |
+| u32 | 8192 | 5.573 | 5.473 | 1.177 | 1.768 |
+| wide | 3 | 1.915 | 1.932 | 1.816 | 2.523 |
+| wide | 8192 | 61.203 | 61.928 | 2.663 | 3.284 |
+| string | 3 | 4.935 | 4.779 | 4.844 | 5.649 |
+| string | 8192 | 35.949 | 30.812 | 5.994 | 7.935 |
+
+At depth 8192 the growable wide burst took 27.433 ms for Core candidate,
+2.077 ms for ring and 2.684 ms for stacks. The corresponding drain took
+6.981, 0.782 and 0.669 ms. Results include filling and checking values.
 
 Allocation counters and total linear memory pages for 8192-deep growable cycles follow.
 
@@ -147,10 +164,15 @@ initialization, movement and cleanup. A head offset with periodic
 compaction retains dead space and introduces compaction costs. The existing
 representation retains its depth-dependent dequeue cost.
 
-The existing `crates/memobits-cli/tests/alloc_layer/measurement.rs` measures a
-separate map workload on Wasmi and Wasmtime. Its timings cannot be
-transferred to the Queue. Queue source, Wasmi, Wasmtime and Component
-correctness checks are covered by `cargo test -p memobits-cli --test queue_fifo`.
+The ring transfers an owned optional slot with `replace(slot, None)`.
+Swapping indexed slots during normalization must preserve ownership of the
+referent while accessing the shared List. The referent tracking fix makes
+that sequence safe to lower and clean up. A tag-free ring would need
+storage operations for uninitialized slots, moving out without dropping
+the transferred value, and dropping only live elements on cleanup. The
+prototype uses existing optional slots and indexed operations to do this.
+The List growth change also applies to other List users, including maps and
+sets. Their workloads and contracts require separate measurements.
 
 ## Engine comparison
 
@@ -161,7 +183,8 @@ default CLI and test dependencies.
 MEMOBITS_REVIEW=1 cargo test --locked -p memobits-cli --test alloc_layer collection_scaling -- --nocapture --test-threads=1
 ~~~
 
-The companion runs 2048 cycles per call on the same instance, with warmups
+The companion uses preallocated queues and eight fixed heap pages. It runs
+2048 cycles per call on the same instance, with warmups
 and ten measured calls. The following medians are milliseconds. These
 measurements use different setup and execution conditions from the Node runs.
 Wasmi uses the repository's development profile with optimization level 3.
