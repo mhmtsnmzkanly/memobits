@@ -208,9 +208,19 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
   `Some(false)` for a duplicate and `None` on refusal.
 - `IntMap<V>` scans u32 keys. `try_put` returns `None` on insertion or
   replacement and `Some(value)` on refusal. Only `IntMap<i32>` exposes
-  copying lookup with `get_or`.
+  copying lookup with `get_or`. All `IntMap<V>` values support
+  `read(key, reader)` and `update(key, writer)` with a u32 key passed by
+  value. The callbacks receive a borrow or exclusive share of the stored
+  value. The callback returns `R` and the method returns `R?`. A missing key skips the callback
+  and returns `None`. An update that declines a change must leave the
+  value unchanged itself. See [guide tests](../../examples/guide/src/core_collections.mb).
 - `Map<string, i32>.try_put` returns `None` after insertion or replacement.
   Allocation refusal returns `Some(key)`. The caller can reuse the original
   integer because `i32` values are copied.
 - `Set<string>.try_insert` returns `(true, None)` on insertion,
   `(false, None)` on a duplicate and `(false, Some(value))` on refusal.
+
+Scoped access holds a loan on the map for the call. A read callback may
+query the map through a shared loan. An update holds exclusive access and
+prevents reaccess. Changes through the value share are not automatically
+rolled back on failure.

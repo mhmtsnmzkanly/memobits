@@ -1943,3 +1943,50 @@ fn main() -> i32 {
         assert_eq!(stdout(&run), "Result: i32(42)\n");
     }
 }
+
+#[test]
+fn int_map_scoped_access_releases_owned_values_and_rejects_escaping_loans() {
+    let project = native_collections("allocator='fixed'\nfixed_heap_pages=1");
+    project.write(
+        "src/main.mb",
+        r#"fn replace(value: share string) -> u32 {
+    value = "updated".concat("!");
+    value.len()
+}
+fn run() -> i32 {
+    var names: IntMap<string> = IntMap::with_capacity(2);
+    assert(names.try_put(7, "original".concat("")).is_none());
+    let cap := names.capacity();
+    loop i in 0..4096 {
+        assert((names.update(7, replace) ?? 0) == 8);
+        assert((names.read(7, fn(value) => value.len()) ?? 0) == 8);
+        assert(names.update(9, fn(value) => { assert(false); 0 }).is_none());
+    }
+    assert(names.len() == 1);
+    assert(names.capacity() == cap);
+    42
+}"#,
+    );
+    let bytes = project.artifact("int-map-access.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "int-map-access.wasm"][..]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+    for body in [
+        "names.read(7, fn(value) => value)",
+        "names.update(7, fn(value) => value.view(0, 1))",
+        "names.read(7, fn(value) => { names.remove(7); 0 })",
+        "names.update(7, fn(value) => { names.remove(7); 0 })",
+    ] {
+        project.write(
+            "src/main.mb",
+            format!(
+                "fn run() -> i32 {{\nvar names: IntMap<string> = IntMap::new();\n\
+                 let result := {body};\n42\n}}"
+            ),
+        );
+        fails_with(&project.run(&["check"]), "TE017");
+    }
+}

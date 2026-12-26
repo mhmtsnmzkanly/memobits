@@ -217,3 +217,49 @@ test fn core_queue_hands_a_word_to_a_checked_cursor() {
     }
     assert(reader.remaining() == 0);
 }
+
+// Integer-keyed maps lend owned values to a scoped callback. A missing key
+// skips the callback. Updates can reject a change without modifying the value.
+fn append_map_label(value: share string) -> u32 {
+    value.push_str("!");
+    value.len()
+}
+
+fn forbidden_map_read(value: borrow string) -> u32 {
+    assert(false);
+    value.len()
+}
+
+fn checked_map_increment(value: share i32) -> bool {
+    let next := try value.checked_add(1) else { return false; };
+    value = next;
+    true
+}
+
+test fn integer_map_scoped_owned_access() {
+    var labels: IntMap<string> = IntMap::new();
+    assert(labels.try_put(7, "label".concat("")).is_none());
+    assert((labels.read(7, fn(value) => value.len()) ?? 0) == 5);
+    assert((labels.read(7, fn(value) => value.len() + labels.len()) ?? 0) == 6);
+    assert(labels.read(9, forbidden_map_read).is_none());
+    assert(labels.update(9, append_map_label).is_none());
+    assert((labels.update(7, append_map_label) ?? 0) == 6);
+    assert((labels.read(7, fn(value) => value.len()) ?? 0) == 6);
+    assert(labels.len() == 1);
+    assert(!labels.try_reserve(4294967295));
+    assert((labels.read(7, fn(value) => value.len()) ?? 0) == 6);
+    labels.shrink();
+}
+
+test fn integer_map_update_refusal_preserves_value() {
+    var counts: IntMap<i32> = IntMap::new();
+    assert(counts.try_put(1, 41).is_none());
+    assert((counts.update(1, checked_map_increment) ?? false));
+    assert(counts.get_or(1, 0) == 42);
+    assert(counts.try_put(2, 2147483647).is_none());
+    let changed := counts.update(2, checked_map_increment);
+    assert(changed.is_some());
+    assert(!(changed ?? true));
+    assert(counts.get_or(2, 0) == 2147483647);
+    assert(counts.len() == 2);
+}

@@ -310,7 +310,9 @@ impl Collection {
             methods.extend([self.put(false), self.put(true)]);
             if self.custom() {
                 methods.extend(self.custom_map());
-            } else if self.key != Unsigned {
+            } else if self.key == Unsigned {
+                methods.extend(self.map_access());
+            } else {
                 methods.push(self.get_or());
             }
         } else {
@@ -505,6 +507,12 @@ impl Collection {
                 ],
             ),
         ];
+        methods.extend(self.map_access());
+        methods
+    }
+
+    fn map_access(self) -> Vec<Method> {
+        let mut methods = vec![];
         for (name, access, callback, loan) in [
             ("read", Borrow, "reader", "borrow"),
             ("update", Share, "writer", "share"),

@@ -164,6 +164,18 @@ then `var cursor := view.cursor();`. A call such as
 `cursor.read_u16_be(data.borrow())` returns an optional value.
 A failed read or write leaves the position unchanged.
 
+### Integer-keyed map scoped access
+
+`IntMap<V>.read(key, reader)` calls a borrowed reader with `borrow V` on
+a hit. `update(key, writer)` calls a borrowed writer with `share V`.
+Both take a u32 key by value and return `R?` for the callback result.
+A miss returns `None` without calling the callback. The map stays loaned for the call. A read callback may query the map
+through a shared loan. An update holds exclusive access and prevents
+reaccess during the callback. An update has no
+automatic rollback. Validate changes before writing. The
+[guide tests](../../examples/guide/src/core_collections.mb) demonstrate
+owned strings and checked integer updates.
+
 ## `Box<T>`
 
 `Box<T>` is a Core single-owner heap pointer (1 pointer word). It works in both allocation modes, but construction can exhaust the available guest heap. `use alloc::Box;` remains accepted for compatibility:
