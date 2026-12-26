@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn exit_notification_allows_immediate_id_reuse() {
         let mut p = Processes::new(
-            &json!({"commands":{"1":{"path":"/bin/true","args":[],"timeoutMs":2000}}}),
+            &json!({"commands":{"1":{"path":"/bin/sh","args":["-c","exit 0"],"timeoutMs":2000}}}),
         )
         .unwrap();
         let (tx, rx) = mpsc::sync_channel(32);
