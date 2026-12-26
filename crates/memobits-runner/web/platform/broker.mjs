@@ -30,8 +30,17 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
         return n;
     }
     function release(id) {
-        const n = node(id);
-        for (const child of [...n.children]) release(child);
+        const pending = [id];
+        // Walk iteratively so deep UI trees cannot exhaust the JavaScript stack.
+        for (const child of pending) {
+            for (const nested of node(child).children) pending.push(nested);
+        }
+        for (let i = pending.length - 1; i >= 0; i--) {
+            const n = handles.get(pending[i]);
+            if (n) dispose(pending[i], n);
+        }
+    }
+    function dispose(id, n) {
         handles.get(n.parent)?.children.delete(id);
         for (const fn of [...n.disposers]) {
             try {
@@ -49,7 +58,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
     function add(id, parent, kind, el, cleanup = () => {}) {
         if (!i32(id) || id <= 0 || handles.has(id)) throw 2;
         const limit = p.limits?.handles ?? 1024;
-        if (!Number.isInteger(limit) || limit < 1 || limit > 1024 || handles.size >= limit) throw 4;
+        if (!Number.isInteger(limit) || limit < 1 || limit > 4096 || handles.size >= limit) throw 4;
         const parentNode = parent === 0 ? null : node(parent);
         if (
             parentNode &&

@@ -130,7 +130,7 @@ export function inspectV2(bytes, descriptor, limits = {}) {
         !/^[a-f0-9]{64}$/.test(descriptor.sha256)
     )
         throw Error("invalid web descriptor");
-    if (bytes.byteLength > 4 * 1024 * 1024) throw Error("module budget exceeded");
+    if (bytes.byteLength > budget(limits.moduleBytes, 4 * MAX_BYTES, 16 * MAX_BYTES)) throw Error("module budget exceeded");
     inspectMemory(bytes, budget(limits.memoryPages, 256, 1024));
     inspectAbi(bytes);
 }
@@ -183,6 +183,7 @@ export async function createTransport(bytes, descriptor, limits = {}) {
                 throw Error("invalid word");
             if (total + count > turnBytes) throw Error("turn byte budget exceeded");
             const needed = pending.size + count;
+            if (needed > MAX_BYTES) throw Error("command byte budget exceeded");
             if (needed > pending.data.length) {
                 const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
                 grown.set(pending.data);
@@ -197,6 +198,7 @@ export async function createTransport(bytes, descriptor, limits = {}) {
                 throw Error("invalid forward");
             if (total + count > turnBytes) throw Error("turn byte budget exceeded");
             const needed = pending.size + count;
+            if (needed > MAX_BYTES) throw Error("command byte budget exceeded");
             if (needed > pending.data.length) {
                 const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
                 grown.set(pending.data);

@@ -21,6 +21,7 @@ and authentication with a Chromium virtual authenticator. Run them with `node cr
 
 | Grant | Operations | Limits and requirements |
 | --- | --- | --- |
+| audio | [voice](audio.mb) play and stop | Up to eight simultaneous effects after user activation. See [limits and example](../../platform/README.md#api-boundaries). |
 | advanced.network | request | Route ID selects a publisher URL and GET or POST. The item must occur in `items`. Response and body are at most 4096 bytes. 32 starts per 10 seconds. CORS applies. Redirects are refused. |
 | advanced.files | read, write, remove | `advanced.namespace` and `advanced.files` map IDs to safe OPFS names. Each value is at most 4096 bytes. Browser quota and secure context apply. |
 | advanced.location, advanced.gamepad | location, gamepad | Location requires permission. Gamepad returns a bounded JSON snapshot of a connected device. |
@@ -89,9 +90,12 @@ to remove a persistent subscription.
 
 ## Budgets and isolation
 
-Policy `limits.memoryPages` defaults to 256 and can reach 1024 Wasm pages.
+`limits.moduleBytes` defaults to 4 MiB and can reach 16 MiB. The event
+queue defaults to 128 events and 4 MiB. Set `limits.queueEvents` up to
+512 and `limits.queueBytes` up to 16 MiB. Each numeric budget requires a
+positive integer. Policy `limits.memoryPages` defaults to 256 and can reach 1024 Wasm pages.
 `limits.turnBytes` defaults to 1 MiB and can reach 4 MiB.
-`limits.handles` defaults to 1024. `limits.gpuBytes` defaults to 64 MiB
+`limits.handles` defaults to 1024 and can reach 4096. `limits.gpuBytes` defaults to 64 MiB
 and can reach 256 MiB. These budgets do not bound browser-internal memory.
 Single events and command payloads retain their 1 MiB ceiling. At most
 16 advanced async operations are outstanding, including timed-out browser

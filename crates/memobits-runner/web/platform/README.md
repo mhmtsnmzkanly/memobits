@@ -28,6 +28,12 @@ Edit [src/main.mb](example/src/main.mb) and [policy.json](example/policy.json).
 Build that directory with the same command and a fresh output path.
 See the [builder](build.md) for inputs, generated files and offline updates.
 
+For the same Core artifact running on native and browser hosts, see the
+[portable inventory and CSV projects](../../platform/README.md). That suite
+also provides a [file manager](../../platform/cabinet/src/main.mb) and a
+[Web Audio and video example](../../platform/studio/src/main.mb). For
+permission and hardware checks see [advanced diagnostics](advanced-hardware/README.md).
+
 ## Choose an API
 
 Start with [web](web.md) for typed request, endpoint, key, element and canvas
@@ -129,17 +135,18 @@ which exercise the broker directly to cover rejected commands and edge cases.
 | Resource | Application limit |
 | --- | --- |
 | Startup and handler deadline | 2 seconds by default in Worker mode |
-| Guest module and memory | 4 MiB module, at most 256 declared pages (16 MiB). The sample uses a fixed allocator. |
-| Commands | 128 per handler, 1 MiB total payload per turn |
-| Incoming events | 1 MiB each, 128 queued events and 4 MiB of queued data |
-| DOM | 1,024 live handles across modules, 16 KiB per UI string |
+| Guest module and memory | 4 MiB module, 256 declared pages (16 MiB) by default. The sample uses a fixed allocator. |
+| Commands | 128 per handler, 1 MiB total payload per turn by default |
+| Incoming events | 1 MiB each, 128 queued events and 4 MiB of queued data by default |
+| DOM | 1,024 live handles by default across modules, 16 KiB per UI string |
 | Text and state | 4,096 UTF-8 bytes per owned `event_text` copy, state value or notebook slot |
 | Single-message HTTP and files | 1 MiB responses and selected files. HTTP has at most 32 starts per ten seconds. The async service pool allows 16 outstanding operations. |
 | Single-message recording | 10 seconds or 1 MiB of WebM output, subject to codec availability |
 | Stream transfer | Up to 64 KiB per piece. Each transfer needs its service grant and the streams grant. |
 | Stream recording | Up to one hour per session with 64 KiB pieces and a 1 MiB queue. Requires recording and recording.stream. |
-| GPU module | Four surfaces, 64 handles and 64 MiB of tracked allocations. Readbacks are limited to 1 MiB. |
+| GPU module | Four surfaces, 64 handles and 64 MiB of tracked allocations by default. Readbacks are limited to 1 MiB. |
 
+See [policy ceilings](advanced.md#budgets-and-isolation) for optional budget changes.
 Per-service limits in the API guides apply in addition to these budgets.
 A large event can be forwarded in one turn without allocating a guest
 string. Passing a limit in the host does not guarantee space in the guest

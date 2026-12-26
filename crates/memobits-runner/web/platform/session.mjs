@@ -1,5 +1,5 @@
 import { createBroker } from "./broker.mjs";
-import { createTransport, inspectV2, validEvent, MAX_COMMANDS, MAX_TURN_BYTES, budget } from "./transport.mjs";
+import { createTransport, inspectV2, validEvent, MAX_BYTES, MAX_COMMANDS, MAX_TURN_BYTES, budget } from "./transport.mjs";
 
 // A Worker is retained across turns so guest-owned state survives. Each turn has
 // a deadline, and a failed session is permanently closed.
@@ -18,9 +18,12 @@ export async function start(
             : ArrayBuffer.isView(bytes)
               ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
               : null;
-    if (!view || view.byteLength > 4 * 1024 * 1024) throw Error("module budget exceeded");
-    const copy = view.slice().buffer;
     const limits = structuredClone(policy?.limits ?? {});
+    const moduleBytes = budget(limits.moduleBytes, 4 * MAX_BYTES, 16 * MAX_BYTES);
+    const queueBytes = budget(limits.queueBytes, 4 * MAX_BYTES, 16 * MAX_BYTES);
+    const queueEvents = budget(limits.queueEvents, 128, 512);
+    if (!view || view.byteLength > moduleBytes) throw Error("module budget exceeded");
+    const copy = view.slice().buffer;
     const turnBytes = budget(limits.turnBytes, MAX_TURN_BYTES, 4 * MAX_TURN_BYTES);
     inspectV2(copy, descriptor, limits);
     let closed = false,
@@ -75,11 +78,11 @@ export async function start(
             return;
         }
         const size = event.bytes?.length ?? new TextEncoder().encode(event.text ?? "").length;
-        if (queuedBytes + size > 4 * 1024 * 1024) {
+        if (queuedBytes + size > queueBytes) {
             fail(Error("event byte queue full"));
             return;
         }
-        if (queue.length >= 128) {
+        if (queue.length >= queueEvents) {
             fail(Error("event queue full"));
             return;
         }
@@ -113,7 +116,9 @@ export async function start(
                     (c.bytes.length && c.text)
                 )
                     throw Error("invalid command");
-                size += c.bytes.length + new TextEncoder().encode(c.text).length;
+                const payload = c.bytes.length + new TextEncoder().encode(c.text).length;
+                if (payload > MAX_BYTES) throw Error("command byte budget exceeded");
+                size += payload;
                 if (size > turnBytes) throw Error("turn byte budget exceeded");
             }
             clearTimeout(timer);

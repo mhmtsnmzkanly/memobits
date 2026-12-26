@@ -183,6 +183,33 @@ module.exports = async ({ page, base, assert }) => {
     assert.equal(result.aborted, true);
     assert.match(result.errors[3], /cancelled/);
     assert.ok(result.timings.every(Number.isFinite));
+    const limits = await page.evaluate(async (f) => {
+        const { start } = await import("./session.mjs");
+        const { createBroker } = await import("./broker.mjs");
+        const bytes = Uint8Array.from(f.bytes);
+        const root = document.createElement("div");
+        let rejected = 0;
+        for (const limits of [{moduleBytes:bytes.length-1}, {queueBytes:0}, {memoryPages:1025},
+                              {queueEvents:513}, {turnBytes:4194305}, {moduleBytes:16777217}]) {
+            try {
+                const session = await start(bytes, f.descriptor, root, {limits:{memoryPages:257,...limits}});
+                session.close();
+            } catch { rejected++; }
+        }
+        for (const worker of [true, false]) {
+            const app = await start(bytes, f.descriptor, root, {
+                limits:{memoryPages:257, moduleBytes:bytes.length, queueBytes:1, queueEvents:1}
+            }, {worker});
+            app.close();
+        }
+        const broker = createBroker(root, {grants:["ui"], limits:{handles:1025}});
+        for (let id=1; id<=1025; id++)
+            if (broker.command({op:1,args:[id,0,0,0,0,0]}) !== 0) throw Error("premature handle denial");
+        const denied = broker.command({op:1,args:[1026,0,0,0,0,0]});
+        broker.close();
+        return [rejected,denied,root.childElementCount];
+    },huge);
+    assert.deepEqual(limits,[6,-4,0]);
     const forwarded = await page.evaluate(async ({forwarding,badForward}) => {
         const {createTransport} = await import("./transport.mjs");
         const event = {kind:2,id:1,status:0,text:"abcd"};
