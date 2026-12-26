@@ -8,12 +8,21 @@ sh crates/memobits-runner/web/build.sh
 python3 -m http.server --bind 127.0.0.1 --directory target/web 8000
 ```
 
+Check the generated Core modules and their descriptor hashes with
+`node crates/memobits-runner/web/build-check.cjs`. The build explicitly
+selects Core because the descriptor builder accepts standalone Core modules.
+
 Open [the probe](http://127.0.0.1:8000/) and expect three frames, each
 printing `Host i32: 42` and returning 42. Stop the server with Ctrl+C.
 For automation, install Playwright 1.65.1 and its Chromium, Firefox and
 WebKit browsers in the test environment. With `playwright` on Node's
 module path, run `node crates/memobits-runner/web/smoke.cjs` after the
 build. It serves only the fixture files through intercepted requests.
+
+For a same-artifact comparison using the installed Playwright Chromium,
+run `node crates/memobits-runner/web/parity.cjs`. It compares CLI and browser
+results for the same pulse bytes across grant combinations and checks the
+SHA-256 digest before and after execution.
 
 ## Shared semantics
 

@@ -1,4 +1,4 @@
-use host::custom;
+use host::cli::custom;
 
 fn pitch(key: i32) -> i32 {
     if key == 1 { return 262; }

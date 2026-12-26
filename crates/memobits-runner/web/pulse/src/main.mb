@@ -1,22 +1,23 @@
-use host::{monotonic, wall, random, console};
+use host::cli::{time, random, io};
 
 // The browser calls this bounded step once per frame.
 fn main() -> i32 {
-    let start := monotonic::elapsed_ns();
-    let stamp := try wall::unix_ms() else err { return 1; };
+    let start := time::elapsed_ns();
+    let stamp := try time::unix_ms() else err { return 1; };
     let bits := try random::next_u32() else err { return 2; };
-    if monotonic::elapsed_ns() < start { return 3; }
-    try console::write_i32(42) else err { return 4; };
+    let end := time::elapsed_ns();
+    if end < start { return 3; }
+    try io::write_i32(42) else err { return 4; };
     42
 }
 
 test fn step_reflects_startup_permissions() {
     let actual := main();
-    if !wall::Permission::wall() {
+    if !time::WallPermission::wall() {
         assert(actual == 1);
     } else if !random::Permission::random() {
         assert(actual == 2);
-    } else if !console::Permission::console() {
+    } else if !io::Permission::console() {
         assert(actual == 4);
     } else {
         assert(actual == 42);

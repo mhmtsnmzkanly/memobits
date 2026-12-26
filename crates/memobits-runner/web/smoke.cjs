@@ -156,5 +156,5 @@ async function check(engine) {
 }
 
 (async () => {
-    for (const engine of ["chromium", "firefox", "webkit"]) await check(engine);
+    for (const engine of (process.argv.slice(2).length ? process.argv.slice(2) : ["chromium", "firefox", "webkit"])) await check(engine);
 })().catch(error => { console.error(error); process.exitCode = 1; });
