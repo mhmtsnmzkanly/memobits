@@ -44,6 +44,13 @@ fn name(data: &[u8]) -> Result<&str, i32> {
 }
 impl Files {
     pub(super) fn new(policy: &Value) -> Result<Self, String> {
+        #[cfg(not(unix))]
+        if policy["dirs"]
+            .as_object()
+            .is_some_and(|dirs| !dirs.is_empty())
+        {
+            return Err("directory grants require atomic no-follow support on Unix".into());
+        }
         let mut out = Self {
             dirs: BTreeMap::new(),
             handles: BTreeMap::new(),
@@ -216,6 +223,9 @@ impl Files {
                     .ok()
                     .filter(|n| *n <= 65536)
                     .ok_or(2)?;
+                if count > 1024 * LIMIT - self.transferred {
+                    return Err(4);
+                }
                 let h = self.handle(dir)?;
                 if !h.read {
                     return Err(1);
@@ -309,6 +319,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
     #[test]
     fn scoped_files_binary_seek_append_and_cleanup() {
         let tmp = tempfile::tempdir().unwrap();
@@ -372,6 +383,32 @@ mod tests {
             .dispatch(1008, [1, 0, 0, 0, 0, 0], vec![], false)
             .unwrap();
     }
+    #[test]
+    fn rejected_read_does_not_advance_cursor() {
+        let mut files = Files::new(&json!({})).unwrap();
+        files.system(1401, [1, 0, 0, 0, 0, 0]).unwrap();
+        let file = &mut files.handles.get_mut(&1).unwrap().file;
+        file.write_all(b"abc").unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        files.transferred = 1024 * LIMIT - 1;
+        assert_eq!(
+            files
+                .dispatch(1005, [2, 1, 2, 0, 0, 0], vec![], true)
+                .unwrap_err(),
+            4
+        );
+        assert_eq!(
+            files
+                .handles
+                .get_mut(&1)
+                .unwrap()
+                .file
+                .stream_position()
+                .unwrap(),
+            0
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn fifo_is_rejected_without_blocking() {

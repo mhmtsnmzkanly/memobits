@@ -477,12 +477,10 @@ mod tests {
             .unwrap();
         let second = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(second.data, b"def");
-        assert_eq!(
-            n.dispatch(122, [1, 0, 0, 0, 0, 0], Vec::new(), false, &tx)
-                .unwrap()
-                .is_none(),
-            true
-        );
+        assert!(n
+            .dispatch(122, [1, 0, 0, 0, 0, 0], Vec::new(), false, &tx)
+            .unwrap()
+            .is_none());
         assert!(n.streams.lock().unwrap().is_empty());
         worker.join().unwrap();
     }
