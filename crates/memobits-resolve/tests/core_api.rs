@@ -53,10 +53,20 @@ fn rust_core_preserves_collection_and_byte_signatures() {
         ),
         1,
     );
-    for text in [
-        collections.as_str(),
-        include_str!("../../memobits-cli/tests/fixtures/legacy-core/byte_io/src/api.mb"),
-    ] {
+    // The frozen ByteView predates find (25d06fda).
+    let byte_io = include_str!("../../memobits-cli/tests/fixtures/legacy-core/byte_io/src/api.mb");
+    let extension = "pub type ByteView<const N: u32> { start: u32, end: u32 } extend {";
+    assert_eq!(byte_io.matches(extension).count(), 1);
+    let byte_io = byte_io.replacen(
+        extension,
+        &format!(
+            "{extension}
+    pub fn find(borrow self, bytes: borrow array<u8, N>, needle: u8) -> u32? {{ None }}
+"
+        ),
+        1,
+    );
+    for text in [collections.as_str(), byte_io.as_str()] {
         expected.extend(signatures(parse(id, text)));
     }
     let mut actual = Vec::new();
