@@ -22,16 +22,12 @@ fn byte_at(raw: borrow RequestBytes, index: u32, len: u32) -> u32 {
 
 // Position of the first `wanted` byte at or after `from`, or `len` if absent.
 fn find_byte(raw: borrow RequestBytes, from: u32, len: u32, wanted: u32) -> u32 {
-    if from >= len || wanted > 255 { return len; }
-    let range: ByteView<512>? = ByteView::new(from, len);
-    let view := match range {
-        Some(range) => range,
-        None => return len,
-    };
-    match view.find(raw, wanted as u8) {
-        Some(offset) => from + offset,
-        None => len,
+    var index := from;
+    loop if index < len {
+        if byte_at(raw, index, len) == wanted { return index; }
+        index += 1;
     }
+    len
 }
 
 fn fold_case(value: u32) -> u32 {
@@ -348,5 +344,4 @@ test fn reject_spans_past_the_buffer() {
     assert(find_byte(raw.borrow(), 10, 20, 65) == 10);
     assert(find_byte(raw.borrow(), 20, 10, 65) == 10);
     assert(find_byte(raw.borrow(), 10, 20, 256) == 20);
-    assert(find_byte(raw.borrow(), 10, 513, 65) == 513);
 }

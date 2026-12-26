@@ -17,7 +17,7 @@ December 2026. Source links can change as Rust evolves.
 Memobits already supports indexed loops, string scalar traversal, byte
 access, checked UTF-8, string splitting, scoped collection visits and checked
 byte windows. ByteView.find adds bounded byte search without allocating.
-The HTTP parser uses it for delimiter searches within its fixed request buffer.
+The HTTP parser trial below retained its original byte loop after measurement.
 General borrowed slices and mutable overlapping views need a separate lifetime
 contract. A general iterator adapter hierarchy and additional text APIs need
 workload evidence. Host facilities remain behind explicit capabilities.
@@ -61,3 +61,51 @@ in index order gives ascending keys, whereas collection visits follow stored
 entry order. Slots need separate presence information when zero is a valid
 value. They cannot replace general maps for sparse arbitrary keys or owned
 values without additional design. Keep the prototype in the benchmark.
+
+## HTTP byte search
+
+Run `node benchmarks/http-byte-search.mjs target/debug/mb` from the repository
+root. The harness builds the parser at `738b9f32` and `25d06fda` with the
+same compiler and types. Each timed call loads five requests from the
+[HTTP parser tests](../../examples/apps/http11-parser/src/parser.mb) and
+checks 10,000 parses, including valid requests, missing hosts and invalid
+content lengths. It also checks oversized input. Loading and checking are
+included in the timed call. Each variant has three warmups and nine samples.
+
+| Memory | Before ms | After ms | Before bytes | After bytes | Pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 14.698 | 17.662 | 16342 | 17773 | 17 |
+| Growable | 14.407 | 17.325 | 16340 | 17771 | 17 |
+
+These historical medians used the compiler at `25d06fda`, Node 20.20.2 on
+an AMD Ryzen 9 9950X, pinned to CPU 3.
+A low-priority Cargo build ran in the background. The new parser was about
+20% slower and 1,431 bytes larger in this harness. Reservation helper
+instrumentation could not identify the helper in these artifacts, so
+reservation counts are unavailable. Equal page counts do not establish equal
+peak stack use. The results include the full parser and harness, and do not
+isolate individual searches. They support retaining the original byte loop
+for this parser pending improvements to the generated search code.
+
+### Absolute-index search
+
+The final run used compiler
+`75ebb375c05624c681fcce4392fb97da0dbaab62d5e61d295d7fcdcf6234d9cc`.
+The command was `nice -n 8 taskset -c 3 node benchmarks/http-byte-search.mjs /path/to/mb`.
+The updated harness checks the exact oversized-input error (MalformedHeaders,
+code 3) and measures memory after execution. The historical run above only
+checked that oversized input failed and measured initial memory.
+
+| Memory | Before ms | After ms | Before bytes | After bytes | Final pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 14.816 | 17.014 | 16351 | 17702 | 17 |
+| Growable | 14.522 | 17.340 | 16349 | 17700 | 17 |
+
+The absolute-index variant remained about 15% slower under fixed memory and
+19% slower under growable memory in this workload. Reservation counts remained
+unavailable. Eight byte-I/O tests and seven HTTP parser tests passed. The guide
+passed 405 tests at the preceding revision.
+
+The generic API remains useful for searching checked ranges with relative
+offsets and no allocation. The HTTP parser retains its original loop given
+the measured runtime and artifact costs of the trial.

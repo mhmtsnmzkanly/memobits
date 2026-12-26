@@ -147,13 +147,11 @@ fn byte_search() -> Method {
         optional(ty("u32")),
         vec![
             ForIndex(
-                Number(0),
-                this().call("len", []),
+                offset("start"),
+                offset("end"),
                 vec![guard(
-                    Var("bytes")
-                        .index(offset("start").binary("+", Var("i")))
-                        .binary("==", Var("needle")),
-                    some(Var("i")),
+                    Var("bytes").index(Var("i")).binary("==", Var("needle")),
+                    some(Var("i").binary("-", offset("start"))),
                 )],
             ),
             Result(none()),
