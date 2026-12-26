@@ -1,10 +1,6 @@
 // A small warehouse keeps nonnegative unit counts for up to three SKUs.
 type StockLedger { stock: IntMap<i32> }
 
-fn sku_count(stock: borrow IntMap<i32>) -> u32 {
-    stock.len()
-}
-
 extend StockLedger {
     fn new() -> Self {
         StockLedger { stock: IntMap::new() }
@@ -31,7 +27,7 @@ extend StockLedger {
         if let Some(accepted) := updated {
             return accepted;
         }
-        if sku_count(self.stock.borrow()) >= 3 {
+        if self.stock.len() >= 3 {
             return false;
         }
         self.stock.try_put(sku, units).is_none()
@@ -114,7 +110,7 @@ test fn invalid_transactions_leave_balances_unchanged() {
     assert(!ledger.transfer(101, 202, 0));
     assert(ledger.available(101) == 10);
     assert(ledger.available(202) == 0);
-    assert(sku_count(ledger.stock.borrow()) == 1);
+    assert(ledger.stock.len() == 1);
 }
 
 test fn full_ledger_rejects_new_skus_but_updates_existing() {
@@ -127,7 +123,7 @@ test fn full_ledger_rejects_new_skus_but_updates_existing() {
     assert(ledger.receive(202, 1));
     assert(ledger.available(101) == 10);
     assert(ledger.available(202) == 21);
-    assert(sku_count(ledger.stock.borrow()) == 3);
+    assert(ledger.stock.len() == 3);
 }
 
 test fn overflow_rejects_receipt_and_transfer_without_mutation() {
@@ -141,11 +137,11 @@ test fn overflow_rejects_receipt_and_transfer_without_mutation() {
 }
 
 test fn failed_reservation_keeps_existing_stock() {
-    var stock: IntMap<i32> = IntMap::new();
-    stock.put(101, 10);
-    assert(!stock.try_reserve(1000000));
-    assert(stock.get_or(101, 0) == 10);
-    assert(stock.len() == 1);
-    assert(stock.try_put(202, 3).is_none());
-    assert(stock.get_or(202, 0) == 3);
+    var ledger := StockLedger::new();
+    assert(ledger.receive(101, 10));
+    assert(!ledger.stock.try_reserve(1000000));
+    assert(ledger.available(101) == 10);
+    assert(ledger.stock.len() == 1);
+    assert(ledger.receive(202, 3));
+    assert(ledger.available(202) == 3);
 }

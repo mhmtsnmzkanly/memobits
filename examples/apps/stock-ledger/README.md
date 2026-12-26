@@ -10,8 +10,7 @@ limit is a business rule independent of the heap limit. A new destination is
 inserted before the source is changed, so an allocation refusal leaves the
 source intact. Scoped `read` and `update` distinguish a missing SKU from
 a rejected arithmetic operation. Updates to existing balances need no new
-storage. A helper lends the map to count its entries, since calling
-`len` directly on a field is currently unsupported.
+storage. The ledger counts and reserves stock directly through its map field.
 
 Run from the repository root.
 
@@ -41,5 +40,4 @@ Result: i32(42)
 The demonstration receives 50 units, transfers five between SKUs and ships
 eight. The returned value is the total remaining stock. Tests cover invalid
 transactions, full SKU slots, checked overflow and a refused reservation.
-The reservation test uses a local map because a mutable reservation on a
-record field is currently unsupported.
+The reservation test checks the ledger field after a refused allocation.

@@ -29,12 +29,9 @@ current byte in the label and digit loops. Byte access returns an option, and a 
 absence to a value outside the byte range. UTF-8 view failure requires a
 separate validation call to obtain the error offset.
 
-A record field can call IntMap `read`, `update`, `get_or` and `put`.
-A direct field `len()` currently reports TE017 saying that a String receiver
-is required. A direct field `try_reserve` reports TE017 saying that the
-receiver is not writable. Both work on local maps. The ledger uses a helper
-that borrows the map for its length and tests reservation on a local map.
-These receiver differences remain a compiler usability issue to investigate.
+The ledger calls IntMap methods directly on its stock field, including
+`len` and `try_reserve`. The reservation test verifies that refusal
+preserves the existing stock.
 
 ### Examples of the change
 
@@ -111,8 +108,7 @@ if current == 10 || current == 13 {
 | [str](https://doc.rust-lang.org/core/primitive.str.html) | Byte access, UTF-8 views and validation support the bounded parser. Error offsets are obtained by validation. | Consider a result carrying the offset if repeated validation matters. Decide the API and ownership behavior first. |
 | Rust mutable references and map entry handles | Scoped callbacks keep access within a call. They do not expose a persistent entry handle. | Prefer the existing scoped contract for current workloads. Persistent handles would need separate lifetime and mutation rules. |
 
-Prioritize consistent field receivers and useful diagnostics, then collect
-measurements for collection size, dequeue frequency and validation cost.
+Collect measurements for collection size, dequeue frequency and validation cost.
 Additional collection representations and persistent entry handles need
 separate design decisions. Host I/O, clocks and filesystem access remain
 host capabilities. Network clients and application-specific parsing belong
@@ -133,7 +129,7 @@ same instance. Source and Component builds are separate artifacts.
 
 | Core artifact | SHA-256 |
 | --- | --- |
-| Stock ledger | `595c66513b938ab6cc0af0550f2d955e612872ebdcaecc868434e3d134d8efe9` |
+| Stock ledger | `a7d1d79098d13b8d91f9a4b3da1562e0fc133b19c432bf1d2d145347cad2e667` |
 | Event replay | `0d7a8ae5e1d0dec5dbc767f01dc0aba8f72083e9405e86f8c4674a1c87cb691e` |
 | Sensor reading parser | `d2e63af66a299b66357750b6165155e27afd857d49401110d5d7f29d487ca4b5` |
 
