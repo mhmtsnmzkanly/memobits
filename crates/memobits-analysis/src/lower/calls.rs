@@ -325,6 +325,7 @@ impl Builder<'_> {
                 if boxed == 0
                     && self.is_string_owner_struct(&receiver_parameter.ty)
                     && matches!(receiver.source, Source::Value(_))
+                    && self.operand_type(receiver) == Some(receiver_parameter.ty.clone())
                 {
                     // The owner must remain live while later arguments run.
                     // Staging it also gives borrowed and owned receivers the

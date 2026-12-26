@@ -191,6 +191,18 @@ fn read_type(ty: Ty) -> Ty {
         other => other,
     }
 }
+fn tuple_field_index(name: &str, count: usize, aliases: &TupleAliases) -> Option<usize> {
+    name.parse::<usize>()
+        .ok()
+        .filter(|index| *index < count)
+        .or_else(|| {
+            aliases
+                .labels
+                .iter()
+                .position(|label| label.as_deref() == Some(name))
+        })
+}
+
 fn with_tuple_aliases(ty: Ty, aliases: Option<&TupleAliases>) -> Ty {
     match (ty, aliases) {
         (Ty::Tuple(id, name, _), Some(aliases)) => Ty::Tuple(id, name, aliases.clone()),
@@ -5552,16 +5564,7 @@ impl Checker {
         match base_ty {
             Ty::Tuple(id, tuple_name, aliases) => {
                 let info = self.table.info(id);
-                let index = field_name
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|i| *i < info.fields.len())
-                    .or_else(|| {
-                        aliases
-                            .labels
-                            .iter()
-                            .position(|label| label.as_deref() == Some(field_name))
-                    });
+                let index = tuple_field_index(field_name, info.fields.len(), &aliases);
                 let Some(index) = index else {
                     self.error(
                         24,
@@ -5709,6 +5712,7 @@ impl Checker {
                 ..
             }
         );
+        let referenced = matches!(receiver, Ty::Reference { .. });
         let receiver = read_type(receiver);
         // A box lends its value: the method is found on what it holds.
         let box_levels = box_depth(&receiver);
@@ -5801,6 +5805,14 @@ impl Checker {
         }
         if !is_optional_chain {
             if receiver_access == Access::Owned {
+                if referenced && self.contains_string_owner(&receiver, &mut HashSet::new()) {
+                    self.error(
+                        17,
+                        base.span,
+                        "cannot consume a receiver through a reference",
+                    );
+                    return Ty::Error;
+                }
                 self.reject_extraction(base, &receiver);
             }
             if receiver_access == Access::Share && !self.check_share_receiver(base, borrowed) {
@@ -5940,20 +5952,61 @@ impl Checker {
                     .all(|payload| matches!(payload, Ty::Primitive(kind) if *kind != "Unit"))
             })
     }
-    /// A method call on a named local of a user struct or enum type whose
-    /// inherent `extend` declares `name`: it must not be taken for the
-    /// built-in List or String method of the same name.
-    fn user_method_receiver(&self, base: &Expr, name: &str) -> bool {
-        let ExprKind::Path(path) = &base.kind else {
-            return false;
-        };
-        if path.len() != 1 {
-            return false;
+    /// Look up the type of a place without checking or recording its use.
+    /// The selected method checks the receiver and its access requirements.
+    fn method_place_type(&self, base: &Expr) -> Option<Ty> {
+        match &base.kind {
+            ExprKind::Path(path) if path.len() == 1 => {
+                self.lookup(&path[0]).map(|binding| binding.ty.clone())
+            }
+            ExprKind::Field { base, name } => {
+                let (ty, _) = peel_boxes(read_type(self.method_place_type(base)?));
+                match ty {
+                    Ty::Struct(id, _) => self
+                        .table
+                        .info(id)
+                        .fields
+                        .iter()
+                        .find(|field| field.name == *name)
+                        .map(|field| field.ty.clone()),
+                    Ty::Tuple(id, _, aliases) => {
+                        let info = self.table.info(id);
+                        let index = tuple_field_index(name, info.fields.len(), &aliases)?;
+                        Some(with_tuple_aliases(
+                            info.fields[index].ty.clone(),
+                            aliases.nested[index].as_deref(),
+                        ))
+                    }
+                    _ => None,
+                }
+            }
+            ExprKind::Index { base, .. } => {
+                let (ty, _) = peel_boxes(read_type(self.method_place_type(base)?));
+                match ty {
+                    Ty::List(element) | Ty::Array(element, _) => Some(*element),
+                    _ => None,
+                }
+            }
+            ExprKind::Call {
+                callee, arguments, ..
+            } if arguments.is_empty() => {
+                let ExprKind::Field { base, name } = &callee.kind else {
+                    return None;
+                };
+                if matches!(name.as_str(), "borrow" | "share") {
+                    self.method_place_type(base)
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
-        let Some(binding) = self.lookup(&path[0]) else {
+    }
+    fn user_method_receiver(&self, base: &Expr, name: &str) -> bool {
+        let Some(ty) = self.method_place_type(base) else {
             return false;
         };
-        let (ty, _) = peel_boxes(read_type(binding.ty.clone()));
+        let (ty, _) = peel_boxes(read_type(ty));
         matches!(ty, Ty::Struct(..) | Ty::Enum(..))
             && self.extension_candidates.iter().any(|candidate| {
                 candidate.interface.is_none() && candidate.methods.contains_key(name)
@@ -10028,7 +10081,7 @@ impl Checker {
                         *builtin_method = Some(BuiltinMethod::StringPushStr);
                         return self.string_push_str(expr, base, arguments);
                     }
-                    if let Some(op) = StrOp::resolve(name) {
+                    if let Some(op) = StrOp::resolve(name).filter(|_| !user_receiver) {
                         if op.searches() || op == StrOp::View {
                             let local_type = match &base.kind {
                                 ExprKind::Path(path) if path.len() == 1 => self
@@ -10063,7 +10116,7 @@ impl Checker {
                                     );
                                 }
                             }
-                        } else if !user_receiver {
+                        } else {
                             return self.string_read(
                                 expr,
                                 base,

@@ -263,3 +263,15 @@ test fn integer_map_update_refusal_preserves_value() {
     assert(counts.get_or(2, 0) == 2147483647);
     assert(counts.len() == 2);
 }
+
+type GuideMapHolder { map: IntMap<i32> }
+type GuideMapOuter { holder: GuideMapHolder }
+
+test fn integer_map_methods_on_nested_fields() {
+    var outer := GuideMapOuter { holder: GuideMapHolder { map: IntMap::new() } };
+    outer.holder.map.put(7, 42);
+    assert(outer.holder.map.len() == 1);
+    assert(outer.holder.map.try_reserve(2));
+    assert(!outer.holder.map.try_reserve(4294967295));
+    assert(outer.holder.map.get_or(7, 0) == 42);
+}
