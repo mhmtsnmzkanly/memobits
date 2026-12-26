@@ -240,6 +240,11 @@ fills the queue and both integer collections in sequence, reusing released stora
 [host-limit test](../../crates/memobits-wasm/tests/stack.rs) exercises
 both outcomes of a nested List insertion with the same growable Wasm.
 The package specializes the copying `get_or` helper for `IntMap<i32>`.
+All `IntMap<V>` values also expose `read` and `update` through the
+same scoped callback generation as custom-key maps. A hit requires one
+linear scan and lends the stored value. A miss skips the callback.
+The map remains loaned throughout the call. Mutations are not rolled back
+automatically; a checked update should validate before writing.
 A generic field read by value would reject `IntMap<string>` with TE022
 even when lookup is unused. The one-page test returns rejected owned text
 and replaces a value 4,096 times without reserving another slot.
@@ -333,3 +338,5 @@ Key identity and equality alone give no hash distribution guarantee.
 Scalar copies into reserved storage are sufficient here. Fallible cloning
 of nested owners would need cleanup for partial copies and a decision on
 destination rollback. These probes introduce no new Core requirements.
+
+See [Core workloads](core-workloads.md) for application evidence.
