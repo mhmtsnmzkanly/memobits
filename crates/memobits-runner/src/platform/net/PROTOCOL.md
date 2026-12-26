@@ -1,0 +1,66 @@
+# Trusted native loopback networking
+
+These operations belong to the trusted native host; they do not expand browser
+Worker authority. Policy grants must include `native-network`. No guest-supplied
+address is accepted. Routes use numeric loopback IP addresses, including IPv6.
+
+```json
+{"grants":["native-network"],"nativeNetwork":{"routes":{"1":{"address":"127.0.0.1:0","operations":["tcp-listen","udp-bind","http-listen","ws-listen"],"corsOrigin":"http://127.0.0.1:8080"},"2":{"address":"127.0.0.1:8081","operations":["tcp-connect","udp-send"]}}}}
+```
+
+An HTTP listener's optional `corsOrigin` must be one exact HTTP(S) origin. Its
+responses include that origin and `Vary: Origin`. Wildcards, custom guest headers,
+credentialed CORS, and automatic preflight handling are not supported.
+
+Arguments are `[requestId,a,b,c,d,e]`; unused arguments are zero. Byte payloads
+are at most 65,536 bytes. Completion events have kind 2, the request ID, status,
+x/y values, and optional bytes. Status 1 denies authority, 2 rejects malformed
+input or wrong handle kind, 3 reports transport failure, 4 reports quota, and
+5 means no data/connection yet (retry later). Creation returns a new handle in
+`x`; retain it for subsequent calls. Listener and UDP creation return the bound
+port in `y`, allowing route port zero in tests. There are at most 32 live handles.
+
+| Opcode | a | b | Result |
+|---|---|---|---|
+| 1200 | route | 0 | Connect TCP; x=stream |
+| 1201 | route | 0 | Listen TCP; x=listener |
+| 1202 | listener | 0 | Accept TCP; x=stream |
+| 1203 | stream | maximum bytes | Binary bytes; x=count, y=1 on EOF |
+| 1204 | stream | 0 | Write payload; x=accepted bytes (may be partial) |
+| 1205 | non-WebSocket handle | 0 | Release socket/listener/request |
+| 1210 | route | 0 | Bind UDP; x=socket |
+| 1211 | socket | destination route | Send datagram; x=count |
+| 1212 | socket | maximum bytes | Receive datagram; x=count,y=peer port |
+| 1220 | route | 0 | Listen HTTP; x=listener |
+| 1221 | listener | 0 | Accept HTTP connection; x=request |
+| 1223 | request | 0 | Poll JSON request `{body:[bytes],method,path}` |
+| 1222 | request | HTTP status | Respond with payload and close request |
+| 1230 | route | 0 | Listen WebSocket; x=listener |
+| 1231 | listener | 0 | Accept/handshake WebSocket; x=socket |
+| 1232 | socket | 0 | Receive frame: kind31 message or kind32 close, x=handle |
+| 1233 | socket | 0 | Send payload using command binary flag |
+| 1234 | WebSocket socket/listener | 0 | Release resource |
+
+Route operation strings are `tcp-connect`, `tcp-listen`, `udp-bind`, `udp-send`,
+`http-listen`, and `ws-listen`. Routes must authorize the specific operation.
+HTTP requests are limited to 32 headers and 64 KiB total; content-length framing
+is supported; transfer-encoding and duplicate content-length are rejected. This
+small server handles one response per connection, without pipelining or TLS.
+
+Browser opcodes 101/102/103 also open/send/close a native WebSocket client. They
+require `websocket`, an exact `sockets` endpoint and matching HTTP `origins` entry.
+For this native adapter only numeric loopback `ws:` endpoints are accepted.
+The request ID is the socket handle for these three commands. `Network::poll`
+returns kind31 messages and kind32 closure events automatically for these clients.
+Opening emits kind30. Native WebSocket server sockets use explicit opcode1232.
+
+Connect and WebSocket handshake I/O has a 100 ms socket timeout; regular reads,
+accepts and writes are nonblocking. A successful WebSocket send may be buffered
+up to 128 KiB and is flushed by subsequent socket polling. Guests must continue
+polling. Closing releases the transport immediately; it does not wait for a
+WebSocket close handshake. Dropping the host releases every handle. WebSocket
+messages and frames are capped at 64 KiB. HTTP writes use a 100 ms timeout.
+
+The loopback unit tests in `sockets.rs` exercise TCP and UDP round trips, exact
+CORS HTTP responses, actual WebSocket client/server handshakes and messages,
+authority denial, wrong-kind handles, and closure cleanup.

@@ -1,0 +1,647 @@
+//! Trusted native loopback sockets. Each operation has bounded work and memory.
+use super::super::Event;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
+    time::Duration,
+};
+use tungstenite::{Message, WebSocket};
+const LIMIT: usize = 65536;
+const MAX: usize = 32;
+enum Resource {
+    Tcp(TcpStream),
+    Listener(TcpListener, i32, Option<String>),
+    Udp(UdpSocket),
+    Http(TcpStream, Vec<u8>, Option<String>),
+    Ws(WebSocket<TcpStream>),
+}
+pub(super) struct Sockets {
+    policy: Value,
+    resources: HashMap<i32, Resource>,
+    next: i32,
+    clients: std::collections::HashSet<i32>,
+}
+fn io_status(e: std::io::Error) -> i32 {
+    if matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ) {
+        5
+    } else {
+        3
+    }
+}
+fn ws_status(e: tungstenite::Error) -> i32 {
+    match e {
+        tungstenite::Error::Io(e) => io_status(e),
+        tungstenite::Error::Capacity(_) => 4,
+        _ => 3,
+    }
+}
+fn configure(stream: &TcpStream) -> Result<(), i32> {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .map_err(io_status)?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(100)))
+        .map_err(io_status)
+}
+impl Sockets {
+    pub(super) fn new(policy: &Value) -> Self {
+        Self {
+            policy: policy.clone(),
+            resources: HashMap::new(),
+            next: 1,
+            clients: Default::default(),
+        }
+    }
+    fn grant(&self, name: &str) -> Result<(), i32> {
+        if self.policy["grants"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == name))
+        {
+            Ok(())
+        } else {
+            Err(1)
+        }
+    }
+    fn route(&self, id: i32, permission: &str) -> Result<SocketAddr, i32> {
+        self.grant("native-network")?;
+        let route = &self.policy["nativeNetwork"]["routes"][id.to_string()];
+        if !route["operations"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == permission))
+        {
+            return Err(1);
+        }
+        let addr: SocketAddr = route["address"].as_str().ok_or(1)?.parse().map_err(|_| 2)?;
+        if !addr.ip().is_loopback() {
+            return Err(1);
+        }
+        Ok(addr)
+    }
+    fn insert(&mut self, resource: Resource) -> Result<i32, i32> {
+        if self.resources.len() >= MAX {
+            return Err(4);
+        }
+        let id = self.next;
+        self.next = self.next.checked_add(1).ok_or(4)?;
+        self.resources.insert(id, resource);
+        Ok(id)
+    }
+    pub(super) fn poll(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        let ids: Vec<i32> = self.clients.iter().copied().collect();
+        for id in ids {
+            let Some(Resource::Ws(socket)) = self.resources.get_mut(&id) else {
+                continue;
+            };
+            let result = socket.read();
+            let (kind, status, data, binary) = match result {
+                Ok(Message::Text(text)) => (31, 0, text.as_bytes().to_vec(), false),
+                Ok(Message::Binary(data)) => (31, 0, data.to_vec(), true),
+                Ok(Message::Close(_)) => (32, 0, Vec::new(), false),
+                Ok(_) => continue,
+                Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    continue
+                }
+                Err(_) => (32, 3, Vec::new(), false),
+            };
+            if kind == 32 {
+                self.resources.remove(&id);
+                self.clients.remove(&id);
+            }
+            events.push(Event {
+                kind,
+                id,
+                status,
+                x: 0,
+                y: 0,
+                data,
+                binary,
+            });
+        }
+        events
+    }
+    pub(super) fn dispatch(
+        &mut self,
+        op: i32,
+        args: [i32; 6],
+        data: Vec<u8>,
+        binary: bool,
+    ) -> Result<Option<Event>, i32> {
+        let [id, a, b, _, _, _] = args;
+        if id <= 0 {
+            return Err(2);
+        }
+        if data.len() > LIMIT {
+            return Err(4);
+        }
+        let mut event = Event {
+            kind: 2,
+            id,
+            status: 0,
+            x: 0,
+            y: 0,
+            data: Vec::new(),
+            binary: false,
+        };
+        if op >= 1200 {
+            self.grant("native-network")?;
+        }
+        let result: Result<(), i32> = (|| {
+            match op {
+                1200 => {
+                    let addr = self.route(a, "tcp-connect")?;
+                    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(100))
+                        .map_err(io_status)?;
+                    stream.set_nonblocking(true).map_err(io_status)?;
+                    event.x = self.insert(Resource::Tcp(stream))?;
+                }
+                1201 | 1220 | 1230 => {
+                    let permission = match op {
+                        1201 => "tcp-listen",
+                        1220 => "http-listen",
+                        _ => "ws-listen",
+                    };
+                    let addr = self.route(a, permission)?;
+                    let listener = TcpListener::bind(addr).map_err(io_status)?;
+                    listener.set_nonblocking(true).map_err(io_status)?;
+                    event.y = listener.local_addr().map_err(io_status)?.port() as i32;
+                    let cors = self.policy["nativeNetwork"]["routes"][a.to_string()]["corsOrigin"]
+                        .as_str()
+                        .map(str::to_owned);
+                    if let Some(origin) = &cors {
+                        let url = reqwest::Url::parse(origin).map_err(|_| 2)?;
+                        if url.origin().ascii_serialization() != *origin
+                            || !matches!(url.scheme(), "http" | "https")
+                        {
+                            return Err(2);
+                        }
+                    }
+                    event.x = self.insert(Resource::Listener(listener, op, cors))?;
+                }
+                1202 | 1221 | 1231 => {
+                    let expected = match op {
+                        1202 => 1201,
+                        1221 => 1220,
+                        _ => 1230,
+                    };
+                    let Some(Resource::Listener(listener, kind, cors)) = self.resources.get(&a)
+                    else {
+                        return Err(2);
+                    };
+                    if *kind != expected {
+                        return Err(2);
+                    }
+                    let cors = cors.clone();
+                    let (stream, peer) = listener.accept().map_err(io_status)?;
+                    if !peer.ip().is_loopback() {
+                        return Err(1);
+                    }
+                    let resource = if op == 1231 {
+                        configure(&stream)?;
+                        let config = tungstenite::protocol::WebSocketConfig::default()
+                            .max_write_buffer_size(LIMIT * 2)
+                            .write_buffer_size(0)
+                            .max_message_size(Some(LIMIT))
+                            .max_frame_size(Some(LIMIT));
+                        let socket =
+                            tungstenite::accept_with_config(stream, Some(config)).map_err(|_| 3)?;
+                        socket.get_ref().set_nonblocking(true).map_err(io_status)?;
+                        Resource::Ws(socket)
+                    } else {
+                        stream.set_nonblocking(true).map_err(io_status)?;
+                        if op == 1221 {
+                            Resource::Http(stream, Vec::new(), cors)
+                        } else {
+                            Resource::Tcp(stream)
+                        }
+                    };
+                    event.x = self.insert(resource)?;
+                }
+                1203 => {
+                    if !(1..=LIMIT as i32).contains(&b) {
+                        return Err(2);
+                    }
+                    let Some(Resource::Tcp(stream)) = self.resources.get_mut(&a) else {
+                        return Err(2);
+                    };
+                    event.data.resize(b as usize, 0);
+                    let n = stream.read(&mut event.data).map_err(io_status)?;
+                    event.data.truncate(n);
+                    event.binary = true;
+                    event.x = n as i32;
+                    event.y = i32::from(n == 0);
+                }
+                1204 => {
+                    let Some(Resource::Tcp(stream)) = self.resources.get_mut(&a) else {
+                        return Err(2);
+                    };
+                    event.x = stream.write(&data).map_err(io_status)? as i32;
+                }
+                1205 | 1234 => {
+                    let resource = self.resources.get(&a).ok_or(2)?;
+                    if op == 1234
+                        && !matches!(resource, Resource::Ws(_) | Resource::Listener(_, 1230, _))
+                    {
+                        return Err(2);
+                    }
+                    if op == 1205
+                        && matches!(resource, Resource::Ws(_) | Resource::Listener(_, 1230, _))
+                    {
+                        return Err(2);
+                    }
+                    self.resources.remove(&a);
+                    self.clients.remove(&a);
+                }
+                1210 => {
+                    let addr = self.route(a, "udp-bind")?;
+                    let socket = UdpSocket::bind(addr).map_err(io_status)?;
+                    socket.set_nonblocking(true).map_err(io_status)?;
+                    event.y = socket.local_addr().map_err(io_status)?.port() as i32;
+                    event.x = self.insert(Resource::Udp(socket))?;
+                }
+                1211 => {
+                    let addr = self.route(b, "udp-send")?;
+                    let Some(Resource::Udp(socket)) = self.resources.get(&a) else {
+                        return Err(2);
+                    };
+                    event.x = socket.send_to(&data, addr).map_err(io_status)? as i32;
+                }
+                1212 => {
+                    if !(1..=LIMIT as i32).contains(&b) {
+                        return Err(2);
+                    }
+                    let Some(Resource::Udp(socket)) = self.resources.get(&a) else {
+                        return Err(2);
+                    };
+                    let mut bytes = vec![0; LIMIT + 1];
+                    let (n, peer) = socket.recv_from(&mut bytes).map_err(io_status)?;
+                    if !peer.ip().is_loopback() {
+                        return Err(1);
+                    }
+                    if n > b as usize {
+                        return Err(4);
+                    }
+                    bytes.truncate(n);
+                    event.data = bytes;
+                    event.binary = true;
+                    event.x = n as i32;
+                    event.y = peer.port() as i32;
+                }
+                1223 => {
+                    let Some(Resource::Http(stream, buffer, _)) = self.resources.get_mut(&a) else {
+                        return Err(2);
+                    };
+                    let mut bytes = [0; 4096];
+                    match stream.read(&mut bytes) {
+                        Ok(0) => return Err(3),
+                        Ok(n) => buffer.extend_from_slice(&bytes[..n]),
+                        Err(e) => {
+                            if e.kind() != std::io::ErrorKind::WouldBlock {
+                                return Err(io_status(e));
+                            }
+                        }
+                    }
+                    if buffer.len() > LIMIT {
+                        return Err(4);
+                    }
+                    let mut headers = [httparse::EMPTY_HEADER; 32];
+                    let mut request = httparse::Request::new(&mut headers);
+                    let length = match request.parse(buffer).map_err(|_| 2)? {
+                        httparse::Status::Partial => return Err(5),
+                        httparse::Status::Complete(n) => n,
+                    };
+                    let mut body_len = 0usize;
+                    let mut lengths = 0;
+                    for h in request.headers.iter() {
+                        if h.name.eq_ignore_ascii_case("transfer-encoding") {
+                            return Err(2);
+                        }
+                        if h.name.eq_ignore_ascii_case("content-length") {
+                            lengths += 1;
+                            body_len = std::str::from_utf8(h.value)
+                                .map_err(|_| 2)?
+                                .parse()
+                                .map_err(|_| 2)?;
+                        }
+                    }
+                    if lengths > 1 {
+                        return Err(2);
+                    }
+                    if body_len > LIMIT - length {
+                        return Err(4);
+                    }
+                    if buffer.len() < length + body_len {
+                        return Err(5);
+                    }
+                    event.data=serde_json::to_vec(&serde_json::json!({"method":request.method,"path":request.path,"body":&buffer[length..length+body_len]})).map_err(|_|3)?;
+                    event.x = a;
+                }
+                1222 => {
+                    if !(200..=599).contains(&b) {
+                        return Err(2);
+                    }
+                    let Some(Resource::Http(mut stream, _, cors)) = self.resources.remove(&a)
+                    else {
+                        return Err(2);
+                    };
+                    stream.set_nonblocking(false).map_err(io_status)?;
+                    configure(&stream)?;
+                    let cors = cors
+                        .map(|origin| {
+                            format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n")
+                        })
+                        .unwrap_or_default();
+                    let header=format!("HTTP/1.1 {b} Response\r\n{cors}Content-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",data.len());
+                    stream.write_all(header.as_bytes()).map_err(io_status)?;
+                    stream.write_all(&data).map_err(io_status)?;
+                }
+                101 => {
+                    self.grant("websocket")?;
+                    let url = reqwest::Url::parse(
+                        self.policy["sockets"][a.to_string()].as_str().ok_or(1)?,
+                    )
+                    .map_err(|_| 2)?;
+                    if url.scheme() != "ws"
+                        || !url.username().is_empty()
+                        || url.password().is_some()
+                        || url.fragment().is_some()
+                    {
+                        return Err(1);
+                    }
+                    let ip: std::net::IpAddr = url
+                        .host_str()
+                        .ok_or(1)?
+                        .trim_matches(['[', ']'])
+                        .parse()
+                        .map_err(|_| 1)?;
+                    if !ip.is_loopback() {
+                        return Err(1);
+                    }
+                    let origin = url
+                        .origin()
+                        .ascii_serialization()
+                        .replacen("ws:", "http:", 1);
+                    if !self.policy["origins"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == &origin))
+                    {
+                        return Err(1);
+                    }
+                    if self.resources.contains_key(&id) {
+                        return Err(2);
+                    }
+                    if self.resources.len() >= MAX {
+                        return Err(4);
+                    }
+                    let stream = TcpStream::connect_timeout(
+                        &SocketAddr::new(ip, url.port_or_known_default().ok_or(2)?),
+                        Duration::from_millis(100),
+                    )
+                    .map_err(io_status)?;
+                    configure(&stream)?;
+                    let config = tungstenite::protocol::WebSocketConfig::default()
+                        .max_write_buffer_size(LIMIT * 2)
+                        .write_buffer_size(0)
+                        .max_message_size(Some(LIMIT))
+                        .max_frame_size(Some(LIMIT));
+                    let (socket, _) =
+                        tungstenite::client::client_with_config(url.as_str(), stream, Some(config))
+                            .map_err(|_| 3)?;
+                    socket.get_ref().set_nonblocking(true).map_err(io_status)?;
+                    self.resources.insert(id, Resource::Ws(socket));
+                    self.clients.insert(id);
+                    self.next = self.next.max(id.checked_add(1).ok_or(4)?);
+                    event.kind = 30;
+                    event.x = id;
+                }
+                102 | 1233 => {
+                    if op == 102 {
+                        self.grant("websocket")?;
+                    }
+                    let handle = if op == 102 { id } else { a };
+                    let Some(Resource::Ws(socket)) = self.resources.get_mut(&handle) else {
+                        return Err(2);
+                    };
+                    let message = if binary {
+                        Message::Binary(data.into())
+                    } else {
+                        Message::Text(String::from_utf8(data).map_err(|_| 2)?.into())
+                    };
+                    match socket.send(message) {
+                        Ok(()) => {}
+                        Err(tungstenite::Error::Io(e))
+                            if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(e) => return Err(ws_status(e)),
+                    }
+                }
+                103 => {
+                    self.grant("websocket")?;
+                    if !matches!(self.resources.get(&id), Some(Resource::Ws(_))) {
+                        return Err(2);
+                    }
+                    self.resources.remove(&id);
+                    self.clients.remove(&id);
+                    event.kind = 32;
+                }
+                1232 => {
+                    let Some(Resource::Ws(socket)) = self.resources.get_mut(&a) else {
+                        return Err(2);
+                    };
+                    let message = socket.read().map_err(ws_status)?;
+                    match message {
+                        Message::Text(text) => {
+                            event.data = text.as_bytes().to_vec();
+                        }
+                        Message::Binary(bytes) => {
+                            event.data = bytes.to_vec();
+                            event.binary = true;
+                        }
+                        Message::Close(_) => {
+                            event.kind = 32;
+                            self.resources.remove(&a);
+                        }
+                        _ => return Err(5),
+                    }
+                    if event.kind != 32 {
+                        event.kind = 31;
+                    }
+                    event.x = a;
+                }
+                _ => return Err(1),
+            }
+            Ok(())
+        })();
+        if let Err(status) = result {
+            event.status = status;
+            event.data.clear();
+        }
+        Ok(Some(event))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn policy() -> Value {
+        serde_json::json!({"grants":["native-network","websocket"],"nativeNetwork":{"routes":{"1":{"address":"127.0.0.1:0","operations":["tcp-listen","udp-bind","http-listen","ws-listen"],"corsOrigin":"http://127.0.0.1:8080"}}}})
+    }
+    fn call(s: &mut Sockets, op: i32, a: i32, b: i32, data: &[u8]) -> Event {
+        s.dispatch(op, [100, a, b, 0, 0, 0], data.to_vec(), true)
+            .unwrap()
+            .unwrap()
+    }
+    fn until(s: &mut Sockets, op: i32, a: i32, b: i32) -> Event {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let e = call(s, op, a, b, &[]);
+            if e.status != 5 {
+                return e;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[test]
+    fn tcp_loopback_denial_partial_read_and_close() {
+        let mut s = Sockets::new(&policy());
+        let listener = call(&mut s, 1201, 1, 0, &[]);
+        assert_eq!(listener.status, 0);
+        let mut client = TcpStream::connect(("127.0.0.1", listener.y as u16)).unwrap();
+        configure(&client).unwrap();
+        let stream = until(&mut s, 1202, listener.x, 0);
+        assert_eq!(stream.status, 0);
+        client.write_all(b"abc").unwrap();
+        let read = until(&mut s, 1203, stream.x, 3);
+        assert_eq!(read.data, b"abc");
+        assert_eq!(call(&mut s, 1234, stream.x, 0, &[]).status, 2);
+        assert_eq!(call(&mut s, 1204, stream.x, 0, b"ok").x, 2);
+        let mut bytes = [0; 2];
+        client.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"ok");
+        assert_eq!(call(&mut s, 1205, stream.x, 0, &[]).status, 0);
+        assert_eq!(call(&mut s, 1203, stream.x, 3, &[]).status, 2);
+        let mut denied = policy();
+        denied["nativeNetwork"]["routes"]["1"]["address"] = "0.0.0.0:0".into();
+        assert_eq!(call(&mut Sockets::new(&denied), 1201, 1, 0, &[]).status, 1);
+    }
+    #[test]
+    fn udp_loopback_bound_datagram_and_permission() {
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut p = policy();
+        p["nativeNetwork"]["routes"]["2"] = serde_json::json!({"address":peer.local_addr().unwrap().to_string(),"operations":["udp-send"]});
+        let mut s = Sockets::new(&p);
+        let udp = call(&mut s, 1210, 1, 0, &[]);
+        assert_eq!(udp.status, 0);
+        assert_eq!(call(&mut s, 1211, udp.x, 2, b"ping").x, 4);
+        let mut bytes = [0; 16];
+        let (n, from) = peer.recv_from(&mut bytes).unwrap();
+        assert_eq!(&bytes[..n], b"ping");
+        peer.send_to(b"pong", from).unwrap();
+        assert_eq!(until(&mut s, 1212, udp.x, 16).data, b"pong");
+        assert_eq!(call(&mut s, 1211, udp.x, 1, b"deny").status, 1);
+        assert_eq!(call(&mut s, 1205, udp.x, 0, &[]).status, 0);
+    }
+    #[test]
+    fn http_request_cors_response_and_cleanup() {
+        let mut s = Sockets::new(&policy());
+        let listener = call(&mut s, 1220, 1, 0, &[]);
+        assert_eq!(listener.status, 0);
+        let mut client = TcpStream::connect(("127.0.0.1", listener.y as u16)).unwrap();
+        configure(&client).unwrap();
+        client
+            .write_all(b"GET /stock HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let request = until(&mut s, 1221, listener.x, 0);
+        let read = until(&mut s, 1223, request.x, 0);
+        assert_eq!(read.status, 0);
+        assert_eq!(read.data, br#"{"body":[],"method":"GET","path":"/stock"}"#);
+        assert_eq!(call(&mut s, 1222, request.x, 200, b"42").status, 0);
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(
+            response.contains("Access-Control-Allow-Origin: http://127.0.0.1:8080\r\nVary: Origin")
+        );
+        assert!(response.ends_with("42"));
+        assert_eq!(call(&mut s, 1223, request.x, 0, &[]).status, 2);
+    }
+    #[test]
+    fn websocket_server_real_handshake_and_bounded_message() {
+        let mut s = Sockets::new(&policy());
+        let listener = call(&mut s, 1230, 1, 0, &[]);
+        assert_eq!(listener.status, 0);
+        let port = listener.y as u16;
+        let client = std::thread::spawn(move || {
+            let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://127.0.0.1:{port}/"), stream).unwrap();
+            socket.send(Message::Text("hello".into())).unwrap();
+            assert_eq!(socket.read().unwrap().into_text().unwrap(), "world");
+        });
+        let connection = until(&mut s, 1231, listener.x, 0);
+        assert_eq!(connection.status, 0);
+        let read = until(&mut s, 1232, connection.x, 0);
+        assert_eq!(read.data, b"hello");
+        assert_eq!(
+            s.dispatch(
+                1233,
+                [101, connection.x, 0, 0, 0, 0],
+                b"world".to_vec(),
+                false
+            )
+            .unwrap()
+            .unwrap()
+            .status,
+            0
+        );
+        client.join().unwrap();
+        assert_eq!(call(&mut s, 1205, connection.x, 0, &[]).status, 2);
+        assert_eq!(call(&mut s, 1234, connection.x, 0, &[]).status, 0);
+    }
+    #[test]
+    fn websocket_client_poll_and_wrong_kind_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.send(Message::Text("hello".into())).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        });
+        let mut p = policy();
+        p["sockets"] = serde_json::json!({"1":format!("ws://{addr}/")});
+        p["origins"] = serde_json::json!([format!("http://{addr}")]);
+        let mut s = Sockets::new(&p);
+        let opened = call(&mut s, 101, 1, 0, &[]);
+        assert_eq!(opened.status, 0);
+        assert_eq!(opened.kind, 30);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let events = s.poll();
+            if !events.is_empty() {
+                assert_eq!(events[0].data, b"hello");
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(call(&mut s, 103, 0, 0, &[]).status, 0);
+        server.join().unwrap();
+        let tcp = call(&mut s, 1201, 1, 0, &[]);
+        assert_eq!(
+            s.dispatch(103, [tcp.x, 0, 0, 0, 0, 0], Vec::new(), false)
+                .unwrap()
+                .unwrap()
+                .status,
+            2
+        );
+    }
+}
