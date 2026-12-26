@@ -122,7 +122,10 @@ export async function start(
                 if (size > turnBytes) throw Error("turn byte budget exceeded");
             }
             clearTimeout(timer);
-            for (const c of commands) broker.command(c);
+            for (const c of commands) {
+                broker.command(c);
+                if (closed) return;
+            }
             busy = false;
             turns++;
             onResult?.(result);

@@ -375,3 +375,5 @@ module.exports = async ({ page, base, assert }) => {
     assert.match(byteError, /event byte queue full/);
     console.log("Chromium scalar byte/packed-word read timings (ms):", result.timings);
 };
+
+module.exports.fixture = fixture;

@@ -166,6 +166,7 @@ python3 "$web/build.py" "$web/probe" target/web-probe
 node "$web/verify.cjs" target/web-platform target/web-probe
 node "$web/shell.cjs" target/web-platform
 node "$web/check-advanced.cjs"
+node "$web/platform-regression.cjs"
 node "$web/advanced-audit.cjs"
 python3 "$web/build.py" "$web/advanced-example" target/web-advanced
 node "$web/check-generated.cjs" target/web-advanced

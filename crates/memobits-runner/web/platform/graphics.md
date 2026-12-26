@@ -119,3 +119,6 @@ for more than ten seconds, chunk acknowledgement, audio and video MediaSource
 playback, denial and resource cleanup. The hardware app's
 `node hardware/test.cjs HARDWARE_DIST` suite checks its built application.
 Physical device quality still requires the manual checks in its README.
+
+Capture consumers become available after preview playback succeeds. Failed or
+released captures stop their tracks and cannot start recording or metering.

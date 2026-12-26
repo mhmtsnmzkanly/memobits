@@ -1,3 +1,4 @@
+import { ensureResponseOk } from "./http-response.mjs";
 const invalid = () => {
     throw 2;
 };
@@ -89,7 +90,7 @@ export function install(ctx) {
     // MediaRecorder timeslices are advisory. Bound both delivered chunks and
     // queued blobs, and pause capture while the consumer owns a chunk.
     function startStream(r, id) {
-        if (!r.stream || r.recorder) invalid();
+        if (!r.captureReady || !r.stream || r.recorder) invalid();
         if (typeof MediaRecorder === "undefined") fail();
         const mime = r.stream.getVideoTracks().length ? "video/webm" : "audio/webm";
         if (!MediaRecorder.isTypeSupported(mime)) fail();
@@ -300,7 +301,8 @@ export function install(ctx) {
                             credentials: "same-origin",
                             signal: controller.signal,
                         });
-                        if (!response.ok || !response.body) fail();
+                        await ensureResponseOk(response);
+                        if (!response.body) fail();
                         const reader = response.body.getReader(),
                             chunks = [];
                         let total = 0;
@@ -627,15 +629,23 @@ export function install(ctx) {
                     return;
                 }
                 r.stream = stream;
-                el.srcObject = stream;
-                await el.play();
+                try {
+                    el.srcObject = stream;
+                    await el.play();
+                    if (r.alive) r.captureReady = true;
+                } catch (error) {
+                    stream.getTracks().forEach((track) => track.stop());
+                    if (r.stream === stream) r.stream = null;
+                    if (el.srcObject === stream) el.srcObject = null;
+                    throw error;
+                }
             });
             return 0;
         }
         if (op === 235) {
             ctx.need("recording");
             const r = get(id, "capture");
-            if (!r.stream || r.recorder) invalid();
+            if (!r.captureReady || !r.stream || r.recorder) invalid();
             if (typeof MediaRecorder === "undefined") fail();
             const video = r.stream.getVideoTracks().length > 0;
             const mime = video ? "video/webm" : "audio/webm";
@@ -762,7 +772,7 @@ export function install(ctx) {
         if (op === 244) {
             ctx.need("microphone");
             const r = get(id, "capture");
-            if (!r.stream?.getAudioTracks().length || r.meter) invalid();
+            if (!r.captureReady || !r.stream?.getAudioTracks().length || r.meter) invalid();
             const AudioContextClass = globalThis.AudioContext;
             if (!AudioContextClass) fail();
             const audio = new AudioContextClass();
@@ -809,7 +819,7 @@ export function install(ctx) {
             ctx.need("canvas");
             const canvas = get(id, "canvas2d"),
                 capture = get(a, "capture");
-            if (!capture.stream?.getVideoTracks().length || capture.el.readyState < 2) fail();
+            if (!capture.captureReady || !capture.stream?.getVideoTracks().length || capture.el.readyState < 2) fail();
             canvas.ctx.drawImage(capture.el, point(b), point(c), point(d), point(e));
             return 0;
         }

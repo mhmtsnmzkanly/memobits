@@ -59,7 +59,9 @@ number. Storage and compute require WebGPU.
 A WebGPU storage buffer is created with `Storage`. Bind it to a compute
 pipeline and call `dispatch` with workgroup dimensions. `Buffer.read`
 requests a bounded aligned range asynchronously. Readback (60) carries
-binary data accessible with `wire::byte` and `wire::len`. Failed (41)
+binary data accessible with `wire::byte` and `wire::len`. The read captures
+the buffer at command submission, before subsequent writes in the same turn.
+Completion is asynchronous. Failed (41)
 indicates an asynchronous error. Browser GPU validation errors can also
 arrive after submission. A command's acceptance does not guarantee that
 the GPU has completed it.
@@ -75,7 +77,7 @@ to change that ceiling. Each upload and readback is at most 1 MiB. Uniform
 buffers remain limited to 64 KiB.
 Draws are limited to 262,144 elements times instances, dispatches to 4096
 workgroups, with at most four GPU submissions and eight asynchronous tasks
-pending. Uploads and clears also count as submissions. Call `Surface.flush`
+pending. Uploads, clears and WebGPU readback copies also count as submissions. Call `Surface.flush`
 to receive Flushed (61) after queued work completes, then submit the next
 batch. WebGL uses a nonblocking fence and WebGPU uses the queue completion
 promise. Browser driver allocations and shader execution costs are not

@@ -19,7 +19,9 @@ and authentication with a Chromium virtual authenticator. The [simulated device 
 
 Run `node crates/memobits-runner/web/platform/advanced-audit.cjs` for the
 local signalling, credential routing, simulated device cleanup and job
-lifecycle checks. The [physical device checklist](advanced-hardware/README.md)
+lifecycle checks. Run `node crates/memobits-runner/web/platform/platform-regression.cjs`
+for terminal ordering, capture rollback, ordered GPU readback, HTTP response
+cleanup and exact OPFS text in Chromium. The [physical device checklist](advanced-hardware/README.md)
 covers manual tests with real hardware.
 
 ## Policy and operations
@@ -28,7 +30,7 @@ covers manual tests with real hardware.
 | --- | --- | --- |
 | audio | [voice](audio.mb) play and stop | Up to eight simultaneous effects after user activation. See [limits and example](../../platform/README.md#api-boundaries). |
 | advanced.network | request | Route ID selects a publisher URL and GET or POST. The item must occur in `items`. Response and body are at most 4096 bytes. 32 starts per 10 seconds. CORS applies. Redirects are refused. |
-| advanced.files | read, write, remove | `advanced.namespace` and `advanced.files` map IDs to safe OPFS names. Each value is at most 4096 bytes. Browser quota and secure context apply. |
+| advanced.files | read, write, remove | `advanced.namespace` and `advanced.files` map IDs to safe OPFS names. Each UTF-8 text value is at most 4096 bytes and preserves U+FEFF, including at the start. Browser quota and secure context apply. |
 | advanced.location, advanced.gamepad | location, gamepad | Location requires permission. Gamepad returns a bounded JSON snapshot of a connected device. |
 | advanced.persistence | persist | Returns granted or denied according to browser storage policy. |
 | advanced.html, advanced.css, advanced.svg | html, html_text, css, svg, rectangle, label, release | HTML tag indices follow the list in `advanced.mjs`. CSS properties and values are enumerated there. SVG permits bounded rectangles and accessible labels. Text uses textContent. No markup injection or script execution. |

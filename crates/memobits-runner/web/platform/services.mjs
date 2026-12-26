@@ -1,3 +1,4 @@
+import { ensureResponseOk } from "./http-response.mjs";
 const LIMIT = 1048576,
     MAX = 16,
     MAX_ID = 2147483647;
@@ -525,7 +526,7 @@ export function install(ctx) {
                         "X-Memobits-Chunk": String(b),
                     },
                 });
-                if (!r.ok) fail(3);
+                await ensureResponseOk(r);
                 await r.body?.cancel();
             });
         } else if (op === 125 || op === 126 || op === 127) {

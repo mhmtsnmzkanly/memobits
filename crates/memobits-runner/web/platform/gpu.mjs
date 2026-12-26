@@ -49,12 +49,14 @@ export function install(ctx) {
         device?.children.add(id);
         return r;
     }
-    function task(r, fn, notify = true) {
+    function task(r, fn, notify = true, immediate = false) {
         if (pending >= 8) limit();
         pending++;
-        Promise.resolve()
-            .then(() => (r.alive ? fn() : undefined))
-            .then(() => {
+        // Readback must submit its copy before a later command can write.
+        const work = immediate
+            ? (async () => (r.alive ? fn() : undefined))()
+            : Promise.resolve().then(() => (r.alive ? fn() : undefined));
+        work.then(() => {
                 if (r.alive && notify) ctx.emit(40, r.id);
             })
             .catch((e) => {
@@ -600,7 +602,7 @@ export function install(ctx) {
             integer(a, 0, r.size);
             integer(b, 4, Math.min(r.size - a, 1048576));
             if (a % 4 || b % 4) invalid();
-            if (pending >= 8) limit();
+            if (pending >= 8 || (s.backend && submissions >= 4)) limit();
             task(
                 r,
                 async () => {
@@ -612,9 +614,11 @@ export function install(ctx) {
                                 usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
                             });
                         try {
-                            const enc = dev.createCommandEncoder();
-                            enc.copyBufferToBuffer(r.obj, a, tmp, 0, b);
-                            dev.queue.submit([enc.finish()]);
+                            submit(s, id, () => {
+                                const enc = dev.createCommandEncoder();
+                                enc.copyBufferToBuffer(r.obj, a, tmp, 0, b);
+                                dev.queue.submit([enc.finish()]);
+                            });
                             await tmp.mapAsync(GPUMapMode.READ);
                             data = new Uint8Array(tmp.getMappedRange()).slice();
                             tmp.unmap();
@@ -626,10 +630,12 @@ export function install(ctx) {
                         const gl = s.gl;
                         gl.bindBuffer(gl.COPY_READ_BUFFER, r.obj);
                         gl.getBufferSubData(gl.COPY_READ_BUFFER, a, data);
+                        await Promise.resolve();
                     }
                     if (r.alive) ctx.emit(60, id, 0, "", data);
                 },
                 false,
+                true,
             );
             return 0;
         }

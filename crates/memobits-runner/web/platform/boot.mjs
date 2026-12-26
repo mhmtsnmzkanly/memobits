@@ -1,3 +1,4 @@
+import { ensureResponseOk } from "./http-response.mjs";
 import { start } from "./session.mjs";
 import { createJobPool } from "./jobs.mjs";
 const root = document.getElementById("app"),
@@ -13,7 +14,7 @@ async function load(name, kind) {
         credentials: "same-origin",
         redirect: "error",
     });
-    if (!response.ok) throw Error("Unable to load " + name);
+    await ensureResponseOk(response, Error("Unable to load " + name));
     return kind === "json" ? response.json() : response.arrayBuffer();
 }
 try {
@@ -39,7 +40,7 @@ try {
             credentials:"same-origin",redirect:"error",signal,
             headers:body === undefined ? {} : {"Content-Type":"application/json"},
             body:body === undefined ? undefined : JSON.stringify(body)});
-        if (!response.ok) throw 3;
+        await ensureResponseOk(response);
         const reader = response.body?.getReader();
         if (!reader) throw 3;
         const chunks = []; let size=0;

@@ -14,7 +14,7 @@ import zlib
 
 HERE = Path(__file__).resolve().parent
 ROOT = next(p for p in HERE.parents if (p / "Cargo.toml").is_file() and (p / "crates").is_dir())
-RUNTIME = ["audio.mjs", "jobs.mjs", "job-worker.mjs", "advanced.mjs", "broker.mjs", "gpu.mjs", "graphics.mjs", "services.mjs", "system.mjs", "ui.mjs",
+RUNTIME = ["http-response.mjs", "audio.mjs", "jobs.mjs", "job-worker.mjs", "advanced.mjs", "broker.mjs", "gpu.mjs", "graphics.mjs", "services.mjs", "system.mjs", "ui.mjs",
            "session.mjs", "transport.mjs", "worker.mjs", "boot.mjs"]
 
 

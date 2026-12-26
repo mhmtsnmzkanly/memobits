@@ -1,3 +1,4 @@
+import { ensureResponseOk } from "./http-response.mjs";
 // Optional browser capabilities. All authority is supplied by the page policy.
 export function install(ctx) {
     const policy = ctx.policy.advanced ?? {};
@@ -87,7 +88,7 @@ export function install(ctx) {
                 }
                 const r = await fetch(url, {method:route.method, headers, credentials, redirect:"error",
                     referrerPolicy:"no-referrer", signal, body:route.method === "POST" ? text : undefined});
-                if (!r.ok) throw 3;
+                await ensureResponseOk(r);
                 const reader = r.body?.getReader();
                 if (!reader) return "";
                 const chunks = []; let size = 0;
@@ -117,7 +118,7 @@ export function install(ctx) {
                 if (op === 610) {
                     const blob = await file.getFile();
                     if (blob.size > 4096) throw 4;
-                    return await blob.text();
+                    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await blob.arrayBuffer());
                 }
                 const writer = await file.createWritable();
                 try {
