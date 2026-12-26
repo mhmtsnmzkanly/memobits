@@ -27,10 +27,7 @@ fn specialization_uses_the_declaring_modules_private_names() {
 #[test]
 fn specialization_cannot_capture_a_caller_only_function() {
     let f = app_fixture("generic-module-caller-only", "generic-environment");
-    f.write(
-        "src/util.mb",
-        "pub fn run<T>(x:T) -> i32 { caller_only() }",
-    );
+    f.write("src/util.mb", "pub fn run<T>(x:T) -> i32 { caller_only() }");
     f.rejects(
         "use util::run; fn caller_only() -> i32 { 42 } fn main() -> i32 { run(7) }",
         "NE001",
