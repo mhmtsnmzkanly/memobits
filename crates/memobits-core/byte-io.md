@@ -23,6 +23,9 @@ retains its position when switching buffers.
 
 - `view.len()` counts bytes. `view.get(data.borrow(), i)` returns a copy
   in `Some` for a relative index below that length and `None` otherwise.
+- `view.find(data.borrow(), byte)` returns the first matching relative byte
+  offset as `u32?`.
+  Missing bytes and empty views return `None`. The scan does not allocate.
 - `view.visit(data.borrow(), visitor)` lends each byte from start to end
   in increasing address order. The visitor takes `borrow u8`. Returning
   false stops the visit and returns false. Exhaustion returns true, including

@@ -92,3 +92,17 @@ test fn unaligned_byte_cursor_preserves_guard_bytes() {
     assert(data[1] == 0x80);
     assert(data[8] == 0xFF);
 }
+
+test fn byte_view_search_respects_range() {
+    let data: array<u8, 4> = [7, 1, 7, 7];
+    let range: ByteView<4>? = ByteView::new(1, 4);
+    let view := match range {
+        Some(v) => v,
+        None => { assert(false); return; }
+    };
+    assert((view.find(data.borrow(), 7) ?? 99) == 1);
+    assert((view.find(data.borrow(), 1) ?? 99) == 0);
+    assert(view.find(data.borrow(), 8).is_none());
+    let empty: ByteView<4> = ByteView::new(4, 4) ?? view;
+    assert(empty.find(data.borrow(), 0).is_none());
+}

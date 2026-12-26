@@ -98,6 +98,22 @@ fn check_ranges(f: &common::Fixture, imports: &str) {
 }
 
 #[test]
+fn byte_view_find_requires_matching_buffer_and_byte() {
+    let f = app_fixture("memobits-core-byte-find", "ranges");
+    let prelude = "fn main() -> i32 { let v: ByteView<3> = ByteView::all(); let a: array<u8, 2> = [0; 2]; let b: array<u8, 3> = [0; 3];";
+    f.rejects(
+        &format!("{prelude} v.find(a.borrow(), 0); 42 }}"),
+        "TE002",
+        "expected borrow array",
+    );
+    f.rejects(
+        &format!("{prelude} let n: u32 = 256; v.find(b.borrow(), n); 42 }}"),
+        "TE002",
+        "expected u8",
+    );
+}
+
+#[test]
 fn inferred_core_receivers_retain_methods_across_modules() {
     let f = app_fixture("memobits-core-inferred", "ranges");
     f.write(

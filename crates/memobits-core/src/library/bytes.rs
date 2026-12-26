@@ -80,6 +80,7 @@ pub(super) fn build() -> Vec<Declaration> {
                 vec![read(Var("i")).borrow()],
             ),
         ),
+        byte_search(),
         method(
             "cursor",
             Borrow,
@@ -135,6 +136,29 @@ pub(super) fn build() -> Vec<Declaration> {
         range("ByteView", "start", methods),
         range("ByteCursor", "next", operations),
     ]
+}
+
+// Return offsets relative to the view, even when it starts inside the array.
+fn byte_search() -> Method {
+    method(
+        "find",
+        Borrow,
+        vec![("bytes", Borrow, array()), owned("needle", "u8")],
+        optional(ty("u32")),
+        vec![
+            ForIndex(
+                Number(0),
+                this().call("len", []),
+                vec![guard(
+                    Var("bytes")
+                        .index(offset("start").binary("+", Var("i")))
+                        .binary("==", Var("needle")),
+                    some(Var("i")),
+                )],
+            ),
+            Result(none()),
+        ],
+    )
 }
 
 // Check the entire transfer before the first access. Only the fixed-width
