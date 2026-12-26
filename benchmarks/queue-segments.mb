@@ -1,0 +1,122 @@
+// Dense blocks in a circular directory. One spare block covers a partially
+// consumed head when reserving capacity for an arbitrary queue position.
+type Segments<T> { blocks: List<List<T>>, head: u32, live: u32, count: u32 } extend {
+    fn new() -> Self { Self { blocks: [], head: 0, live: 0, count: 0 } }
+    fn len(borrow self) -> u32 { self.count }
+    fn capacity(borrow self) -> u32 {
+        if self.blocks.len() == 0 { 0 } else { (self.blocks.len() - 1) * 64 }
+    }
+    fn physical(borrow self, offset: u32) -> u32 {
+        let tail := self.blocks.len() - self.head;
+        if offset >= tail { offset - tail } else { self.head + offset }
+    }
+    fn reverse(share self, start: u32, end: u32) {
+        var lo := start;
+        var hi := end;
+        loop if lo < hi {
+            hi -= 1;
+            if lo < hi { swap(self.blocks[lo], self.blocks[hi]); }
+            lo += 1;
+        }
+    }
+    fn normalize(share self) {
+        if self.head == 0 { return; }
+        let pivot := self.head;
+        let n := self.blocks.len();
+        self.reverse(0, pivot);
+        self.reverse(pivot, n);
+        self.reverse(0, n);
+        self.head = 0;
+    }
+    fn try_reserve(share self, additional: u32) -> bool {
+        if additional > 4294967295u32 - self.count { return false; }
+        let required := self.count + additional;
+        if required <= self.capacity() { return true; }
+        if required > 4294967232u32 { return false; }
+        let needed := ((required - 1) / 64) + 2;
+        var target := needed;
+        let old := self.blocks.len();
+        if old <= 33554431u32 && old * 2 > target { target = old * 2; }
+        if !self.blocks.try_reserve(target - old) {
+            target = needed;
+            if !self.blocks.try_reserve(target - old) { return false; }
+        }
+        self.normalize();
+        loop if self.blocks.len() < target {
+            var block: List<T> = [];
+            if !block.try_reserve(64) {
+                if self.blocks.len() >= needed { return true; }
+                loop if self.blocks.len() > old { self.blocks.pop(); }
+                return false;
+            }
+            self.blocks.push(block);
+        }
+        true
+    }
+    fn reserve(share self, additional: u32) {
+        assert(self.try_reserve(additional));
+    }
+    fn try_push(share self, value: T) -> T? {
+        if !self.try_reserve(1) { return Some(value); }
+        if self.live == 0 { self.live = 1; }
+        var index := self.physical(self.live - 1);
+        if self.blocks[index].len() == 64 {
+            index = self.physical(self.live);
+            self.live += 1;
+        }
+        self.blocks[index].push(value);
+        self.count += 1;
+        None
+    }
+    fn pop_front(share self) -> T? {
+        if self.count == 0 { return None; }
+        let value := self.blocks[self.head].remove(0);
+        self.count -= 1;
+        if self.blocks[self.head].len() == 0 {
+            self.live -= 1;
+            if self.head + 1 == self.blocks.len() { self.head = 0; } else { self.head += 1; }
+        }
+        Some(value)
+    }
+    fn shrink(share self) {
+        self.normalize();
+        let keep := if self.live == 0 { 0u32 } else { self.live + 1 };
+        loop if self.blocks.len() > keep { self.blocks.pop(); }
+        self.blocks.shrink();
+    }
+    fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        var i := 0u32;
+        loop if i < self.live {
+            let index := self.physical(i);
+            var j := 0u32;
+            loop if j < self.blocks[index].len() {
+                if !visitor(self.blocks[index][j].borrow()) { return false; }
+                j += 1;
+            }
+            i += 1;
+        }
+        true
+    }
+}
+type SegQueue<T> { storage: Segments<T> } extend {
+    fn new() -> Self { Self { storage: Segments::new() } }
+    fn with_capacity(n: u32) -> Self {
+        var q: Self = Self { storage: Segments::new() };
+        q.reserve(n);
+        q
+    }
+    fn len(borrow self) -> u32 { self.storage.len() }
+    fn capacity(borrow self) -> u32 { self.storage.capacity() }
+    fn try_reserve(share self, additional: u32) -> bool { self.storage.try_reserve(additional) }
+    fn reserve(share self, additional: u32) { self.storage.reserve(additional); }
+    fn try_enqueue(share self, value: T) -> T? { self.storage.try_push(value) }
+    fn enqueue(share self, value: T) {
+        match self.storage.try_push(value) {
+            Some(_) => { assert(false); }
+            None => {}
+        }
+    }
+    fn dequeue(share self) -> T? { self.storage.pop_front() }
+    fn shrink(share self) { self.storage.shrink(); }
+    fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool { self.storage.visit(visitor) }
+}

@@ -1,0 +1,41 @@
+// A five-block directory at full logical capacity. Cross the directory end,
+// rotate a split live range on growth, shrink, then transfer every owner.
+type Payload { label: string }
+type Entry { id: u32, payload: Payload }
+fn entry(id: u32) -> Entry {
+    Entry { id: id, payload: Payload { label: "owned".concat("!") } }
+}
+fn main() -> i32 {
+    var q: Queue<Entry> = Queue::with_capacity(256);
+    assert(q.capacity() == 256);
+    loop i in 0u32..256u32 { q.enqueue(entry(i)); }
+    loop i in 0u32..145u32 {
+        let old := try q.dequeue() else { return -1; };
+        assert(old.id == i);
+        assert(old.payload.label.starts_with("owned!"));
+        assert(q.try_enqueue(entry(i + 256)).is_none());
+    }
+    assert(q.capacity() == 256);
+    assert(q.try_reserve(257));
+    assert(q.capacity() >= 513);
+    loop i in 401u32..466u32 { q.enqueue(entry(i)); }
+    q.shrink();
+    assert(q.capacity() >= q.len());
+    var next := 145u32;
+    assert(q.visit(fn(item) => {
+        assert(item.id == next);
+        next += 1;
+        true
+    }));
+    assert(next == 466);
+    loop i in 145u32..466u32 {
+        let old := try q.dequeue() else { return -2; };
+        assert(old.id == i);
+        assert(old.payload.label.starts_with("owned!"));
+    }
+    q.shrink();
+    assert(q.capacity() == 0);
+    assert(!q.try_reserve(4294967233u32));
+    assert(q.dequeue().is_none());
+    42
+}

@@ -1,0 +1,47 @@
+// Leave limited space for a partial reservation, then retry under pressure.
+type Item { id: i32, text: string }
+fn refused_scope() -> bool {
+    var local: Queue<Item> = Queue::with_capacity(64);
+    local.enqueue(Item { id: 1, text: "owned".concat("!") });
+    if !local.try_reserve(8192) { return true; }
+    false
+}
+fn main() -> i32 {
+    loop i in 0u32..128u32 { assert(refused_scope()); }
+    var q: Queue<Item> = Queue::with_capacity(64);
+    let cap := q.capacity();
+    loop i in 0u32..cap { q.enqueue(Item { id: i as i32, text: "old" }); }
+    loop i in 0u32..81u32 {
+        match q.dequeue() { Some(v) => assert(v.id == i as i32), None => assert(false) }
+        q.enqueue(Item { id: (cap + i) as i32, text: "new" });
+    }
+    let pending := Item { id: -1, text: "retained".concat("!") };
+    var blocks: List<List<u32>> = [];
+    assert(blocks.try_reserve(128));
+    var n := 2048u32;
+    loop if n >= 128 {
+        var block: List<u32> = [];
+        if block.try_reserve(n) { blocks.push(block); }
+        else { n /= 2; }
+    }
+    loop i in 0u32..128u32 {
+        assert(!q.try_reserve(8192));
+        assert(q.capacity() == cap);
+        assert(q.len() == cap);
+    }
+    let refused := try q.try_enqueue(pending) else { return -1; };
+    match q.dequeue() { Some(v) => assert(v.id == 81), None => assert(false) }
+    assert(q.try_enqueue(refused).is_none());
+    blocks.clear();
+    blocks.shrink();
+    assert(q.try_reserve(512));
+    loop i in 82u32..(cap + 81u32) {
+        match q.dequeue() { Some(v) => assert(v.id == i as i32), None => assert(false) }
+    }
+    match q.dequeue() {
+        Some(v) => { assert(v.id == -1); assert(v.text.starts_with("retained!")); },
+        None => assert(false),
+    }
+    assert(q.dequeue().is_none());
+    42
+}

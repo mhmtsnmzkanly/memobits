@@ -14,6 +14,11 @@ const VARIANTS: &[(&str, &str, &str)] = &[
         "StackQueue",
         include_str!("../../../benchmarks/queue-stacks.mb"),
     ),
+    (
+        "segments",
+        "SegQueue",
+        include_str!("../../../benchmarks/queue-segments.mb"),
+    ),
 ];
 
 fn source_for(prefix: &str, queue_type: &str, source: &str) -> String {
@@ -35,6 +40,18 @@ fn fifo_and_owned_refusal() {
                 ("owned", include_str!("fixtures/queue/owned.mb")),
                 ("trace", include_str!("fixtures/queue/trace.mb")),
             ];
+            if variant == "segments" {
+                fixtures.push((
+                    "segments_growth",
+                    include_str!("fixtures/queue/segments_growth.mb"),
+                ));
+            }
+            if variant == "segments" && allocator == "fixed" {
+                fixtures.push((
+                    "segments_pressure",
+                    include_str!("fixtures/queue/segments_pressure.mb"),
+                ));
+            }
             if variant == "stacks" && allocator == "fixed" {
                 fixtures.push((
                     "pressure",
@@ -42,8 +59,11 @@ fn fifo_and_owned_refusal() {
                 ));
             }
             for (name, source) in fixtures {
-                // These fixtures deliberately exhaust a one-page fixed heap.
-                if matches!(name, "refusal" | "owned") && allocator == "growable" {
+                // The 2730-element fixtures depend on flat allocation geometry.
+                // Segments uses its own one-page pressure and ownership fixture.
+                if matches!(name, "refusal" | "owned")
+                    && (allocator == "growable" || variant == "segments")
+                {
                     continue;
                 }
                 let project = common::Fixture::new("memobits-queue-fifo");
