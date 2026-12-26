@@ -1,5 +1,6 @@
 //! Artifact loading and startup policy shared by the compiler CLI and the standalone runner.
 mod launch;
+pub mod platform;
 pub use launch::Launch;
 pub use memobits_host::custom::{Kind as Scalar, Registry, Value};
 pub use memobits_host::http;

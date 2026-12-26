@@ -3,10 +3,20 @@ use memobits_runner::{display_run_value, Engine, Launch};
 use memobits_runtime::RunOptions;
 use std::{env, path::PathBuf, process::ExitCode};
 
-const HELP: &str = "Usage: mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
+const HELP: &str = "Usage: mb-runtime platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]\n       mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
 fn execute() -> Result<u8, String> {
     let mut args = env::args_os().skip(1);
-    match args.next().as_deref().and_then(|s| s.to_str()) {
+    let command = args.next();
+    if command.as_deref().and_then(|s| s.to_str()) == Some("platform") {
+        let (value, exit_code) = memobits_runner::platform::command(args.collect())?;
+        if exit_code {
+            return memobits_runner::guest_status(memobits_runtime::RunValue::I32(value))
+                .map_err(|e| e.to_string());
+        }
+        println!("Result: i32({value})");
+        return Ok(0);
+    }
+    match command.as_deref().and_then(|s| s.to_str()) {
         Some("run") => (),
         Some("-h" | "--help") => {
             println!("{HELP}");
