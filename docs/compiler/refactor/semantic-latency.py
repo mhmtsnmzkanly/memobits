@@ -28,7 +28,7 @@ def source(count, revision, shape):
     return f"fn main() -> i32 {{\n{statements}{revision}\n}}\n"
 
 
-def session(binary, root, texts):
+def session(binary, root, texts, *, diagnostics=None):
     def limit_memory():
         resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
 
@@ -39,7 +39,7 @@ def session(binary, root, texts):
         watchdog = threading.Timer(120, server.kill)
         watchdog.start()
         try:
-            samples = exchange(server, root, texts)
+            samples = exchange(server, root, texts, diagnostics)
             log.seek(0)
             error = log.read()
             if error:
@@ -51,7 +51,7 @@ def session(binary, root, texts):
                 server.kill()
 
 
-def exchange(server, root, texts):
+def exchange(server, root, texts, diagnostics):
     def send(method, params, **fields):
         body = json.dumps(dict(jsonrpc="2.0", method=method, params=params, **fields)).encode()
         server.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
@@ -79,9 +79,11 @@ def exchange(server, root, texts):
             message = receive()
             assert message.get("method") == "textDocument/publishDiagnostics", message
             params = message["params"]
-            if params["diagnostics"]:
+            if diagnostics is None and params["diagnostics"]:
                 raise RuntimeError(f"unexpected diagnostics: {params}")
             if params.get("uri") == uri and params.get("version") == version:
+                if diagnostics is not None:
+                    diagnostics.append(params["diagnostics"])
                 timings.append((time.perf_counter_ns() - started) / 1e6)
                 break
     send("shutdown", {}, id=2)
@@ -105,12 +107,29 @@ def main():
     parser.add_argument("--sizes", type=int, nargs="+", default=[10, 30, 100, 300])
     parser.add_argument("--opens", type=int, default=5)
     parser.add_argument("--edits", type=int, default=30)
+    parser.add_argument("--compare-diagnostics", type=Path, metavar="CANDIDATE")
     args = parser.parse_args()
     binary = str(Path(args.binary).resolve())
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         (root / "src").mkdir()
         (root / "project.toml").write_text("[package]\nname='edit'\n[host.cli]\nentry='main::main'\n")
+        if args.compare_diagnostics:
+            valid = source(10, 0, "functions")
+            texts = [valid, valid.replace("helper0(0)", "missing(0)"), valid,
+                     valid.replace("helper0(0)", "helper0(true)"), valid, valid[:-2], valid]
+            (root / "src/main.mb").write_text(valid)
+            results = []
+            for tool in [binary, str(args.compare_diagnostics.resolve())]:
+                diagnostics = []
+                session(tool, root, texts, diagnostics=diagnostics)
+                if list(map(bool, diagnostics)) != [False, True, False, True, False, True, False]:
+                    raise RuntimeError(diagnostics)
+                results.append(diagnostics)
+            if results[0] != results[1]:
+                raise RuntimeError(results)
+            print("Identical diagnostics on seven snapshots, including three repairs")
+            return
         for shape in ("functions", "ownership"):
             for count in args.sizes:
                 if shape == "ownership" and count > 100:
