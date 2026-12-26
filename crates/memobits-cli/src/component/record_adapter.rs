@@ -8,6 +8,7 @@ use super::align_up;
 use super::list_shape::{is_string_list, is_supported_element, list_depth, list_leaf, list_shape};
 use memobits_ir::{Access, Function, Primitive, Program, Type, TypeDefKind};
 use memobits_resolve::Resolution;
+use memobits_wasm::abi::outcome_enum;
 use wasm_encoder::{
     BlockType, CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction,
     FunctionSection, ImportSection, Instruction as I, MemArg, MemoryType, Module, TypeSection,
@@ -87,8 +88,13 @@ fn record_inner(
     ty: &Type,
     program: &Program,
     resolution: Option<&Resolution>,
-    allow_unit_enums: bool,
+    allow_error_enums: bool,
 ) -> Result<Record, String> {
+    const UNSUPPORTED_FIELD: &str = "Component records currently support primitive, String, and primitive or String List fields only";
+    let enum_shape = |ty: &Type| match ty {
+        Type::Enum(id) if allow_error_enums => outcome_enum(&program.types, *id),
+        _ => None,
+    };
     if let Type::Array { element, len } = ty {
         if *len == 0 {
             return Err("Component fixed arrays must have a non-zero length".into());
@@ -117,39 +123,40 @@ fn record_inner(
                         None,
                     )
                 }
-                Type::Enum(id) if allow_unit_enums && is_error_enum(program, *id) => {
-                    let (size, align, canonical_size, canonical_align) =
-                        error_enum_layout(program, *id)?;
-                    (size, align, canonical_size, canonical_align, 1, Vec::new(), None)
-                }
-                Type::Enum(_) => {
-                    let resolution = resolution.ok_or(
-                        "Component payload enum arrays require resolved public enum metadata",
-                    )?;
-                    let enumeration = super::variant_adapter::enumeration(
-                        element,
-                        program,
-                        resolution,
-                    )?;
-                    let canonical_size = if enumeration.has_payload {
-                        enumeration.canonical_size
+                Type::Enum(id) => {
+                    if let Some(shape) = enum_shape(element) {
+                        let (size, align, canonical_size, canonical_align) =
+                            error_enum_layout(program, *id, shape.payload)?;
+                        (size, align, canonical_size, canonical_align, 1, Vec::new(), None)
                     } else {
-                        enumeration.tag_bytes
-                    };
-                    let flat_width =
-                        super::variant_adapter::flat_types(&enumeration).len() as u32;
-                    (
-                        enumeration.size,
-                        enumeration.align,
-                        canonical_size,
-                        enumeration.canonical_align,
-                        flat_width,
-                        Vec::new(),
-                        Some(Box::new(enumeration)),
-                    )
+                        let resolution = resolution.ok_or(
+                            "Component payload enum arrays require resolved public enum metadata",
+                        )?;
+                        let enumeration = super::variant_adapter::enumeration(
+                            element,
+                            program,
+                            resolution,
+                        )?;
+                        let canonical_size = if enumeration.has_payload {
+                            enumeration.canonical_size
+                        } else {
+                            enumeration.tag_bytes
+                        };
+                        let flat_width =
+                            super::variant_adapter::flat_types(&enumeration).len() as u32;
+                        (
+                            enumeration.size,
+                            enumeration.align,
+                            canonical_size,
+                            enumeration.canonical_align,
+                            flat_width,
+                            Vec::new(),
+                            Some(Box::new(enumeration)),
+                        )
+                    }
                 }
                 Type::Struct(_) => {
-                    let nested = record_inner(element, program, resolution, allow_unit_enums)?;
+                    let nested = record_inner(element, program, resolution, allow_error_enums)?;
                     (
                         nested.size,
                         nested.align,
@@ -161,7 +168,7 @@ fn record_inner(
                     )
                 }
                 Type::Array { .. } => {
-                    let nested = record_inner(element, program, resolution, allow_unit_enums)?;
+                    let nested = record_inner(element, program, resolution, allow_error_enums)?;
                     (
                         nested.size,
                         nested.align,
@@ -243,52 +250,48 @@ fn record_inner(
         if matches!(field.ty, Type::List(_)) && list_depth(&field.ty) > 16 {
             return Err("Component record List fields support at most 16 nesting levels".into());
         }
-        let (guest_size, guest_align, canonical_size, canonical_align_for_field, _flat_width, children) =
-            match &field.ty {
-                Type::Primitive(primitive) if *primitive != Primitive::Unit => {
-                    let (size, align) = layout(*primitive);
-                    (size, align, size, align, 1, Vec::new())
-                }
-                Type::Primitive(Primitive::Unit) => {
-                    return Err("Component records cannot contain Unit fields".into())
-                }
-                Type::String => (12, 4, 8, 4, 2, Vec::new()),
-                Type::List(element)
-                    if is_supported_element(element) && list_depth(&field.ty) <= 16 =>
-                {
-                    (12, 4, 8, 4, 2, Vec::new())
-                }
-                Type::Enum(_) if program.borrowed_string_option_depth(&field.ty).is_some() => {
-                    let depth = program.borrowed_string_option_depth(&field.ty).unwrap();
-                    (
-                        depth * 4 + 4,
-                        4,
-                        depth * 4 + 8,
-                        4,
-                        depth + 2,
-                        Vec::new(),
-                    )
-                }
-                Type::Enum(id) if allow_unit_enums && is_error_enum(program, *id) => {
-                    let (size, align, canonical_size, canonical_align) =
-                        error_enum_layout(program, *id)?;
-                    (size, align, canonical_size, canonical_align, 1, Vec::new())
-                }
-                Type::Struct(_) | Type::Array { .. } => {
-                    let nested = record_inner(&field.ty, program, resolution, allow_unit_enums)?;
-                    (
-                        nested.size,
-                        nested.align,
-                        nested.canonical_size,
-                        nested.canonical_align,
-                        nested.flat_count,
-                        nested.fields,
-                    )
-                }
-                _ => {
-                    return Err("Component records currently support primitive, String, and primitive or String List fields only".into())
-                }
-            };
+        let (
+            guest_size,
+            guest_align,
+            canonical_size,
+            canonical_align_for_field,
+            _flat_width,
+            children,
+        ) = match &field.ty {
+            Type::Primitive(primitive) if *primitive != Primitive::Unit => {
+                let (size, align) = layout(*primitive);
+                (size, align, size, align, 1, Vec::new())
+            }
+            Type::Primitive(Primitive::Unit) => {
+                return Err("Component records cannot contain Unit fields".into())
+            }
+            Type::String => (12, 4, 8, 4, 2, Vec::new()),
+            Type::List(element) if is_supported_element(element) && list_depth(&field.ty) <= 16 => {
+                (12, 4, 8, 4, 2, Vec::new())
+            }
+            Type::Enum(_) if program.borrowed_string_option_depth(&field.ty).is_some() => {
+                let depth = program.borrowed_string_option_depth(&field.ty).unwrap();
+                (depth * 4 + 4, 4, depth * 4 + 8, 4, depth + 2, Vec::new())
+            }
+            Type::Enum(id) => {
+                let shape = enum_shape(&field.ty).ok_or(UNSUPPORTED_FIELD)?;
+                let (size, align, canonical_size, canonical_align) =
+                    error_enum_layout(program, *id, shape.payload)?;
+                (size, align, canonical_size, canonical_align, 1, Vec::new())
+            }
+            Type::Struct(_) | Type::Array { .. } => {
+                let nested = record_inner(&field.ty, program, resolution, allow_error_enums)?;
+                (
+                    nested.size,
+                    nested.align,
+                    nested.canonical_size,
+                    nested.canonical_align,
+                    nested.flat_count,
+                    nested.fields,
+                )
+            }
+            _ => return Err(UNSUPPORTED_FIELD.into()),
+        };
         let (_, align) = (guest_size, guest_align);
         offset = align_up(offset, align).ok_or("record layout exceeds the Wasm address space")?;
         canonical_offset = align_up(canonical_offset, canonical_align_for_field)
@@ -3194,44 +3197,12 @@ use super::abi_helpers::{
     memarg_byte as memarg, primitive_core_type as core_type, primitive_layout as layout,
 };
 
-fn is_error_enum(program: &Program, id: memobits_ir::TypeId) -> bool {
-    let Some(TypeDefKind::Enum { variants }) = program.types.get(id.0 as usize).map(|d| &d.kind)
-    else {
-        return false;
-    };
-    if variants.is_empty() {
-        return false;
-    }
-    let mut payload = None;
-    variants
-        .iter()
-        .all(|variant| match variant.payload.as_slice() {
-            [] => true,
-            [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
-                if payload.is_some_and(|known| known != *primitive) {
-                    return false;
-                }
-                payload = Some(*primitive);
-                true
-            }
-            _ => false,
-        })
-}
-
 fn error_enum_layout(
     program: &Program,
     id: memobits_ir::TypeId,
+    payload: Option<Primitive>,
 ) -> Result<(u32, u32, u32, u32), String> {
-    let TypeDefKind::Enum { variants } = &program.types[id.0 as usize].kind else {
-        return Err("expected an Error enum field".into());
-    };
     let tag = enum_tag_width(program, id);
-    let payload = variants
-        .iter()
-        .find_map(|variant| match variant.payload.as_slice() {
-            [Type::Primitive(primitive)] => Some(*primitive),
-            _ => None,
-        });
     let Some(payload) = payload else {
         return Ok((tag, tag, tag, tag));
     };
@@ -3308,4 +3279,152 @@ fn load_enum_tag(body: &mut WasmFunction, offset: u32, tag_bytes: u32) {
         4 => body.instruction(&I::I32Load(argument)),
         _ => unreachable!("enum tag size is one, two, or four bytes"),
     };
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use memobits_diagnostics::{SourceId, Span};
+    use memobits_ir::{CanonicalType, FieldDef, TypeDef, TypeId, VariantDef};
+    use memobits_wasm::abi::{
+        error_record_field_supported, outcome_enum_cases, outcome_field_scalar,
+    };
+
+    fn definition(name: &str, kind: TypeDefKind) -> TypeDef {
+        TypeDef {
+            path: CanonicalType {
+                package: "app".into(),
+                module: vec![],
+                name: name.into(),
+            },
+            span: Span {
+                source: SourceId(0),
+                start: 0,
+                end: 0,
+            },
+            kind,
+            error_ancestry: None,
+            entry_outcome: None,
+        }
+    }
+
+    #[test]
+    fn core_and_component_error_enum_shapes() {
+        let scalar = Type::Primitive(Primitive::I32);
+        let borrow = Type::Reference {
+            access: Access::Borrow,
+            inner: Box::new(Type::String),
+        };
+        // The Component record adapter also lays out borrowed options for
+        // ordinary exports. Core error metadata cannot represent that shape.
+        for (name, payloads, core, component, ordinary) in [
+            ("Empty", vec![], false, false, false),
+            ("Tags", vec![vec![], vec![]], true, true, false),
+            (
+                "Unit",
+                vec![vec![Type::Primitive(Primitive::Unit)]],
+                false,
+                false,
+                false,
+            ),
+            (
+                "MixedTags",
+                vec![vec![scalar.clone()], vec![]],
+                true,
+                true,
+                false,
+            ),
+            (
+                "Homogeneous",
+                vec![vec![scalar.clone()], vec![scalar.clone()]],
+                true,
+                true,
+                false,
+            ),
+            (
+                "Heterogeneous",
+                vec![vec![scalar.clone()], vec![Type::Primitive(Primitive::U32)]],
+                false,
+                false,
+                false,
+            ),
+            (
+                "Pair",
+                vec![vec![scalar.clone(), scalar]],
+                false,
+                false,
+                false,
+            ),
+            ("Owned", vec![vec![Type::String]], false, false, false),
+            (
+                "(borrow str)?",
+                vec![vec![borrow], vec![]],
+                false,
+                true,
+                true,
+            ),
+        ] {
+            let variants = payloads
+                .into_iter()
+                .zip(["Some", "None"])
+                .map(|(payload, name)| VariantDef {
+                    name: name.into(),
+                    payload,
+                })
+                .collect();
+            let enumeration = definition(name, TypeDefKind::Enum { variants });
+            let ty = Type::Enum(TypeId(0));
+            let array = Type::Array {
+                element: Box::new(ty.clone()),
+                len: 2,
+            };
+            let fields = vec![FieldDef {
+                name: "mode".into(),
+                public: true,
+                ty: ty.clone(),
+            }];
+            let program = Program {
+                types: vec![
+                    enumeration,
+                    definition("Detail", TypeDefKind::Struct { fields }),
+                ],
+                ..Program::default()
+            };
+            assert_eq!(
+                outcome_enum_cases(&program.types, &ty).is_some(),
+                core,
+                "{name} cases"
+            );
+            assert_eq!(
+                outcome_field_scalar(&program.types, &ty).is_some(),
+                core,
+                "{name} scalar"
+            );
+            for field in [Type::Struct(TypeId(1)), array] {
+                assert_eq!(
+                    error_record_field_supported(&program.types, &field),
+                    core,
+                    "{name} Core {field:?}"
+                );
+                let unsupported = match field {
+                    Type::Array { .. } => "Component payload enum arrays require resolved public enum metadata",
+                    _ => "Component records currently support primitive, String, and primitive or String List fields only",
+                };
+                for (adapter, result, accepted) in [
+                    ("error", error_record(&field, &program), component),
+                    (
+                        "record without resolution",
+                        record(&field, &program),
+                        ordinary,
+                    ),
+                ] {
+                    assert_eq!(
+                        result.err().as_deref(),
+                        (!accepted).then_some(unsupported),
+                        "{name} Component {adapter} {field:?}"
+                    );
+                }
+            }
+        }
+    }
 }

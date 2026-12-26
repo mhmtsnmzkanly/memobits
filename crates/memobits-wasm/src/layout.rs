@@ -1,5 +1,6 @@
 //! Natural-alignment aggregate layout for structs, enums and arrays.
 use super::*;
+use crate::abi::error_record_field_supported;
 
 /// How one struct field is stored: a primitive written with a typed store, or a
 /// nested array or struct copied as `size` bytes from its value cell.
@@ -57,65 +58,6 @@ pub(super) struct VariantLayout {
 }
 
 pub(super) const STRUCT_LAYOUT_OVERFLOW: &str = "struct layout overflows the 32-bit address space";
-
-/// Error records can recursively contain plain records whose leaves are
-/// primitive scalars or Strings. Other owner shapes remain outside the
-/// outcome ABI contract.
-pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool {
-    fn supported(types: &[TypeDef], ty: &Type, visiting: &mut HashSet<u32>) -> bool {
-        match ty {
-            Type::Primitive(Primitive::Unit) => false,
-            Type::Primitive(_) | Type::String => true,
-            Type::Enum(id) => types.get(id.0 as usize).is_some_and(|definition| {
-                let TypeDefKind::Enum { variants } = &definition.kind else {
-                    return false;
-                };
-                if variants.is_empty() || variants.iter().any(|variant| variant.payload.len() > 1) {
-                    return false;
-                }
-                let mut payload = None;
-                variants
-                    .iter()
-                    .all(|variant| match variant.payload.as_slice() {
-                        [] => true,
-                        [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
-                            if payload.is_some_and(|known| known != *primitive) {
-                                return false;
-                            }
-                            payload = Some(*primitive);
-                            true
-                        }
-                        _ => false,
-                    })
-            }),
-            Type::List(_) => list_supported(ty, 0),
-            Type::Array { element, len } => *len != 0 && supported(types, element, visiting),
-            Type::Struct(id) => {
-                if !visiting.insert(id.0) {
-                    return false;
-                }
-                let result = types.get(id.0 as usize).is_some_and(|definition| {
-                    definition.error_ancestry.is_none()
-                        && matches!(&definition.kind, TypeDefKind::Struct { fields }
-                            if !fields.is_empty()
-                                && fields.iter().all(|field| supported(types, &field.ty, visiting)))
-                });
-                visiting.remove(&id.0);
-                result
-            }
-            _ => false,
-        }
-    }
-    fn list_supported(ty: &Type, depth: u8) -> bool {
-        match ty {
-            Type::List(element) if depth < 16 => list_supported(element, depth + 1),
-            Type::Primitive(primitive) => *primitive != Primitive::Unit,
-            Type::String => true,
-            _ => false,
-        }
-    }
-    supported(types, ty, &mut HashSet::new())
-}
 
 fn error_record_type_supported(types: &[TypeDef], ty: &Type) -> bool {
     let Type::Struct(id) = ty else {

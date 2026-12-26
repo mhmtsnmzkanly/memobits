@@ -2,6 +2,7 @@
 //! These describe boundary values. The two encoders own their physical layouts.
 use memobits_entry_abi::Scalar;
 use memobits_ir::{Primitive, Type, TypeDef, TypeDefKind};
+use std::collections::HashSet;
 use wasm_encoder::{PrimitiveValType as Wit, ValType as Core};
 
 /// Unit has no result slot. Parameter validation is specific to the boundary.
@@ -42,23 +43,82 @@ pub fn primitive_abi(kind: Primitive) -> PrimitiveAbi {
     }
 }
 
+/// Check whether a field can be stored in a Core outcome Error record.
+/// This checks the logical field type only. Callers still need to validate
+/// the enclosing Error definition and calculate its physical layout.
+/// Component adapters also support borrowed options outside this contract.
+pub fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool {
+    fn supported(types: &[TypeDef], ty: &Type, visiting: &mut HashSet<u32>) -> bool {
+        match ty {
+            Type::Primitive(Primitive::Unit) => false,
+            Type::Primitive(_) | Type::String => true,
+            Type::Enum(id) => outcome_enum(types, *id).is_some(),
+            Type::List(_) => list_supported(ty, 0),
+            Type::Array { element, len } => *len != 0 && supported(types, element, visiting),
+            Type::Struct(id) => {
+                if !visiting.insert(id.0) {
+                    return false;
+                }
+                let result = types.get(id.0 as usize).is_some_and(|definition| {
+                    definition.error_ancestry.is_none()
+                        && matches!(&definition.kind, TypeDefKind::Struct { fields }
+                            if !fields.is_empty()
+                                && fields.iter().all(|field| supported(types, &field.ty, visiting)))
+                });
+                visiting.remove(&id.0);
+                result
+            }
+            _ => false,
+        }
+    }
+    fn list_supported(ty: &Type, depth: u8) -> bool {
+        match ty {
+            Type::List(element) if depth < 16 => list_supported(element, depth + 1),
+            Type::Primitive(primitive) => *primitive != Primitive::Unit,
+            Type::String => true,
+            _ => false,
+        }
+    }
+    supported(types, ty, &mut HashSet::new())
+}
+
+/// An outcome enum has a tag and at most one common scalar payload type.
+/// Both encoders choose their own physical offsets and tag widths.
+pub struct OutcomeEnum<'a> {
+    variants: &'a [memobits_ir::VariantDef],
+    pub payload: Option<Primitive>,
+}
+
+pub fn outcome_enum(types: &[TypeDef], id: memobits_ir::TypeId) -> Option<OutcomeEnum<'_>> {
+    let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
+        return None;
+    };
+    if variants.is_empty() {
+        return None;
+    }
+    let mut payload = None;
+    for variant in variants {
+        match variant.payload.as_slice() {
+            [] => {}
+            [Type::Primitive(p)]
+                if *p != Primitive::Unit && payload.is_none_or(|known| known == *p) =>
+            {
+                payload = Some(*p);
+            }
+            _ => return None,
+        }
+    }
+    Some(OutcomeEnum { variants, payload })
+}
+
 /// Error records flatten into leaves. Unit and unsupported payloads have no leaf.
 pub fn outcome_field_scalar(types: &[TypeDef], ty: &Type) -> Option<Scalar> {
     if let Type::List(element) = ty {
         return outcome_field_scalar(types, element)?.as_list();
     }
     if let Type::Enum(id) = ty {
-        let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
-            return None;
-        };
-        if variants.is_empty() {
-            return None;
-        }
-        let has_payload = variants.iter().any(|variant| !variant.payload.is_empty());
-        if has_payload && outcome_enum_cases(types, ty).is_none() {
-            return None;
-        }
-        return Some(match (has_payload, variants.len()) {
+        let shape = outcome_enum(types, *id)?;
+        return Some(match (shape.payload.is_some(), shape.variants.len()) {
             (false, 0..=256) => Scalar::Enum8,
             (false, 257..=65_536) => Scalar::Enum16,
             (false, _) => Scalar::Enum32,
@@ -77,28 +137,15 @@ pub fn outcome_field_scalar(types: &[TypeDef], ty: &Type) -> Option<Scalar> {
 /// Ordered case descriptors shared by the metadata writer and WIT verifier.
 pub fn outcome_enum_cases(types: &[TypeDef], ty: &Type) -> Option<String> {
     let Type::Enum(id) = ty else { return None };
-    let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
-        return None;
-    };
-    if variants.is_empty() {
-        return None;
-    }
-    let mut shared_payload = None;
-    let mut cases = Vec::with_capacity(variants.len());
-    for variant in variants {
-        let descriptor = match variant.payload.as_slice() {
-            [] => variant.name.clone(),
-            [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
-                let scalar = primitive_abi(*primitive).scalar;
-                if shared_payload.is_some_and(|known| known != scalar) {
-                    return None;
-                }
-                shared_payload = Some(scalar);
-                format!("{}:{}", variant.name, scalar as u8)
-            }
-            _ => return None,
-        };
-        cases.push(descriptor);
+    let shape = outcome_enum(types, *id)?;
+    let mut cases = Vec::with_capacity(shape.variants.len());
+    for variant in shape.variants {
+        if variant.payload.is_empty() {
+            cases.push(variant.name.clone());
+        } else {
+            let scalar = primitive_abi(shape.payload?).scalar;
+            cases.push(format!("{}:{}", variant.name, scalar as u8));
+        }
     }
     Some(cases.join("|"))
 }
