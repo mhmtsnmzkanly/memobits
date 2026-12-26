@@ -65,9 +65,14 @@ arrive after submission. A command's acceptance does not guarantee that
 the GPU has completed it.
 
 At most four surfaces, 64 total GPU handles and 64 MiB of tracked surface,
-buffer and texture allocations are allowed. Surface dimensions are at most
-2048 with at most 2,097,152 pixels. Textures are at most 1024 per dimension.
-Buffers and readbacks are at most 1 MiB, uniform buffers at most 64 KiB.
+buffer and texture allocations are allowed by default. The publisher can set
+`limits.gpuBytes` up to 256 MiB. Surface dimensions are at most
+2048 with at most 2,097,152 pixels. Textures are at most 1024 per dimension,
+or 2048 with `limits.largeSurfaces`. Allocate an empty texture and upload whole
+rows with `texture_rows` for payloads exceeding a single command. Buffers
+default to at most 1 MiB. Set `limits.gpuBufferBytes` from 4 bytes to 16 MiB
+to change that ceiling. Each upload and readback is at most 1 MiB. Uniform
+buffers remain limited to 64 KiB.
 Draws are limited to 262,144 elements times instances, dispatches to 4096
 workgroups, with at most four GPU submissions and eight asynchronous tasks
 pending. Uploads and clears also count as submissions. Call `Surface.flush`

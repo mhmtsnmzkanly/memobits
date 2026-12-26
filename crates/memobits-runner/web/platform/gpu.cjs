@@ -47,6 +47,7 @@ void main() { color=tint*texture(image,vec2(0.5)); }`,
         const events = [],
             checks = [];
         const check = (n, ok) => checks.push([n, !!ok]);
+        policy.limits = {gpuBufferBytes:2097152, largeSurfaces:true};
         const broker = createBroker(root, policy, (e) => events.push(e));
         const send = (op, args = [], text = "", bytes) =>
             broker.command({
@@ -109,6 +110,14 @@ void main() { color=tint*texture(image,vec2(0.5)); }`,
                 "texture replace",
                 send(511, [5, 1, 1], "", new Uint8Array([0, 255, 0, 255])) === 0,
             );
+            check("GL buffer budget", send(501,[39,1,0,2097156]) === -2);
+            check("GL large buffer", send(501,[39,1,0,2097152]) === 0);
+            check("GL bounded read", send(509,[39,0,1048580]) === -2);
+            check("GL tail upload", send(502,[39,2097148],"",new Uint8Array([1,2,3,4])) === 0);
+            check("GL tail read", send(509,[39,2097148,4]) === 0);
+            check("GL tail value", (await wait(60,39)).bytes.join() === "1,2,3,4");
+            check("GL large texture", send(503,[40,1,1025,2]) === 0);
+            check("GL upload final row", send(514,[40,1,1],"",new Uint8Array(4100)) === 0);
             check("close surface", send(510, [1]) === 0 && broker.stats().handles === 0);
             check("GPU surface", send(500, [10, 0, 64, 64, 1]) === 0);
             await wait(40, 10);
@@ -160,6 +169,14 @@ void main() { color=tint*texture(image,vec2(0.5)); }`,
             check("read", send(509, [12, 0, 4]) === 0);
             const result = await wait(60, 12);
             check("compute result", result.bytes?.length === 4 && result.bytes[0] === 42);
+            check("GPU buffer budget", send(501,[42,10,0,2097156]) === -2);
+            check("GPU large buffer", send(501,[42,10,0,2097152]) === 0);
+            check("GPU bounded read", send(509,[42,0,1048580]) === -2);
+            check("GPU tail upload", send(502,[42,2097148],"",new Uint8Array([1,2,3,4])) === 0);
+            check("GPU tail read", send(509,[42,2097148,4]) === 0);
+            check("GPU tail value", (await wait(60,42)).bytes.join() === "1,2,3,4");
+            check("GPU large texture", send(503,[43,10,1025,2]) === 0);
+            check("GPU upload final row", send(514,[43,1,1],"",new Uint8Array(4100)) === 0);
             check("GPU validation", !events.some((e) => e.kind === 41));
             check("GPU release", send(510, [10]) === 0 && broker.stats().handles === 0);
             const denied = createBroker(root, { grants: [] });

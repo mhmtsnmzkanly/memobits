@@ -16,6 +16,8 @@ export function install(ctx) {
     const records = new Map();
     const gpuBytes = ctx.policy.limits?.gpuBytes ?? 64 * 1024 * 1024;
     if (!Number.isSafeInteger(gpuBytes) || gpuBytes < 1 || gpuBytes > 256 * 1024 * 1024) throw 2;
+    const bufferBytes = ctx.policy.limits?.gpuBufferBytes ?? 1048576;
+    if (!Number.isSafeInteger(bufferBytes) || bufferBytes < 4 || bufferBytes > 16 * 1048576) throw 2;
     let allocated = 0,
         pending = 0,
         submissions = 0;
@@ -201,7 +203,7 @@ export function install(ctx) {
             if (!s.ready) fail();
             // 0 vertex, 1 index16, 2 index32, 3 uniform, 4 storage.
             const kind = integer(b, 0, 4),
-                size = integer(c, 4, 1048576);
+                size = integer(c, 4, bufferBytes);
             if (size % 4 || (kind === 3 && size > 65536)) invalid();
             if (kind === 4 && !s.backend) invalid();
             if (kind === 4) ctx.need("gpu.compute");
@@ -596,7 +598,7 @@ export function install(ctx) {
             const r = get(id, "buffer"),
                 s = r.device;
             integer(a, 0, r.size);
-            integer(b, 4, r.size - a);
+            integer(b, 4, Math.min(r.size - a, 1048576));
             if (a % 4 || b % 4) invalid();
             if (pending >= 8) limit();
             task(
