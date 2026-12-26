@@ -12,6 +12,7 @@ struct MockAllocator {
     limit: Option<usize>,
     released: Vec<(usize, u32)>,
     fail_release: Option<u32>,
+    bad_reply: Option<(usize, u32)>,
 }
 
 struct Guest([Vec<u8>; 2], MockAllocator);
@@ -73,6 +74,11 @@ impl GuestMemory for Guest {
         length: u32,
     ) -> Result<u32, String> {
         let bytes = &mut self.0[memory];
+        if let Some((at, block)) = self.1.bad_reply {
+            if bytes.len() == at {
+                return Ok(block);
+            }
+        }
         if self
             .1
             .limit
@@ -1423,7 +1429,8 @@ fn primitive_list_bulk_copy_preserves_contents_and_ownership() {
     assert_eq!(&guest.0[1][136..], &original[40..live_end]);
     assert_eq!(
         (guest.1.reads, guest.1.writes, guest.1.direct_accesses),
-        (3, 1, 256)
+        // Source descriptor and capacity, then the reserved target capacity.
+        (4, 1, 256)
     );
     release_owned_value(&mut guest, 1, 16, (), &ty).unwrap();
     assert_eq!(guest.1.released, [(1, 128)]);
@@ -1548,5 +1555,46 @@ fn scalar_interface_requires_current_version() {
     }
     for end in 0..fixture.len() {
         assert!(PackageInterface::decode(&fixture.as_bytes()[..end]).is_err());
+    }
+}
+
+#[test]
+fn malformed_nested_reservation_never_reaches_release() {
+    // The list and its first string are valid and grow memory. Refuse only
+    // the second string and retain the old destination descriptor.
+    for block in [u32::MAX - 3, 172, 164, 0, 61, 64] {
+        let mut guest = Guest::new([vec![0; 128], vec![0; 128]]);
+        guest.0[1][16..28].fill(0x55);
+        for (offset, value) in [
+            (16, 40u32),
+            (20, 2),
+            (24, 32),
+            (32, 24),
+            (40, 80),
+            (44, 4),
+            (52, 84),
+            (56, 4),
+        ] {
+            guest.0[0][offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        guest.0[0][80..88].copy_from_slice(b"abcdefgh");
+        guest.1.bad_reply = Some((172, block));
+        let ty = ValueType::List(Box::new(ValueType::String));
+        let result = copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty);
+        assert!(result.is_err(), "invalid block {block}");
+        assert_eq!(guest.1.released, [(1, 160), (1, 128)], "block {block}");
+        assert_eq!(&guest.0[1][16..28], &[0x55; 12]);
+    }
+}
+
+#[test]
+fn invalid_list_reservation_is_never_published_or_released() {
+    for block in [0, 5, 64, 120, u32::MAX - 7] {
+        let mut guest = u32_list_guest(1);
+        guest.1.bad_reply = Some((128, block));
+        let ty = ValueType::List(Box::new(ValueType::U32));
+        assert!(copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).is_err());
+        assert!(guest.1.released.is_empty());
+        assert_eq!(guest.0[1], vec![0; 128]);
     }
 }

@@ -41,6 +41,49 @@ pub trait GuestMemory {
     ) -> Result<(), String>;
 }
 
+/// Check a reserve reply against the memory size *after* the guest call.
+/// The payload follows an eight-byte header. A rejected reply is never
+/// eligible for rollback. Freshness remains the allocator's responsibility.
+pub fn validate_reserved_block(block: u32, length: u32, memory_size: usize) -> Result<u32, String> {
+    if block == 0 || !block.is_multiple_of(4) {
+        return Err("invalid package allocation block".into());
+    }
+    let address = block
+        .checked_add(8)
+        .ok_or("package allocation address overflow")?;
+    let end = address
+        .checked_add(length)
+        .ok_or("package allocation range overflow")?;
+    if end as usize > memory_size {
+        return Err("package allocation exceeds its memory".into());
+    }
+    Ok(address)
+}
+
+/// Owned data retains its allocator header when passed across the boundary.
+pub fn validate_reserved_capacity(capacity: u32, length: u32) -> Result<(), String> {
+    if capacity < length {
+        return Err("package allocation is smaller than requested".into());
+    }
+    Ok(())
+}
+
+fn reserve_owned<G: GuestMemory>(
+    guest: &mut G,
+    memory: G::Memory,
+    reserve: G::Allocator,
+    length: u32,
+    allocations: &mut Vec<u32>,
+) -> Result<(u32, u32), String> {
+    let block = guest.reserve(memory, reserve, length)?;
+    let address = validate_reserved_block(block, length, guest.data_size(memory))?;
+    let mut capacity = [0; 4];
+    guest.read(memory, block, &mut capacity)?;
+    validate_reserved_capacity(u32::from_le_bytes(capacity), length)?;
+    allocations.push(block);
+    Ok((block, address))
+}
+
 #[derive(Clone, Copy)]
 struct OwnedDescriptor {
     address: u32,
@@ -739,9 +782,13 @@ fn copy_value_inner<G: GuestMemory>(
                 descriptor.length,
                 "package String is not valid UTF-8",
             )?;
-            let block = guest.reserve(target_memory, reserve, descriptor.length)?;
-            allocations.push(block);
-            let address = block.checked_add(8).ok_or("String address overflow")?;
+            let (block, address) = reserve_owned(
+                guest,
+                target_memory,
+                reserve,
+                descriptor.length,
+                allocations,
+            )?;
             copy_package_bytes(
                 guest,
                 source_memory,
@@ -781,9 +828,8 @@ fn copy_value_inner<G: GuestMemory>(
                     },
                 );
             }
-            let block = guest.reserve(target_memory, reserve, byte_length)?;
-            allocations.push(block);
-            let address = block.checked_add(8).ok_or("List data address overflow")?;
+            let (block, address) =
+                reserve_owned(guest, target_memory, reserve, byte_length, allocations)?;
             if element.is_owned_aggregate() {
                 for index in 0..descriptor.length {
                     let offset = index

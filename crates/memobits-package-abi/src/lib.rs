@@ -24,7 +24,8 @@ pub use transport::{
     rehome_borrowed_string_option, rehome_borrowed_string_option_array,
     rehome_borrowed_string_option_chain, rehome_borrowed_string_record_option_chain,
     release_owned_value, release_owned_value_with_aggregates, release_owned_value_with_types,
-    validate_package_utf8, DirectMemory, GuestMemory,
+    validate_package_utf8, validate_reserved_block, validate_reserved_capacity, DirectMemory,
+    GuestMemory,
 };
 
 #[cfg(test)]
