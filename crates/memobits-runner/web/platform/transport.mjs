@@ -13,6 +13,7 @@ const wireSignatures = {
     wire_len: [0, 1],
     wire_byte: [1, 1],
     wire_word: [1, 1],
+    wire_forward: [2, 0],
     wire_mode: [0, 1],
 };
 export const MAX_BYTES = 1024 * 1024;
@@ -182,6 +183,21 @@ export async function createTransport(bytes, descriptor) {
                 pending.data = grown;
             }
             for (let i = 0; i < count; i++) pending.data[pending.size++] = (word >>> (8 * i)) & 255;
+            total += count;
+        },
+        wire_forward(offset, count) {
+            if (!active || !pending || pending.mode !== mode || !int(offset) || !int(count) ||
+                offset < 0 || count < 0 || offset > input.length || count > input.length - offset)
+                throw Error("invalid forward");
+            if (total + count > MAX_TURN_BYTES) throw Error("turn byte budget exceeded");
+            const needed = pending.size + count;
+            if (needed > pending.data.length) {
+                const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
+                grown.set(pending.data);
+                pending.data = grown;
+            }
+            pending.data.set(input.subarray(offset, offset + count), pending.size);
+            pending.size = needed;
             total += count;
         },
         wire_finish() {

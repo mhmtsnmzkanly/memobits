@@ -16,3 +16,4 @@ wire_len = { params = [], result = "i32" }
 wire_byte = { params = ["i32"], result = "i32" }
 wire_word = { params = ["i32"], result = "i32" }
 wire_mode = { params = [], result = "i32" }
+wire_forward = { params = ["i32","i32"], result = "unit" }

@@ -70,7 +70,7 @@ const server = http.createServer((req, res) => {
         return c;
     }
     try {
-        for (const suite of ["ui", "services", "security", "graphics", "system", "probe"]) {
+        for (const suite of ["ui", "services", "security", "graphics", "system", "advanced", "probe"]) {
             const c = await context(),
                 page = await c.newPage(),
                 errors = [];

@@ -1,0 +1,25 @@
+use wire;
+use ui;
+use advanced;
+
+fn main() -> i32 {
+    if wire::kind() == 0 {
+        ui::button(1, 0, "Save");
+        ui::on_click(1);
+        ui::text(2, 0, "Ready");
+    }
+    if wire::kind() == 10 && wire::id() == 1 {
+        advanced::write(10, advanced::file(1), "Hello from Memobits");
+    }
+    if wire::kind() == 2 && wire::id() == 10 && wire::status() == 0 {
+        advanced::read(11, advanced::file(1));
+    }
+    if wire::kind() == 2 && wire::id() == 11 {
+        match wire::event_text() {
+            Ok(value) => { ui::update(2, value.borrow()); }
+            Err(_) => { ui::update(2, "Read failed"); }
+        }
+    }
+    if wire::kind() == 3 { ui::update(2, "Operation denied"); }
+    0
+}
