@@ -1,0 +1,36 @@
+// Verify deterministic collection visits and ascending direct-slot traversal.
+fn main() -> i32 {
+    var map: IntMap<i32> = IntMap::new();
+    map.put(202, 0);
+    map.put(101, 7);
+    map.put(303, 9);
+    map.put(202, 8);
+    var order: u32 = 0;
+    assert(map.visit(fn(key, value) => {
+        order = order * 1000 + key.copy();
+        if key.copy() == 202 { assert(value.copy() == 8); }
+        true
+    }));
+    assert(order == 202101303);
+    var set := IntSet::new();
+    assert(set.insert(202));
+    assert(set.insert(101));
+    assert(set.insert(303));
+    assert(!set.insert(202));
+    var set_order: u32 = 0;
+    assert(set.visit(fn(key) => {
+        set_order = set_order * 1000 + key.copy();
+        true
+    }));
+    assert(set_order == order);
+    var present: array<i32, 304> = [0; 304];
+    present[202] = 1;
+    present[101] = 1;
+    present[303] = 1;
+    var sorted: u32 = 0;
+    loop i in 0u32..304u32 {
+        if present[i] != 0 { sorted = sorted * 1000 + i; }
+    }
+    assert(sorted == 101202303);
+    42
+}
