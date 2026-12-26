@@ -80,6 +80,7 @@ and the tests that check their output.
 - [Documentation index](docs/README.md) and [language rules](docs/language/rules.md)
 - [Compiler architecture](docs/compiler/architecture.md) and [Core](docs/compiler/core.md)
 - [Compiler research](docs/compiler/research.md) and [verification](docs/compiler/verification.md)
+- [Portable source algorithms, JSON and outcomes](crates/memobits-core/portable/README.md)
 - [Embedded hosts](docs/compiler/embedded-hosts.md) and [Core capability review](docs/language/core-capability-review.md)
 - [Roadmap and priorities](docs/roadmap.md#work-list)
 

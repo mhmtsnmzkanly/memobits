@@ -5,6 +5,7 @@ Helper scripts used while developing the compiler. They are not part of the
 
 | Script | Purpose |
 | --- | --- |
+| `paired_core.cjs` | [Paired Chromium measurements](../embedded-hosts.md#cost-of-sharing-core-code) for two trusted Core modules with the same expected i32 result. |
 | `embedded_hosts.py` | [Native and Chromium acceptance](../embedded-hosts.md) with asset-only rebuilds, source removal, SHA-256, PNG decoding and permission denial. |
 | `equivalence.sh` | Captures the output of `mb check/run/test/build`, standalone Wasm runs and `syntax/analyze/ownership` for every example project, plus Wasm hashes. Run it with two compiler builds (`MBBIN=<other mb>`) and `diff -r -x build.log` the outputs to prove a change is behavior-preserving. |
 | `fmt-snapshot.sh` | Records check/test/run output of every example and analysis input; used to show `mb fmt` changed no behavior. |

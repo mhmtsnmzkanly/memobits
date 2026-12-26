@@ -142,3 +142,45 @@ See [static resources](../language/static-resources.md), the
 [Core review](../language/core-capability-review.md), the
 [prior portability audit](../memobits-portability-audit.md) and
 [earlier measurements](portable-round.md) for scope and historical evidence.
+
+## Cost of sharing Core code
+
+Compare the original projects at `9845303c` with the integrated projects
+at `50fe51a6`. The portable source package shares digit handling between
+the JSON and sensor grammars. The JSON reader turns the detailed decimal
+result into an optional token and still checks the leading zero policy.
+Both parsing artifacts grew. The measured time moved in opposite directions.
+An unchanged checksum loop serves as a control.
+
+| Program | Core bytes before → after | Before ms, median [min, max] | After ms, median [min, max] |
+| --- | ---: | ---: | ---: |
+| Reading parser | 7,704 → 8,766 | 10.9 [9.8, 16.1] | 8.3 [7.9, 9.0] |
+| Embedded configuration | 8,792 → 11,038 | 8.4 [8.0, 8.5] | 9.6 [9.2, 9.8] |
+| Embedded image checksum | 1,002 → 1,002 | 5.0 [4.8, 5.5] | 5.0 [4.7, 5.5] |
+
+These are local Chromium 161.0.8219.4 observations on Linux x86-64,
+AMD Ryzen 9 9950X. The compiler used default features and the project memory
+settings. Each artifact ran in its own persistent instance on the same
+page. Three warmup rounds of 1,000 calls preceded eleven alternating
+rounds of 10,000 calls per artifact. The table reports wall time per
+10,000 calls including the JS call boundary. Compilation, startup and
+Worker scheduling were outside the timed region. These small fixtures
+do not predict native throughput or arbitrary inputs. Use the
+[paired probe](tools/paired_core.cjs) with two trusted, import-free Core
+files built from the same project at the two revisions.
+
+```sh
+node docs/compiler/tools/paired_core.cjs before.wasm after.wasm 42
+```
+
+Use 4282 for the checksum control. The script emits raw samples, sizes
+and hashes. The PID robot uses a direct Wasm square root and absolute
+value and retains its nonpositive guard. Its Core size changed from
+39,613 to 39,108 bytes. Its text output is covered by the examples suite.
+The collection report is 10,816 bytes with a growable memory. The
+[fixed workload](../../crates/memobits-cli/tests/fixtures/portable/owned_stress.mb)
+uses a one-page heap and 3,000 rounds per instance on Wasmi 2.0.0 and
+Wasmtime 38.0.4. It repeatedly drops rejected strings and unused error
+payloads. Success demonstrates bounded use on this trace. It does not
+establish exact peak live bytes, allocation counts or leak freedom for
+every input.

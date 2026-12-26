@@ -518,6 +518,11 @@ Even `--allow all` leaves environment access disabled until a name is given.
 The runner reads selected names once when the target requests `env`.
 Guest lookups use the exact spelling supplied on the command line.
 
+The [launch boundary test](tests/launch_boundaries.rs) runs the same artifact
+on both native engines. Neither an environment alias nor `--allow all` grants
+file access. A missing granted file fails before entry. A valid snapshot under
+a different name leaves the requested name absent.
+
 Use `--allow-cwd WORKDIR` to expose the runner's current directory as
 `env::get("WORKDIR")`. The alias must be a portable name distinct from all
 `--allow-env` names. Only one directory alias is allowed. The path is

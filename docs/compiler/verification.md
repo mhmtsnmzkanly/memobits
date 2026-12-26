@@ -12,7 +12,11 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 For static resources, native grants and the browser adapter, run the
 [embedded host probes](embedded-hosts.md#reproduce) and
-`cargo test --locked -p memobits-cli --test embedded_resources --test process_inputs`.
+`cargo test --locked -p memobits-cli --test embedded_resources --test process_inputs --test launch_boundaries`.
+For the [portable source package](../../crates/memobits-core/portable/README.md), run
+`cargo test --locked -p memobits-cli --test portable`. This runs the package tests
+and a fixed-heap workload with owned records. Check the [isolated Web SDK](../../crates/memobits-runner/web/README.md#isolated-execution)
+separately with Chromium for deadlines, import checks and memory budgets.
 
 The [documented examples test](../../crates/memobits-cli/tests/examples_documented.rs)
 covers the guide and each project directly under `examples/topics` or
