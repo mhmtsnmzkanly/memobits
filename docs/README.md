@@ -24,7 +24,7 @@ Changing a rule requires an owner decision.
 
 | Task | Reference |
 | --- | --- |
-| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) |
+| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) · [Portable round index](compiler/portable-round-index.md) |
 | Trace a program | [Architecture](compiler/architecture.md) · [Compiler API](../crates/memobits-compiler/README.md) · [Typed IR](compiler/typed-ir.md) · [Owned heap](compiler/architecture.md#owner-cleanup) |
 | Investigate a design | [Feature inventory](language/feature-inventory.md) · [Core](compiler/core.md) · [Experiments](compiler/research.md) |
 | Verify a change | [Repository instructions](../AGENTS.md) · [Verification](compiler/verification.md) · [Tools](compiler/tools/README.md) · [CI](../.github/CI.md) |
