@@ -111,3 +111,52 @@ pub fn camera_frame(canvas: i32, capture: i32, x: i32, y: i32, width: i32, heigh
 }
 
 pub const Recorded: i32 = 42;
+
+// Streaming recording delivers at most one unacknowledged binary chunk.
+pub fn record_stream_start(id: i32) { wire::send(238, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn record_stream_ack(id: i32, sequence: i32) {
+    wire::send(239, id, sequence, 0, 0, 0, 0, "");
+}
+
+pub fn record_stream_stop(id: i32) { wire::send(240, id, 0, 0, 0, 0, 0, ""); }
+
+pub const RecordingChunk: i32 = 43;
+pub const RecordingEnded: i32 = 44;
+pub const StreamAppended: i32 = 45;
+pub const StreamAudio: i32 = 0;
+pub const StreamVideo: i32 = 1;
+
+pub fn open_stream(id: i32, parent: i32, format: i32) {
+    wire::send(241, id, parent, format, 0, 0, 0, "");
+}
+
+pub fn append_stream(id: i32, data: borrow List<u8>) {
+    wire::binary_begin(242, id, 0, 0, 0, 0, 0);
+    var i := 0u32;
+    var word := 0;
+    var factor := 1;
+    var count := 0;
+    loop if i < data.len() {
+        word = word + (data[i] as i32) * factor;
+        count = count + 1;
+        if count == 3 {
+            wire::binary_word(word, count);
+            word = 0;
+            factor = 1;
+            count = 0;
+        } else { factor = factor * 256; }
+        i = i + 1u32;
+    }
+    if count > 0 { wire::binary_word(word, count); }
+    wire::binary_end();
+}
+
+pub fn finish_stream(id: i32) { wire::send(243, id, 0, 0, 0, 0, 0, ""); }
+
+pub const MicrophoneLevel: i32 = 47;
+pub fn microphone_meter(id: i32) { wire::send(244, id, 0, 0, 0, 0, 0, ""); }
+pub fn stop_microphone_meter(id: i32) { wire::send(245, id, 0, 0, 0, 0, 0, ""); }
+
+// Forward the current binary event after a recording chunk or storage read.
+pub fn append_stream_event(id: i32) { wire::event(242, id, 0, 0, 0, 0, 0); }

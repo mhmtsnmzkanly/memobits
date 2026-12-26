@@ -1,0 +1,6 @@
+{
+  "grants": ["ui", "timer", "canvas", "webgl", "webgpu", "camera", "microphone", "media", "notifications"],
+  "media": {"tone": "tone.wav"},
+  "allowNotificationPrompt": true,
+  "title": "Hardware diagnostics"
+}

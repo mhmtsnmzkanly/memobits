@@ -40,6 +40,12 @@ after `let request := web::request(10)`. Grant `network` and set
 `"endpoints": {"1": "./message.txt"}` in the policy, then place the text file
 under `public/`. A completion arrives with request ID 10.
 
+For a larger application, start with one operation and its completion path.
+
+* [Stream example](stream-example/src/main.mb) processes a response incrementally.
+* [GPU example](gpu-example/src/main.mb) uses programs from [trusted policy](gpu-example/policy.json).
+* [Hardware checks](hardware/README.md) exercise browser permissions and device output.
+
 Use the dedicated modules for operations outside the typed subset. They
 also expose integer IDs, options and raw event tags. Declaring an ID in a
 guest never grants authority over the associated resource.
@@ -72,6 +78,9 @@ old events might still be queued. The host checks handles at use time.
 | UTF-8 and binary transfer, bounded execution | [wire](wire.mb) | [Transport](transport.md) · [tests](security.cjs) |
 | HTTP, WebSocket, file selection, downloads and IndexedDB | [services](services.mb) | [Services](services.md) · [tests](services.cjs) |
 | Canvas, WebGL2, WebGPU, media playback and capture | [graphics](graphics.mb) | [Graphics](graphics.md) · [tests](graphics.cjs) |
+| Pull-based transfer and chunked storage | [services](services.mb) | [Streams](services.md) · [tests](streams.cjs) |
+| Custom GLSL and WGSL pipelines and compute | [gpu](gpu.mb) | [GPU](gpu.md) · [tests](gpu.cjs) |
+| Streamed playback and recording | [graphics](graphics.mb) | [Media](graphics.md) · [tests](media.cjs) |
 | Timers, frames, clipboard, notifications, routes, components and reactive state | [system](system.mb) | [System](system.md) · [tests](system.cjs) |
 | Offline shell and installation metadata | [Policy](example/policy.json) | [Build](build.md) · [end-to-end tests](verify.cjs) |
 
@@ -98,8 +107,11 @@ which exercise the broker directly to cover rejected commands and edge cases.
   can expire during event delivery. Handle denial and feature absence.
   [Capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)
   requires a secure context and permission. [WebGPU](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API)
-  requires an available adapter. The host provides a bounded drawing API,
-  with fixed shader programs and validated parameters.
+  requires an available adapter. The basic graphics module uses
+  fixed shaders. The GPU module also accepts programs approved by the
+  application publisher in policy. Review source, resource use and loop bounds
+  before distribution. The Worker deadline cannot preempt submitted GPU work.
+  See the [WebGPU security considerations](https://www.w3.org/TR/webgpu/#security-considerations).
 * Serve over HTTPS or local loopback. [Service workers](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/register)
   control their registered scope beyond a single page lifetime. Reserve
   the entire scope for one application. Offline support does not guarantee
@@ -119,14 +131,18 @@ which exercise the broker directly to cover rejected commands and edge cases.
 | Incoming events | 1 MiB each, 128 queued events and 4 MiB of queued data |
 | DOM | 1,024 live handles across modules, 16 KiB per UI string |
 | Text and state | 4,096 UTF-8 bytes per owned `event_text` copy, state value or notebook slot |
-| HTTP and files | 1 MiB responses and selected files. HTTP has at most 32 starts per ten seconds. The async service pool allows 16 outstanding operations. |
-| Recording | 10 seconds or 1 MiB of WebM output, subject to codec availability |
+| Single-message HTTP and files | 1 MiB responses and selected files. HTTP has at most 32 starts per ten seconds. The async service pool allows 16 outstanding operations. |
+| Single-message recording | 10 seconds or 1 MiB of WebM output, subject to codec availability |
+| Stream transfer | Up to 64 KiB per piece. Each transfer needs its service grant and the streams grant. |
+| Stream recording | Up to one hour per session with 64 KiB pieces and a 1 MiB queue. Requires recording and recording.stream. |
+| GPU module | Four surfaces, 64 handles and 64 MiB of tracked allocations. Readbacks are limited to 1 MiB. |
 
 Per-service limits in the API guides apply in addition to these budgets.
 A large event can be forwarded in one turn without allocating a guest
 string. Passing a limit in the host does not guarantee space in the guest
-allocator. The wire protocol uses scalar calls and copies. It is unsuitable
-for bulk video streaming or unbounded messages.
+allocator. The wire protocol uses scalar calls and copies. Use the stream
+operations for large transfers. Unbounded messages are rejected. Keep
+decoded video frames inside browser media surfaces where possible.
 
 ## Chromium verification
 
@@ -149,6 +165,26 @@ installability diagnostics, cross-origin redirects, note size limits,
 independent persistence and a narrow viewport. The [main driver](verify.cjs)
 runs the capability suites and edits the notebook while offline.
 
+Build each additional project into a fresh directory, then run the suites
+one at a time. The large test serves a generated response on loopback.
+Without the environment variable the guest reads its small packaged fixture.
+
+```sh
+python3 "$web/build.py" "$web/stream-example" target/web-stream
+python3 "$web/build.py" "$web/gpu-example" target/web-gpu
+python3 "$web/build.py" "$web/hardware" target/web-hardware
+MEMOBITS_LARGE_STREAM=1 node "$web/streams.cjs" target/web-stream
+node "$web/gpu.cjs" target/web-gpu
+node "$web/media.cjs" target/web-hardware
+xvfb-run -a node "$web/hardware/test.cjs" target/web-hardware
+```
+
+For a manual device check, serve the hardware directory alone using
+`python3 -m http.server 8001 --bind 127.0.0.1 --directory target/web-hardware`.
+Open [the local diagnostics](http://127.0.0.1:8001/) on that computer.
+Follow the [device checklist](hardware/README.md). Do not use fake-device or
+software-rendering flags for a physical test.
+
 Run in a disposable browser profile. The tests use loopback servers,
 software graphics, simulated media devices and test permissions. They do
 not establish performance on a physical GPU, actual camera quality,
@@ -164,6 +200,33 @@ changing the guest.
 | --- | ---: | --- |
 | Notebook | 27,496 | `8814eaada9bc04abbb88e558dadfe9073188c72565e825863348c213b8c002d9` |
 | Integration probe | 27,168 | `a88c95b81283c8d12561832133893fada2e19fbf612a8313f8604f8c8ece3cfd` |
+| Stream reader | 6,720 | `0e87e7cacdc0343f47c1be3f09b4c45fa92b952b0fe597b4eb8bbd428fa51624` |
+| GPU | 12,146 | `b9496fc968c0c5a86669b275ab978f73c068f2205a60346c98227261185ac327` |
+| Hardware diagnostics | 22,999 | `4f59f134967fe1e4750b465ec915636c984373a8fd2ba060d2387465ab92c970` |
+
+The stream guest received 104,857,600 bytes through its Worker in chunks of
+at most 65,536 bytes. Its Wasm module declares 17 initial and maximum pages
+(1,114,112 bytes). The guest checks the first and last byte of each nonempty
+piece. The broker test checks every byte separately. The test server generates
+the response incrementally. Neither the page nor the Worker needs a guest
+allocation the size of that response. Browser and network memory were not
+profiled. In one local run the Worker received 1,631 binary events including
+EOF and completed in 590 ms from the test timer start to completion.
+This loopback timing varies with scheduling, chunk boundaries and hardware.
+It is not a network throughput guarantee. The save test uses a real origin-private writable file with a
+substituted picker. The upload endpoint is a loopback test server.
+
+The [GPU test](gpu.cjs) samples the center pixel of visible WebGL2 and
+WebGPU canvas screenshots. It also checks indexed drawing, bindings, resource
+release and a compute result of 42. Chromium uses SwiftShader for both ANGLE
+and Dawn through Vulkan. Selecting only the ANGLE backend caused the Dawn
+connection to drop during submission in this environment. These test flags
+are for a disposable browser profile. Do not require them in deployments.
+
+The media tests record simulated camera and microphone input for over ten
+seconds, validate acknowledgements and play the assembled WebM stream.
+[Hardware diagnostics](hardware/README.md) use a headed temporary Chromium
+profile for notification checks. Check the actual devices separately.
 
 The notebook ran offline after its initial load. Saving, editing, deleting
 and restoring records were tested through the Worker. Direct page startup

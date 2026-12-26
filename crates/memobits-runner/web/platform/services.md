@@ -68,3 +68,63 @@ type is rejected. Empty text and empty binary values are both supported.
 `request_buffer`, `put_buffer`, `socket_send_buffer`, and `download_buffer`
 accept a borrowed `List<u8>`. The older single-word request helper remains
 available for small payloads.
+
+## Bounded streaming
+
+The original commands retain their 1 MiB limit. The streaming commands move at
+most 64 KiB per completion. Issue the next operation only after its kind 2
+completion succeeds. Kind 3 reports immediate rejection. Use distinct
+outstanding request IDs.
+
+| SDK function | Behavior |
+| --- | --- |
+| stream_open | GET an allowed endpoint, with timeout for opening. Completion x is the stream ID. |
+| stream_pull | Request up to count bytes (1–65536). Completion bytes contain the chunk and x is 1 at EOF. |
+| stream_close | Abort and release the stream, including pending reads. Always close after EOF. |
+| pick_large | Select a file without the legacy size limit. Completion x is handle, y is size, text is name. |
+| file_pull | Read a range using a byte offset and count. Completion x is 1 at EOF. Release using release_file. |
+| upload_chunk / upload_event | POST one chunk to an explicitly POST-enabled endpoint, with X-Memobits-Chunk set to the index. Completion acknowledges the HTTP response. |
+| chunk_put / chunk_put_event | Commit one indexed binary chunk under an allowed storage key. |
+| chunk_get | Read one indexed chunk, or status 5 if absent. |
+| chunks_remove | Delete all chunks for the allowed key in one transaction. |
+
+Upload requires a server implementing the chunk protocol. The caller supplies
+ordering and any application-level finalization separately. Cross-origin
+servers must allow the custom header and content type in CORS preflight.
+Each POST consumes the existing request rate budget. Retries can duplicate
+server effects. Storage indices range from 0 to 65535. Chunk writes commit
+individually and can remain after interruption. Remove chunks explicitly when
+abandoning a transfer. Browser quotas and eviction still apply. File offsets
+are signed i32 and files larger than the representable range cannot be fully
+read with this API. Browser networking controls its own internal buffering.
+
+`save_open` invokes the browser save picker with a host-selected filename.
+It requires user activation and browser support for File System Access.
+`save_chunk` and `save_event` write up to 64 KiB to the returned handle.
+`save_finish` commits and closes it. Use `stream_close` to abort an
+unfinished save. Browsers without the save picker report failure. The legacy
+download command remains available for small in-memory downloads.
+
+All operations 120–131 also require the `streams` grant alongside their
+individual service grant. The host requires a BYOB response reader and fails the open when the browser
+does not provide one. Each read supplies a buffer no larger than the requested
+chunk size. The guest receives
+at most 64 KiB per pull, with no total response length counter. Large file
+selection rejects sizes above 2,147,483,647 bytes. Streaming saves require
+the browser's File System Access API. The static stream example reads a
+small local fixture and checks the first and last byte of each chunk.
+
+The standalone Chromium check uses a real file chooser with a file larger
+than 1 MiB, verifies range reads and release, and exercises cancellation and
+overlapping pulls. It substitutes an origin-private file handle for the
+native save picker to verify actual writable-stream commits. The packaged
+Worker example checks chunk boundary bytes. Run the check against the built
+stream example with `node streams.cjs STREAM_EXAMPLE_DIST` from this directory.
+Set `MEMOBITS_LARGE_STREAM=1` to serve a generated 100 MiB response and
+report Worker event count, byte count, maximum chunk size and elapsed time.
+
+The save picker requires active transient user activation at the moment of
+the browser call. A Worker round trip or delayed event can lose activation.
+The host denies the request when activation is absent or the browser rejects
+it for permission reasons. Trigger the operation from a user action and handle
+denial. Native picker availability and permissions depend on the browser.

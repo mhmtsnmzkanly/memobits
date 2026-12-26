@@ -14,6 +14,17 @@ export function install(ctx) {
         sockets = new Map(),
         files = new Map(),
         urls = new Set();
+    const streams = new Map();
+    const CHUNK = 65536;
+    function stream(id, type) {
+        const s = streams.get(id);
+        if (!s || s.type !== type || s.busy) fail(2);
+        return s;
+    }
+    function reserve(id) {
+        if (!validId(id) || streams.has(id)) fail(2);
+        if (streams.size >= MAX) fail(4);
+    }
     const grants = new Set(policy.grants || []);
     const routes = new Map(
         Object.entries(policy.endpoints || {}).map(([k, v]) => [Number(k), String(v)]),
@@ -63,6 +74,12 @@ export function install(ctx) {
         const origin = ws ? u.origin.replace(/^ws/, "http") : u.origin;
         if (!origins.has(origin)) fail(1);
         return u.href;
+    }
+    function rate() {
+        const now = Date.now();
+        starts = starts.filter((t) => now - t < 10000);
+        if (starts.length >= 32) fail(4);
+        starts.push(now);
     }
     function begin(id, work, timeout = 10000) {
         if (!validId(id) || tasks.has(id)) fail(2);
@@ -218,6 +235,7 @@ export function install(ctx) {
         if (enc.encode(text).length > LIMIT || bytes.length > LIMIT) fail(4);
         if (text && bytes.length) fail(2);
         const [id, a, b, c, d, e] = args;
+        if (op >= 120 && op <= 131) need("streams");
         const data = bytes.slice();
         if (op === 100) {
             need("network");
@@ -312,7 +330,7 @@ export function install(ctx) {
             const ws = sockets.get(id);
             if (!ws) fail(2);
             ws.close();
-        } else if (op === 104) {
+        } else if (op === 104 || op === 128) {
             need("files");
             if (!validId(id) || files.has(id)) fail(2);
             if (picking || files.size >= MAX) fail(4);
@@ -352,7 +370,7 @@ export function install(ctx) {
                                 reject(5);
                                 return;
                             }
-                            if (f.size > LIMIT) {
+                            if ((op === 104 && f.size > LIMIT) || f.size > MAX_ID) {
                                 reject(4);
                                 return;
                             }
@@ -369,6 +387,7 @@ export function install(ctx) {
             need("files");
             const f = files.get(a);
             if (!f) fail(2);
+            if (f.size > LIMIT) fail(4);
             begin(id, async () => ({ bytes: new Uint8Array(await f.arrayBuffer()) }));
         } else if (op === 106) {
             need("downloads");
@@ -390,6 +409,225 @@ export function install(ctx) {
         } else if (op === 107) {
             need("files");
             if (!files.delete(id)) fail(2);
+        } else if (op === 120) {
+            need("network");
+            reserve(id);
+            const url = endpoint(routes, a);
+            if (!(allowedMethods.get(a) || new Set(["GET"])).has("GET")) fail(1);
+            rate();
+            const s = { type: "response", controller: new AbortController(), busy: true };
+            streams.set(id, s);
+            try {
+                begin(
+                    id,
+                    async (signal) => {
+                        const abort = () => s.controller.abort();
+                        signal.addEventListener("abort", abort, { once: true });
+                        try {
+                            const r = await fetch(url, {
+                                credentials: "omit",
+                                redirect: "error",
+                                referrerPolicy: "no-referrer",
+                                mode: "cors",
+                                signal: s.controller.signal,
+                            });
+                            if (!r.ok || !r.body) fail(3);
+                            try {
+                                s.reader = r.body.getReader({ mode: "byob" });
+                                s.byob = true;
+                            } catch {
+                                await r.body.cancel().catch(() => {});
+                                fail(3);
+                            }
+                            if (s.controller.signal.aborted) fail(3);
+                            s.busy = false;
+                            return { x: id };
+                        } catch (e) {
+                            if (streams.get(id) === s) streams.delete(id);
+                            s.controller.abort();
+                            throw e;
+                        } finally {
+                            signal.removeEventListener("abort", abort);
+                        }
+                    },
+                    b,
+                );
+            } catch (e) {
+                streams.delete(id);
+                s.controller.abort();
+                throw e;
+            }
+        } else if (op === 121) {
+            need("network");
+            const s = stream(a, "response");
+            if (b < 1 || b > CHUNK) fail(2);
+            s.busy = true;
+            try {
+                begin(id, async (signal) => {
+                    const abort = () => s.controller.abort();
+                    signal.addEventListener("abort", abort, { once: true });
+                    try {
+                        while (!s.rest?.length && !s.done) {
+                            const r = await s.reader.read(new Uint8Array(b));
+                            s.done = r.done;
+                            s.rest = r.value;
+                        }
+                        if (s.controller.signal.aborted) fail(3);
+                        const chunk = s.rest?.slice(0, b) || new Uint8Array();
+                        s.rest = s.rest?.subarray(chunk.length);
+                        return { bytes: chunk, x: s.done && !s.rest?.length ? 1 : 0 };
+                    } catch (e) {
+                        if (streams.get(a) === s) streams.delete(a);
+                        s.controller.abort();
+                        throw e;
+                    } finally {
+                        s.busy = false;
+                        signal.removeEventListener("abort", abort);
+                    }
+                });
+            } catch (e) {
+                s.busy = false;
+                throw e;
+            }
+        } else if (op === 122) {
+            const s = streams.get(id);
+            if (!s) fail(2);
+            streams.delete(id);
+            s.controller.abort();
+            s.reader?.cancel().catch(() => {});
+            s.writer?.abort().catch(() => {});
+        } else if (op === 123) {
+            need("files");
+            const f = files.get(a);
+            if (!f || b < 0 || b > f.size || c < 1 || c > CHUNK) fail(2);
+            begin(id, async (signal) => {
+                const v = new Uint8Array(await f.slice(b, b + c).arrayBuffer());
+                if (signal.aborted) fail(3);
+                return { bytes: v, x: b + v.length === f.size ? 1 : 0 };
+            });
+        } else if (op === 124) {
+            need("network");
+            if (b < 0 || !data.length || data.length > CHUNK || text) fail(2);
+            if (!(allowedMethods.get(a) || new Set()).has("POST")) fail(1);
+            const url = endpoint(routes, a);
+            rate();
+            begin(id, async (signal) => {
+                const r = await fetch(url, {
+                    method: "POST",
+                    body: data,
+                    credentials: "omit",
+                    redirect: "error",
+                    referrerPolicy: "no-referrer",
+                    mode: "cors",
+                    signal,
+                    headers: {
+                        "Content-Type": "application/octet-stream",
+                        "X-Memobits-Chunk": String(b),
+                    },
+                });
+                if (!r.ok) fail(3);
+                await r.body?.cancel();
+            });
+        } else if (op === 125 || op === 126 || op === 127) {
+            need("storage");
+            if (!space) fail(1);
+            key(a);
+            if (b < 0 || b >= 65536 || text || data.length > CHUNK) fail(2);
+            if (op === 125) {
+                begin(id, (signal) => transaction("readwrite", (s) => s.put(data, [a, b]), signal));
+            } else if (op === 126) {
+                begin(id, async (signal) => {
+                    const v = await transaction(
+                        "readonly",
+                        (s, set) => {
+                            const r = s.get([a, b]);
+                            r.onsuccess = () => set(r.result);
+                        },
+                        signal,
+                    );
+                    if (!(v instanceof Uint8Array)) fail(5);
+                    if (v.length > CHUNK) fail(3);
+                    return { bytes: v };
+                });
+            } else {
+                if (b !== 0) fail(2);
+                begin(id, (signal) =>
+                    transaction(
+                        "readwrite",
+                        (s) => s.delete(IDBKeyRange.bound([a, 0], [a, 65535])),
+                        signal,
+                    ),
+                );
+            }
+        } else if (op === 129) {
+            need("downloads");
+            reserve(id);
+            if (typeof showSaveFilePicker !== "function") fail(3);
+            if (!navigator.userActivation?.isActive) fail(1);
+            const name = policy.fileNames?.[id] || "download.bin";
+            if (typeof name !== "string" || !/^[a-zA-Z0-9_. -]{1,100}$/.test(name)) fail(1);
+            const s = { type: "save", controller: new AbortController(), busy: true };
+            streams.set(id, s);
+            try {
+                begin(
+                    id,
+                    async (signal) => {
+                        try {
+                            if (!navigator.userActivation?.isActive) fail(1);
+                            const file = await showSaveFilePicker({ suggestedName: name });
+                            if (signal.aborted || s.controller.signal.aborted) fail(3);
+                            s.writer = await file.createWritable();
+                            if (signal.aborted || s.controller.signal.aborted) {
+                                await s.writer.abort();
+                                fail(3);
+                            }
+                            s.busy = false;
+                            return { x: id };
+                        } catch (e) {
+                            if (streams.get(id) === s) streams.delete(id);
+                            if (e?.name === "AbortError") fail(5);
+                            if (e?.name === "SecurityError" || e?.name === "NotAllowedError")
+                                fail(1);
+                            throw e;
+                        }
+                    },
+                    30000,
+                );
+            } catch (e) {
+                streams.delete(id);
+                throw e;
+            }
+        } else if (op === 130 || op === 131) {
+            need("downloads");
+            const s = stream(a, "save");
+            if (text || data.length > CHUNK || (op === 131 && data.length)) fail(2);
+            s.busy = true;
+            try {
+                begin(id, async (signal) => {
+                    const abort = () => {
+                        s.controller.abort();
+                        s.writer.abort().catch(() => {});
+                    };
+                    signal.addEventListener("abort", abort, { once: true });
+                    try {
+                        if (op === 130) await s.writer.write(data);
+                        else {
+                            await s.writer.close();
+                            if (streams.get(a) === s) streams.delete(a);
+                        }
+                    } catch (e) {
+                        if (streams.get(a) === s) streams.delete(a);
+                        await s.writer.abort().catch(() => {});
+                        throw e;
+                    } finally {
+                        s.busy = false;
+                        signal.removeEventListener("abort", abort);
+                    }
+                });
+            } catch (e) {
+                s.busy = false;
+                throw e;
+            }
         } else if (op >= 110 && op <= 114) {
             need("storage");
             if (!space) fail(1);
@@ -411,7 +649,8 @@ export function install(ctx) {
                 });
             } else if (op === 111) {
                 key(a);
-                if (![0, 1].includes(b) || (b === 0 && data.length) || (b === 1 && text.length)) fail(2);
+                if (![0, 1].includes(b) || (b === 0 && data.length) || (b === 1 && text.length))
+                    fail(2);
                 const value = b ? data : enc.encode(text);
                 begin(id, (signal) => transaction("readwrite", (s) => s.put(value, a), signal));
             } else if (op === 112) {
@@ -457,7 +696,8 @@ export function install(ctx) {
                     transaction(
                         "readwrite",
                         (s) => {
-                            for (const [action, k, v] of records) action ? s.put(v, k) : s.delete(k);
+                            for (const [action, k, v] of records)
+                                action ? s.put(v, k) : s.delete(k);
                         },
                         signal,
                     ),
@@ -480,6 +720,12 @@ export function install(ctx) {
             ws.close();
         }
         sockets.clear();
+        for (const s of streams.values()) {
+            s.controller.abort();
+            s.reader?.cancel().catch(() => {});
+            s.writer?.abort().catch(() => {});
+        }
+        streams.clear();
         files.clear();
         for (const url of urls) URL.revokeObjectURL(url);
         urls.clear();

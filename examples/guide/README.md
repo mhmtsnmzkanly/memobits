@@ -14,7 +14,7 @@ as both UTF-8 and raw bytes. Keep the assets directory alongside the manifest.
 See the [portable host examples](../../docs/compiler/embedded-hosts.md) for
 the same compiled artifact running in a browser and Worker.
 
-For browser UI, storage, graphics and events, follow the [Web platform notebook](../../crates/memobits-runner/web/platform/README.md). Its generated host supplies the browser callbacks that are unavailable to native guide tests.
+For browser UI, storage, graphics and events, follow the [Web platform notebook](../../crates/memobits-runner/web/platform/README.md). For large transfers and graphics see the [stream guest](../../crates/memobits-runner/web/platform/stream-example/src/main.mb) and [GPU guest](../../crates/memobits-runner/web/platform/gpu-example/src/main.mb). The generated host supplies the browser callbacks that are unavailable to native guide tests.
 
 Follow [aggregates](src/aggregates.mb) for constructors and record updates,
 [enums and outcomes](src/enums_outcomes.mb) for conditional and repeated

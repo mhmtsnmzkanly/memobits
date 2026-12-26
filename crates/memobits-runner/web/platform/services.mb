@@ -107,3 +107,50 @@ pub fn socket_send_buffer(id: i32, value: borrow List<u8>) {
 pub fn download_buffer(id: i32, value: borrow List<u8>) {
     send_bytes(106, id, 0, 0, 0, 0, 0, value);
 }
+
+// Streaming operations. Each pull or write completes independently.
+pub fn stream_open(id: i32, endpoint: i32, timeout_ms: i32) {
+    wire::send(120, id, endpoint, timeout_ms, 0, 0, 0, "");
+}
+
+pub fn stream_pull(id: i32, stream: i32, count: i32) {
+    wire::send(121, id, stream, count, 0, 0, 0, "");
+}
+
+pub fn stream_close(stream: i32) { wire::send(122, stream, 0, 0, 0, 0, 0, ""); }
+pub fn pick_large(id: i32) { wire::send(128, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn file_pull(id: i32, file: i32, offset: i32, count: i32) {
+    wire::send(123, id, file, offset, count, 0, 0, "");
+}
+
+pub fn upload_chunk(id: i32, endpoint: i32, index: i32, value: borrow List<u8>) {
+    send_bytes(124, id, endpoint, index, 0, 0, 0, value);
+}
+
+pub fn upload_event(id: i32, endpoint: i32, index: i32) {
+    wire::event(124, id, endpoint, index, 0, 0, 0);
+}
+
+pub fn chunk_put(id: i32, key: i32, index: i32, value: borrow List<u8>) {
+    send_bytes(125, id, key, index, 0, 0, 0, value);
+}
+
+pub fn chunk_put_event(id: i32, key: i32, index: i32) {
+    wire::event(125, id, key, index, 0, 0, 0);
+}
+
+pub fn chunk_get(id: i32, key: i32, index: i32) {
+    wire::send(126, id, key, index, 0, 0, 0, "");
+}
+
+pub fn chunks_remove(id: i32, key: i32) { wire::send(127, id, key, 0, 0, 0, 0, ""); }
+
+pub fn save_open(id: i32) { wire::send(129, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn save_chunk(id: i32, file: i32, value: borrow List<u8>) {
+    send_bytes(130, id, file, 0, 0, 0, 0, value);
+}
+
+pub fn save_event(id: i32, file: i32) { wire::event(130, id, file, 0, 0, 0, 0); }
+pub fn save_finish(id: i32, file: i32) { wire::send(131, id, file, 0, 0, 0, 0, ""); }

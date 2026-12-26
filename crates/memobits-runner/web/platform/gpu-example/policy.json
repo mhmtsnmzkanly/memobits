@@ -1,0 +1,34 @@
+{
+  "grants": [
+    "ui",
+    "gpu.webgl",
+    "gpu.webgpu",
+    "gpu.shader",
+    "gpu.compute"
+  ],
+  "gpuShaders": {
+    "triangle": {
+      "webgl": {
+        "vertex": "#version 300 es\nvoid main() {\n    vec2 p[3] = vec2[3](vec2(0.,0.8),vec2(-0.8,-0.8),vec2(0.8,-0.8));\n    gl_Position=vec4(p[gl_VertexID],0.,1.);\n}",
+        "fragment": "#version 300 es\nprecision mediump float;\nout vec4 color;\nvoid main() { color=vec4(0.,1.,0.,1.); }"
+      },
+      "webgpu": {
+        "code": "@vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {\n    var p = array<vec2f,3>(vec2f(0.,0.8),vec2f(-0.8,-0.8),vec2f(0.8,-0.8));\n    return vec4f(p[i],0.,1.);\n}\n@fragment fn fs() -> @location(0) vec4f { return vec4f(0.,1.,0.,1.); }",
+        "vertex": "vs",
+        "fragment": "fs"
+      }
+    },
+    "answer": {
+      "webgpu": {
+        "code": "@group(0) @binding(0) var<storage,read_write> result:array<u32>;\n@compute @workgroup_size(1) fn main() { result[0]=42u; }",
+        "compute": "main",
+        "bindings": [
+          {
+            "binding": 0,
+            "type": "storage"
+          }
+        ]
+      }
+    }
+  }
+}

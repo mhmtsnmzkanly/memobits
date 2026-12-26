@@ -84,6 +84,158 @@ export function install(ctx) {
         el.height = h;
         return register(id, parent, type, el);
     }
+    const CHUNK = 65536;
+    const STREAM_LIMIT = 3600000;
+    // MediaRecorder timeslices are advisory. Bound both delivered chunks and
+    // queued blobs, and pause capture while the consumer owns a chunk.
+    function startStream(r, id) {
+        if (!r.stream || r.recorder) invalid();
+        if (typeof MediaRecorder === "undefined") fail();
+        const mime = r.stream.getVideoTracks().length ? "video/webm" : "audio/webm";
+        if (!MediaRecorder.isTypeSupported(mime)) fail();
+        const recorder = new MediaRecorder(r.stream, { mimeType: mime });
+        const state = {
+            queue: [],
+            bytes: 0,
+            seq: 0,
+            waiting: false,
+            stopped: false,
+            stopping: false,
+            busy: false,
+            failed: 0,
+        };
+        r.recorder = recorder;
+        r.streaming = state;
+        const stop = () => {
+            state.stopping = true;
+            if (recorder.state !== "inactive") recorder.stop();
+        };
+        const pump = async () => {
+            if (!r.alive || state.busy || state.waiting) return;
+            state.busy = true;
+            try {
+                if (state.failed) {
+                    state.queue = [];
+                    state.bytes = 0;
+                    if (state.stopped) {
+                        r.recorder = null;
+                        r.streaming = null;
+                        ctx.emit(41, id, state.failed);
+                    }
+                    return;
+                }
+                const blob = state.queue[0];
+                if (!blob) {
+                    if (state.stopped) {
+                        r.recorder = null;
+                        r.streaming = null;
+                        ctx.emit(44, id, state.seq);
+                    } else if (!state.stopping && recorder.state === "paused") recorder.resume();
+                    return;
+                }
+                const part = blob.slice(0, CHUNK);
+                const data = new Uint8Array(await part.arrayBuffer());
+                if (!r.alive) return;
+                if (blob.size > CHUNK) state.queue[0] = blob.slice(CHUNK);
+                else state.queue.shift();
+                state.bytes -= data.length;
+                state.waiting = true;
+                state.seq++;
+                ctx.emit(43, id, state.seq, "", data);
+            } catch {
+                state.failed = 3;
+                stop();
+            } finally {
+                state.busy = false;
+                if (state.failed && state.stopped && r.streaming === state)
+                    queueMicrotask(() => void pump());
+            }
+        };
+        state.pump = pump;
+        state.stop = stop;
+        recorder.ondataavailable = (ev) => {
+            if (!r.alive || !ev.data.size || state.failed) return;
+            if (state.bytes + ev.data.size > 1048576) {
+                state.failed = 4;
+                stop();
+                return;
+            }
+            state.queue.push(ev.data);
+            state.bytes += ev.data.size;
+            if (recorder.state === "recording" && !state.stopping) recorder.pause();
+            void pump();
+        };
+        recorder.onerror = () => {
+            state.failed = 3;
+            stop();
+        };
+        recorder.onstop = () => {
+            clearTimeout(r.recordTimer);
+            state.stopped = true;
+            void pump();
+        };
+        try {
+            recorder.start(250);
+            r.recordTimer = setTimeout(stop, STREAM_LIMIT);
+        } catch (error) {
+            r.recorder = null;
+            r.streaming = null;
+            throw error;
+        }
+    }
+    function onceUpdate(buffer, operation) {
+        return new Promise((resolve, reject) => {
+            const clean = () => {
+                buffer.removeEventListener("updateend", done);
+                buffer.removeEventListener("error", bad);
+                buffer.removeEventListener("abort", bad);
+            };
+            const done = () => {
+                clean();
+                resolve();
+            };
+            const bad = () => {
+                clean();
+                reject(Error("SourceBuffer failed"));
+            };
+            buffer.addEventListener("updateend", done);
+            buffer.addEventListener("error", bad);
+            buffer.addEventListener("abort", bad);
+            try {
+                operation();
+            } catch (error) {
+                clean();
+                reject(error);
+            }
+        });
+    }
+    function openStream(id, parent, format) {
+        const types = ['audio/webm; codecs="opus"', 'video/webm; codecs="vp8,opus"'];
+        if (!Number.isInteger(format) || format < 0 || format >= types.length) invalid();
+        if (typeof MediaSource === "undefined" || !MediaSource.isTypeSupported(types[format]))
+            fail();
+        if (pending >= 8) throw 4;
+        const el = document.createElement(format ? "video" : "audio");
+        el.controls = true;
+        const r = register(id, parent, "media", el);
+        const source = new MediaSource();
+        r.source = source;
+        r.objectURL = URL.createObjectURL(source);
+        source.addEventListener(
+            "sourceopen",
+            () => {
+                if (!r.alive) return;
+                try {
+                    r.buffer = source.addSourceBuffer(types[format]);
+                    ctx.emit(40, id);
+                } catch {
+                    ctx.emit(41, id, 3);
+                }
+            },
+            { once: true },
+        );
+        el.src = r.objectURL;
+    }
     function command(op, args, text = "", bytes) {
         const [id, a, b, c, d, e] = args;
         if (op >= 200 && op <= 207) {
@@ -234,7 +386,8 @@ export function install(ctx) {
                 gl.bufferData(
                     gl.ARRAY_BUFFER,
                     new Float32Array([
-                        -1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, -1, 1, 0, 1, 1, -1, 1, 0, 1, 1, 1, 1,
+                        -1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, -1, 1, 0, 1, 1, -1, 1, 0, 1, 1, 1,
+                        1,
                     ]),
                     gl.STATIC_DRAW,
                 );
@@ -249,7 +402,9 @@ export function install(ctx) {
                     0,
                     gl.RGBA,
                     gl.UNSIGNED_BYTE,
-                    new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
+                    new Uint8Array([
+                        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                    ]),
                 );
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -431,7 +586,9 @@ export function install(ctx) {
         if (op === 230) {
             ctx.need("media");
             const target =
-                ctx.policy.media && Object.hasOwn(ctx.policy.media, text) ? ctx.policy.media[text] : null;
+                ctx.policy.media && Object.hasOwn(ctx.policy.media, text)
+                    ? ctx.policy.media[text]
+                    : null;
             if (typeof target !== "string") deny();
             const url = new URL(target, location.href);
             if (
@@ -513,7 +670,9 @@ export function install(ctx) {
                 if (!r.alive) return;
                 try {
                     if (overflow) throw 4;
-                    const data = new Uint8Array(await new Blob(chunks, { type: mime }).arrayBuffer());
+                    const data = new Uint8Array(
+                        await new Blob(chunks, { type: mime }).arrayBuffer(),
+                    );
                     if (r.alive) ctx.emit(42, id, 0, "", data);
                 } catch (error) {
                     if (r.alive) ctx.emit(41, id, error === 4 ? 4 : 3);
@@ -533,6 +692,117 @@ export function install(ctx) {
             const r = get(id, "capture");
             if (!r.recorder || r.recorder.state === "inactive") invalid();
             r.recorder.stop();
+            return 0;
+        }
+        if (op === 238) {
+            ctx.need("recording");
+            ctx.need("recording.stream");
+            startStream(get(id, "capture"), id);
+            return 0;
+        }
+        if (op === 239) {
+            ctx.need("recording");
+            ctx.need("recording.stream");
+            const r = get(id, "capture"),
+                state = r.streaming;
+            if (!state || !state.waiting || a !== state.seq) invalid();
+            state.waiting = false;
+            queueMicrotask(() => void state.pump());
+            return 0;
+        }
+        if (op === 240) {
+            ctx.need("recording");
+            ctx.need("recording.stream");
+            const state = get(id, "capture").streaming;
+            if (!state || state.stopping) invalid();
+            state.stop();
+            return 0;
+        }
+        if (op === 241) {
+            ctx.need("media");
+            openStream(id, a, b);
+            return 0;
+        }
+        if (op === 242) {
+            ctx.need("media");
+            const r = get(id, "media");
+            if (!r.source || !r.buffer || r.source.readyState !== "open") invalid();
+            if (r.appending || r.buffer.updating) throw 4;
+            if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > CHUNK) throw 4;
+            const ranges = r.buffer.buffered;
+            if (ranges.length && ranges.end(ranges.length - 1) - r.el.currentTime > 30) throw 4;
+            if (pending >= 8) throw 4;
+            r.appending = true;
+            pending++;
+            (async () => {
+                try {
+                    const old = r.el.currentTime - 10;
+                    if (old > 0 && r.buffer.buffered.length && r.buffer.buffered.start(0) < old)
+                        await onceUpdate(r.buffer, () => r.buffer.remove(0, old));
+                    if (!r.alive) return;
+                    await onceUpdate(r.buffer, () => r.buffer.appendBuffer(bytes));
+                    if (r.alive) ctx.emit(45, id);
+                } catch {
+                    if (r.alive) ctx.emit(41, id, 3);
+                } finally {
+                    r.appending = false;
+                    pending--;
+                }
+            })();
+            return 0;
+        }
+        if (op === 243) {
+            ctx.need("media");
+            const r = get(id, "media");
+            if (!r.source || r.source.readyState !== "open" || !r.buffer) invalid();
+            if (r.appending || r.buffer.updating) throw 4;
+            r.source.endOfStream();
+            return 0;
+        }
+        if (op === 244) {
+            ctx.need("microphone");
+            const r = get(id, "capture");
+            if (!r.stream?.getAudioTracks().length || r.meter) invalid();
+            const AudioContextClass = globalThis.AudioContext;
+            if (!AudioContextClass) fail();
+            const audio = new AudioContextClass();
+            try {
+                const source = audio.createMediaStreamSource(r.stream);
+                const analyser = audio.createAnalyser();
+                analyser.fftSize = 256;
+                source.connect(analyser);
+                const data = new Uint8Array(analyser.fftSize);
+                const meter = { audio, source, analyser, timer: null };
+                r.meter = meter;
+                void audio
+                    .resume()
+                    .then(() => {
+                        if (!r.alive || r.meter !== meter) return;
+                        meter.timer = setInterval(() => {
+                            analyser.getByteTimeDomainData(data);
+                            let sum = 0;
+                            for (const sample of data) sum += ((sample - 128) / 128) ** 2;
+                            const level = Math.min(
+                                100,
+                                Math.round(Math.sqrt(sum / data.length) * 200),
+                            );
+                            ctx.emit(47, id, 0, "", undefined, level, 0);
+                        }, 500);
+                    })
+                    .catch(() => {
+                        if (r.alive && r.meter === meter) ctx.emit(41, id, 3);
+                    });
+            } catch (error) {
+                void audio.close();
+                throw error;
+            }
+            return 0;
+        }
+        if (op === 245) {
+            ctx.need("microphone");
+            const r = get(id, "capture");
+            if (!r.meter) invalid();
+            closeMeter(r);
             return 0;
         }
         if (op === 237) {
@@ -565,7 +835,17 @@ export function install(ctx) {
         invalid();
     }
     // Resource cleanup also runs when an ancestor or the whole broker closes.
+    function closeMeter(r) {
+        if (!r.meter) return;
+        const m = r.meter;
+        r.meter = null;
+        clearInterval(m.timer);
+        m.source.disconnect();
+        m.analyser.disconnect();
+        void m.audio.close().catch(() => {});
+    }
     function dispose(r) {
+        closeMeter(r);
         if (r.gl) {
             const gl = r.gl;
             r.el.removeEventListener("webglcontextlost", r.lost);
@@ -579,6 +859,12 @@ export function install(ctx) {
         r.device?.destroy();
         for (const controller of r.loads || []) controller.abort();
         clearTimeout(r.recordTimer);
+        if (r.objectURL) URL.revokeObjectURL(r.objectURL);
+        if (r.source && r.buffer && r.buffer.updating) {
+            try {
+                r.buffer.abort();
+            } catch {}
+        }
         if (r.recorder) {
             r.recorder.ondataavailable = null;
             r.recorder.onstop = null;

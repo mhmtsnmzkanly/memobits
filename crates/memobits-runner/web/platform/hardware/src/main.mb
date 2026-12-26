@@ -1,0 +1,165 @@
+use wire;
+use ui;
+use graphics;
+use system;
+
+fn enabled(id: i32, value: i32) { ui::attribute(id, 0, value, ""); }
+
+fn main() -> i32 {
+    let kind := wire::kind();
+    let id := wire::id();
+    if kind == 0 {
+        ui::box(1, 0);
+        ui::text(2, 1, "Hardware diagnostics");
+        ui::text(
+            3,
+            1,
+            "Inspect the preview and graphics, speak into the microphone, and listen for the tone.",
+        );
+        ui::button(10, 1, "Start camera");
+        ui::button(11, 1, "Start microphone");
+        ui::button(12, 1, "Check WebGL");
+        ui::button(13, 1, "Check WebGPU");
+        ui::button(14, 1, "Play test tone");
+        ui::button(15, 1, "Show test notification");
+        ui::button(16, 1, "Stop camera");
+        ui::button(17, 1, "Stop microphone");
+        ui::text(20, 1, "Camera idle");
+        ui::text(21, 1, "Microphone idle");
+        ui::text(22, 1, "WebGL idle");
+        ui::text(23, 1, "WebGPU idle");
+        ui::text(24, 1, "Audio idle");
+        ui::text(25, 1, "Notifications idle");
+        ui::text(26, 1, "Microphone signal idle");
+        ui::on_click(10);
+        ui::on_click(11);
+        ui::on_click(12);
+        ui::on_click(13);
+        ui::on_click(14);
+        ui::on_click(15);
+        ui::on_click(16);
+        ui::on_click(17);
+        enabled(16, 1);
+        enabled(17, 1);
+    }
+    if kind == 10 {
+        if id == 10 {
+            enabled(10, 1);
+            graphics::camera(30, 1);
+            ui::update(20, "Waiting for camera permission");
+        }
+        if id == 11 {
+            enabled(11, 1);
+            graphics::microphone(31, 1);
+            ui::update(21, "Waiting for microphone permission");
+        }
+        if id == 12 {
+            enabled(12, 1);
+            graphics::webgl(32, 1, 160, 100);
+            graphics::draw_mesh(32);
+            ui::update(22, "Inspect the WebGL mesh.");
+            system::timer(62, 5000, 0);
+        }
+        if id == 13 {
+            enabled(13, 1);
+            graphics::webgpu(33, 1, 160, 100);
+            ui::update(23, "Waiting for WebGPU");
+        }
+        if id == 14 {
+            enabled(14, 1);
+            graphics::audio(34, 1, "tone");
+            graphics::play(34);
+            ui::update(24, "Playing test tone");
+        }
+        if id == 15 {
+            enabled(15, 1);
+            system::notification_permission(35);
+        }
+        if id == 16 {
+            graphics::close_media(30);
+            ui::update(20, "Camera stopped");
+            enabled(10, 0);
+            enabled(16, 1);
+        }
+        if id == 17 {
+            graphics::close_media(31);
+            ui::update(21, "Microphone stopped");
+            ui::update(26, "Microphone signal idle");
+            enabled(11, 0);
+            enabled(17, 1);
+        }
+    }
+    if kind == 40 {
+        if id == 30 {
+            ui::update(20, "Camera active. Inspect the preview.");
+            enabled(16, 0);
+        }
+        if id == 31 {
+            ui::update(21, "Microphone active. Speak to check the signal.");
+            graphics::microphone_meter(31);
+            enabled(17, 0);
+        }
+        if id == 33 {
+            graphics::paint_gpu(33, graphics::Blue, 1000, 0, 0);
+            ui::update(23, "Inspect the WebGPU triangle.");
+            system::timer(63, 5000, 0);
+        }
+        if id == 34 {
+            ui::update(24, "Playback started. Did you hear the tone?");
+            system::timer(64, 1600, 0);
+        }
+    }
+    if kind == 47 && id == 31 {
+        if wire::x() > 5 {
+            ui::update(26, "Microphone signal detected");
+        } else {
+            ui::update(26, "Microphone signal low");
+        }
+    }
+    if kind == 50 {
+        if id == 62 { graphics::close_webgl(32); enabled(12, 0); }
+        if id == 63 { graphics::close_webgpu(33); enabled(13, 0); }
+        if id == 64 { graphics::close_media(34); enabled(14, 0); }
+        if id == 65 { system::dismiss(36); enabled(15, 0); }
+    }
+    if kind == 53 && id == 35 {
+        if wire::status() == 0 {
+            system::notify(36, "Memobits hardware notification test");
+            system::timer(65, 5000, 0);
+            ui::update(25, "Notification requested. Check your system notifications.");
+        } else { ui::update(25, "Notification permission denied"); }
+        if wire::status() != 0 { enabled(15, 0); }
+    }
+    if kind == 54 && id == 36 {
+        ui::update(25, "System notification event received");
+    }
+    if kind == 41 {
+        if id == 30 {
+            graphics::close_media(30);
+            ui::update(20, "Camera unavailable or denied");
+            enabled(10, 0);
+        }
+        if id == 31 {
+            graphics::close_media(31);
+            ui::update(21, "Microphone unavailable");
+            enabled(11, 0);
+            enabled(17, 1);
+        }
+        if id == 33 {
+            graphics::close_webgpu(33);
+            ui::update(23, "WebGPU unavailable");
+            enabled(13, 0);
+        }
+        if id == 34 {
+            graphics::close_media(34);
+            ui::update(24, "Playback failed");
+            enabled(14, 0);
+        }
+    }
+    if kind == 3 {
+        if id == 32 { ui::update(22, "WebGL unavailable"); enabled(12, 0); }
+        if id == 35 { ui::update(25, "Notification permission unavailable"); enabled(15, 0); }
+        if id == 36 { ui::update(25, "Notification closed or unavailable"); enabled(15, 0); }
+    }
+    0
+}

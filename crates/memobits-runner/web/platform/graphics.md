@@ -1,5 +1,7 @@
 # Graphics and media
 
+For programmable shaders and compute see the separate [GPU module](gpu.md).
+
 Import `graphics` and grant the specific capabilities needed by the app.
 Canvas 2D requires `canvas`. Image drawing additionally requires
 `canvas.image` and a named same-origin entry in the host's `images` map.
@@ -36,7 +38,7 @@ An in-flight permission prompt cannot be cancelled by the browser. A stream
 obtained after closure is stopped immediately. At most eight asynchronous
 graphics operations may be pending.
 
-The Chromium checks exercise pixel output for Canvas and WebGL, real WebGPU
+The basic [graphics tests](graphics.cjs) exercise pixel output for Canvas and WebGL, real WebGPU
 rendering into an instrumented offscreen texture, local video and silent audio
 playback, fake capture devices, permission denial and cleanup. Headless
 SwiftShader does not reliably present WebGPU canvas pixels, so the GPU
@@ -59,3 +61,61 @@ remain platform dependent.
 
 Canvas image requests reject redirects, abort on release and accept at most
 4 MiB of encoded image data and 4,194,304 decoded pixels.
+
+## Streaming recording
+
+Grant `recording`, `recording.stream` and the relevant capture capabilities. After a capture Ready
+event, call `record_stream_start`. Event `RecordingChunk` (43) contains
+binary bytes, at most 65,536 per event. Its status is a sequence number starting
+at one. Consume or persist the bytes before calling
+`record_stream_ack(id, sequence)`. Only one chunk is outstanding. The host
+pauses the recorder while awaiting acknowledgement and resumes after draining
+queued data. Pausing can introduce gaps in the recording. The host limits
+queued data to 1 MiB and stops after one hour. Overflow or encoder failure
+produces Failed (41). Browser timeslices are advisory, so an oversized
+browser-produced blob can fail the recording.
+
+Call `record_stream_stop` to stop capture encoding. Continue acknowledging
+chunks until `RecordingEnded` (44) arrives. Its status is the last sequence
+number. Use `append_stream_event` to forward a binary event directly into playback or
+use the storage event helper to persist it. Concatenate the chunks in order
+to obtain the WebM recording. Close
+the capture with `close_media` when finished to stop its tracks. Closing
+early discards pending chunks and suppresses callbacks. The existing short
+`record_start` and `record_stop` interface remains available.
+
+## Streaming playback
+
+Grant `media`. Call `open_stream` with `StreamAudio` or `StreamVideo`.
+Ready (40) means a MediaSource and SourceBuffer are open. Audio accepts WebM
+Opus and video accepts WebM VP8/Opus, subject to browser support. Call
+`append_stream` with each binary segment in order, up to 65,536 bytes.
+Wait for `StreamAppended` (45) before the next append. A busy buffer or more
+than 30 seconds of buffered media ahead of playback is rejected with status
+4. Retry after playback advances. Old data more than ten seconds behind
+playback is removed during append. Call `play` to start playback and
+`finish_stream` after the last append completes. Close with `close_media`
+to release the element and object URL. Invalid or unsupported segments can
+fail asynchronously. Playback may require a user gesture.
+
+## Microphone signal
+
+After a microphone capture becomes Ready, `microphone_meter` samples a
+local Web Audio analyser without connecting it to the speakers.
+`MicrophoneLevel` (47) carries a level from 0 to 100 in `wire::x()` every
+500 ms. This is a scaled RMS indicator, not a calibrated sound measurement.
+Call `stop_microphone_meter` or close the capture to release the audio graph.
+
+The browser APIs and their asynchronous behavior are described in the
+[MediaStream Recording specification](https://www.w3.org/TR/mediastream-recording/)
+and [Media Source Extensions recommendation](https://www.w3.org/TR/2016/REC-media-source-20161117/).
+Browser device permissions, supported codecs, secure contexts and available
+adapters remain platform dependent. The [hardware diagnostic app](hardware/README.md)
+provides manual checks for physical devices and graphics.
+
+The standalone Chromium suite `node media.cjs [PLATFORM_DIST]` exercises
+fake-device audio and combined camera/microphone capture, including recording
+for more than ten seconds, chunk acknowledgement, audio and video MediaSource
+playback, denial and resource cleanup. The hardware app's
+`node hardware/test.cjs HARDWARE_DIST` suite checks its built application.
+Physical device quality still requires the manual checks in its README.

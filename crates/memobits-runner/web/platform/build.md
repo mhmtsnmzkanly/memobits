@@ -35,6 +35,16 @@ an explicit namespace and numeric keys. See [services](services.md) and
 needs. The app runs in a persistent Worker. The host checks the artifact
 against its descriptor before execution.
 
+## Streaming and graphics projects
+
+The same builder accepts the [stream](stream-example), [GPU](gpu-example)
+and [hardware](hardware) projects. Copy the project directory before editing.
+The generated policy is public. Keep credentials out of it. Package reviewed
+shader definitions with the GPU application and use the IDs described in
+the [GPU contract](gpu.md). Grant access to each remote service separately.
+A static site does not implement an upload server. See the
+[service protocol](services.md) for the server responsibilities.
+
 ## Offline installation
 
 Set `"pwa": true` in the policy to generate a manifest, icons and a service

@@ -29,3 +29,13 @@ a stuck turn. The broker applies separate capability and resource limits.
 4096 bytes into an owned UTF-8 string, returning Error code 1 for oversized
 input, 2 for binary input or 3 for invalid bytes. Use `event` to forward
 larger payloads without constructing a guest string.
+
+## Multi-event transfers
+
+For [network and file streams](services.md), accept one piece and request
+the next after the destination reports success. For [capture](graphics.md),
+acknowledge data only when the consumer has room. The finite queue is a
+last line of defense. It does not provide flow control by itself. Forwarding
+copies bytes across the wire. Browser fetch, codec and GPU allocations are
+outside Wasm linear memory. Measure both when choosing device budgets.
+See the [Streams Standard](https://streams.spec.whatwg.org/#backpressure).

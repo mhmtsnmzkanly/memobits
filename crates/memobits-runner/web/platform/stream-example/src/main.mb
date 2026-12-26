@@ -1,0 +1,38 @@
+use wire;
+use services;
+use ui;
+
+// One outstanding pull at a time. No chunk is retained by the guest.
+fn main() -> i32 {
+    let kind := wire::kind();
+    let id := wire::id();
+    if kind == 0 {
+        ui::text(1, 0, "Opening stream");
+        services::stream_open(10, 1, 30000);
+    }
+    if kind == 2 {
+        if wire::status() != 0 {
+            ui::update(1, "Stream failed");
+            services::stream_close(10);
+        } else {
+            if id == 10 { services::stream_pull(11, 10, 65536); }
+            if id == 11 {
+                let size := wire::len();
+                if size > 0 {
+                    if wire::byte(0) != 42 || wire::byte(size - 1) != 42 {
+                        ui::update(1, "Invalid stream data");
+                        services::stream_close(10);
+                        return 1;
+                    }
+                }
+                if wire::x() == 1 {
+                    services::stream_close(10);
+                    ui::update(1, "Stream complete");
+                } else {
+                    services::stream_pull(11, 10, 65536);
+                }
+            }
+        }
+    }
+    0
+}

@@ -1,6 +1,6 @@
 # Browser host
 
-To build an application without writing JavaScript, start with the [Web platform](platform/README.md). It ships a separate builder, policy, bounded Worker and runnable notebook. The examples below use the original host interfaces.
+To build an application without writing JavaScript, start with the [Web platform](platform/README.md). It ships a separate builder, policy, bounded Worker and runnable notebook. Use the [hardware app](platform/hardware/README.md) to check device-dependent features. The examples below use the original host interfaces.
 
 For a [browser application](../../../docs/compiler/browser-applications.md) with a button, Canvas 2D, WebGL, fetch and IndexedDB, open `app.html` after building. The [guest](app/src/main.mb) uses the same bytes in page and Worker modes.
 

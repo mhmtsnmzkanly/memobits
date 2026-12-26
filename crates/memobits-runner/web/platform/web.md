@@ -18,4 +18,6 @@ handles, and release consumes the local handle. IDs remain guest-chosen
 and host-side validation still applies to aliases and parent lifetime.
 The raw modules remain available for lower-level operations. Event kinds
 outside the facade's named subset map to Other and can be inspected with
-`wire::kind()`.
+`wire::kind()`. Use the dedicated [services](services.md), [graphics](graphics.md)
+and [gpu](gpu.md) modules for streams, recording and shader operations.
+Match each module's event kind and operation ID before reading bytes.

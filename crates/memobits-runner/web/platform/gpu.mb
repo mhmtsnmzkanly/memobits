@@ -1,0 +1,140 @@
+use wire;
+
+pub type Surface { id: i32 }
+pub type Buffer { id: i32 }
+pub type Texture { id: i32 }
+pub type Sampler { id: i32 }
+pub type Pipeline { id: i32 }
+
+// IDs are supplied by the application and must be unique among live handles.
+pub fn webgl(id: i32, parent: i32, width: i32, height: i32) -> Surface {
+    wire::send(500, id, parent, width, height, 0, 0, "");
+    Surface { id: id }
+}
+
+pub fn webgpu(id: i32, parent: i32, width: i32, height: i32) -> Surface {
+    wire::send(500, id, parent, width, height, 1, 0, "");
+    Surface { id: id }
+}
+
+pub const Vertex: i32 = 0;
+pub const Index16: i32 = 1;
+pub const Index32: i32 = 2;
+pub const Uniform: i32 = 3;
+pub const Storage: i32 = 4;
+
+pub extend Surface {
+    // Restore an existing host handle in a later event invocation.
+    // This does not allocate a resource; the broker validates each operation.
+    pub fn from_id(id: i32) -> Surface { Surface { id: id } }
+    pub fn buffer(borrow self, id: i32, kind: i32, size: i32) -> Buffer {
+        wire::send(501, id, self.id, kind, size, 0, 0, "");
+        Buffer { id: id }
+    }
+    pub fn texture(borrow self, id: i32, width: i32, height: i32) -> Texture {
+        wire::send(503, id, self.id, width, height, 0, 0, "");
+        Texture { id: id }
+    }
+    pub fn sampler(borrow self, id: i32, linear: bool) -> Sampler {
+        var filter := 0;
+        if linear { filter = 1; }
+        wire::send(504, id, self.id, filter, 0, 0, 0, "");
+        Sampler { id: id }
+    }
+    pub fn pipeline(
+        borrow self,
+        id: i32,
+        shader: borrow string,
+        depth: bool,
+        blend: bool,
+    ) -> Pipeline {
+        var flags := 0;
+        if depth { flags = flags + 1; }
+        if blend { flags = flags + 2; }
+        wire::send(505, id, self.id, flags, 0, 0, 0, shader);
+        Pipeline { id: id }
+    }
+    // RGBA from most significant to least significant byte.
+    pub fn clear(borrow self, rgba: i32) { wire::send(512, self.id, rgba, 0, 0, 0, 0, ""); }
+    pub fn flush(borrow self) { wire::send(513, self.id, 0, 0, 0, 0, 0, ""); }
+    pub fn close(self) { wire::send(510, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+fn upload(op: i32, id: i32, a: i32, b: i32, data: borrow List<u8>) {
+    wire::binary_begin(op, id, a, b, 0, 0, 0);
+    var i := 0u32;
+    var word := 0;
+    var factor := 1;
+    var count := 0;
+    loop if i < data.len() {
+        word = word + (data[i] as i32) * factor;
+        count = count + 1;
+        if count == 3 {
+            wire::binary_word(word, count);
+            word = 0;
+            factor = 1;
+            count = 0;
+        } else { factor = factor * 256; }
+        i = i + 1u32;
+    }
+    if count > 0 { wire::binary_word(word, count); }
+    wire::binary_end();
+}
+
+pub extend Buffer {
+    // Restore an existing host handle in a later event invocation.
+    // This does not allocate a resource; the broker validates each operation.
+    pub fn from_id(id: i32) -> Buffer { Buffer { id: id } }
+    pub fn write(borrow self, offset: i32, data: borrow List<u8>) {
+        upload(502, self.id, offset, 0, data);
+    }
+    pub fn read(borrow self, offset: i32, size: i32) {
+        wire::send(509, self.id, offset, size, 0, 0, 0, "");
+    }
+    pub fn close(self) { wire::send(510, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+pub extend Texture {
+    // Restore an existing host handle in a later event invocation.
+    // This does not allocate a resource; the broker validates each operation.
+    pub fn from_id(id: i32) -> Texture { Texture { id: id } }
+    pub fn write(borrow self, width: i32, height: i32, rgba: borrow List<u8>) {
+        upload(511, self.id, width, height, rgba);
+    }
+    pub fn close(self) { wire::send(510, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+pub extend Sampler {
+    // Restore an existing host handle in a later event invocation.
+    // This does not allocate a resource; the broker validates each operation.
+    pub fn from_id(id: i32) -> Sampler { Sampler { id: id } }
+    pub fn close(self) { wire::send(510, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+pub extend Pipeline {
+    // Restore an existing host handle in a later event invocation.
+    // This does not allocate a resource; the broker validates each operation.
+    pub fn from_id(id: i32) -> Pipeline { Pipeline { id: id } }
+    pub fn bind_buffer(borrow self, slot: i32, value: borrow Buffer) {
+        wire::send(506, self.id, slot, value.id, 0, 0, 0, "");
+    }
+    pub fn bind_texture(borrow self, slot: i32, value: borrow Texture) {
+        wire::send(506, self.id, slot, value.id, 0, 0, 0, "");
+    }
+    pub fn bind_sampler(borrow self, slot: i32, value: borrow Sampler) {
+        wire::send(506, self.id, slot, value.id, 0, 0, 0, "");
+    }
+    // Zero means no vertex or index buffer. First is an element offset.
+    pub fn draw(borrow self, vertex: i32, index: i32, count: i32, first: i32, instances: i32) {
+        wire::send(507, self.id, vertex, index, count, first, instances, "");
+    }
+    pub fn dispatch(borrow self, x: i32, y: i32, z: i32) {
+        wire::send(508, self.id, x, y, z, 0, 0, "");
+    }
+    pub fn close(self) { wire::send(510, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+pub const Ready: i32 = 40;
+pub const Failed: i32 = 41;
+pub const Readback: i32 = 60;
+pub const Flushed: i32 = 61;

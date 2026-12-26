@@ -1,0 +1,40 @@
+use gpu;
+use wire;
+use ui;
+
+fn main() -> i32 {
+    let kind := wire::kind();
+    let id := wire::id();
+    if kind == 0 {
+        ui::text(1, 0, "Starting GPU");
+        gpu::webgpu(2, 0, 128, 128);
+    }
+    if kind == gpu::Ready && id == 2 {
+        let surface := gpu::Surface::from_id(2);
+        surface.pipeline(3, "triangle", false, false);
+        surface.pipeline(4, "answer", false, false);
+        surface.buffer(5, gpu::Storage, 4);
+    }
+    if kind == gpu::Ready && id == 3 {
+        let surface := gpu::Surface::from_id(2);
+        let pipeline := gpu::Pipeline::from_id(3);
+        surface.clear(255);
+        pipeline.draw(0, 0, 3, 0, 1);
+    }
+    if kind == gpu::Ready && id == 4 {
+        let pipeline := gpu::Pipeline::from_id(4);
+        let output := gpu::Buffer::from_id(5);
+        pipeline.bind_buffer(0, output.borrow());
+        pipeline.dispatch(1, 1, 1);
+        output.read(0, 4);
+    }
+    if kind == gpu::Readback && id == 5 {
+        if wire::is_binary() && wire::len() == 4 && wire::byte(0) == 42 {
+            ui::update(1, "GPU compute: 42");
+        } else { ui::update(1, "Invalid GPU result"); }
+    }
+    if kind == gpu::Failed || kind == 3 {
+        ui::update(1, "GPU unavailable or denied");
+    }
+    0
+}
