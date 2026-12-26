@@ -64,3 +64,36 @@ messages and frames are capped at 64 KiB. HTTP writes use a 100 ms timeout.
 The loopback unit tests in `sockets.rs` exercise TCP and UDP round trips, exact
 CORS HTTP responses, actual WebSocket client/server handshakes and messages,
 authority denial, wrong-kind handles, and closure cleanup.
+
+## HTTP and streaming
+
+Opcode100 preserves browser arguments `[requestId,methodIndex,endpointId,
+timeoutMs,responseBinary,0]`. Methods are GET, POST, PUT, PATCH, DELETE in that
+order. `network`, an exact `endpoints` URL, matching `origins`, and an entry in
+`httpMethods` are required (GET is the default). Redirects and proxy environment
+variables are disabled. Credentials are never inferred from the process.
+`httpHeaders` may supply trusted headers per endpoint ID, including Authorization;
+guests cannot change them. Framing/routing headers cannot be supplied.
+
+HTTP task responses are limited to 1 MiB, 16 pending tasks, 32 starts per ten
+seconds, and a timeout of 1–30,000 ms. Errors return completion status3; quota
+errors status4. TLS uses normal certificate verification. Optional `tlsRoots`
+is an array of at most four PEM certificates supplied by the trusted policy;
+it adds roots without disabling hostname or chain verification.
+
+Streaming additionally requires `streams`:
+
+- 120: `[id,endpoint,timeoutMs,0,0,0]` opens a GET response; completion x=id.
+- 121: `[requestId,streamId,maxBytes,0,0,0]` pulls 1–65,536 bytes; x=1 means EOF.
+- 122: `[streamId,0,0,0,0,0]` closes/aborts the stream without a completion event.
+- 124: `[requestId,endpoint,chunkIndex,0,0,0]` POSTs a binary chunk with the
+  `X-Memobits-Chunk` header. The endpoint must explicitly allow POST.
+- 1290: `[requestId,targetRequestOrStreamId,0,0,0,0]` cancels an HTTP operation;
+  its own completion reports success. This opcode is native-only.
+
+Stream reads have a ten-second timeout, and each stream has a 64 MiB cumulative
+limit. One pull per stream may be outstanding. Cancellation aborts and joins
+matching tasks before releasing the handle for reuse. Completion publication is
+synchronized with request-ID release. Shutdown aborts all tasks, drops responses,
+and shuts the async runtime down with a 200 ms bound. Queue backpressure waits
+asynchronously and remains cancellable.
