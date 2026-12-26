@@ -3,12 +3,14 @@
 mod check;
 mod diagnostics;
 mod liveness;
+#[cfg(test)]
+mod metrics;
 mod place;
 mod provenance;
 
 use check::{check_instruction, check_terminator};
 use diagnostics::{diagnostic, Explain, Pending};
-use liveness::{is_reference, liveness, reachable};
+use liveness::{block_liveness, is_reference, liveness, reachable};
 use memobits_diagnostics::{Diagnostic, Span};
 use memobits_ir::{Function, InstructionKind, Program};
 use provenance::{
@@ -95,13 +97,25 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
         if !reachable[block_index] {
             continue;
         }
+        let boundaries = block_liveness(function, &liveness, block_index);
+        #[cfg(test)]
+        metrics::record(|m| {
+            m.live_slots += boundaries
+                .iter()
+                .map(|boundary| boundary.iter().filter(|live| **live).count())
+                .sum::<usize>();
+        });
+        #[cfg(test)]
+        metrics::record(|m| m.cloned_state_entries += inputs[block_index].len());
         let mut state = inputs[block_index].clone();
+        let mut before = if block.instructions.is_empty() {
+            HashMap::new()
+        } else {
+            active_loans(&state, &boundaries[0], &infos)
+        };
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
-            let before = active_loans(
-                &state,
-                &liveness.before[block_index][instruction_index],
-                &infos,
-            );
+            #[cfg(test)]
+            metrics::record(|m| m.cloned_state_entries += state.len());
             let mut after_state = state.clone();
             transfer_provenance(
                 program,
@@ -111,11 +125,7 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
                 None,
                 &consts,
             );
-            let after = active_loans(
-                &after_state,
-                &liveness.after[block_index][instruction_index],
-                &infos,
-            );
+            let after = active_loans(&after_state, &boundaries[instruction_index + 1], &infos);
             let first = diagnostics.len();
             check_instruction(
                 program,
@@ -132,6 +142,8 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
             explain.attach(&mut diagnostics[first..], block_index, instruction_index);
             // Conflict diagnostics need the incoming state until this point.
             state = after_state;
+            // The next instruction has the same state and liveness boundary.
+            before = after;
         }
         let first = diagnostics.len();
         check_terminator(
@@ -139,7 +151,7 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
             function,
             block,
             &state,
-            &liveness.terminator[block_index],
+            &boundaries[block.instructions.len()],
             &infos,
             &mut diagnostics,
         );
@@ -174,6 +186,88 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::place::{steps_may_overlap, Step};
+    use memobits_diagnostics::{SourceId, Span};
+    use memobits_ir::*;
+
+    #[test]
+    fn adjacent_boundaries_and_test_counts() {
+        let span = Span {
+            source: SourceId(0),
+            start: 0,
+            end: 1,
+        };
+        let ty = Type::Primitive(Primitive::I32);
+        let operand = |source| Operand {
+            source,
+            mode: UseMode::Read,
+            span: Some(span),
+        };
+        let function = Function {
+            path: CanonicalFunction {
+                package: "test".into(),
+                module: vec!["main".into()],
+                name: "boundaries".into(),
+            },
+            span,
+            signature: Signature {
+                parameters: vec![ParameterType {
+                    access: Access::Owned,
+                    ty: ty.clone(),
+                }],
+                result: Box::new(Type::Primitive(Primitive::Unit)),
+                borrowed_result_source: None,
+            },
+            parameter_locals: vec![LocalId(0)],
+            locals: vec![Local {
+                name: "x".into(),
+                ty: ty.clone(),
+                mutable: false,
+                kind: LocalKind::Ordinary,
+                span,
+            }],
+            values: vec![ty.clone(), ty],
+            blocks: vec![Block {
+                parameters: vec![],
+                instructions: vec![
+                    Instruction {
+                        span: Some(span),
+                        output: Some(ValueId(0)),
+                        kind: InstructionKind::Copy {
+                            source: operand(Source::Local(LocalId(0))),
+                        },
+                    },
+                    Instruction {
+                        span: Some(span),
+                        output: Some(ValueId(1)),
+                        kind: InstructionKind::Copy {
+                            source: operand(Source::Value(ValueId(0))),
+                        },
+                    },
+                ],
+                terminator: Terminator {
+                    span: None,
+                    kind: TerminatorKind::Return(None),
+                },
+            }],
+            entry: BlockId(0),
+        };
+        let reachable = super::reachable(&function);
+        let liveness = super::liveness(&function, &reachable);
+        let boundaries = super::block_liveness(&function, &liveness, 0);
+        assert_eq!(boundaries[0], [true, false, false]);
+        assert_eq!(boundaries[1], [false, true, false]);
+        assert_eq!(boundaries[2], [false, false, false]);
+        assert_eq!(boundaries.len(), function.blocks[0].instructions.len() + 1);
+
+        super::metrics::take();
+        assert!(super::check_function(&Program::default(), &function).is_empty());
+        let counts = super::metrics::take();
+        assert_eq!(counts.live_slots, 2);
+        assert_eq!(counts.convergence_rounds, 1);
+        assert!(counts.cloned_state_entries > 0);
+        // One initial boundary, two post-instruction boundaries and the terminator.
+        assert_eq!(counts.active_scan_slots, 12);
+    }
 
     #[test]
     fn variant_steps_overlap_across_variants_but_not_across_fields() {

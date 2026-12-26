@@ -98,3 +98,19 @@ nonconsuming handle duplication reports BE002. Relocation is rejected while
 conflicting descendant loans remain live. Store through a local share handle
 requires a mutable binding; incoming share parameters retain write permission
 without `var`. Scalar Load instructions produce snapshots, not memory views.
+
+## Loan dataflow
+
+The checker computes liveness to a fixed point over reachable blocks.
+It materializes the current block's instruction boundaries during replay.
+A block with N instructions has N + 1 boundaries. The last boundary includes
+terminator operands even in an empty block. The next instruction uses the
+preceding instruction's outgoing active loans while the older provenance
+remains available for the current diagnostic.
+
+Each edge reads all arguments from the unchanged predecessor. Validated
+block parameters have distinct destinations and can arrive in any slot
+order. A join only adds roots, loans and ownership facts. First delivery
+or growth in any of those sets requires another pass. The checker still
+compares loan metadata between passes. These invariants also apply to
+self-edges and to first delivery of an empty state.

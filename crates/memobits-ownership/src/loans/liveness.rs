@@ -1,14 +1,12 @@
 use memobits_ir::{
     Access, Block, Edge, Function, Instruction, InstructionKind, LocalId, Operand, Program, Source,
-    TerminatorKind, Type, TypeDefKind, ValueId,
+    Type, TypeDefKind, ValueId,
 };
 use std::collections::{BTreeSet, VecDeque};
 
 #[derive(Clone, Default)]
 pub(super) struct Liveness {
-    pub(super) before: Vec<Vec<Vec<bool>>>,
-    pub(super) after: Vec<Vec<Vec<bool>>>,
-    pub(super) terminator: Vec<Vec<bool>>,
+    outs: Vec<Vec<bool>>,
 }
 
 pub(super) fn reachable(function: &Function) -> Vec<bool> {
@@ -178,38 +176,10 @@ fn map_edge_liveness(function: &Function, edge: &Edge, entry_live: &[Vec<bool>])
 }
 
 fn compute_block_entry(function: &Function, block: &Block, mut live: Vec<bool>) -> Vec<bool> {
-    match &block.terminator.kind {
-        TerminatorKind::Goto(edge) => {
-            for argument in &edge.arguments {
-                mark_operand(&mut live, function, argument);
-            }
-        }
-        TerminatorKind::Branch {
-            condition,
-            then_edge,
-            else_edge,
-        } => {
-            mark_operand(&mut live, function, condition);
-            for argument in then_edge.arguments.iter().chain(&else_edge.arguments) {
-                mark_operand(&mut live, function, argument);
-            }
-        }
-        TerminatorKind::Switch {
-            tag,
-            targets,
-            default,
-            ..
-        } => {
-            mark_operand(&mut live, function, tag);
-            for edge in targets.iter().map(|(_, edge)| edge).chain(default) {
-                for argument in &edge.arguments {
-                    mark_operand(&mut live, function, argument);
-                }
-            }
-        }
-        TerminatorKind::Return(Some(value)) => mark_operand(&mut live, function, value),
-        TerminatorKind::Return(None) | TerminatorKind::Unreachable => {}
-    }
+    block
+        .terminator
+        .kind
+        .for_each_operand(|operand| mark_operand(&mut live, function, operand));
     for instruction in block.instructions.iter().rev() {
         kill_instruction_def(function, instruction, &mut live);
         mark_instruction_uses(&mut live, function, &instruction.kind);
@@ -244,78 +214,32 @@ pub(super) fn liveness(function: &Function, reachable: &[bool]) -> Liveness {
         }
     }
 
-    let mut before = vec![Vec::new(); function.blocks.len()];
-    let mut after = vec![Vec::new(); function.blocks.len()];
-    let mut terminator = vec![vec![false; slots]; function.blocks.len()];
-    for (index, block) in function.blocks.iter().enumerate() {
-        before[index] = vec![vec![false; slots]; block.instructions.len()];
-        after[index] = vec![vec![false; slots]; block.instructions.len()];
-        if !reachable[index] {
-            continue;
-        }
-        let mut live = outs[index].clone();
-        let mut term_live = vec![false; slots];
-        for edge in block.terminator.kind.edges() {
-            union_bits(&mut term_live, &map_edge_liveness(function, edge, &entries));
-        }
-        match &block.terminator.kind {
-            TerminatorKind::Goto(edge) => {
-                for argument in &edge.arguments {
-                    mark_operand(&mut term_live, function, argument);
-                }
-                for argument in &edge.arguments {
-                    mark_operand(&mut live, function, argument);
-                }
-            }
-            TerminatorKind::Branch {
-                condition,
-                then_edge,
-                else_edge,
-            } => {
-                mark_operand(&mut term_live, function, condition);
-                for argument in then_edge.arguments.iter().chain(&else_edge.arguments) {
-                    mark_operand(&mut term_live, function, argument);
-                }
-                mark_operand(&mut live, function, condition);
-                for argument in then_edge.arguments.iter().chain(&else_edge.arguments) {
-                    mark_operand(&mut live, function, argument);
-                }
-            }
-            TerminatorKind::Switch {
-                tag,
-                targets,
-                default,
-                ..
-            } => {
-                mark_operand(&mut term_live, function, tag);
-                mark_operand(&mut live, function, tag);
-                for edge in targets.iter().map(|(_, edge)| edge).chain(default) {
-                    for argument in &edge.arguments {
-                        mark_operand(&mut term_live, function, argument);
-                        mark_operand(&mut live, function, argument);
-                    }
-                }
-            }
-            TerminatorKind::Return(Some(value)) => {
-                mark_operand(&mut term_live, function, value);
-                mark_operand(&mut live, function, value)
-            }
-            TerminatorKind::Return(None) | TerminatorKind::Unreachable => {}
-        }
-        terminator[index] = term_live;
-        for instruction_index in (0..block.instructions.len()).rev() {
-            let instruction = &block.instructions[instruction_index];
-            after[index][instruction_index] = live.clone();
-            kill_instruction_def(function, instruction, &mut live);
-            mark_instruction_uses(&mut live, function, &instruction.kind);
-            before[index][instruction_index] = live.clone();
-        }
+    Liveness { outs }
+}
+
+/// Materialize only the current block. Boundary i is before instruction i
+/// and after instruction i - 1. The final boundary includes terminator uses.
+pub(super) fn block_liveness(
+    function: &Function,
+    liveness: &Liveness,
+    index: usize,
+) -> Vec<Vec<bool>> {
+    let block = &function.blocks[index];
+    // The fixed-point out set is the union of the mapped successor entries.
+    let mut live = liveness.outs[index].clone();
+    block
+        .terminator
+        .kind
+        .for_each_operand(|operand| mark_operand(&mut live, function, operand));
+    let mut boundaries = vec![Vec::new(); block.instructions.len() + 1];
+    boundaries[block.instructions.len()] = live.clone();
+    for instruction_index in (0..block.instructions.len()).rev() {
+        let instruction = &block.instructions[instruction_index];
+        kill_instruction_def(function, instruction, &mut live);
+        mark_instruction_uses(&mut live, function, &instruction.kind);
+        boundaries[instruction_index] = live.clone();
     }
-    Liveness {
-        before,
-        after,
-        terminator,
-    }
+    boundaries
 }
 
 pub(super) fn union_bits(target: &mut [bool], source: &[bool]) -> bool {

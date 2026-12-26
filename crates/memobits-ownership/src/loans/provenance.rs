@@ -236,6 +236,16 @@ fn merge_info(infos: &mut HashMap<LoanKey, LoanInfo>, key: LoanKey, info: LoanIn
     }
 }
 
+fn join_provenance(target: &mut Provenance, incoming: &Provenance) -> bool {
+    // Joins only add members. An unchanged length therefore means the
+    // corresponding set is unchanged.
+    let lengths = (target.roots.len(), target.loans.len(), target.own.len());
+    target.roots.extend(incoming.roots.iter().cloned());
+    target.loans.extend(incoming.loans.iter().copied());
+    target.own.extend(incoming.own.iter().copied());
+    lengths != (target.roots.len(), target.loans.len(), target.own.len())
+}
+
 pub(super) fn transfer_provenance(
     program: &Program,
     function: &Function,
@@ -459,13 +469,16 @@ pub(super) fn provenance(
     let mut delivered = vec![false; function.blocks.len()];
     delivered[function.entry.0 as usize] = true;
     loop {
-        let previous_inputs = inputs.clone();
+        #[cfg(test)]
+        super::metrics::record(|m| m.convergence_rounds += 1);
+        let mut changed = false;
         let previous_infos = infos.clone();
-        let previous_delivered = delivered.clone();
         for (block_index, block) in function.blocks.iter().enumerate() {
             if !reachable[block_index] || !delivered[block_index] {
                 continue;
             }
+            #[cfg(test)]
+            super::metrics::record(|m| m.cloned_state_entries += inputs[block_index].len());
             let mut state = inputs[block_index].clone();
             for instruction in &block.instructions {
                 transfer_provenance(
@@ -481,28 +494,43 @@ pub(super) fn provenance(
                 let Some(target) = function.blocks.get(edge.target.0 as usize) else {
                     continue;
                 };
-                let mut edge_state = state.clone();
-                for (argument, parameter) in edge.arguments.iter().zip(&target.parameters) {
-                    let index = function.locals.len() + parameter.0 as usize;
-                    edge_state[index] = if is_reference(&function.values[parameter.0 as usize])
-                        || is_function(&function.values[parameter.0 as usize])
-                        || is_borrow_option(program, &function.values[parameter.0 as usize])
-                    {
-                        operand_provenance(function, &state, argument)
-                    } else {
-                        Provenance::default()
-                    };
-                }
-                delivered[edge.target.0 as usize] = true;
+                // Edge arguments are read simultaneously from the predecessor
+                // state, even when an argument names a target parameter.
+                let mut replacements: Vec<_> = edge
+                    .arguments
+                    .iter()
+                    .zip(&target.parameters)
+                    .map(|(argument, parameter)| {
+                        let ty = &function.values[parameter.0 as usize];
+                        let source =
+                            if is_reference(ty) || is_function(ty) || is_borrow_option(program, ty)
+                            {
+                                slot(argument.source, function)
+                            } else {
+                                None
+                            };
+                        (function.locals.len() + parameter.0 as usize, source)
+                    })
+                    .collect();
+                replacements.sort_unstable_by_key(|(index, _)| *index);
+                let mut replacements = replacements.into_iter().peekable();
+                let empty = Provenance::default();
+                let target_index = edge.target.0 as usize;
+                changed |= !delivered[target_index];
+                delivered[target_index] = true;
                 let target_state = &mut inputs[edge.target.0 as usize];
-                for (target, incoming) in target_state.iter_mut().zip(edge_state) {
-                    target.roots.extend(incoming.roots);
-                    target.loans.extend(incoming.loans);
-                    target.own.extend(incoming.own);
+                for (index, (target, incoming)) in target_state.iter_mut().zip(&state).enumerate() {
+                    let incoming = if replacements.peek().is_some_and(|(slot, _)| *slot == index) {
+                        let (_, source) = replacements.next().expect("peeked replacement");
+                        source.and_then(|slot| state.get(slot)).unwrap_or(&empty)
+                    } else {
+                        incoming
+                    };
+                    changed |= join_provenance(target, incoming);
                 }
             }
         }
-        if inputs == previous_inputs && infos == previous_infos && delivered == previous_delivered {
+        if !changed && infos == previous_infos {
             break;
         }
     }
@@ -514,6 +542,8 @@ pub(super) fn active_loans(
     live: &[bool],
     infos: &HashMap<LoanKey, LoanInfo>,
 ) -> HashMap<LoanKey, LoanInfo> {
+    #[cfg(test)]
+    super::metrics::record(|m| m.active_scan_slots += state.len());
     let mut active = HashMap::new();
     let mut queue = VecDeque::new();
     let mut direct = BTreeSet::new();
@@ -535,4 +565,132 @@ pub(super) fn active_loans(
         }
     }
     active
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memobits_diagnostics::{SourceId, Span};
+    use memobits_ir::*;
+
+    #[test]
+    fn joins_report_each_independent_set_change() {
+        let mut target = Provenance::default();
+        let mut incoming = Provenance::default();
+        incoming.roots.insert(Place::whole(Root::Local(1)));
+        assert!(join_provenance(&mut target, &incoming));
+        assert!(!join_provenance(&mut target, &incoming));
+
+        incoming.loans.insert(LoanKey::Site(2));
+        assert!(join_provenance(&mut target, &incoming));
+        incoming.own.insert(LoanKey::Site(2));
+        assert!(join_provenance(&mut target, &incoming));
+        assert!(!join_provenance(&mut target, &incoming));
+        assert_eq!(target, incoming);
+    }
+
+    #[test]
+    fn self_edge_arguments_use_the_same_predecessor_state() {
+        let span = Span {
+            source: SourceId(0),
+            start: 0,
+            end: 1,
+        };
+        let ty = Type::Primitive(Primitive::I32);
+        let reference = Type::Reference {
+            access: Access::Borrow,
+            inner: Box::new(ty.clone()),
+        };
+        let operand = |source, mode| Operand {
+            source,
+            mode,
+            span: Some(span),
+        };
+        let function = Function {
+            path: CanonicalFunction {
+                package: "test".into(),
+                module: vec!["main".into()],
+                name: "swap".into(),
+            },
+            span,
+            signature: Signature {
+                parameters: vec![
+                    ParameterType {
+                        access: Access::Owned,
+                        ty: ty.clone(),
+                    },
+                    ParameterType {
+                        access: Access::Owned,
+                        ty: ty.clone(),
+                    },
+                ],
+                result: Box::new(Type::Primitive(Primitive::Unit)),
+                borrowed_result_source: None,
+            },
+            parameter_locals: vec![LocalId(0), LocalId(1)],
+            locals: ["a", "b"]
+                .into_iter()
+                .map(|name| Local {
+                    name: name.into(),
+                    ty: ty.clone(),
+                    mutable: false,
+                    kind: LocalKind::Ordinary,
+                    span,
+                })
+                .collect(),
+            values: vec![reference; 4],
+            blocks: vec![
+                Block {
+                    parameters: vec![],
+                    instructions: (0..2)
+                        .map(|i| Instruction {
+                            span: Some(span),
+                            output: Some(ValueId(i)),
+                            kind: InstructionKind::Borrow {
+                                loan: LoanId(i),
+                                owner: operand(Source::Local(LocalId(i)), UseMode::Borrow),
+                                access: Access::Borrow,
+                            },
+                        })
+                        .collect(),
+                    terminator: Terminator {
+                        span: Some(span),
+                        kind: TerminatorKind::Goto(Edge {
+                            target: BlockId(1),
+                            arguments: (0..2)
+                                .map(|i| operand(Source::Value(ValueId(i)), UseMode::Consume))
+                                .collect(),
+                        }),
+                    },
+                },
+                Block {
+                    parameters: vec![ValueId(3), ValueId(2)],
+                    instructions: vec![],
+                    terminator: Terminator {
+                        span: Some(span),
+                        kind: TerminatorKind::Goto(Edge {
+                            target: BlockId(1),
+                            arguments: [2, 3]
+                                .into_iter()
+                                .map(|i| operand(Source::Value(ValueId(i)), UseMode::Consume))
+                                .collect(),
+                        }),
+                    },
+                },
+            ],
+            entry: BlockId(0),
+        };
+        let reachable = super::super::liveness::reachable(&function);
+        let (inputs, _) = provenance(&Program::default(), &function, &reachable);
+        let expected = BTreeSet::from([Place::whole(Root::Local(0)), Place::whole(Root::Local(1))]);
+        // The entry supplies distinct roots. The self-edge swaps them, so
+        // both parameters acquire both roots at the fixed point.
+        assert_eq!(inputs[1][4].roots, expected);
+        assert_eq!(inputs[1][5].roots, expected);
+
+        let live = super::super::liveness::liveness(&function, &reachable);
+        let boundaries = super::super::liveness::block_liveness(&function, &live, 1);
+        assert_eq!(boundaries.len(), 1);
+        assert!(boundaries[0][4] && boundaries[0][5]);
+    }
 }
