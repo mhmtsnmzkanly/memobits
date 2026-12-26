@@ -119,7 +119,7 @@ if current == 10 || current == 13 {
 | --- | --- | --- |
 | [HashMap](https://doc.rust-lang.org/std/collections/struct.HashMap.html) and its entry API | IntMap scans u32 keys; scoped callbacks read or update a hit. Insertion can return the refused value. | Measure larger key sets before considering hashed storage. It adds hashing, memory and deterministic behavior requirements. |
 | [BTreeMap](https://doc.rust-lang.org/std/collections/struct.BTreeMap.html) | Maps visit in insertion order. Ordered lookup and range queries are not provided by IntMap. | Consider a separate library if sorted traversal or range queries recur. Tree nodes add allocation and implementation costs. |
-| [VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html) | Queue preserves FIFO order using a List and shifts on removal. | Measurements support retaining List storage for now. See [Queue measurements](queue-measurements.md) for costs and representation tradeoffs. |
+| [VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html) | Queue preserves FIFO order using a List and shifts on removal. | The ring and two-stack prototypes were measured against Core. See [Queue measurements](queue-measurements.md) for costs, fixed-heap fit and the decision to retain Core's implementation. |
 | [str](https://doc.rust-lang.org/core/primitive.str.html) | Byte access, UTF-8 views and validation support the bounded parser. The checked view writes error offsets into a shared record. | Measure validation cost for larger inputs. |
 | Rust mutable references and map entry handles | Scoped callbacks keep access within a call. They do not expose a persistent entry handle. | Prefer the existing scoped contract for current workloads. Persistent handles would need separate lifetime and mutation rules. |
 
@@ -146,8 +146,8 @@ same instance. Source and Component builds are separate artifacts.
 
 | Core artifact | SHA-256 |
 | --- | --- |
-| Stock ledger | `a7d1d79098d13b8d91f9a4b3da1562e0fc133b19c432bf1d2d145347cad2e667` |
-| Event replay | `0d7a8ae5e1d0dec5dbc767f01dc0aba8f72083e9405e86f8c4674a1c87cb691e` |
+| Stock ledger | `d1a27156d1feeede32c1ca5604cf05e69b86e3001fe3542f8f4983b58b2db661` |
+| Event replay | `3917889bc22bb4ba4435ef5750f3193dd363ae3cdc2f71d7ce60a4d90c4921e0` |
 | Sensor reading parser | `ccd74ef1de4dd307321aaa8bdc52ffee360b280bd014c1dd25b0d5cbacb14445` |
 
 From the repository root, build the default CLI and descriptor tool with

@@ -1,88 +1,179 @@
 # Queue measurements
 
-The Core Queue currently stores a List and removes index zero. The Wasm
-backend copies the remaining tail on each dequeue. The cost grows with
-queue depth and element width. The existing implementation is retained.
+The existing Core Queue stores a List and removes index zero. Each removal
+shifts the remaining elements. The generic prototypes exercise two alternatives
+with the same element types and FIFO checks.
 
-## Method
+- The [ring](../../benchmarks/queue-ring.mb) stores optional slots and tracks
+  the head and count. It reuses slots across cycles. Growth normalizes the
+  wrapped storage and initializes new slots. Optional values and ownership
+  operations affect the layout and cost.
+- The [two stacks](../../benchmarks/queue-stacks.mb) append to an incoming
+  List and reverse it into an outgoing List when the latter is empty.
+  Geometric reservation provides amortized growth. A constrained allocator
+  can force use of spare outgoing storage, which requires moving elements.
+  The usual amortized argument assumes successful geometric growth and
+  excludes this fallback. Individual transfers can take linear time.
+- [Rust's VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html)
+  uses a growable ring buffer. [Cornell's amortized analysis notes](https://www.cs.cornell.edu/courses/cs3110/2012sp/recitations/rec21.html)
+  explain geometric growth and the distinction between amortized and
+  individual operation costs.
 
-Run `node benchmarks/queue.mjs /path/to/mb`. The script builds stripped
-Core modules using the supplied compiler and executes them in Node's
-WebAssembly engine (Node v20.20.2). Each guest verifies FIFO values and returns 42 on
-success. Each instance receives ten warm-up calls, followed by eleven
-samples of ten calls each. The table reports the median milliseconds per
-call. Setup and cleanup are included. Fixed runs use eight heap pages.
-Growable runs use the default growable allocator. Times depend on the
-machine and engine.
+## Reproduction
 
-The alternating workload keeps the queue at its initial depth for 2,048
-dequeue/enqueue pairs. The full drain fills a queue and checks every dequeued value in order.
-The prefilled ring proxy uses a List of u32 with
-indexed replacement and a rotating head. It represents an idealized
-fixed-depth ring, without general Queue growth, ownership transfer,
-reserve, shrink, or visiting. The event burst uses three-field records and
-repeatedly fills and drains three entries, matching the pending limit in
-[Event Replay](../../examples/apps/event-replay/src/main.mb).
+Run from the repository root with two built compiler executables. Use the
+baseline at e2d7a246 and the candidate built from the checkout being tested.
 
-## Baseline
+```sh
+node benchmarks/queue-compare.mjs /absolute/path/to/baseline/mb /absolute/path/to/candidate/mb > queue-results.jsonl
+python3 benchmarks/queue-fit.py /absolute/path/to/baseline/mb
+python3 benchmarks/queue-prototype-fit.py /absolute/path/to/candidate/mb
+node benchmarks/list-growth.mjs /absolute/path/to/baseline/mb
+node benchmarks/list-growth.mjs /absolute/path/to/candidate/mb
+```
 
-The following measurements use the compiler at af1d7d97.
+The benchmark builds real Core Wasm using identical workloads for each
+variant. It tests fixed and growable allocation, sizes 3, 128, 1024 and
+8192, and u32, 32-byte records and allocated strings. Cycles perform 32768
+dequeue/enqueue pairs after filling the queue. Bursts repeatedly fill and
+drain it. Drain measures a single fill and drain. Every removed value is
+checked in FIFO order. Strings include construction and verification costs.
+The separate fit check holds a 20000-element queue, an IntSet and two Lists
+live and exercises fill and drain. It also checks refusal and FIFO under a
+one-page fixed heap.
 
-| Depth | Fixed Queue | Fixed ring proxy | Growable Queue | Growable ring proxy | Fixed drain | Growable drain |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.0646 | 0.0171 | 0.1253 | 0.0095 | 0.0002 | 0.0001 |
-| 3 | 0.0766 | 0.0146 | 0.0765 | 0.0123 | 0.0002 | 0.0003 |
-| 8 | 0.0677 | 0.0092 | 0.0736 | 0.0192 | 0.0008 | 0.0007 |
-| 32 | 0.0735 | 0.0104 | 0.0696 | 0.0135 | 0.0011 | 0.0027 |
-| 128 | 0.0767 | 0.0100 | 0.0719 | 0.0118 | 0.0060 | 0.0055 |
-| 512 | 0.0898 | 0.0119 | 0.0880 | 0.0148 | 0.0137 | 0.0140 |
-| 1024 | 0.1219 | 0.0256 | 0.1343 | 0.0151 | 0.0385 | 0.0347 |
-| 4096 | 0.2221 | 0.0269 | 0.2212 | 0.0271 | 0.2308 | 0.2366 |
-| 8192 | 0.3682 | 0.0397 | 0.3693 | 0.0435 | 0.6722 | 0.6981 |
+Timing uses pristine Wasm, five warmup calls and the median of eleven calls.
+Each call uses a fresh instance, with instantiation outside the timer.
+The runner reports guest execution time, including setup and cleanup.
+It uses Node's WebAssembly engine. Timings vary with JIT decisions, machine
+load and allocator state. Fixed runs reserve 512 heap pages in addition to
+stack and other static memory. Reported pages are total linear memory pages
+of a separate instrumented instance after execution.
 
-The event burst takes 0.4305 ms fixed and 0.4250 ms
-growable per call for 2,048 batches.
+A separate instance instruments the guest allocator reservation helper.
+Counters report calls and requested payload bytes, including string
+construction, verification, and growth. They exclude allocator headers,
+rounding, reuse and any in-place extensions that bypass the helper.
+A known List<u32> allocation checks the counter at startup. The helper
+signature is tied to the current Wasm emitter and the script fails if it
+cannot identify it. Compare successful runs only. Errors are emitted
+explicitly for each failed case.
 
-## Fixed heap fit
+## Results
 
-Run `python3 benchmarks/queue-fit.py /path/to/mb`. The script tries
-explicit fixed heap sizes from one page upward with a 4,096-byte stack.
-It uses the 20,000-element Queue, IntSet and two List constructors from
-the fixed-heap capacity test. The comparison substitutes a
-`List<u32?>` for the Queue, representing vacant ring slots.
+The baseline is e2d7a246. The final candidate executable and prototype source hashes were
 
-The Queue fits in **5 heap pages**, while the optional-slot surrogate
-requires **7 heap pages**. Both programs verify all four capacities.
-The original automatic sizing test reports six total memory pages,
-including the stack page.
+- `mb-base` `2ca724d35f252567a4c9bbb58db11e8bb54e0f255ce450337691a08c046e2a4b`
+- `mb-final` `80915c75ff43067018341e9205c262a43f8072f77aaf3121c853b00240e98088`
+- `queue-ring.mb` `41056e4b4cb5f825764ed47cf8de7aea47a9ca7ec126d0b203439f87194af032`
+- `queue-stacks.mb` `765861be7b1ca2a2013fb832fbdb66fb9aa59796773137b0127987acd84cc284`
 
+All 288 combinations passed FIFO checks. The environment was AMD Ryzen 9 9950X 16-Core Processor, Linux x86-64, Node v20.20.2. The compiler builds are debug executables. Node executes stripped Core Wasm using its native WebAssembly engine. The JSONL includes raw sorted samples, minimum, maximum, median and artifact size.
+
+Growable cycle medians in milliseconds follow. Core refers to the candidate compiler.
+
+| Element | Depth | Core | Ring | Stacks |
+| --- | ---: | ---: | ---: | ---: |
+| u32 | 3 | 0.702 | 0.818 | 1.496 |
+| u32 | 128 | 0.685 | 0.811 | 2.614 |
+| u32 | 1024 | 1.341 | 0.834 | 1.513 |
+| u32 | 8192 | 5.472 | 1.217 | 2.765 |
+| wide | 3 | 1.907 | 1.847 | 2.602 |
+| wide | 128 | 2.715 | 1.745 | 2.394 |
+| wide | 1024 | 6.147 | 1.933 | 2.553 |
+| wide | 8192 | 59.973 | 2.549 | 3.263 |
+| string | 3 | 4.784 | 4.701 | 5.466 |
+| string | 128 | 5.117 | 4.549 | 5.626 |
+| string | 1024 | 6.352 | 4.753 | 5.620 |
+| string | 8192 | 27.439 | 6.012 | 7.051 |
+
+Allocation counters and total linear memory pages for 8192-deep growable cycles follow.
+
+| Element | Variant | Calls | Requested bytes | Pages |
+| --- | --- | ---: | ---: | ---: |
+| u32 | core-candidate | 11 | 84104 | 18 |
+| u32 | ring | 14 | 131064 | 19 |
+| u32 | stacks | 21 | 168120 | 19 |
+| wide | core-candidate | 11 | 509504 | 24 |
+| wide | ring | 14 | 655320 | 27 |
+| wide | stacks | 20 | 887104 | 28 |
+| string | core-candidate | 81931 | 1125332 | 23 |
+| string | ring | 81934 | 1141028 | 23 |
+| string | stacks | 81943 | 1321892 | 26 |
+
+The 20000-element fit requires 5, 7 and 5 fixed heap pages for Core, ring
+and stacks respectively. Automatic sizing passed for Core and stacks.
+The ring exhausted its automatically sized heap because its indirect
+allocation is outside the estimator's current coverage. All three passed
+the one-page refusal test. The old optional-slot List surrogate also
+required 7 pages. The old `queue.mjs` rotating u32 List proxy does not
+implement a generic queue and provides no evidence of owned-value performance.
+
+## List growth
+
+The direct [List benchmark](../../benchmarks/list-growth.mjs) fills and
+checks 4096 wide records. Values below are median milliseconds, reservation
+calls, requested payload bytes and total pages. A refusal ends the fixed
+baseline try_push run early, so its timing covers less work.
+
+| Compiler | Allocator | Method | Status | ms | Calls | Bytes | Pages |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | fixed | push | 42 | 0.207 | 10 | 246912 | 145 |
+| Baseline | fixed | try_push | -1 | 3.824 | 159 | 8388480 | 145 |
+| Baseline | growable | push | 42 | 0.202 | 10 | 246912 | 20 |
+| Baseline | growable | try_push | 42 | 629.867 | 2088 | 201720576 | 3096 |
+| Candidate | fixed | push | 42 | 0.202 | 10 | 246912 | 145 |
+| Candidate | fixed | try_push | 42 | 0.406 | 41 | 426784 | 145 |
+| Candidate | growable | push | 42 | 0.192 | 10 | 246912 | 20 |
+| Candidate | growable | try_push | 42 | 0.441 | 42 | 525056 | 26 |
+
+The candidate extends eligible large allocations only when they are at the
+heap tail and the requested extent fits within already committed memory.
+Non-tail allocations retain exact-growth churn. The stripped growable
+try_push artifact increased from 2706 to 2805 bytes, an increase of 99 bytes.
+The push artifact remained 2273 bytes.
+The reservation counter excludes those extensions, so its byte count
+cannot be interpreted as total bytes moved. List growth changes can benefit
+maps and sets that use Lists as well.
 
 ## Decision
 
-Keep the existing Queue representation for now. A general ring would
-need a way to move an owned value out of a slot while retaining the
-allocation. Representing vacant slots as `T?` increases the stride of
-primitive elements and breaks the existing fixed-heap capacity fit.
-A ring backed by raw storage could avoid that cost, but would require
-new allocation and cleanup support, including wrapped growth and
-fallible reservation. The prefilled proxy does not establish the
-performance of such an implementation.
+Keep the current public Queue. Both prototypes improve large-depth cycles
+substantially, while small queues often favor the existing implementation.
+The ring requires more fixed heap space and can use more linear pages.
+The stacks can also use extra pages and incur transfer latency. A raw
+storage ring could reduce optional-slot overhead but needs ownership-aware
+initialization, movement and cleanup. A head offset with periodic
+compaction retains dead space and introduces compaction costs. The existing
+representation retains its depth-dependent dequeue cost.
 
-A swap-and-pop approach needs extra bookkeeping for displaced entries
-and must preserve logical order across consecutive dequeues, visits,
-growth and shrink. A two-stack queue can amortize transfers, but
-capacity and fallible reservation must account for both stacks.
-These alternatives need dedicated correctness and memory measurements
-before changing the public implementation.
+The existing `crates/memobits-cli/tests/alloc_layer/measurement.rs` measures a
+separate map workload on Wasmi and Wasmtime. Its timings cannot be
+transferred to the Queue. Queue source, Wasmi, Wasmtime and Component
+correctness checks are covered by `cargo test -p memobits-cli --test queue_fifo`.
 
-[Rust VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html)
-provides an example of a growable ring with front removal and an
-explicit operation to make the contents contiguous.
+## Engine comparison
 
-## Verification
+Run the companion benchmark from the repository root after building the
+default CLI and test dependencies.
 
-Run `cargo test -p memobits-cli --test queue_fifo` for source, Wasmi,
-Wasmtime and component checks under fixed and growable allocation.
-The fixed refusal fixture repeatedly returns and releases a heap-owned
-string. The FIFO fixture exercises 16,384 owned string cycles within a
-one-page heap.
+~~~sh
+MEMOBITS_REVIEW=1 cargo test --locked -p memobits-cli --test alloc_layer collection_scaling -- --nocapture --test-threads=1
+~~~
+
+The companion runs 2048 cycles per call on the same instance, with warmups
+and ten measured calls. The following medians are milliseconds. These
+measurements use different setup and execution conditions from the Node runs.
+Wasmi uses the repository's development profile with optimization level 3.
+Engine setup time and first-call fuel are reported separately by the test.
+
+| Depth | Core Wasmi | Ring Wasmi | Stacks Wasmi | Core Wasmtime | Ring Wasmtime | Stacks Wasmtime |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 0.529 | 0.688 | 0.755 | 2.850 | 2.870 | 2.810 |
+| 128 | 0.551 | 0.747 | 0.760 | 2.950 | 2.940 | 2.868 |
+| 1024 | 0.617 | 0.832 | 0.797 | 2.858 | 3.420 | 2.888 |
+| 8192 | 1.147 | 1.700 | 1.240 | 3.019 | 7.508 | 2.910 |
+
+The engine results reinforce the workload and engine dependence of the tradeoff.
+Queue source, Wasmi, Wasmtime and Component correctness checks are covered by
+`cargo test -p memobits-cli --test queue_fifo`.
