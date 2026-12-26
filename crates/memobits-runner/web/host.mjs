@@ -1,5 +1,12 @@
 // Trusted build descriptor and trusted, bounded guests only.
-export async function launch(bytes, descriptor, {allow = [], write, custom} = {}) {
+export async function createHost(bytes, descriptor, {allow = [], write, custom, writableRegions = []} = {}) {
+    const regions = writableRegions.map(({offset, length}) => {
+        if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
+            offset < 0 || length < 0 || !Number.isSafeInteger(offset + length)) {
+            throw RangeError("invalid writable region");
+        }
+        return {offset, length};
+    });
     const expected = descriptor.sha256;
     const callbacks = Object.assign(Object.create(null), custom);
     const required = new Set(descriptor.required);
@@ -59,9 +66,63 @@ export async function launch(bytes, descriptor, {allow = [], write, custom} = {}
             throw Error(`unsupported operation ${key}.${name}`);
         }
     }
-    const instance = await WebAssembly.instantiate(module, imports);
+    let instance = await WebAssembly.instantiate(module, imports);
     if (typeof instance.exports.main !== "function") throw Error("missing main");
-    return () => instance.exports.main();
+    function live() {
+        if (!instance) throw Error("host is closed");
+        return instance.exports;
+    }
+    function exportedMemory() {
+        const exports = live();
+        return exports.memory ?? exports.__mb_entry_memory_v1 ?? exports.__memobits_package_memory_v1;
+    }
+    function memory() {
+        const exported = exportedMemory();
+        if (!(exported instanceof WebAssembly.Memory)) throw Error("memory is not exported");
+        return exported;
+    }
+    function range(offset, length) {
+        const buffer = memory().buffer;
+        if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
+            offset < 0 || length < 0 || offset > buffer.byteLength - length) {
+            throw RangeError("memory range out of bounds");
+        }
+        return new Uint8Array(buffer, offset, length);
+    }
+    return {
+        call(name, ...args) {
+            const fn = live()[name];
+            if (typeof fn !== "function") throw Error(`missing function ${name}`);
+            try {
+                return fn(...args);
+            } catch (error) {
+                instance = null;
+                throw error;
+            }
+        },
+        memoryBytes() {
+            const exported = exportedMemory();
+            return exported instanceof WebAssembly.Memory ? exported.buffer.byteLength : null;
+        },
+        readBytes(offset, length) { return range(offset, length).slice(); },
+        writeBytes(offset, bytes) {
+            const copy = new Uint8Array(bytes);
+            if (!regions.some(region => offset >= region.offset &&
+                offset <= region.offset + region.length - copy.length)) {
+                throw Error("memory write denied");
+            }
+            range(offset, copy.length).set(copy);
+        },
+        close() { instance = null; },
+    };
+}
+
+// Compatibility interface for existing frame-based applications.
+export async function launch(bytes, descriptor, options) {
+    const host = await createHost(bytes, descriptor, options);
+    const step = () => host.call("main");
+    step.close = () => host.close();
+    return step;
 }
 
 export function frames(step, receive, fail) {
