@@ -1,4 +1,16 @@
 //! Validate every custom import in the root and dependencies before any start function runs.
+pub(super) fn custom_i32_call(
+    function: Option<&memobits_host::custom::Function>,
+    args: &[memobits_host::custom::Value],
+) -> Result<i32, String> {
+    use memobits_host::custom::Value;
+    let function = function.ok_or("custom permission denied")?;
+    match function.call(args)? {
+        Some(Value::I32(value)) => Ok(value),
+        _ => Err("custom result type mismatch".into()),
+    }
+}
+
 macro_rules! link_custom {
     ($linker:ident, $root:ident, $pending:ident, $host:ident, $err:path) => {{
         use memobits_host::custom::{valid_name, Kind, Signature, Value, MAX_PARAMS, MODULE};
@@ -53,6 +65,30 @@ macro_rules! link_custom {
                     Access::Denied => None,
                     Access::Absent => return Err(invalid()),
                 };
+                match (signature.params.as_slice(), signature.result) {
+                    ([], Some(Kind::I32)) => {
+                        $linker
+                            .func_wrap(MODULE, name, move || {
+                                $crate::custom::custom_i32_call(function.as_ref(), &[])
+                                    .map_err($err)
+                            })
+                            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+                        continue;
+                    }
+                    ([Kind::I32], Some(Kind::I32)) => {
+                        $linker
+                            .func_wrap(MODULE, name, move |arg: i32| {
+                                $crate::custom::custom_i32_call(
+                                    function.as_ref(),
+                                    &[Value::I32(arg)],
+                                )
+                                .map_err($err)
+                            })
+                            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+                        continue;
+                    }
+                    _ => {}
+                }
                 $linker
                     .func_new(MODULE, name, ty.clone(), move |_, args, results| {
                         let function = function
@@ -72,4 +108,38 @@ macro_rules! link_custom {
             }
         }
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::custom_i32_call;
+    use memobits_host::custom::{Kind, Registry, Value};
+
+    #[test]
+    fn typed_calls_preserve_permission_signature_and_panic_errors() {
+        let mut registry = Registry::default();
+        registry
+            .register("zero", &[], Some(Kind::I32), |_| Ok(Some(Value::I32(42))))
+            .unwrap();
+        registry
+            .register("echo", &[Kind::I32], Some(Kind::I32), |args| {
+                Ok(Some(args[0]))
+            })
+            .unwrap();
+        registry
+            .register("bad", &[], Some(Kind::I32), |_| Ok(Some(Value::I64(1))))
+            .unwrap();
+        registry
+            .register("panic_call", &[], Some(Kind::I32), |_| panic!("callback"))
+            .unwrap();
+        assert_eq!(custom_i32_call(registry.get("zero"), &[]), Ok(42));
+        assert_eq!(
+            custom_i32_call(registry.get("echo"), &[Value::I32(-7)]),
+            Ok(-7)
+        );
+        assert!(custom_i32_call(None, &[]).is_err());
+        assert!(custom_i32_call(registry.get("echo"), &[]).is_err());
+        assert!(custom_i32_call(registry.get("bad"), &[]).is_err());
+        assert!(custom_i32_call(registry.get("panic_call"), &[]).is_err());
+    }
 }

@@ -505,6 +505,41 @@ fn custom_grants_cover_only_declared_dependencies_and_preflight_the_entire_graph
         header.optional = std::mem::take(&mut header.required);
         assert!(invoke(&header, "", &host).is_err());
         assert_eq!(count.load(Ordering::Relaxed), 2);
+
+        let unary = wat::parse_str(
+            r#"(module
+              (import "memobits:custom" "echo" (func $echo (param i32) (result i32)))
+              (func (export "answer") (result i32) i32.const 7 call $echo))"#,
+        )
+        .unwrap();
+        let bytes = bundle_child(Some(&header), &unary, &root(""));
+        let mut registry = Registry::default();
+        registry
+            .register("echo", &[Kind::I32], Some(Kind::I32), |args| {
+                Ok(Some(args[0]))
+            })
+            .unwrap();
+        host.custom = Access::Granted(registry);
+        assert_eq!(
+            engine(&bytes, "main", &RunOptions::default(), &host),
+            Ok(RunValue::I32(7))
+        );
+        host.custom = Access::Denied;
+        assert!(matches!(
+            engine(&bytes, "main", &RunOptions::default(), &host),
+            Err(RunError::Trap(_))
+        ));
+        let mut registry = Registry::default();
+        registry
+            .register("echo", &[Kind::I32], Some(Kind::I32), |_| {
+                Ok(Some(Value::I64(7)))
+            })
+            .unwrap();
+        host.custom = Access::Granted(registry);
+        assert!(matches!(
+            engine(&bytes, "main", &RunOptions::default(), &host),
+            Err(RunError::Trap(_))
+        ));
     }
 }
 
