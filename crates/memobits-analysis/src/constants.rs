@@ -34,7 +34,36 @@ struct StaticFact {
     method: Option<memobits_core::Method>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static EVALUATION_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
+    evaluate_cached(expr, types, &mut HashMap::new())
+}
+
+fn evaluate_cached(
+    expr: &Expr,
+    types: &HashMap<usize, StaticFact>,
+    cache: &mut HashMap<usize, Value>,
+) -> Value {
+    let address = expr as *const Expr as usize;
+    if let Some(value) = cache.get(&address) {
+        return *value;
+    }
+    #[cfg(test)]
+    EVALUATION_COUNT.with(|count| count.set(count.get() + 1));
+    let value = evaluate_uncached(expr, types, cache);
+    cache.insert(address, value);
+    value
+}
+
+fn evaluate_uncached(
+    expr: &Expr,
+    types: &HashMap<usize, StaticFact>,
+    cache: &mut HashMap<usize, Value>,
+) -> Value {
     let is_f32 = matches!(
         types
             .get(&(expr as *const Expr as usize))
@@ -53,7 +82,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
             }
         }
     }
-    let value = evaluate_inner(expr, types);
+    let value = evaluate_inner(expr, types, cache);
     if let Value::Float(number) = value {
         if is_f32 {
             return Value::Float((number as f32) as f64);
@@ -62,7 +91,11 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
     value
 }
 
-fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
+fn evaluate_inner(
+    expr: &Expr,
+    types: &HashMap<usize, StaticFact>,
+    cache: &mut HashMap<usize, Value>,
+) -> Value {
     match &expr.kind {
         ExprKind::Number(raw) if !raw.is_float() => raw
             .replace('_', "")
@@ -90,7 +123,7 @@ fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
             else {
                 return Value::Unknown;
             };
-            let evaluated = evaluate(operand, types);
+            let evaluated = evaluate_cached(operand, types, cache);
             if matches!(ty, Type::Primitive(Primitive::F32 | Primitive::F64)) {
                 return match evaluated {
                     Value::Float(value) => {
@@ -132,7 +165,7 @@ fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
             else {
                 return Value::Unknown;
             };
-            match evaluate(operand, types) {
+            match evaluate_cached(operand, types, cache) {
                 Value::Integer(value) if kind.contains(value) => {
                     Value::Integer(numeric::complement(kind, value))
                 }
@@ -175,7 +208,7 @@ fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
                     return Value::Integer(i128::from(*ch as u32));
                 }
             }
-            match evaluate(source_expr, types) {
+            match evaluate_cached(source_expr, types, cache) {
                 Value::Integer(value) => {
                     if matches!(target_name, "f32" | "f64") {
                         // Convert directly to f32 to avoid double rounding through f64.
@@ -253,11 +286,11 @@ fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
                 else {
                     return Value::Unknown;
                 };
-                let Value::Integer(value) = evaluate(base, types) else {
+                let Value::Integer(value) = evaluate_cached(base, types, cache) else {
                     return Value::Unknown;
                 };
                 let arg = if let Some(arg) = arguments.first() {
-                    let Value::Integer(n) = evaluate(arg, types) else {
+                    let Value::Integer(n) = evaluate_cached(arg, types, cache) else {
                         return Value::Unknown;
                     };
                     Some(n)
@@ -288,21 +321,21 @@ fn evaluate_inner(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
             else {
                 return Value::Unknown;
             };
+            let right_value = evaluate_cached(right, types, cache);
             // A zero divisor is invalid even when the numerator is dynamic.
-            if matches!(operator.as_str(), "/" | "%") && evaluate(right, types) == Value::Integer(0)
-            {
+            if matches!(operator.as_str(), "/" | "%") && right_value == Value::Integer(0) {
                 return Value::DivisionByZero;
             }
             let shifting = matches!(operator.as_str(), "<<" | ">>");
             if shifting {
-                if let Value::Integer(count) = evaluate(right, types) {
+                if let Value::Integer(count) = right_value {
                     if !(0..i128::from(kind.bits)).contains(&count) {
                         return Value::ShiftCountOutOfRange(kind);
                     }
                 }
             }
             let (Value::Integer(left), Value::Integer(right)) =
-                (evaluate(left, types), evaluate(right, types))
+                (evaluate_cached(left, types, cache), right_value)
             else {
                 return Value::Unknown;
             };
@@ -353,7 +386,12 @@ pub(crate) fn known_u32_expression(expr: &Expr, facts: &FunctionFacts) -> Option
     }
 }
 
-fn check_expr(expr: &Expr, types: &HashMap<usize, StaticFact>, diagnostics: &mut Vec<Diagnostic>) {
+fn check_expr(
+    expr: &Expr,
+    types: &HashMap<usize, StaticFact>,
+    cache: &mut HashMap<usize, Value>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     match &expr.kind {
         ExprKind::Number(_)
         | ExprKind::TypedNumber { .. }
@@ -364,79 +402,79 @@ fn check_expr(expr: &Expr, types: &HashMap<usize, StaticFact>, diagnostics: &mut
         | ExprKind::Path(_) => {}
         ExprKind::Interpolation(parts) => {
             for value in parts.iter().filter_map(|part| part.value()) {
-                check_expr(value, types, diagnostics);
+                check_expr(value, types, cache, diagnostics);
             }
         }
         ExprKind::Array(elements) => {
             for element in elements {
-                check_expr(element, types, diagnostics);
+                check_expr(element, types, cache, diagnostics);
             }
         }
         ExprKind::Tuple(elements) => {
             for element in elements {
-                check_expr(&element.value, types, diagnostics);
+                check_expr(&element.value, types, cache, diagnostics);
             }
         }
         ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => {
-            check_expr(value, types, diagnostics)
+            check_expr(value, types, cache, diagnostics)
         }
         ExprKind::Index { base, index } => {
-            check_expr(base, types, diagnostics);
-            check_expr(index, types, diagnostics);
+            check_expr(base, types, cache, diagnostics);
+            check_expr(index, types, cache, diagnostics);
         }
-        ExprKind::Unary { operand, .. } => check_expr(operand, types, diagnostics),
+        ExprKind::Unary { operand, .. } => check_expr(operand, types, cache, diagnostics),
         ExprKind::Cast { value, .. } | ExprKind::Propagate(value) => {
-            check_expr(value, types, diagnostics)
+            check_expr(value, types, cache, diagnostics)
         }
         ExprKind::Binary { left, right, .. } => {
-            check_expr(left, types, diagnostics);
-            check_expr(right, types, diagnostics);
+            check_expr(left, types, cache, diagnostics);
+            check_expr(right, types, cache, diagnostics);
         }
         ExprKind::Call {
             callee, arguments, ..
         } => {
-            check_expr(callee, types, diagnostics);
+            check_expr(callee, types, cache, diagnostics);
             for argument in arguments {
-                check_expr(argument, types, diagnostics);
+                check_expr(argument, types, cache, diagnostics);
             }
         }
         ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => {
-            check_expr(base, types, diagnostics)
+            check_expr(base, types, cache, diagnostics)
         }
         ExprKind::Struct { fields, .. } => {
             for field in fields {
-                check_expr(&field.value, types, diagnostics);
+                check_expr(&field.value, types, cache, diagnostics);
             }
         }
-        ExprKind::Block(block) => check_block(block, types, diagnostics),
+        ExprKind::Block(block) => check_block(block, types, cache, diagnostics),
         ExprKind::Function(function) => {
             if let Some(default) = &function.default_result {
-                check_expr(default, types, diagnostics);
+                check_expr(default, types, cache, diagnostics);
             }
-            check_block(&function.body, types, diagnostics);
+            check_block(&function.body, types, cache, diagnostics);
         }
         ExprKind::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            check_expr(condition, types, diagnostics);
-            check_block(then_branch, types, diagnostics);
+            check_expr(condition, types, cache, diagnostics);
+            check_block(then_branch, types, cache, diagnostics);
             if let Some(other) = else_branch {
-                check_expr(other, types, diagnostics);
+                check_expr(other, types, cache, diagnostics);
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            check_expr(scrutinee, types, diagnostics);
+            check_expr(scrutinee, types, cache, diagnostics);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
-                    check_expr(guard, types, diagnostics);
+                    check_expr(guard, types, cache, diagnostics);
                 }
-                check_expr(&arm.body, types, diagnostics);
+                check_expr(&arm.body, types, cache, diagnostics);
             }
         }
     }
-    match evaluate(expr, types) {
+    match evaluate_cached(expr, types, cache) {
         Value::Overflow => diagnostics.push(diagnostic(
             1,
             expr.span,
@@ -457,6 +495,7 @@ fn check_expr(expr: &Expr, types: &HashMap<usize, StaticFact>, diagnostics: &mut
 fn check_block(
     block: &Block,
     types: &HashMap<usize, StaticFact>,
+    cache: &mut HashMap<usize, Value>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for statement in &block.statements {
@@ -464,28 +503,48 @@ fn check_block(
             StatementKind::Binding { value, .. }
             | StatementKind::Destructure { value, .. }
             | StatementKind::TupleDestructure { value, .. }
-            | StatementKind::Expression(value) => check_expr(value, types, diagnostics),
-            StatementKind::Assign { target, value, .. } => {
-                check_expr(target, types, diagnostics);
-                check_expr(value, types, diagnostics);
+            | StatementKind::Expression(value) => check_expr(value, types, cache, diagnostics),
+            StatementKind::Assign {
+                target,
+                value,
+                operator,
+            } => {
+                check_expr(target, types, cache, diagnostics);
+                check_expr(value, types, cache, diagnostics);
+                if matches!(operator.as_str(), "<<=" | ">>=") {
+                    let kind = types
+                        .get(&(target as *const Expr as usize))
+                        .and_then(|fact| fact.ty.as_ref())
+                        .and_then(|ty| match ty {
+                            Type::Reference { inner, .. } => int_kind(inner),
+                            _ => int_kind(ty),
+                        });
+                    if let (Some(kind), Value::Integer(count)) =
+                        (kind, evaluate_cached(value, types, cache))
+                    {
+                        if !(0..i128::from(kind.bits)).contains(&count) {
+                            diagnostics.push(shift_assignment_count_error(value.span, kind));
+                        }
+                    }
+                }
             }
-            StatementKind::Return(Some(value)) => check_expr(value, types, diagnostics),
+            StatementKind::Return(Some(value)) => check_expr(value, types, cache, diagnostics),
             StatementKind::Return(None) | StatementKind::Break(_) | StatementKind::Continue(_) => {}
             StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => {
-                check_block(body, types, diagnostics)
+                check_block(body, types, cache, diagnostics)
             }
             StatementKind::LoopIf { condition, body } => {
-                check_expr(condition, types, diagnostics);
-                check_block(body, types, diagnostics);
+                check_expr(condition, types, cache, diagnostics);
+                check_block(body, types, cache, diagnostics);
             }
             StatementKind::ForEach {
                 items, step, body, ..
             } => {
-                check_expr(items, types, diagnostics);
+                check_expr(items, types, cache, diagnostics);
                 if let Some(step) = step {
-                    check_expr(step, types, diagnostics);
+                    check_expr(step, types, cache, diagnostics);
                 }
-                check_block(body, types, diagnostics);
+                check_block(body, types, cache, diagnostics);
             }
             StatementKind::RangeLoop {
                 start,
@@ -494,17 +553,17 @@ fn check_block(
                 body,
                 ..
             } => {
-                check_expr(start, types, diagnostics);
-                check_expr(end, types, diagnostics);
+                check_expr(start, types, cache, diagnostics);
+                check_expr(end, types, cache, diagnostics);
                 if let Some(step) = step {
-                    check_expr(step, types, diagnostics);
+                    check_expr(step, types, cache, diagnostics);
                 }
-                check_block(body, types, diagnostics);
+                check_block(body, types, cache, diagnostics);
             }
         }
     }
     if let Some(tail) = &block.tail {
-        check_expr(tail, types, diagnostics);
+        check_expr(tail, types, cache, diagnostics);
     }
 }
 
@@ -566,6 +625,8 @@ pub(crate) fn shift_assignment_count_out_of_range(expr: &Expr, bits: u32) -> boo
                     "+" => left.checked_add(right),
                     "-" => left.checked_sub(right),
                     "*" => left.checked_mul(right),
+                    "/" => left.checked_div(right),
+                    "%" => left.checked_rem(right),
                     _ => None,
                 }
             }
@@ -578,36 +639,63 @@ pub(crate) fn shift_assignment_count_out_of_range(expr: &Expr, bits: u32) -> boo
 /// Check one syntax module against facts already captured by its type pass.
 pub(crate) fn check_module(module: &Module, facts: &[FunctionFacts]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    let mut children = HashMap::<_, Vec<&FunctionFacts>>::new();
+    for function in facts {
+        if let Some(anonymous) = &function.anonymous {
+            children.entry(anonymous.parent).or_default().push(function);
+        }
+    }
     for item in &module.items {
-        if let ItemKind::Function {
-            name,
-            body,
-            default_result,
-            ..
-        } = &item.kind
-        {
+        let mut check_function = |span, name: &str, default: Option<&Expr>, body: &Block| {
             for facts in facts
                 .iter()
-                .filter(|facts| facts.span == item.span && facts.source_name == *name)
+                .filter(|facts| facts.span == span && facts.source_name == name)
             {
-                let types = facts
-                    .expressions
-                    .iter()
-                    .map(|fact| {
-                        (
+                let mut types = HashMap::new();
+                let mut pending = vec![facts];
+                while let Some(function) = pending.pop() {
+                    for fact in &function.expressions {
+                        types.insert(
                             fact.node_addr,
                             StaticFact {
                                 ty: fact.ty.clone(),
                                 method: fact.core_method,
                             },
-                        )
-                    })
-                    .collect::<HashMap<_, _>>();
-                if let Some(default) = default_result {
-                    check_expr(default, &types, &mut diagnostics);
+                        );
+                    }
+                    if let Some(nested) = children.get(&function.id) {
+                        pending.extend(nested.iter().copied());
+                    }
                 }
-                check_block(body, &types, &mut diagnostics);
+                let mut cache = HashMap::new();
+                if let Some(default) = default {
+                    check_expr(default, &types, &mut cache, &mut diagnostics);
+                }
+                check_block(body, &types, &mut cache, &mut diagnostics);
             }
+        };
+        match &item.kind {
+            ItemKind::Function {
+                name,
+                body,
+                default_result,
+                ..
+            } => {
+                check_function(item.span, name, default_result.as_ref(), body);
+            }
+            ItemKind::Extension { methods, .. } | ItemKind::InherentExtension { methods, .. } => {
+                for method in methods {
+                    if let Some(body) = &method.body {
+                        check_function(
+                            method.span,
+                            &method.name,
+                            method.default_result.as_ref(),
+                            body,
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
     }
     diagnostics
@@ -701,5 +789,41 @@ mod tests {
         let expected = (9223372586610589697u64 as f32) as f64;
         assert_ne!(expected, ((9223372586610589697u64 as f64) as f32) as f64);
         assert_eq!(evaluate(&cast, &types), Value::Float(expected));
+    }
+    #[test]
+    fn nested_division_evaluates_each_node_once() {
+        let mut expr = Box::new(Expr {
+            span: span(),
+            kind: ExprKind::Number("1".into()),
+        });
+        for _ in 0..10 {
+            expr = Box::new(Expr {
+                span: span(),
+                kind: ExprKind::Binary {
+                    operator: "/".into(),
+                    left: Box::new(Expr {
+                        span: span(),
+                        kind: ExprKind::Number("1".into()),
+                    }),
+                    right: expr,
+                },
+            });
+        }
+        let mut types = HashMap::new();
+        let mut node = &*expr;
+        while let ExprKind::Binary { right, .. } = &node.kind {
+            types.insert(
+                node as *const Expr as usize,
+                super::StaticFact {
+                    ty: Some(IrType::Primitive(Primitive::I32)),
+                    method: None,
+                },
+            );
+            node = right;
+        }
+        super::EVALUATION_COUNT.with(|count| count.set(0));
+        assert_eq!(evaluate(&expr, &types), Value::Integer(1));
+        let count = super::EVALUATION_COUNT.with(|count| count.get());
+        assert!(count <= 21, "visited {count} nodes for 21 expressions");
     }
 }

@@ -29,3 +29,18 @@ divisors and out-of-range shift counts.
 
 Run `cargo test --locked -p memobits-cli --test numeric_matrix` for the matrix.
 The checks cover selected boundaries, not every possible operand pair.
+
+## Literal and expression regressions
+
+The [language regression tests](../../crates/memobits-cli/tests/review_language.rs)
+compare module and local f32 literals at a rounding boundary and check static
+arithmetic diagnostics in extension methods and anonymous functions, and
+compound shifts with folded counts and shared targets. They also check that
+type-only analysis preserves shift diagnostics. The analysis unit test bounds
+evaluations of a right-nested division expression. Constant results are cached
+for the diagnostic walk of each function body.
+
+```sh
+cargo test --locked -p memobits-cli --test review_language
+cargo test --locked -p memobits-analysis nested_division_evaluates_each_node_once
+```

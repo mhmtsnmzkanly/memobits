@@ -1047,14 +1047,16 @@ impl Folder<'_> {
         if raw.is_float() {
             let ty = explicit
                 .unwrap_or_else(|| hint.filter(|ty| ty.is_float()).cloned().unwrap_or(CTy::F64));
-            let Ok(mut value) = cleaned.parse::<f64>() else {
+            let parsed = if ty == CTy::F32 {
+                cleaned.parse::<f32>().map(f64::from)
+            } else {
+                cleaned.parse::<f64>()
+            };
+            let Ok(mut value) = parsed else {
                 return self.fail(Category::Type, 8, span, "invalid floating-point literal");
             };
             if negative {
                 value = -value;
-            }
-            if ty == CTy::F32 {
-                value = (value as f32) as f64;
             }
             return Some((ty, CVal::Float(value)));
         }
