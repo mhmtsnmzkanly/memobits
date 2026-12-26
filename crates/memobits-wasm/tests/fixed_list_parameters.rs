@@ -67,7 +67,7 @@ fn forwarded_call_inspections_are_bounded() {
     // synthetic IR to exercise the analysis budget without a huge source.
     block
         .instructions
-        .extend(std::iter::repeat(call.clone()).take(4095));
+        .extend(std::iter::repeat_n(call.clone(), 4095));
     let exports = BTreeMap::from([("main".into(), FunctionId(2))]);
     let bounded = memobits_wasm::estimate_fixed_heap_pages(&program, &exports).unwrap();
     program.functions[2].blocks[0].instructions.push(call);
