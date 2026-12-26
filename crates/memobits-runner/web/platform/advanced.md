@@ -15,7 +15,7 @@ Run `node crates/memobits-runner/web/platform/check-generated.cjs NEW_OUTPUT`
 with Playwright and Chromium installed. The [broker checks](advanced.cjs)
 exercise local HTTP, OPFS, safe HTML, CSS, SVG, VP8 encoding and local
 WebRTC. The same runner checks simulated geolocation and WebAuthn registration
-and authentication with a Chromium virtual authenticator. Run them with `node crates/memobits-runner/web/platform/check-advanced.cjs`.
+and authentication with a Chromium virtual authenticator. The [simulated device checks](devices.cjs) cover gamepad values, serial cancellation, USB transfers and Bluetooth reads. Run them with `node crates/memobits-runner/web/platform/check-advanced.cjs`.
 
 Run `node crates/memobits-runner/web/platform/advanced-audit.cjs` for the
 local signalling, credential routing, simulated device cleanup and job
@@ -89,8 +89,9 @@ For push set `"push": {"id": 1, "key": "BASE64URL_PUBLIC_VAPID_KEY", "title": "U
 grant `advanced.push`, and configure `hostRoutes.push.1` as a same-origin
 subscription registration endpoint. The endpoint receives a POST with the
 action and subscription and must return JSON. The server must authenticate
-requests and manage subscription secrets. Push delivery requires an external
-push service and is not exercised by the local tests. Unsubscribe explicitly
+requests and manage subscription secrets. Public delivery requires an external
+push service. The [notice board](../../platform/bulletin/src/main.mb)
+tests the service worker with a locally injected Chromium event. Unsubscribe explicitly
 to remove a persistent subscription.
 
 ## Budgets and isolation
@@ -101,7 +102,8 @@ queue defaults to 128 events and 4 MiB. Set `limits.queueEvents` up to
 positive integer. Policy `limits.memoryPages` defaults to 256 and can reach 1024 Wasm pages.
 `limits.turnBytes` defaults to 1 MiB and can reach 4 MiB.
 `limits.handles` defaults to 1024 and can reach 4096. `limits.gpuBytes` defaults to 64 MiB
-and can reach 256 MiB. These budgets do not bound browser-internal memory.
+and can reach 256 MiB. Individual GPU buffers have a separate
+[upload and readback budget](gpu.md). These budgets do not bound browser-internal memory.
 Single events and command payloads retain their 1 MiB ceiling. At most
 16 advanced async operations are outstanding, including timed-out browser
 permission prompts until those prompts settle. A closed session discards

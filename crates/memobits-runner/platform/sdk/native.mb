@@ -1,0 +1,83 @@
+use wire;
+
+pub type Directory { id: i32 }
+pub type File { id: i32 }
+pub type Process { id: i32 }
+
+pub const Read: i32 = 0;
+pub const Create: i32 = 1;
+pub const Append: i32 = 2;
+
+pub fn directory(id: i32) -> Directory { Directory { id: id } }
+pub fn file(id: i32) -> File { File { id: id } }
+pub fn process(id: i32) -> Process { Process { id: id } }
+
+pub extend Directory {
+    pub fn list(borrow self, request: i32) {
+        wire::send(1000, request, self.id, 0, 0, 0, 0, "");
+    }
+    pub fn create(borrow self, request: i32, name: borrow string) {
+        wire::send(1001, request, self.id, 0, 0, 0, 0, name);
+    }
+    pub fn remove(borrow self, request: i32, name: borrow string) {
+        wire::send(1002, request, self.id, 0, 0, 0, 0, name);
+    }
+    pub fn metadata(borrow self, request: i32, name: borrow string) {
+        wire::send(1003, request, self.id, 0, 0, 0, 0, name);
+    }
+    pub fn open(borrow self, handle: i32, mode: i32, name: borrow string) {
+        wire::send(1004, handle, self.id, mode, 0, 0, 0, name);
+    }
+    pub fn mkdir(borrow self, request: i32, name: borrow string) {
+        wire::send(1009, request, self.id, 0, 0, 0, 0, name);
+    }
+    pub fn rmdir(borrow self, request: i32, name: borrow string) {
+        wire::send(1010, request, self.id, 0, 0, 0, 0, name);
+    }
+}
+
+pub fn temporary(handle: i32) { wire::send(1401, handle, 0, 0, 0, 0, 0, ""); }
+
+pub fn statement(request: i32, statement: i32, parameters: borrow string) {
+    wire::send(1300, request, statement, 0, 0, 0, 0, parameters);
+}
+
+pub fn cancel_http(request: i32, target: i32) {
+    wire::send(1290, request, target, 0, 0, 0, 0, "");
+}
+
+pub extend File {
+    pub fn read(borrow self, request: i32, count: i32) {
+        wire::send(1005, request, self.id, count, 0, 0, 0, "");
+    }
+    pub fn write_event(borrow self, request: i32) {
+        wire::event(1006, request, self.id, 0, 0, 0, 0);
+    }
+    pub fn write(borrow self, request: i32, text: borrow string) {
+        wire::send(1006, request, self.id, 0, 0, 0, 0, text);
+    }
+    pub fn seek(borrow self, request: i32, offset: i32) {
+        wire::send(1007, request, self.id, offset, 0, 0, 0, "");
+    }
+    pub fn lock(borrow self, request: i32) {
+        wire::send(1402, request, self.id, 0, 0, 0, 0, "");
+    }
+    pub fn unlock(borrow self) { wire::send(1403, self.id, 0, 0, 0, 0, 0, ""); }
+    pub fn close(self) { wire::send(1008, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+pub fn spawn(id: i32, command: i32) { wire::send(1100, id, command, 0, 0, 0, 0, ""); }
+
+pub extend Process {
+    pub fn write(borrow self, request: i32, text: borrow string) {
+        wire::send(1101, request, self.id, 0, 0, 0, 0, text);
+    }
+    pub fn write_event(borrow self, request: i32) {
+        wire::event(1101, request, self.id, 0, 0, 0, 0);
+    }
+    pub fn close_input(borrow self) { wire::send(1102, self.id, 0, 0, 0, 0, 0, ""); }
+    pub fn terminate(self) { wire::send(1103, self.id, 0, 0, 0, 0, 0, ""); }
+}
+
+pub fn info(request: i32) { wire::send(1400, request, 0, 0, 0, 0, 0, ""); }
+pub fn shutdown() { wire::send(1404, 0, 0, 0, 0, 0, 0, ""); }

@@ -1,0 +1,37 @@
+use ui;
+use services;
+use wire;
+use system;
+
+fn main() -> i32 {
+    let kind := wire::kind();
+    if kind == 0 {
+        ui::box(1, 0);
+        ui::text(2, 1, "Connecting");
+        ui::input(3, 1, "Hello");
+        ui::on_input(3);
+        system::state_set(1, "Hello");
+        ui::button(4, 1, "Send");
+        ui::on_click(4);
+        ui::text(5, 1, "");
+        services::socket_open(6, 1);
+    }
+    if kind == 30 { ui::update(2, "Connected"); }
+    if kind == 11 && wire::id() == 3 { system::state_set_event(1); }
+    if kind == 10 && wire::id() == 4 { system::state_get(7, 1); }
+    if kind == 56 && wire::id() == 7 {
+        match wire::event_text() {
+            Ok(text) => { services::socket_send(6, text.borrow()); }
+            Err(_) => { ui::update(2, "Invalid message"); }
+        }
+    }
+    if kind == 31 {
+        match wire::event_text() {
+            Ok(text) => { ui::update(5, text.borrow()); }
+            Err(_) => { ui::update(5, "Invalid reply"); }
+        }
+    }
+    if kind == 32 { ui::update(2, "Disconnected"); }
+    if kind == 3 { ui::update(2, "Message failed"); }
+    0
+}

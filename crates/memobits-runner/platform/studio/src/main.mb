@@ -1,0 +1,49 @@
+use advanced;
+use audio;
+use graphics;
+use ui;
+use wire;
+
+// A button triggers a short signal and encodes a canvas frame locally.
+// The loopback channel exercises WebRTC without a signaling server.
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 {
+        ui::box(1, 0);
+        advanced::html(2, 1, 0, "Signal studio");
+        advanced::css(2, 0, 1);
+        advanced::svg(3, 1, 160, 12);
+        advanced::label(3, "Signal level");
+        advanced::rectangle(3, 0, 0, 80, 10, "#008877");
+        graphics::canvas(4, 1, 160, 96);
+        graphics::fill(4, 0, 0, 160, 96, 0);
+        ui::button(5, 1, "Send signal");
+        ui::on_click(5);
+        ui::text(6, 1, "Ready");
+        ui::text(7, 1, "Waiting for frame");
+        ui::text(8, 1, "Waiting for peer");
+    }
+    if kind == 10 && id == 5 {
+        graphics::circle(4, 80, 48, 30, 3);
+        let sound := audio::voice(10);
+        sound.play(530, 180, 40, audio::Sine);
+        advanced::encode_canvas(11, 4);
+        advanced::rtc_echo(12, "Signal received");
+    }
+    if kind == 3 || (kind == 2 && wire::status() != 0) {
+        ui::update(6, "Capability unavailable");
+        return -1;
+    }
+    if kind == 2 && id == 10 { ui::update(6, "Signal ended"); }
+    if kind == 2 && id == 11 && wire::is_binary() && wire::len() > 0 {
+        ui::update(7, "Frame encoded");
+    }
+    if kind == 2 && id == 12 {
+        match wire::event_text() {
+            Ok(message) => { ui::update(8, message.borrow()); }
+            Err(_) => { ui::update(8, "Invalid reply"); }
+        }
+    }
+    0
+}

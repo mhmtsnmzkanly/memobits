@@ -1,0 +1,62 @@
+use native;
+use sockets;
+use services;
+use system;
+use wire;
+
+// Serve one request. The request ID carries the handle across polling turns.
+// Stock is restored from SQLite, with an initial value for a fresh store.
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    let status := wire::status();
+    if kind == 0 {
+        sockets::http_listen(1, 1);
+        return 0;
+    }
+    if kind == 50 {
+        if id < 1000 {
+            sockets::http_accept(id, id - 100);
+        } else {
+            sockets::http_read(id, id - 1000);
+        }
+        return 0;
+    }
+    if kind != 2 {
+        native::shutdown();
+        return -1;
+    }
+    if id >= 100 && id < 2000 && status == 5 {
+        system::timer(id, 10, 0);
+        return 0;
+    }
+    if id >= 2000 && id < 3000 && status == 5 {
+        services::put(id + 1000, 7, "42");
+        return 0;
+    }
+    if status != 0 {
+        native::shutdown();
+        return -2;
+    }
+    if id == 1 {
+        sockets::http_accept(100 + wire::x(), wire::x());
+    } else if id == 2 {
+        native::shutdown();
+        return 42;
+    } else if id < 1000 {
+        sockets::http_read(1000 + wire::x(), wire::x());
+    } else if id < 2000 {
+        match wire::event_text() {
+            Ok(request) => {
+                let stock := `{"body":[],"method":"GET","path":"/stock"}`;
+                if request.len() == stock.len() && request.starts_with(stock.borrow()) {
+                    services::get(id + 1000, 7, services::Text);
+                } else { sockets::respond(2, id - 1000, 404, "Unknown request"); }
+            }
+            Err(_) => { sockets::respond(2, id - 1000, 400, "Bad request"); }
+        }
+    } else if id < 3000 {
+        sockets::respond_event(2, id - 2000, 200);
+    } else { services::get(id - 1000, 7, services::Text); }
+    0
+}

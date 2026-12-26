@@ -1,0 +1,7 @@
+{
+  "title": "Warehouse stock",
+  "grants": ["ui", "network", "storage"],
+  "origins": ["http://127.0.0.1:8141"],
+  "endpoints": {"1": "http://127.0.0.1:8141/stock"},
+  "storage": {"namespace": "inventory-cache", "keys": [7]}
+}

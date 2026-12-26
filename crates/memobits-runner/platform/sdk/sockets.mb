@@ -1,0 +1,46 @@
+use wire;
+
+// Creation and accept complete with the new handle in wire::x().
+pub fn connect(id: i32, route: i32) { wire::send(1200, id, route, 0, 0, 0, 0, ""); }
+pub fn listen(id: i32, route: i32) { wire::send(1201, id, route, 0, 0, 0, 0, ""); }
+pub fn accept(id: i32, listener: i32) { wire::send(1202, id, listener, 0, 0, 0, 0, ""); }
+pub fn read(id: i32, stream: i32, count: i32) { wire::send(1203, id, stream, count, 0, 0, 0, ""); }
+
+pub fn write(id: i32, stream: i32, text: borrow string) {
+    wire::send(1204, id, stream, 0, 0, 0, 0, text);
+}
+
+pub fn write_event(id: i32, stream: i32) { wire::event(1204, id, stream, 0, 0, 0, 0); }
+pub fn close(id: i32, handle: i32) { wire::send(1205, id, handle, 0, 0, 0, 0, ""); }
+pub fn udp_bind(id: i32, route: i32) { wire::send(1210, id, route, 0, 0, 0, 0, ""); }
+
+pub fn udp_send(id: i32, handle: i32, route: i32, data: borrow string) {
+    wire::send(1211, id, handle, route, 0, 0, 0, data);
+}
+
+pub fn udp_receive(id: i32, handle: i32, count: i32) {
+    wire::send(1212, id, handle, count, 0, 0, 0, "");
+}
+
+pub fn http_listen(id: i32, route: i32) { wire::send(1220, id, route, 0, 0, 0, 0, ""); }
+pub fn http_accept(id: i32, listener: i32) { wire::send(1221, id, listener, 0, 0, 0, 0, ""); }
+
+pub fn respond(id: i32, request: i32, status: i32, text: borrow string) {
+    wire::send(1222, id, request, status, 0, 0, 0, text);
+}
+
+pub fn respond_event(id: i32, request: i32, status: i32) {
+    wire::event(1222, id, request, status, 0, 0, 0);
+}
+
+pub fn http_read(id: i32, request: i32) { wire::send(1223, id, request, 0, 0, 0, 0, ""); }
+pub fn ws_listen(id: i32, route: i32) { wire::send(1230, id, route, 0, 0, 0, 0, ""); }
+pub fn ws_accept(id: i32, listener: i32) { wire::send(1231, id, listener, 0, 0, 0, 0, ""); }
+pub fn ws_read(id: i32, client: i32) { wire::send(1232, id, client, 0, 0, 0, 0, ""); }
+
+pub fn ws_send(id: i32, client: i32, data: borrow string) {
+    wire::send(1233, id, client, 0, 0, 0, 0, data);
+}
+
+pub fn ws_send_event(id: i32, client: i32) { wire::event(1233, id, client, 0, 0, 0, 0); }
+pub fn ws_close(id: i32, client: i32) { wire::send(1234, id, client, 0, 0, 0, 0, ""); }

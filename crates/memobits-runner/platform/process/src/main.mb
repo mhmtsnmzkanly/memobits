@@ -1,0 +1,29 @@
+use wire;
+use native;
+
+fn main() -> i32 {
+    let kind := wire::kind();
+    if kind == 0 {
+        let folder := native::directory(1);
+        folder.open(10, native::Create, "result.txt");
+        return 0;
+    }
+    if kind == 2 && wire::id() == 10 && wire::status() == 0 {
+        native::spawn(1, 1);
+        let child := native::process(1);
+        child.write(2, "warehouse");
+        child.close_input();
+    }
+    if kind == 160 { services_output(); }
+    if kind == 162 || kind == 3 || wire::status() != 0 {
+        native::shutdown();
+        if kind == 162 && wire::status() == 0 && wire::x() == 0 { return 42; }
+        return -1;
+    }
+    0
+}
+
+fn services_output() {
+    let result := native::file(10);
+    result.write_event(3);
+}

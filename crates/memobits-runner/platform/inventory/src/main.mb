@@ -1,0 +1,31 @@
+use services;
+use wire;
+use system;
+
+// A stock snapshot arrives as two little-endian u16 counts. Persist the
+// original bytes and read them back before reporting the sum.
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 {
+        system::timer(1, 10, 0);
+        return 0;
+    }
+    if kind == 50 && id == 1 {
+        services::request(2, services::Get, 1, 3000, services::Binary, "");
+        return 0;
+    }
+    if kind != 2 || wire::status() != 0 { return -1; }
+    if id == 2 {
+        if !wire::is_binary() || wire::len() != 4 { return -2; }
+        services::put_event_bytes(3, 7);
+    }
+    if id == 3 { services::get(4, 7, services::Binary); }
+    if id == 4 {
+        if !wire::is_binary() || wire::len() != 4 { return -3; }
+        let first := wire::byte(0) + 256 * wire::byte(1);
+        let second := wire::byte(2) + 256 * wire::byte(3);
+        return first + second;
+    }
+    0
+}

@@ -1,0 +1,6 @@
+{
+  "title": "Private document cabinet",
+  "grants": ["ui", "state", "advanced.files", "downloads"],
+  "advanced": {"namespace": "cabinet", "files": {"1": "notes", "2": "backup"}},
+  "fileNames": {"1": "notes.txt"}
+}

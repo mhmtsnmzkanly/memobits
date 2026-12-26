@@ -1,0 +1,17 @@
+{
+  "grants": [
+    "native-network",
+    "timer"
+  ],
+  "nativeNetwork": {
+    "routes": {
+      "1": {
+        "address": "127.0.0.1:8142",
+        "operations": [
+          "ws-listen"
+        ],
+        "wsOrigin": "http://127.0.0.1:8140"
+      }
+    }
+  }
+}

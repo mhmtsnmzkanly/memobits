@@ -1,0 +1,4 @@
+{
+  "title": "Signal studio",
+  "grants": ["ui", "canvas", "audio", "advanced.codecs", "advanced.svg", "advanced.html", "advanced.css", "advanced.rtc"]
+}

@@ -1,0 +1,33 @@
+use native;
+use wire;
+
+// Copy arbitrary binary input in bounded pieces, without an owned guest buffer.
+fn main() -> i32 {
+    let id := wire::id();
+    let folder := native::directory(1);
+    let source := native::file(10);
+    let target := native::file(11);
+    if wire::kind() == 0 {
+        folder.list(1);
+        return 0;
+    }
+    if wire::kind() != 2 || wire::status() != 0 {
+        native::shutdown();
+        return -1;
+    }
+    if id == 1 { folder.metadata(2, "input.bin"); }
+    if id == 2 { folder.open(10, native::Read, "input.bin"); }
+    if id == 10 { folder.open(11, native::Create, "output.bin"); }
+    if id == 11 { source.seek(3, 0); }
+    if id == 3 || id == 5 { source.read(4, 65536); }
+    if id == 4 {
+        if wire::len() == 0 {
+            source.close();
+            target.close();
+            native::shutdown();
+            return 42;
+        }
+        target.write_event(5);
+    }
+    0
+}

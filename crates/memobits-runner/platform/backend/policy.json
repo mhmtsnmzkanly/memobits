@@ -1,0 +1,5 @@
+{
+  "grants": ["native-network", "storage", "timer"],
+  "nativeNetwork": {"routes": {"1": {"address": "127.0.0.1:8141", "operations": ["http-listen"], "corsOrigin": "http://127.0.0.1:8140"}}},
+  "storage": {"namespace": "warehouse", "keys": [7], "path": "inventory.sqlite"}
+}

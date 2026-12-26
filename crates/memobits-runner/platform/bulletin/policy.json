@@ -1,0 +1,7 @@
+{
+  "title": "Notice board",
+  "grants": ["ui", "advanced.push", "advanced.background", "advanced.persistence"],
+  "pwa": true,
+  "background": {"1": "./notice.txt"},
+  "push": {"id": 1, "title": "Notice board"}
+}

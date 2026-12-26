@@ -1,0 +1,1 @@
+{"grants":["ui","state","websocket"],"origins":["http://127.0.0.1:8142"],"sockets":{"1":"ws://127.0.0.1:8142/messages"}}

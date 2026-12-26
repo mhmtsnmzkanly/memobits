@@ -35,6 +35,27 @@ an explicit namespace and numeric keys. See [services](services.md) and
 needs. The app runs in a persistent Worker. The host checks the artifact
 against its descriptor before execution.
 
+## Optional workers and host routes
+
+The [advanced example](advanced-example) declares a `jobs` map whose
+positive numeric IDs select a single input file under `jobs/`. There can
+be at most 16 entries. Each source compiles separately with its own
+descriptor. A job reads its input with `wire`, returns an i32 and cannot
+dispatch host commands. Grant `advanced.jobs` for the parent to submit
+work. The generated pool runs two workers concurrently and queues eight
+requests, with a two-second deadline per active job.
+
+The [advanced policy](advanced.md) describes same-origin host routes.
+Deploy only public files in the site directory. Configure authorization,
+challenge issuance and verification, notification subscriptions and peer
+signalling on a trusted server. Never publish a native policy containing
+filesystem paths, fixed programs, database configuration or credentials.
+
+For PWA builds the builder embeds only explicitly granted background
+and push routes in the service worker. Use the [bulletin example](../../platform/bulletin)
+for a local refresh and the [test driver](../../platform/verify.cjs) for
+delivery without an external push provider.
+
 ## Streaming and graphics projects
 
 The same builder accepts the [stream](stream-example), [GPU](gpu-example)

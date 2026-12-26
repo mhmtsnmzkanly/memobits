@@ -1,0 +1,42 @@
+use native;
+use wire;
+
+// Bind parameters to an operator-defined statement and stage its result
+// in an anonymous locked file. No directory grant is needed.
+fn main() -> i32 {
+    let id := wire::id();
+    let receipt := native::file(10);
+    if wire::kind() == 0 { native::info(1); return 0; }
+    if wire::kind() != 2 || wire::status() != 0 {
+        native::shutdown();
+        return -1;
+    }
+    if id == 1 { native::temporary(10); }
+    if id == 10 { receipt.lock(2); }
+    if id == 2 { native::statement(3, 1, "[]"); }
+    if id == 3 { native::statement(4, 2, `["B-42",42]`); }
+    if id == 4 { native::statement(5, 3, `["B-42"]`); }
+    if id == 5 { receipt.write_event(6); }
+    if id == 6 { receipt.seek(7, 0); }
+    if id == 7 { receipt.read(8, 4096); }
+    if id == 8 {
+        receipt.unlock();
+        receipt.close();
+        native::shutdown();
+        let expected := `{"columns":["count"],"rows":[[42]]}`;
+        var bytes: array<u8, 4096> = [0; 4096];
+        var pos := 0;
+        loop if pos < wire::len() {
+            bytes[pos] = wire::byte(pos) as u8;
+            pos = pos + 1;
+        }
+        match bytes.to_utf8_string(pos) {
+            Ok(value) => {
+                if value.len() == expected.len() && value.starts_with(expected.borrow()) { return 42; }
+            }
+            Err(_) => { return -2; }
+        }
+        return -3;
+    }
+    0
+}

@@ -1,0 +1,5 @@
+{
+  "grants": ["timer", "network", "storage"],
+  "endpoints": {"1": "./stock.txt"},
+  "storage": {"namespace": "warehouse", "keys": [7]}
+}

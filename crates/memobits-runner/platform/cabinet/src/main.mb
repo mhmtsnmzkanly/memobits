@@ -1,0 +1,64 @@
+use ui;
+use wire;
+use system;
+use advanced;
+use services;
+
+fn action(id: i32, title: borrow string) {
+    ui::button(id, 1, title);
+    ui::on_click(id);
+}
+
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 {
+        ui::box(1, 0);
+        ui::text(2, 1, "Private notes");
+        ui::textarea(3, 1, "");
+        ui::on_input(3);
+        system::state_set(1, "");
+        action(4, "Save");
+        action(5, "Open");
+        action(6, "Back up");
+        action(7, "Restore backup");
+        action(8, "Delete notes");
+        action(9, "Download notes");
+        ui::text(10, 1, "Ready");
+    }
+    if kind == 11 && id == 3 {
+        if wire::len() > 4096 {
+            system::state_delete(1);
+            ui::update(10, "Document too large");
+        } else { system::state_set_event(1); }
+    }
+    if kind == 10 {
+        if id == 4 { system::state_get(20, 1); }
+        if id == 5 || id == 6 || id == 9 { advanced::read(20 + id, advanced::file(1)); }
+        if id == 7 { advanced::read(27, advanced::file(2)); }
+        if id == 8 { advanced::remove(28, advanced::file(1)); }
+    }
+    if kind == 3 || wire::status() != 0 {
+        ui::update(10, "Document unavailable");
+        return -1;
+    }
+    if (kind == 56 && id == 20) || (kind == 2 && id >= 25 && id <= 27) {
+        match wire::event_text() {
+            Ok(value) => {
+                if id == 20 { advanced::write(30, advanced::file(1), value.borrow()); }
+                if id == 26 { advanced::write(31, advanced::file(2), value.borrow()); }
+                if id == 25 || id == 27 {
+                    ui::update(3, value.borrow());
+                    system::state_set_event(1);
+                    ui::update(10, "Document opened");
+                }
+            }
+            Err(_) => { ui::update(10, "Invalid document"); }
+        }
+    }
+    if kind == 2 && id == 28 { ui::update(10, "Notes deleted"); }
+    if kind == 2 && id == 29 { services::download_event(1); }
+    if kind == 2 && id == 30 { ui::update(10, "Notes saved"); }
+    if kind == 2 && id == 31 { ui::update(10, "Backup saved"); }
+    0
+}

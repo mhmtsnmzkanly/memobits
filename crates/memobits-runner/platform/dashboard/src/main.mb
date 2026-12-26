@@ -1,0 +1,37 @@
+use ui;
+use wire;
+use services;
+
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 {
+        ui::box(1, 0);
+        ui::text(2, 1, "Warehouse stock");
+        ui::text(3, 1, "No saved count");
+        ui::button(4, 1, "Refresh stock");
+        ui::on_click(4);
+        ui::text(5, 1, "Local snapshot");
+        services::get(6, 7, services::Text);
+    }
+    if kind == 10 && id == 4 {
+        ui::update(5, "Fetching stock");
+        services::request(8, services::Get, 1, 3000, services::Text, "");
+    }
+    if kind == 2 && wire::status() == 0 {
+        if id == 6 || id == 8 {
+            match wire::event_text() {
+                Ok(value) => { ui::update(3, value.borrow()); }
+                Err(_) => { ui::update(5, "Invalid data"); return 1; }
+            }
+        }
+        if id == 8 { services::put_event(9, 7); }
+        if id == 9 {
+            ui::update(5, "Stock saved");
+            return 42;
+        }
+    } else if kind == 3 || (kind == 2 && id != 6) {
+        ui::update(5, "Refresh failed");
+    }
+    0
+}

@@ -1,0 +1,11 @@
+{
+  "grants": ["system", "storage"],
+  "storage": {
+    "namespace": "receipts", "keys": [], "path": "ledger.sqlite",
+    "statements": {
+      "1": {"mode": "write", "sql": "CREATE TABLE IF NOT EXISTS stock(sku TEXT PRIMARY KEY, count INTEGER NOT NULL)"},
+      "2": {"mode": "write", "sql": "INSERT INTO stock VALUES(?1,?2) ON CONFLICT(sku) DO UPDATE SET count=excluded.count"},
+      "3": {"mode": "read", "sql": "SELECT count FROM stock WHERE sku=?1"}
+    }
+  }
+}

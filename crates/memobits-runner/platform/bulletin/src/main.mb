@@ -1,0 +1,44 @@
+use advanced;
+use ui;
+use wire;
+
+fn action(id: i32, title: borrow string) {
+    ui::button(id, 1, title);
+    ui::on_click(id);
+}
+
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 {
+        ui::box(1, 0);
+        action(2, "Schedule refresh");
+        action(3, "Show cached notice");
+        action(4, "Clear cache");
+        action(5, "Latest push");
+        action(6, "Request persistence");
+        ui::text(7, 1, "Ready");
+    }
+    if kind == 10 {
+        if id == 2 { advanced::refresh(12, 1); }
+        if id == 3 { advanced::cached(13, 1); }
+        if id == 4 { advanced::clear_cached(14, 1); }
+        if id == 5 { advanced::push_message(15, 1); }
+        if id == 6 { advanced::persist(16); }
+    }
+    if kind == 3 || wire::status() != 0 {
+        ui::update(7, "Unavailable");
+        return -1;
+    }
+    if kind == 2 {
+        if id == 12 { ui::update(7, "Scheduled"); }
+        if id == 14 { ui::update(7, "Cleared"); }
+        if id == 13 || id == 15 || id == 16 {
+            match wire::event_text() {
+                Ok(text) => { ui::update(7, text.borrow()); }
+                Err(_) => { ui::update(7, "Invalid message"); }
+            }
+        }
+    }
+    0
+}

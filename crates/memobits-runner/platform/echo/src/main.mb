@@ -1,0 +1,32 @@
+use wire;
+use native;
+use system;
+use sockets;
+
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 { sockets::ws_listen(1, 1); return 0; }
+    if kind == 50 {
+        if id < 1000 { sockets::ws_accept(id, id - 100); } else { sockets::ws_read(id, id - 1000); }
+        return 0;
+    }
+    if kind == 31 {
+        sockets::ws_send_event(2, wire::x());
+        return 0;
+    }
+    if kind == 2 && wire::status() == 5 && id >= 100 {
+        system::timer(id, 10, 0);
+        return 0;
+    }
+    if kind != 2 || wire::status() != 0 { native::shutdown(); return -1; }
+    if id == 1 {
+        sockets::ws_accept(100 + wire::x(), wire::x());
+    } else if id == 2 {
+        native::shutdown();
+        return 42;
+    } else {
+        sockets::ws_read(1000 + wire::x(), wire::x());
+    }
+    0
+}
