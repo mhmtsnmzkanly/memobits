@@ -7,6 +7,7 @@ import { tmpdir, cpus, release, platform, arch } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
+import { createHash } from 'node:crypto';
 
 import { instrument } from './wasm-reservations.mjs';
 
@@ -17,7 +18,8 @@ const variants = [
   { name: 'core-candidate', compiler: candidate, type: 'Queue', prefix: '' },
 ];
 for (const [name, type, file] of [
-  ['ring', 'RingQueue', 'queue-ring.mb'], ['stacks', 'StackQueue', 'queue-stacks.mb']
+  ['ring', 'RingQueue', 'queue-ring.mb'], ['stacks', 'StackQueue', 'queue-stacks.mb'],
+  ['segments', 'SegQueue', 'queue-segments.mb']
 ]) {
   variants.push({ name, compiler: candidate, type,
     prefix: readFileSync(new URL(file, import.meta.url), 'utf8') });
@@ -35,6 +37,14 @@ function source(kind, size, shape, variant) {
     'v.a != (expected as u64) || v.b != 7 || v.c != 11 || v.d != 19' :
     '!v.starts_with(want) || v.len() != want.len()';
   const type = shape === 'u32' ? 'u32' : shape === 'wide' ? 'Wide' : 'string';
+  if (kind === 'reserve') return `${variant.prefix}
+${defs}
+fn main() -> i32 {
+  let q: ${variant.type}<${type}> = ${variant.type}::with_capacity(${size});
+  if q.capacity() < ${size} || q.len() != 0 { return -1; }
+  42
+}
+`;
   const push = `let i := next; q.enqueue(${value}); next++;`;
   const pop = `let v := try q.dequeue() else { return -1; }; ${shape === 'string' ? 'let want := "owned:{expected}";' : ''} if ${check} { return -2; } expected++;`;
   let work;
@@ -81,8 +91,10 @@ allocator="growable"
   const oracle = new WebAssembly.Instance(new WebAssembly.Module(instrument(readFileSync(join(root,'bench.wasm')),true))).exports;
   if (oracle.main() !== 42 || oracle.__bench_calls.value !== 1 || oracle.__bench_bytes.value !== 40)
     throw Error(`Reservation counter oracle failed: ${oracle.__bench_calls.value}, ${oracle.__bench_bytes.value}`);
-  for (const allocator of ['fixed','growable']) for (const shape of ['u32','wide','string'])
-    for (const size of [3,128,1024,8192]) for (const kind of ['cycle','burst','drain']) {
+  const reserveOnly = process.env.QUEUE_RESERVE_ONLY === '1';
+  for (const allocator of reserveOnly ? ['growable'] : ['fixed','growable']) for (const shape of ['u32','wide','string'])
+    for (const size of reserveOnly ? [8192] : [3,128,1024,8192])
+      for (const kind of reserveOnly ? ['reserve'] : ['cycle','burst','drain']) {
       if (process.env.QUEUE_CASE && ![allocator,shape,String(size),kind].join(',').includes(process.env.QUEUE_CASE)) continue;
       writeFileSync(join(root,'project.toml'), `[package]
 name="queue-compare"
@@ -98,6 +110,15 @@ ${allocator === 'fixed' ? 'fixed_heap_pages=512' : ''}
         const build = spawnSync(compiler, ['build','--core','--strip','--output','bench.wasm'], {cwd:root, encoding:'utf8'});
         if (build.status !== 0) throw Error(`${name} ${allocator} ${shape} ${size} ${kind}: ${build.stderr || build.stdout}`);
         const wasm = readFileSync(join(root,'bench.wasm'));
+        const sha256 = createHash('sha256').update(wasm).digest('hex');
+        if (process.env.QUEUE_WASM_DIR) {
+          const dir = resolve(process.env.QUEUE_WASM_DIR);
+          mkdirSync(dir, {recursive:true});
+          const id = [name,allocator,shape,size,kind].join('-');
+          writeFileSync(join(dir,id+'.wasm'), wasm);
+          writeFileSync(join(dir,id+'.json'), JSON.stringify({variant:name,compiler,allocator,shape,size,kind,sha256,wasm_bytes:wasm.length}));
+          if (!process.env.QUEUE_WASM_AND_NODE) continue;
+        }
         const module = new WebAssembly.Module(wasm);
         const run = () => { const timed = new WebAssembly.Instance(module).exports; const start = performance.now(); try { const v = timed.main(); if (v !== 42) throw Error(`FIFO ${v}`); return performance.now() - start; } catch (e) { throw Error(`${name} ${allocator} ${shape} ${size} ${kind}: ${e}`); } };
         try {
@@ -107,7 +128,7 @@ ${allocator === 'fixed' ? 'fixed_heap_pages=512' : ''}
         samples.sort((a,b)=>a-b);
         const observed = new WebAssembly.Instance(new WebAssembly.Module(instrument(wasm,true))).exports;
         if (observed.main() !== 42) throw Error('Instrumented FIFO failed');
-        console.log(JSON.stringify({variant:name,compiler,allocator,shape,size,kind,median_ms:samples[5], min_ms:samples[0], max_ms:samples[10], samples_ms:samples, wasm_bytes:wasm.length, environment,
+        console.log(JSON.stringify({variant:name,compiler,allocator,shape,size,kind,sha256, median_ms:samples[5], min_ms:samples[0], max_ms:samples[10], samples_ms:samples, wasm_bytes:wasm.length, environment,
           pages:observed.__bench_memory.buffer.byteLength/65536, reservation_calls:observed.__bench_calls.value >>> 0,
           requested_bytes:observed.__bench_bytes.value >>> 0}));
         } catch (error) {

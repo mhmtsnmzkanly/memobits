@@ -333,6 +333,11 @@ fn collection_scaling() {
                 "StackQueue",
                 include_str!("../../../../benchmarks/queue-stacks.mb"),
             ),
+            (
+                "segmented-queue",
+                "SegQueue",
+                include_str!("../../../../benchmarks/queue-segments.mb"),
+            ),
         ] {
             for size in [3, 128, 1024, 8192] {
                 let workload = collection_workload("fifo", size, rounds)

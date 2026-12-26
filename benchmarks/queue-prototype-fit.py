@@ -11,6 +11,7 @@ variants = [("core", "Queue", "")]
 for name, typename, filename in [
     ("ring", "RingQueue", "queue-ring.mb"),
     ("stacks", "StackQueue", "queue-stacks.mb"),
+    ("segments", "SegQueue", "queue-segments.mb"),
 ]:
     variants.append((name, typename, (here / filename).read_text()))
 
@@ -19,13 +20,15 @@ with tempfile.TemporaryDirectory(prefix="queue-fit-") as directory:
     (root / "src").mkdir()
     for name, typename, prefix in variants:
         # Match queue-fit.py's live allocations at the capacity check.
+        setup = (f"var queue: {typename}<u32> = {typename}::new();\n    if !queue.try_reserve(20000) {{ return 3; }}"
+                 if name == "segments" else f"var queue: {typename}<u32> = {typename}::with_capacity(20000);")
         source = prefix + f"""
 fn make(tag: u32, n: u32) -> List<u32> {{
     let values: List<u32> = List::with_capacity(n);
     values
 }}
 fn main() -> u32 {{
-    var queue: {typename}<u32> = {typename}::with_capacity(20000);
+    {setup}
     let keys := IntSet::with_capacity(20000u32);
     let a := make(0, 20000);
     let b := make(0, 0x4e20);
@@ -56,10 +59,12 @@ fn main() -> u32 {{
             result = subprocess.run([compiler, "run", "--no-fuel-limit"], cwd=root,
                                     capture_output=True, text=True)
             if result.returncode == 0:
+                if name == "segments" and result.stdout == "Result: u32(3)\n":
+                    continue
                 if result.stdout != "Result: u32(42)\n":
                     raise RuntimeError(result.stdout)
-                if name == "core" and pages > 5:
-                    raise RuntimeError("Core Queue exceeded the 5-page fit contract")
+                if name in ("core", "segments") and pages > 5:
+                    raise RuntimeError(f"{name} exceeded the 5-page fit budget")
                 print(f"{name}: minimum {pages} heap pages", flush=True)
                 break
             if "error[RE007]: guest heap allocation failed" not in result.stderr:
@@ -75,7 +80,9 @@ fn main() -> u32 {{
         )
         result = subprocess.run([compiler, "run", "--no-fuel-limit"], cwd=root,
                                 capture_output=True, text=True)
-        if result.returncode == 0 and result.stdout == "Result: u32(42)\n":
+        if name == "segments" and result.returncode == 0 and result.stdout == "Result: u32(3)\n":
+            print(f"{name}: automatic sizing exhausted the heap", flush=True)
+        elif result.returncode == 0 and result.stdout == "Result: u32(42)\n":
             print(f"{name}: automatic sizing passed", flush=True)
         elif name != "core" and "error[RE007]: guest heap allocation failed" in result.stderr:
             print(f"{name}: automatic sizing exhausted the heap", flush=True)

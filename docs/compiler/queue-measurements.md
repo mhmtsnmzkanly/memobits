@@ -1,5 +1,9 @@
 # Queue measurements
 
+The [segmented storage follow-up](segmented-storage.md) adds a fourth
+implementation to the current scripts. The tables below describe the original
+run before that prototype was added.
+
 The existing Core Queue stores a List and removes index zero. Each removal
 shifts the remaining elements. The generic prototypes exercise two alternatives
 with the same element types and FIFO checks.
