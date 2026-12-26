@@ -1,0 +1,14 @@
+use wire;
+
+pub type Voice { id: i32 }
+pub const Sine: i32 = 0;
+pub const Triangle: i32 = 1;
+pub const Square: i32 = 2;
+pub fn voice(id: i32) -> Voice { Voice { id: id } }
+
+pub extend Voice {
+    pub fn play(borrow self, hz: i32, milliseconds: i32, level: i32, shape: i32) {
+        wire::send(700, self.id, hz, milliseconds, level, shape, 0, "");
+    }
+    pub fn stop(self) { wire::send(701, self.id, 0, 0, 0, 0, 0, ""); }
+}
