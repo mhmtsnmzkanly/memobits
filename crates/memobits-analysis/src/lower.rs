@@ -3347,6 +3347,9 @@ impl<'a> Builder<'a> {
         let (root, mut projections) =
             if matches!(base.kind, ExprKind::Index { .. } | ExprKind::Field { .. }) {
                 self.lower_place(base)?
+            } else if matches!(self.ty(base), Some(Type::Reference { .. })) {
+                // Preserve the loan when projecting through a reference result.
+                (self.lower_expr(base)?, Vec::new())
             } else if base.kind.is_range()
                 || matches!(
                     base.kind,

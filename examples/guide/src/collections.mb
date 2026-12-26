@@ -2,6 +2,29 @@ use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
 
+type ReceiverCounter { value: i32 }
+
+extend ReceiverCounter {
+    fn read(borrow self) -> i32 { self.value }
+    fn increment(share self) -> i32 {
+        self.value += 1;
+        self.value
+    }
+}
+
+type CounterHolder { counter: ReceiverCounter }
+
+fn receiver_counter() -> ReceiverCounter { ReceiverCounter { value: 41 } }
+
+test fn temporary_and_projected_method_receivers() {
+    assert(receiver_counter().read() == 41);
+    assert(receiver_counter().increment() == 42);
+    var holder := CounterHolder { counter: receiver_counter() };
+    assert(holder.borrow().counter.read() == 41);
+    assert(holder.share().counter.increment() == 42);
+    assert(holder.counter.read() == 42);
+}
+
 type KeyedNote { id: u32, note: string }
 
 extend KeyedNote of KeyIdentity {

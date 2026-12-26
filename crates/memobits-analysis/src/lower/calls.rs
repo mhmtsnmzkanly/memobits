@@ -323,7 +323,9 @@ impl Builder<'_> {
             } else {
                 let mut receiver = self.lower_expr(base)?;
                 if boxed == 0
-                    && self.is_string_owner_struct(&receiver_parameter.ty)
+                    && (self.is_string_owner_struct(&receiver_parameter.ty)
+                        || (receiver_parameter.access == Access::Share
+                            && matches!(receiver_parameter.ty, Type::Struct(_) | Type::Enum(_))))
                     && matches!(receiver.source, Source::Value(_))
                     && self.operand_type(receiver) == Some(receiver_parameter.ty.clone())
                 {

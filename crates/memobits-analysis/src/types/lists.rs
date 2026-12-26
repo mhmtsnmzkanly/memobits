@@ -39,9 +39,17 @@ impl Checker {
         }
     }
 
-    pub(super) fn list_capacity(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+    pub(super) fn list_capacity(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        arguments: &[Expr],
+        receiver_hint: Option<Ty>,
+    ) -> Ty {
         self.allow_array_value(base);
-        let receiver = self.builtin_receiver(base, true);
+        let receiver = receiver_hint
+            .map(|ty| self.checked_builtin_receiver(base, ty, true))
+            .unwrap_or_else(|| self.builtin_receiver(base, true));
         if !matches!(receiver, Ty::List(_)) {
             self.error(
                 17,
@@ -64,9 +72,17 @@ impl Checker {
         Ty::Primitive("u32")
     }
 
-    pub(super) fn list_get(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+    pub(super) fn list_get(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        arguments: &[Expr],
+        receiver_hint: Option<Ty>,
+    ) -> Ty {
         self.allow_array_value(base);
-        let receiver = self.builtin_receiver(base, true);
+        let receiver = receiver_hint
+            .map(|ty| self.checked_builtin_receiver(base, ty, true))
+            .unwrap_or_else(|| self.builtin_receiver(base, true));
         let Ty::List(element) = receiver else {
             self.error(
                 17,
@@ -112,9 +128,10 @@ impl Checker {
         base: &Expr,
         method: BuiltinMethod,
         arguments: &[Expr],
+        receiver_hint: Option<Ty>,
     ) -> Ty {
         self.allow_array_value(base);
-        let receiver = self.expr(base, None);
+        let receiver = receiver_hint.unwrap_or_else(|| self.expr(base, None));
         let mutable_receiver = matches!(
             receiver,
             Ty::List(_)
@@ -124,33 +141,35 @@ impl Checker {
                     ..
                 }
         );
-        let writable = match &base.kind {
-            ExprKind::Path(path) => {
-                path.len() == 1
-                    && self.lookup(&path[0]).is_some_and(|binding| {
-                        mutable_receiver && (binding.mutable || binding.access == IrAccess::Share)
-                    })
-            }
-            // `outer[i].push(x)` writes the element, so the root owner must be
-            // a `var` or a `share` parameter.
-            ExprKind::Index { .. } | ExprKind::Field { .. } => match super::place_root(base) {
-                Some(path) if path.len() == 1 => self.lookup(&path[0]).is_some_and(|binding| {
-                    mutable_receiver
-                        && (binding.mutable || binding.access == IrAccess::Share)
-                        && !matches!(
-                            &binding.ty,
-                            Ty::Reference {
-                                access: IrAccess::Borrow,
-                                ..
-                            }
-                        )
-                }),
-                _ => temporary_root(base) && matches!(receiver, Ty::List(_) | Ty::Box(_)),
-            },
-            // A freshly returned owner is writable and cleaned up at scope exit.
-            ExprKind::Call { .. } => matches!(receiver, Ty::List(_) | Ty::Box(_)),
-            _ => false,
-        };
+        let writable = !self.borrowed_projection_root(base)
+            && match &base.kind {
+                ExprKind::Path(path) => {
+                    path.len() == 1
+                        && self.lookup(&path[0]).is_some_and(|binding| {
+                            mutable_receiver
+                                && (binding.mutable || binding.access == IrAccess::Share)
+                        })
+                }
+                // `outer[i].push(x)` writes the element, so the root owner must be
+                // a `var` or a `share` parameter.
+                ExprKind::Index { .. } | ExprKind::Field { .. } => match super::place_root(base) {
+                    Some(path) if path.len() == 1 => self.lookup(&path[0]).is_some_and(|binding| {
+                        mutable_receiver
+                            && (binding.mutable || binding.access == IrAccess::Share)
+                            && !matches!(
+                                &binding.ty,
+                                Ty::Reference {
+                                    access: IrAccess::Borrow,
+                                    ..
+                                }
+                            )
+                    }),
+                    _ => temporary_root(base) && matches!(receiver, Ty::List(_) | Ty::Box(_)),
+                },
+                // A freshly returned owner is writable and cleaned up at scope exit.
+                ExprKind::Call { .. } => matches!(receiver, Ty::List(_) | Ty::Box(_)),
+                _ => false,
+            };
         if writable {
             self.note_write_root(base);
         }

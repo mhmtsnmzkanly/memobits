@@ -275,3 +275,19 @@ test fn integer_map_methods_on_nested_fields() {
     assert(!outer.holder.map.try_reserve(4294967295));
     assert(outer.holder.map.get_or(7, 0) == 42);
 }
+
+type ReceiverHolder { map: IntMap<i32> }
+
+fn receiver_map() -> IntMap<i32> {
+    var map: IntMap<i32> = IntMap::new();
+    map.put(1, 42);
+    map
+}
+
+test fn temporary_and_projected_core_receivers() {
+    assert(receiver_map().len() == 1);
+    let holder := ReceiverHolder { map: receiver_map() };
+    assert(holder.borrow().map.len() == 1);
+    assert(holder.map.borrow().get_or(1, 0) == 42);
+    assert(holder.map.len() == 1);
+}

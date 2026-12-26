@@ -771,6 +771,14 @@ impl Checker {
     /// in place.
     pub(super) fn builtin_receiver(&mut self, base: &Expr, temporary_box_read: bool) -> Ty {
         let ty = self.expr(base, None);
+        self.checked_builtin_receiver(base, ty, temporary_box_read)
+    }
+    pub(super) fn checked_builtin_receiver(
+        &mut self,
+        base: &Expr,
+        ty: Ty,
+        temporary_box_read: bool,
+    ) -> Ty {
         let (peeled, boxed) = peel_boxes(read_type(ty));
         if boxed
             && !(temporary_box_read && matches!(base.kind, ExprKind::Call { .. }))
@@ -1530,19 +1538,8 @@ impl Checker {
         }
     }
     fn check_share_receiver(&mut self, base: &Expr, borrowed: bool) -> bool {
-        let borrowed_root = place_root(base)
-            .filter(|path| path.len() == 1)
-            .and_then(|path| self.lookup(&path[0]))
-            .is_some_and(|binding| {
-                matches!(
-                    binding.ty,
-                    Ty::Reference {
-                        access: IrAccess::Borrow,
-                        ..
-                    }
-                )
-            });
-        if borrowed || borrowed_root {
+        let borrowed_projection = self.borrowed_projection_root(base);
+        if borrowed || borrowed_projection {
             self.error(
                 17,
                 base.span,
@@ -1552,6 +1549,26 @@ impl Checker {
         }
         self.note_write_root(base);
         true
+    }
+    /// A projection through an explicit borrow retains the root's access.
+    fn borrowed_projection_root(&self, place: &Expr) -> bool {
+        match &place.kind {
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => {
+                self.borrowed_projection_root(base)
+            }
+            ExprKind::Call { callee, .. } => matches!(&callee.kind,
+                ExprKind::Field { name, .. } if name == "borrow"),
+            ExprKind::Path(path) if path.len() == 1 => self.lookup(&path[0]).is_some_and(|b| {
+                matches!(
+                    b.ty,
+                    Ty::Reference {
+                        access: IrAccess::Borrow,
+                        ..
+                    }
+                )
+            }),
+            _ => false,
+        }
     }
     /// Record a write to the named local at the root of a place expression.
     fn note_write_root(&mut self, place: &Expr) {
@@ -1569,6 +1586,9 @@ impl Checker {
     /// parameter, or the place is a temporary. Records the write for the
     /// capture analysis.
     fn place_mutable(&mut self, place: &Expr) -> bool {
+        if self.borrowed_projection_root(place) {
+            return false;
+        }
         match &place.kind {
             ExprKind::Path(path) if path.len() == 1 => {
                 let Some(binding) = self.lookup(&path[0]) else {
@@ -4563,9 +4583,10 @@ impl Checker {
         if op != StrOp::Concat {
             self.concat_destination = Some(base as *const Expr as usize);
         }
-        let receiver = receiver_hint.unwrap_or_else(|| {
-            self.builtin_receiver(base, op != StrOp::Concat && op != StrOp::View)
-        });
+        let temporary_box_read = op != StrOp::Concat && op != StrOp::View;
+        let receiver = receiver_hint
+            .map(|ty| self.checked_builtin_receiver(base, ty, temporary_box_read))
+            .unwrap_or_else(|| self.builtin_receiver(base, temporary_box_read));
         self.concat_destination = previous;
         if matches!(receiver, Ty::List(_)) && op == StrOp::Len {
             if !self.list_scalar_read_receiver(base) {
@@ -4791,7 +4812,13 @@ impl Checker {
 
     /// `buffer.view_str(start, end)` on a byte array: a validated, borrowed
     /// UTF-8 view of `[start, end)`, or `None` for a bad range or invalid UTF-8.
-    fn byte_view_str(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+    fn byte_view_str(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        arguments: &[Expr],
+        receiver_hint: Option<Ty>,
+    ) -> Ty {
         if !place_root(base)
             .is_some_and(|path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()))
         {
@@ -4802,7 +4829,7 @@ impl Checker {
             );
         }
         self.allow_array_value(base);
-        let input = read_type(self.expr(base, None));
+        let input = read_type(receiver_hint.unwrap_or_else(|| self.expr(base, None)));
         let mut diverges = input == Ty::Never;
         if !matches!(input, Ty::Array(element, _) if *element == Ty::Primitive("u8")) && !diverges {
             self.error(
@@ -4845,10 +4872,11 @@ impl Checker {
         base: &Expr,
         method: BuiltinMethod,
         arguments: &[Expr],
+        receiver_hint: Option<Ty>,
     ) -> Ty {
         let name = method.name();
         self.allow_array_value(base);
-        let input = read_type(self.expr(base, None));
+        let input = read_type(receiver_hint.unwrap_or_else(|| self.expr(base, None)));
         let mut diverges = input == Ty::Never;
         if !matches!(input, Ty::Array(element, _) if *element == Ty::Primitive("u8")) && !diverges {
             self.error(
@@ -4895,10 +4923,13 @@ impl Checker {
         base: &Expr,
         method: BuiltinMethod,
         arguments: &[Expr],
+        receiver_hint: Option<Ty>,
     ) -> Ty {
         let name = method.name();
         self.allow_array_value(base);
-        let receiver = self.builtin_receiver(base, true);
+        let receiver = receiver_hint
+            .map(|ty| self.checked_builtin_receiver(base, ty, true))
+            .unwrap_or_else(|| self.builtin_receiver(base, true));
         let mut diverges = receiver == Ty::Never;
         let element = match receiver {
             Ty::Array(element, _) if numeric(&element) || *element == BOOL => Some(*element),
@@ -4952,7 +4983,13 @@ impl Checker {
         }
     }
 
-    fn string_push_str(&mut self, expression: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+    fn string_push_str(
+        &mut self,
+        expression: &Expr,
+        base: &Expr,
+        arguments: &[Expr],
+        receiver_hint: Option<Ty>,
+    ) -> Ty {
         let writable = matches!(&base.kind, ExprKind::Path(path) if path.len() == 1
         && self.lookup(&path[0]).is_some_and(|binding| {
             (binding.mutable && binding.ty == Ty::String)
@@ -4960,7 +4997,7 @@ impl Checker {
                     && matches!(&binding.ty, Ty::Reference { inner, .. } if **inner == Ty::String))
         }));
         self.allow_array_value(base);
-        self.expr(base, None);
+        receiver_hint.unwrap_or_else(|| self.expr(base, None));
         if writable {
             self.note_write_root(base);
         }
@@ -4995,6 +5032,14 @@ impl Checker {
         access: IrAccess,
         expected: Option<&Ty>,
     ) -> Ty {
+        if access == IrAccess::Share && self.borrowed_projection_root(base) {
+            self.error(
+                17,
+                base.span,
+                "cannot share a projection through a borrow reference",
+            );
+            return Ty::Error;
+        }
         if !arguments.is_empty() {
             self.error(
                 10,
@@ -5449,9 +5494,10 @@ impl Checker {
         base: &Expr,
         method: BuiltinMethod,
         arguments: &[Expr],
+        receiver_hint: Option<Ty>,
     ) -> Option<Ty> {
         self.allow_array_value(base);
-        let receiver = self.expr(base, None);
+        let receiver = receiver_hint.unwrap_or_else(|| self.expr(base, None));
         if matches!(receiver, Ty::Error | Ty::Never) {
             return Some(receiver);
         }
@@ -5532,7 +5578,9 @@ impl Checker {
             }
         }
         let base_ty = self.expr(base, None);
-        let owned_aggregate = matches!(base_ty, Ty::Struct(..) | Ty::Tuple(..) | Ty::Box(_));
+        let owned_aggregate = matches!(base_ty, Ty::Struct(..) | Ty::Tuple(..) | Ty::Box(_))
+            || matches!(&base_ty, Ty::Reference { inner, .. }
+                if matches!(inner.as_ref(), Ty::Struct(..) | Ty::Tuple(..) | Ty::Box(_)));
         let field_ty = self.field_read_on_ty(base_ty, field_name, expr);
         if self.lowering && temporary_owner && field_ty != Ty::Error && !owned_aggregate {
             self.error(
@@ -5950,66 +5998,6 @@ impl Checker {
                     .payload
                     .iter()
                     .all(|payload| matches!(payload, Ty::Primitive(kind) if *kind != "Unit"))
-            })
-    }
-    /// Look up the type of a place without checking or recording its use.
-    /// The selected method checks the receiver and its access requirements.
-    fn method_place_type(&self, base: &Expr) -> Option<Ty> {
-        match &base.kind {
-            ExprKind::Path(path) if path.len() == 1 => {
-                self.lookup(&path[0]).map(|binding| binding.ty.clone())
-            }
-            ExprKind::Field { base, name } => {
-                let (ty, _) = peel_boxes(read_type(self.method_place_type(base)?));
-                match ty {
-                    Ty::Struct(id, _) => self
-                        .table
-                        .info(id)
-                        .fields
-                        .iter()
-                        .find(|field| field.name == *name)
-                        .map(|field| field.ty.clone()),
-                    Ty::Tuple(id, _, aliases) => {
-                        let info = self.table.info(id);
-                        let index = tuple_field_index(name, info.fields.len(), &aliases)?;
-                        Some(with_tuple_aliases(
-                            info.fields[index].ty.clone(),
-                            aliases.nested[index].as_deref(),
-                        ))
-                    }
-                    _ => None,
-                }
-            }
-            ExprKind::Index { base, .. } => {
-                let (ty, _) = peel_boxes(read_type(self.method_place_type(base)?));
-                match ty {
-                    Ty::List(element) | Ty::Array(element, _) => Some(*element),
-                    _ => None,
-                }
-            }
-            ExprKind::Call {
-                callee, arguments, ..
-            } if arguments.is_empty() => {
-                let ExprKind::Field { base, name } = &callee.kind else {
-                    return None;
-                };
-                if matches!(name.as_str(), "borrow" | "share") {
-                    self.method_place_type(base)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
-    }
-    fn user_method_receiver(&self, base: &Expr, name: &str) -> bool {
-        let Some(ty) = self.method_place_type(base) else {
-            return false;
-        };
-        let (ty, _) = peel_boxes(read_type(ty));
-        matches!(ty, Ty::Struct(..) | Ty::Enum(..))
-            && self.extension_candidates.iter().any(|candidate| {
-                candidate.interface.is_none() && candidate.methods.contains_key(name)
             })
     }
     /// A path `Enum::Variant` (the enum possibly qualified or imported): the
@@ -9973,9 +9961,44 @@ impl Checker {
                         return self.cast_u8_to_u32(source, expr.span);
                     }
                     if let Some(method) = memobits_core::CoreRegistry::resolve(name) {
-                        if !self.extension_candidates.iter().any(|candidate| {
+                        let has_extension = self.extension_candidates.iter().any(|candidate| {
                             candidate.interface.is_none() && candidate.methods.contains_key(name)
-                        }) {
+                        });
+                        let receiver = if has_extension {
+                            let hint = expected.filter(|ty| {
+                                integer(ty)
+                                    && matches!(
+                                        method.signature().result,
+                                        memobits_core::Output::Scalar(_)
+                                    )
+                            });
+                            self.allow_array_value(base);
+                            let raw = self.expr(base, hint);
+                            let (target, _) = peel_boxes(read_type(raw.clone()));
+                            if matches!(target, Ty::Struct(..) | Ty::Enum(..))
+                                || self.extension_candidates.iter().any(|candidate| {
+                                    candidate.interface.is_none()
+                                        && candidate.methods.contains_key(name)
+                                        && candidate.target == target
+                                })
+                            {
+                                return self.resolve_inherent_method_call(
+                                    expr,
+                                    base,
+                                    raw,
+                                    name,
+                                    type_arguments,
+                                    arguments,
+                                    expected,
+                                    id,
+                                    false,
+                                );
+                            }
+                            Some(read_type(raw))
+                        } else {
+                            None
+                        };
+                        {
                             *core_method = Some(method);
                             return self.integer_method(
                                 method,
@@ -9991,7 +10014,7 @@ impl Checker {
                                                 memobits_core::Output::Scalar(_)
                                             )
                                     });
-                                    read_type(checker.expr(base, hint))
+                                    receiver.unwrap_or_else(|| read_type(checker.expr(base, hint)))
                                 },
                             );
                         }
@@ -10029,6 +10052,45 @@ impl Checker {
                         *builtin_method = Some(BuiltinMethod::Copy);
                         return self.copy_conversion(expr, receiver, arguments);
                     }
+                    let mut receiver_hint = None;
+                    // Resolve inherent methods against the actual receiver type, including
+                    // call results and projections. Reuse the checked receiver if a
+                    // built-in handles the call instead.
+                    if self.extension_candidates.iter().any(|candidate| {
+                        candidate.interface.is_none() && candidate.methods.contains_key(name)
+                    }) {
+                        self.allow_array_value(base);
+                        let previous = self.concat_destination;
+                        if name != "concat" && name != "view" {
+                            self.concat_destination = Some(base.as_ref() as *const Expr as usize);
+                        }
+                        let raw = self.expr(base, None);
+                        self.concat_destination = previous;
+                        let (target, _) = peel_boxes(read_type(raw.clone()));
+                        let outcome = matches!(&target, Ty::Enum(id, _) if self.table.enum_template(*id)
+                            .is_some_and(|t| matches!(t.id, registry::TemplateId::Option | registry::TemplateId::Result)))
+                            && BuiltinMethod::resolve_outcome_predicate(name).is_some();
+                        let matches = (!outcome && matches!(target, Ty::Struct(..) | Ty::Enum(..)))
+                            || self.extension_candidates.iter().any(|candidate| {
+                                candidate.interface.is_none()
+                                    && candidate.methods.contains_key(name)
+                                    && candidate.target == target
+                            });
+                        if matches {
+                            return self.resolve_inherent_method_call(
+                                expr,
+                                base,
+                                raw,
+                                name,
+                                type_arguments,
+                                arguments,
+                                expected,
+                                id,
+                                false,
+                            );
+                        }
+                        receiver_hint = Some(raw);
+                    }
                     if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
                         let method = if name == "to_utf8_string" {
                             BuiltinMethod::ToUtf8String
@@ -10036,52 +10098,68 @@ impl Checker {
                             BuiltinMethod::ValidateUtf8
                         };
                         *builtin_method = Some(method);
-                        return self.byte_utf8(expr, base, method, arguments);
+                        return self.byte_utf8(
+                            expr,
+                            base,
+                            method,
+                            arguments,
+                            receiver_hint.clone(),
+                        );
                     }
                     if name == "view_str" {
                         *builtin_method = Some(BuiltinMethod::ViewStr);
-                        return self.byte_view_str(expr, base, arguments);
+                        return self.byte_view_str(expr, base, arguments, receiver_hint.clone());
                     }
-                    let user_receiver = self.user_method_receiver(base, name);
-                    if matches!(name.as_str(), "contains" | "index_of") && !user_receiver {
+                    if matches!(name.as_str(), "contains" | "index_of") {
                         let method = if name == "index_of" {
                             BuiltinMethod::IndexOf
                         } else {
                             BuiltinMethod::Contains
                         };
                         *builtin_method = Some(method);
-                        return self.collection_search(expr, base, method, arguments);
+                        return self.collection_search(
+                            expr,
+                            base,
+                            method,
+                            arguments,
+                            receiver_hint.clone(),
+                        );
                     }
                     if let Some(method) = BuiltinMethod::resolve_outcome_predicate(name) {
-                        if !self.extension_candidates.iter().any(|candidate| {
-                            candidate.interface.is_none() && candidate.methods.contains_key(name)
-                        }) {
-                            if let Some(ty) = self.outcome_predicate(expr, base, method, arguments)
-                            {
-                                *builtin_method = Some(method);
-                                return ty;
-                            }
-                        }
-                    }
-                    if name == "get" && !user_receiver {
-                        *builtin_method = Some(BuiltinMethod::ListGet);
-                        return self.list_get(expr, base, arguments);
-                    }
-                    if name == "capacity" && !user_receiver {
-                        *builtin_method = Some(BuiltinMethod::ListCapacity);
-                        return self.list_capacity(expr, base, arguments);
-                    }
-                    if !user_receiver {
-                        if let Some(method) = BuiltinMethod::resolve_list_mutation(name) {
+                        if let Some(ty) = self.outcome_predicate(
+                            expr,
+                            base,
+                            method,
+                            arguments,
+                            receiver_hint.clone(),
+                        ) {
                             *builtin_method = Some(method);
-                            return self.list_mutation(expr, base, method, arguments);
+                            return ty;
                         }
+                    }
+                    if name == "get" {
+                        *builtin_method = Some(BuiltinMethod::ListGet);
+                        return self.list_get(expr, base, arguments, receiver_hint.clone());
+                    }
+                    if name == "capacity" {
+                        *builtin_method = Some(BuiltinMethod::ListCapacity);
+                        return self.list_capacity(expr, base, arguments, receiver_hint.clone());
+                    }
+                    if let Some(method) = BuiltinMethod::resolve_list_mutation(name) {
+                        *builtin_method = Some(method);
+                        return self.list_mutation(
+                            expr,
+                            base,
+                            method,
+                            arguments,
+                            receiver_hint.clone(),
+                        );
                     }
                     if name == "push_str" {
                         *builtin_method = Some(BuiltinMethod::StringPushStr);
-                        return self.string_push_str(expr, base, arguments);
+                        return self.string_push_str(expr, base, arguments, receiver_hint.clone());
                     }
-                    if let Some(op) = StrOp::resolve(name).filter(|_| !user_receiver) {
+                    if let Some(op) = StrOp::resolve(name) {
                         if op.searches() || op == StrOp::View {
                             let local_type = match &base.kind {
                                 ExprKind::Path(path) if path.len() == 1 => self
@@ -10102,7 +10180,14 @@ impl Checker {
                                 self.concat_destination =
                                     Some(base.as_ref() as *const Expr as usize);
                                 self.allow_array_value(base);
-                                let receiver = self.builtin_receiver(base, op != StrOp::View);
+                                let receiver = receiver_hint
+                                    .clone()
+                                    .map(|ty| {
+                                        self.checked_builtin_receiver(base, ty, op != StrOp::View)
+                                    })
+                                    .unwrap_or_else(|| {
+                                        self.builtin_receiver(base, op != StrOp::View)
+                                    });
                                 self.concat_destination = previous;
                                 if receiver == Ty::String {
                                     return self.string_read(
@@ -10124,7 +10209,7 @@ impl Checker {
                                 string_method,
                                 builtin_method,
                                 arguments,
-                                None,
+                                receiver_hint.clone(),
                             );
                         }
                     }
@@ -10132,7 +10217,7 @@ impl Checker {
                         candidate.interface.is_none() && candidate.methods.contains_key(name)
                     }) {
                         self.allow_array_value(base);
-                        let receiver = self.expr(base, None);
+                        let receiver = receiver_hint.unwrap_or_else(|| self.expr(base, None));
                         return self.resolve_inherent_method_call(
                             expr,
                             base,
