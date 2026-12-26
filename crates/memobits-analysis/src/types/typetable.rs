@@ -3,6 +3,7 @@
 //! resolved to their targets. Structs and enums share one id space.
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use memobits_diagnostics::{Diagnostic, Span};
 use memobits_ir::{ErrorAncestry, TypeId};
@@ -90,6 +91,20 @@ enum InstanceKey {
     Closure(String),
 }
 
+/// Borrowed keys avoid allocating names and arguments during lookup.
+#[derive(Hash)]
+enum InstanceLookup<'a> {
+    Template(usize, &'a [ResolvedArgument]),
+    Generic(&'a str, &'a [ResolvedArgument]),
+    Tuple(&'a str),
+}
+
+fn lookup_hash(lookup: InstanceLookup<'_>) -> u64 {
+    let mut state = std::collections::hash_map::DefaultHasher::new();
+    lookup.hash(&mut state);
+    state.finish()
+}
+
 #[derive(Clone)]
 enum AliasState {
     Resolving,
@@ -100,6 +115,7 @@ enum AliasState {
 pub(super) struct TypeTable {
     types: Vec<StructInfo>,
     instances: RefCell<Vec<(InstanceKey, Vec<ResolvedArgument>, StructInfo)>>,
+    instance_lookup: RefCell<HashMap<u64, usize>>,
     defs: HashMap<String, Def>,
     error_parents: HashMap<u32, u32>,
     imports: HashMap<String, HashMap<String, String>>,
@@ -219,6 +235,32 @@ pub(super) fn primitive(name: &str) -> Option<Ty> {
 }
 
 impl TypeTable {
+    fn find_instance(
+        &self,
+        lookup: u64,
+        matches_key: impl Fn(&InstanceKey) -> bool,
+        arguments: &[ResolvedArgument],
+    ) -> Option<usize> {
+        let index = *self.instance_lookup.borrow().get(&lookup)?;
+        let instances = self.instances.borrow();
+        let matches = |(key, args, _): &(InstanceKey, Vec<ResolvedArgument>, StructInfo)| {
+            matches_key(key) && args == arguments
+        };
+        if matches(&instances[index]) {
+            Some(index)
+        } else {
+            // A hash collision is rare. Preserve the first allocated matching ID.
+            instances.iter().position(matches)
+        }
+    }
+
+    fn index_instance(&self, lookup: u64, position: usize) {
+        self.instance_lookup
+            .borrow_mut()
+            .entry(lookup)
+            .or_insert(position);
+    }
+
     fn contains_reference(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
         match ty {
             Ty::Reference { .. } => true,
@@ -271,6 +313,10 @@ impl TypeTable {
                 variants: Vec::new(),
             },
         ));
+        self.index_instance(
+            lookup_hash(InstanceLookup::Template(TemplateId::Error as usize, &[])),
+            instances.len() - 1,
+        );
         Ty::Struct(id, "Error".into())
     }
 
@@ -291,7 +337,7 @@ impl TypeTable {
         let id = (self.types.len() + instances.len()) as u32;
         instances.push((
             InstanceKey::Template(TemplateId::Utf8Error),
-            vec![ResolvedArgument::Type(root)],
+            vec![ResolvedArgument::Type(root.clone())],
             StructInfo {
                 name: "Utf8Error".into(),
                 module: "__prelude".into(),
@@ -312,6 +358,13 @@ impl TypeTable {
                 variants: Vec::new(),
             },
         ));
+        self.index_instance(
+            lookup_hash(InstanceLookup::Template(
+                TemplateId::Utf8Error as usize,
+                &[ResolvedArgument::Type(root)],
+            )),
+            instances.len() - 1,
+        );
         Ty::Struct(id, "Utf8Error".into())
     }
 
@@ -321,14 +374,18 @@ impl TypeTable {
         arguments: Vec<ResolvedArgument>,
         span: Span,
     ) -> Ty {
-        let mut instances = self.instances.borrow_mut();
-        if let Some((index, (_, _, info))) =
-            instances.iter().enumerate().find(|(_, (id, args, _))| {
-                *id == InstanceKey::Template(template.id) && *args == arguments
-            })
-        {
-            return Ty::Enum((self.types.len() + index) as u32, info.name.as_str().into());
+        let lookup = lookup_hash(InstanceLookup::Template(template.id as usize, &arguments));
+        if let Some(index) = self.find_instance(
+            lookup,
+            |key| *key == InstanceKey::Template(template.id),
+            &arguments,
+        ) {
+            return Ty::Enum(
+                (self.types.len() + index) as u32,
+                self.instances.borrow()[index].2.name.as_str().into(),
+            );
         }
+        let mut instances = self.instances.borrow_mut();
         let names = arguments
             .iter()
             .map(|argument| match argument {
@@ -370,7 +427,9 @@ impl TypeTable {
                 })
                 .collect(),
         };
+        let position = instances.len();
         instances.push((InstanceKey::Template(template.id), arguments, info));
+        self.index_instance(lookup, position);
         Ty::Enum(id, name.into())
     }
 
@@ -396,18 +455,19 @@ impl TypeTable {
                 .map(|(_, ty)| self.semantic_tuple_element_identity(ty))
                 .collect::<Vec<_>>()
         );
-        let mut instances = self.instances.borrow_mut();
-        if let Some((index, (_, _, info))) = instances
-            .iter_mut()
-            .enumerate()
-            .find(|(_, (key, _, _))| *key == InstanceKey::Tuple(identity.clone()))
-        {
+        let lookup = lookup_hash(InstanceLookup::Tuple(&identity));
+        if let Some(index) = self.find_instance(
+            lookup,
+            |key| matches!(key, InstanceKey::Tuple(stored) if stored == &identity),
+            &[],
+        ) {
             return Ok(Ty::Tuple(
                 (self.types.len() + index) as u32,
-                info.name.as_str().into(),
+                self.instances.borrow()[index].2.name.as_str().into(),
                 aliases,
             ));
         }
+        let mut instances = self.instances.borrow_mut();
         let id = (self.types.len() + instances.len()) as u32;
         let name = format!("Tuple{id}");
         let info = StructInfo {
@@ -430,7 +490,9 @@ impl TypeTable {
                 .collect(),
             variants: Vec::new(),
         };
+        let position = instances.len();
         instances.push((InstanceKey::Tuple(identity), Vec::new(), info));
+        self.index_instance(lookup, position);
         Ok(Ty::Tuple(id, name.into(), aliases))
     }
 
@@ -1079,6 +1141,7 @@ impl TypeTable {
         Self {
             types: Vec::new(),
             instances: RefCell::new(Vec::new()),
+            instance_lookup: RefCell::new(HashMap::new()),
             defs: HashMap::new(),
             error_parents: HashMap::new(),
             imports: HashMap::new(),
@@ -1748,15 +1811,14 @@ impl TypeTable {
                 }
             }
         }
-        if let Some((index, (_, _, info))) =
-            self.instances
-                .borrow()
-                .iter()
-                .enumerate()
-                .find(|(_, (key, args, _))| {
-                    *key == InstanceKey::Generic(definition_key.to_owned()) && *args == resolved
-                })
-        {
+        let lookup = lookup_hash(InstanceLookup::Generic(definition_key, &resolved));
+        if let Some(index) = self.find_instance(
+            lookup,
+            |key| matches!(key, InstanceKey::Generic(stored) if stored == definition_key),
+            &resolved,
+        ) {
+            let instances = self.instances.borrow();
+            let info = &instances[index].2;
             let id = self.types.len() + index;
             let display = info.name.as_str().into();
             return Ok(if info.is_enum {
@@ -1850,11 +1912,13 @@ impl TypeTable {
         let id = self.types.len() + instances.len();
         let is_enum = info.is_enum;
         let display = info.name.clone();
+        let position = instances.len();
         instances.push((
             InstanceKey::Generic(definition_key.to_owned()),
             resolved,
             info,
         ));
+        self.index_instance(lookup, position);
         Ok(if is_enum {
             Ty::Enum(id as u32, display.into())
         } else {
@@ -2433,6 +2497,49 @@ pub type GenericBounds = (
 mod outcome_tests {
     use super::*;
     use memobits_diagnostics::SourceId;
+
+    #[test]
+    fn tuple_index_preserves_scoped_aliases_and_allocation_order() {
+        let span = Span {
+            source: SourceId(0),
+            start: 0,
+            end: 0,
+        };
+        let table = TypeTable::empty();
+        let first = table
+            .instantiate_tuple(vec![(Some("x".into()), Ty::Primitive("i32"))], span)
+            .unwrap();
+        let second = table
+            .instantiate_tuple(vec![(None, Ty::Primitive("i32"))], span)
+            .unwrap();
+        let third = table
+            .instantiate_tuple(vec![(None, Ty::Primitive("u32"))], span)
+            .unwrap();
+        let Ty::Tuple(first_id, _, first_aliases) = first else {
+            panic!()
+        };
+        let Ty::Tuple(second_id, _, second_aliases) = second else {
+            panic!()
+        };
+        let Ty::Tuple(third_id, _, _) = third else {
+            panic!()
+        };
+        assert_eq!(first_id, 0);
+        assert_eq!(second_id, first_id);
+        assert_eq!(third_id, 1);
+        assert_eq!(first_aliases.labels, vec![Some("x".into())]);
+        assert_eq!(second_aliases.labels, vec![None]);
+        assert_eq!(table.definitions().len(), 2);
+        // Simulate a collision with the first tuple's index.
+        for index in table.instance_lookup.borrow_mut().values_mut() {
+            *index = 0;
+        }
+        let repeated = table
+            .instantiate_tuple(vec![(None, Ty::Primitive("u32"))], span)
+            .unwrap();
+        assert!(matches!(repeated, Ty::Tuple(id, _, _) if id == third_id));
+        assert_eq!(table.definitions().len(), 2);
+    }
 
     #[test]
     fn option_instances_share_alias_identity_and_keep_distinct_payloads() {

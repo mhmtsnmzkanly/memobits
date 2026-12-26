@@ -10,7 +10,7 @@ use memobits_syntax::{
 
 use super::{typetable::TypeFailure, Ty};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ResolvedArgument {
     Type(Ty),
     Integer(u32),

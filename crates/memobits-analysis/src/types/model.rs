@@ -9,7 +9,7 @@ use memobits_syntax::Access;
 
 use super::owned_fn;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::types) enum Ty {
     Primitive(&'static str),
     String,
@@ -38,19 +38,19 @@ pub(in crate::types) enum Ty {
     Error,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::types) struct TupleAliases {
     pub(in crate::types) labels: Vec<Option<String>>,
     pub(in crate::types) nested: Vec<Option<Box<TupleAliases>>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::types) enum ReferenceOrigin {
     Binding(usize),
     Temporary,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::types) struct FunctionParameter {
     pub(in crate::types) access: IrAccess,
     pub(in crate::types) ty: Ty,
