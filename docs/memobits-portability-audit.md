@@ -88,7 +88,7 @@ an exhaustive inventory of every stable method.
 | alloc collections | Partial, [Core collections](compiler/core.md#list-backed-core-collections) | Core/alloc. List-backed maps, sets and queues support keys and equality. No general hash table or ordered tree guarantee; linear lookup costs matter. |
 | alloc rc, sync, borrow | Absent as general equivalents | Alloc. Single-owner storage reduces shared lifetime complexity. Reference counting and atomic sharing need demand and cost evidence. |
 | std io, fs, env, process | Partial, [host services](language/builtins-and-stdlib.md#manifest-projecttoml-and-cli-host-io) | Host adapter. Named grants and bounded buffers prevent ambient filesystem access. Process inputs and exit behavior depend on grants. |
-| std net, time, random facilities | Partial, HOST-06/08 | Host adapter. Separate clocks and randomness and preassigned HTTP destinations constrain authority. General sockets and inbound servers remain outside scope. |
+| std net, time, [random](https://doc.rust-lang.org/std/random/index.html) (experimental) facilities | Partial, HOST-06/08 | Host adapter. Separate clocks and randomness and preassigned HTTP destinations constrain authority. General sockets and inbound servers remain outside scope. |
 | std thread, sync, mpsc | Absent as portable guest facilities | Host adapter. Scheduling, cancellation and shared state need an explicit concurrency contract. |
 | std path, ffi, os, arch | Host-specific or absent | Host adapter. Keep native paths, OS handles and architecture intrinsics outside portable values. Map approved names at the boundary. |
 | std collections, iterators, algorithms | Partial, [shared algorithms](compiler/core.md#shared-algorithms) | Independent library/Core. Portable algorithms can be built without host authority. Introduce additional data structures only for measured demand. |
@@ -109,6 +109,77 @@ includes Rc and Arc, whereas the Memobits Box contract provides a single
 owner. Rust's [std source](https://doc.rust-lang.org/src/std/lib.rs.html)
 includes platform I/O and threading; these do not imply portable guest
 authority or shared-memory threads in Memobits.
+
+## Runtime evidence
+
+### Language and memory checks
+
+The source baseline is recorded above. The integrated checkout used for final
+review is `e11f2838d7f21761dded713b34ca6e78ad451caa`.
+The guide at [ownership](../examples/guide/src/ownership.mb) adds
+`generic_owner_checked_sum`, which transfers a List through a generic
+function, sums with checked arithmetic and returns an owned result on success
+or an error on overflow. The guide command
+`mb test --project examples/guide/project.toml` passed 394 tests with zero
+failures. Source, standalone Core on Wasmi and explicit Wasmtime, and
+Component runs each returned `Ok(i32(42))`. The verification toolchain
+was rustc and Cargo 1.99.0. Two fresh guide test builds produced identical
+SHA256 `a021b98000a0858ef7cb2d1f102874fe5eaf7cadd170626d90aa1cb359706b6c`;
+both artifacts passed all 394 tests.
+
+For the fixed-policy subset, the same helper and test were copied from the
+ownership module into a temporary project's `src/main.mb`, followed by
+`fn main() -> i32 ! Error { Ok(42) }`. Its manifest selected
+`[host.cli]`, `entry = "main::main"`, `allocator = "fixed"` and
+`fixed_heap_pages = 8`. Running `mb test --project <temporary>/project.toml`
+passed one test. Running the entire guide under fixed allocation failed
+because its host-service examples use growable-only text getters. This is a
+documented limit, not evidence of a failure in the numeric or ownership
+operations.
+
+The [binary-package example](../examples/apps/binary-package/README.md)
+was copied into a temporary directory to preserve the checkout. With
+`base` pointing to that copy, the following operations succeeded.
+
+```sh
+mb build --core --lib --project "$base/codec/project.toml" --output "$base/app/target/codec.wasm"
+mb lock --project "$base/app/project.toml"
+mb test --locked --project "$base/app/project.toml"
+mb run --locked --project "$base/app/project.toml"
+mb build --core --locked --project "$base/app/project.toml" --output "$base/app/target/app.wasm"
+mb run "$base/app/target/app.wasm"
+```
+
+The isolated application test passed and both runs returned `i32(42)`.
+The example exercises owned values and borrowed UTF-8 views across the
+isolated Core boundary. The focused checks exposed no compiler defect.
+
+### Browser and capability checks
+
+The [browser prototype](../crates/memobits-runner/web/README.md) was built
+with `sh crates/memobits-runner/web/build.sh` and checked with
+`node crates/memobits-runner/web/build-check.cjs`. The original guest
+reported ME004. The migrated default Component artifact was rejected by the
+browser descriptor, while the explicit Core build succeeded.
+
+`node crates/memobits-runner/web/parity.cjs` compared the same Core artifact
+in the CLI and Chromium. The CLI used its native locator and the browser
+used the verified web descriptor. The CLI's status, stdout and stderr were
+asserted against expected values. Browser JavaScript errors, values and
+console sink output were checked against the same expectations. Browser
+process stderr was not compared. The artifact SHA256 was
+`365e7cee3a8806692bdac5e50b86d5b31aad6bd62aba8e31e0c483940957fa07`.
+Missing monotonic access was rejected with PE004 on the CLI and a missing
+monotonic capability in the browser. Granting monotonic, then adding wall, random and console in order produced
+1, 2, 4 and 42. The final console output was `Host i32: 42\n` on both
+hosts. The keys check passed one test without grants. The pulse check passed
+one test with monotonic-only grants and one with full grants.
+
+`node crates/memobits-runner/web/smoke.cjs chromium` passed in Chromium with Node
+20.20.2 and Playwright 1.66.1. Firefox and WebKit were unavailable and remain
+unverified in this environment. The prototype exposes a bounded set of host
+services and callbacks. It does not establish general browser support for
+all CLI capabilities or Component execution.
 
 ## Decisions for owner review
 
