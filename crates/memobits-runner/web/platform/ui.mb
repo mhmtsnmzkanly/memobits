@@ -1,0 +1,111 @@
+use wire;
+
+pub fn box(id: i32, parent: i32) { wire::send(1, id, parent, 0, 0, 0, 0, ""); }
+
+pub fn button(id: i32, parent: i32, label: borrow string) {
+    wire::send(2, id, parent, 0, 0, 0, 0, label);
+}
+
+pub fn text(id: i32, parent: i32, value: borrow string) {
+    wire::send(3, id, parent, 0, 0, 0, 0, value);
+}
+
+pub fn input(id: i32, parent: i32, value: borrow string) {
+    wire::send(4, id, parent, 0, 0, 0, 0, value);
+}
+
+pub fn checkbox(id: i32, parent: i32, checked: i32) {
+    wire::send(5, id, parent, checked, 0, 0, 0, "");
+}
+
+pub fn form(id: i32, parent: i32) { wire::send(6, id, parent, 0, 0, 0, 0, ""); }
+pub fn select(id: i32, parent: i32) { wire::send(7, id, parent, 0, 0, 0, 0, ""); }
+
+pub fn option(id: i32, parent: i32, value: i32, label: borrow string) {
+    wire::send(8, id, parent, value, 0, 0, 0, label);
+}
+
+pub fn textarea(id: i32, parent: i32, value: borrow string) {
+    wire::send(9, id, parent, 0, 0, 0, 0, value);
+}
+
+pub fn table(id: i32, parent: i32) { wire::send(10, id, parent, 0, 0, 0, 0, ""); }
+pub fn row(id: i32, parent: i32) { wire::send(11, id, parent, 0, 0, 0, 0, ""); }
+
+pub fn cell(id: i32, parent: i32, value: borrow string) {
+    wire::send(12, id, parent, 0, 0, 0, 0, value);
+}
+
+pub fn list(id: i32, parent: i32) { wire::send(13, id, parent, 0, 0, 0, 0, ""); }
+
+pub fn item(id: i32, parent: i32, value: borrow string) {
+    wire::send(14, id, parent, 0, 0, 0, 0, value);
+}
+
+pub fn image(id: i32, parent: i32, key: borrow string) {
+    wire::send(15, id, parent, 0, 0, 0, 0, key);
+}
+
+pub fn link(id: i32, parent: i32, key: borrow string) {
+    wire::send(16, id, parent, 0, 0, 0, 0, key);
+}
+
+pub fn update(id: i32, value: borrow string) { wire::send(20, id, 0, 0, 0, 0, 0, value); }
+
+pub fn style(id: i32, property: i32, value: i32) {
+    wire::send(21, id, 0, property, value, 0, 0, "");
+}
+
+pub fn attribute(id: i32, property: i32, value: i32, text: borrow string) {
+    wire::send(22, id, 0, property, value, 0, 0, text);
+}
+
+pub fn listen(id: i32, mask: i32) { wire::send(23, id, 0, mask, 0, 0, 0, ""); }
+pub fn release(id: i32) { wire::send(24, id, 0, 0, 0, 0, 0, ""); }
+pub fn focus(id: i32) { wire::send(25, id, 0, 0, 0, 0, 0, ""); }
+pub fn select_value(id: i32, value: borrow string) { wire::send(26, id, 0, 0, 0, 0, 0, value); }
+
+pub const Click: i32 = 1;
+pub const Input: i32 = 2;
+pub const Change: i32 = 4;
+pub const Submit: i32 = 8;
+pub const KeyDown: i32 = 16;
+pub const PointerDown: i32 = 32;
+pub const Touch: i32 = 64;
+pub const Drop: i32 = 128;
+pub const DragStart: i32 = 256;
+pub const PointerMove: i32 = 512;
+pub const PointerUp: i32 = 1024;
+pub const KeyUp: i32 = 2048;
+pub const DragEnd: i32 = 4096;
+
+pub fn on_click(id: i32) { listen(id, Click); }
+pub fn on_input(id: i32) { listen(id, Input); }
+pub fn on_change(id: i32) { listen(id, Change); }
+pub fn on_submit(id: i32) { listen(id, Submit); }
+pub fn flex(id: i32) { style(id, 0, 2); }
+pub fn grid(id: i32, columns: i32) { style(id, 0, 3); style(id, 4, columns - 1); }
+pub fn responsive_grid(id: i32) { style(id, 0, 3); style(id, 4, 12); }
+pub fn gap(id: i32, pixels: i32) { style(id, 9, pixels); }
+pub fn width_percent(id: i32, percent: i32) { style(id, 5, 0 - percent); }
+pub fn fade(id: i32) { style(id, 16, 1); }
+pub fn padding(id: i32, pixels: i32) { style(id, 7, pixels); }
+pub fn update_event(id: i32) { wire::event(20, id, 0, 0, 0, 0, 0); }
+pub fn event_kind() -> i32 { wire::kind() }
+pub fn event_id() -> i32 { wire::id() }
+pub fn event_x() -> i32 { wire::x() }
+pub fn event_y() -> i32 { wire::y() }
+
+pub const ClickEvent: i32 = 10;
+pub const InputEvent: i32 = 11;
+pub const ChangeEvent: i32 = 12;
+pub const SubmitEvent: i32 = 13;
+pub const KeyDownEvent: i32 = 14;
+pub const PointerDownEvent: i32 = 15;
+pub const TouchEvent: i32 = 16;
+pub const DropEvent: i32 = 17;
+pub const DragStartEvent: i32 = 18;
+pub const PointerMoveEvent: i32 = 19;
+pub const PointerUpEvent: i32 = 20;
+pub const KeyUpEvent: i32 = 21;
+pub const DragEndEvent: i32 = 22;

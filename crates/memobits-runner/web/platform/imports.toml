@@ -1,0 +1,18 @@
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+permissions.required = ["custom"]
+
+[host.cli.custom]
+wire_begin = { params = ["i32","i32","i32","i32","i32","i32","i32","i32"], result = "unit" }
+wire_push = { params = ["i32","i32"], result = "unit" }
+wire_finish = { params = [], result = "unit" }
+wire_kind = { params = [], result = "i32" }
+wire_id = { params = [], result = "i32" }
+wire_status = { params = [], result = "i32" }
+wire_x = { params = [], result = "i32" }
+wire_y = { params = [], result = "i32" }
+wire_len = { params = [], result = "i32" }
+wire_byte = { params = ["i32"], result = "i32" }
+wire_word = { params = ["i32"], result = "i32" }
+wire_mode = { params = [], result = "i32" }

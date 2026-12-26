@@ -1,0 +1,37 @@
+use wire;
+
+pub fn timer(id: i32, ms: i32, repeat: i32) { wire::send(300, id, ms, repeat, 0, 0, 0, ""); }
+pub fn cancel(id: i32) { wire::send(301, id, 0, 0, 0, 0, 0, ""); }
+pub fn frame(id: i32) { wire::send(302, id, 0, 0, 0, 0, 0, ""); }
+pub fn clipboard_read(request: i32) { wire::send(303, request, 0, 0, 0, 0, 0, ""); }
+
+pub fn clipboard_write(request: i32, value: borrow string) {
+    wire::send(304, request, 0, 0, 0, 0, 0, value);
+}
+
+pub fn notification_permission(request: i32) { wire::send(305, request, 0, 0, 0, 0, 0, ""); }
+pub fn notify(id: i32, title: borrow string) { wire::send(306, id, 0, 0, 0, 0, 0, title); }
+pub fn dismiss(id: i32) { wire::send(307, id, 0, 0, 0, 0, 0, ""); }
+pub fn navigate(route: i32) { wire::send(310, route, 0, 0, 0, 0, 0, ""); }
+pub fn subscribe_route() { wire::send(311, 0, 0, 0, 0, 0, 0, ""); }
+pub fn state_set(key: i32, value: borrow string) { wire::send(320, key, 0, 0, 0, 0, 0, value); }
+pub fn state_get(request: i32, key: i32) { wire::send(321, request, key, 0, 0, 0, 0, ""); }
+pub fn bind(key: i32, node: i32) { wire::send(322, key, node, 0, 0, 0, 0, ""); }
+pub fn unbind(key: i32, node: i32) { wire::send(323, key, node, 0, 0, 0, 0, ""); }
+pub fn state_delete(key: i32) { wire::send(324, key, 0, 0, 0, 0, 0, ""); }
+
+pub fn component(id: i32, parent: i32, value: borrow string) {
+    wire::send(330, id, parent, 0, 0, 0, 0, value);
+}
+
+pub fn component_text(id: i32, value: borrow string) { wire::send(331, id, 0, 0, 0, 0, 0, value); }
+pub fn component_release(id: i32) { wire::send(332, id, 0, 0, 0, 0, 0, ""); }
+
+pub const TimerEvent: i32 = 50;
+pub const FrameEvent: i32 = 51;
+pub const ClipboardEvent: i32 = 52;
+pub const PermissionEvent: i32 = 53;
+pub const NotificationEvent: i32 = 54;
+pub const RouteEvent: i32 = 55;
+pub const StateEvent: i32 = 56;
+pub fn state_set_event(key: i32) { wire::event(320, key, 0, 0, 0, 0, 0); }

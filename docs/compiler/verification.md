@@ -36,7 +36,7 @@ headings, input and transcript together with the tutorial.
 cargo test --locked -p memobits-cli --test examples_documented
 ```
 
-For persistent browser applications, run the [loopback checks](browser-applications.md#reproduce-on-loopback) in addition to the isolated Worker checks.
+For the generated Web platform, run the [Chromium verification](../../crates/memobits-runner/web/platform/README.md#chromium-verification) including both real guests. For earlier persistent browser applications, run the [loopback checks](browser-applications.md#reproduce-on-loopback) in addition to the isolated Worker checks.
 
 ## Local and CI checks
 

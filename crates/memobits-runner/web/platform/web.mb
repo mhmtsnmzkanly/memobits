@@ -1,0 +1,138 @@
+use wire;
+use ui;
+use graphics;
+use services;
+
+pub type Status = enum [Ok, Denied, Invalid, Failed, Limited, Missing];
+pub type EventKind = enum [Start, Error, Complete, Click, Input, Submit, Timer, Frame, Other];
+pub type Method = enum [Get, Post, Put, Patch, Delete];
+pub type Format = enum [Text, Binary];
+
+pub type Request { id: i32 }
+pub type Endpoint { id: i32 }
+pub type Key { id: i32 }
+pub type Element { id: i32 }
+pub type Canvas { id: i32 }
+pub type GlCanvas { id: i32 }
+
+pub fn request(id: i32) -> Request { Request { id: id } }
+pub fn endpoint(id: i32) -> Endpoint { Endpoint { id: id } }
+pub fn key(id: i32) -> Key { Key { id: id } }
+
+pub fn event_kind() -> EventKind {
+    let k := wire::kind();
+    if k == 0 { return Start; }
+    if k == 2 { return Complete; }
+    if k == 3 { return Error; }
+    if k == 10 { return Click; }
+    if k == 11 { return Input; }
+    if k == 13 { return Submit; }
+    if k == 50 { return Timer; }
+    if k == 51 { return Frame; }
+    Other
+}
+
+pub fn status() -> Status {
+    let s := wire::status();
+    if s == 0 { return Ok; }
+    if s == 1 { return Denied; }
+    if s == 2 { return Invalid; }
+    if s == 4 { return Limited; }
+    if s == 5 { return Missing; }
+    Failed
+}
+
+fn method_code(method: Method) -> i32 {
+    match method { Get => 0, Post => 1, Put => 2, Patch => 3, Delete => 4 }
+}
+
+fn format_code(format: Format) -> i32 {
+    match format { Text => 0, Binary => 1 }
+}
+
+pub extend Request {
+    pub fn fetch(
+        borrow self,
+        method: Method,
+        endpoint: Endpoint,
+        timeout_ms: i32,
+        format: Format,
+        body: borrow string,
+    ) {
+        services::request(
+            self.id,
+            method_code(method),
+            endpoint.id,
+            timeout_ms,
+            format_code(format),
+            body,
+        );
+    }
+    pub fn load(borrow self, key: Key, format: Format) {
+        services::get(self.id, key.id, format_code(format));
+    }
+    pub fn save(borrow self, key: Key, value: borrow string) {
+        services::put(self.id, key.id, value);
+    }
+    pub fn save_event(borrow self, key: Key) { services::put_event(self.id, key.id); }
+    pub fn remove(borrow self, key: Key) { services::remove(self.id, key.id); }
+}
+
+pub fn box(id: i32, parent: i32) -> Element {
+    ui::box(id, parent);
+    Element { id: id }
+}
+
+pub fn text(id: i32, parent: i32, value: borrow string) -> Element {
+    ui::text(id, parent, value);
+    Element { id: id }
+}
+
+pub fn button(id: i32, parent: i32, value: borrow string) -> Element {
+    ui::button(id, parent, value);
+    Element { id: id }
+}
+
+pub fn input(id: i32, parent: i32, value: borrow string) -> Element {
+    ui::input(id, parent, value);
+    Element { id: id }
+}
+
+pub extend Element {
+    pub fn child_text(borrow self, id: i32, value: borrow string) -> Element {
+        text(id, self.id, value)
+    }
+    pub fn child_button(borrow self, id: i32, value: borrow string) -> Element {
+        button(id, self.id, value)
+    }
+    pub fn update(borrow self, value: borrow string) { ui::update(self.id, value); }
+    pub fn update_event(borrow self) { ui::update_event(self.id); }
+    pub fn on_click(borrow self) { ui::on_click(self.id); }
+    pub fn on_input(borrow self) { ui::on_input(self.id); }
+    pub fn release(self) { ui::release(self.id); }
+}
+
+pub fn canvas(id: i32, parent: i32, width: i32, height: i32) -> Canvas {
+    graphics::canvas(id, parent, width, height);
+    Canvas { id: id }
+}
+
+pub extend Canvas {
+    pub fn fill(borrow self, x: i32, y: i32, width: i32, height: i32, color: i32) {
+        graphics::fill(self.id, x, y, width, height, color);
+    }
+    pub fn circle(borrow self, x: i32, y: i32, radius: i32, color: i32) {
+        graphics::circle(self.id, x, y, radius, color);
+    }
+    pub fn release(self) { graphics::close_canvas(self.id); }
+}
+
+pub fn webgl(id: i32, parent: i32, width: i32, height: i32) -> GlCanvas {
+    graphics::webgl(id, parent, width, height);
+    GlCanvas { id: id }
+}
+
+pub extend GlCanvas {
+    pub fn draw(borrow self) { graphics::draw_mesh(self.id); }
+    pub fn release(self) { graphics::close_webgl(self.id); }
+}

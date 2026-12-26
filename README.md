@@ -81,6 +81,7 @@ and the tests that check their output.
 - [Compiler architecture](docs/compiler/architecture.md) and [Core](docs/compiler/core.md)
 - [Compiler research](docs/compiler/research.md) and [verification](docs/compiler/verification.md)
 - [Portable source algorithms, JSON and outcomes](crates/memobits-core/portable/README.md)
+- [Build Web applications in Memobits](crates/memobits-runner/web/platform/README.md) with the notebook, Worker and offline shell
 - [Interactive browser application](docs/compiler/browser-applications.md) with typed UI, graphics, network and storage operations
 - [Embedded hosts](docs/compiler/embedded-hosts.md) and [Core capability review](docs/language/core-capability-review.md)
 - [Roadmap and priorities](docs/roadmap.md#work-list)

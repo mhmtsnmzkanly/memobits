@@ -1,0 +1,78 @@
+"""Integration tests for the browser distribution builder. Requires prebuilt tools."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+
+
+class BuilderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.project = self.root / "project"
+        shutil.copytree(HERE / "example", self.project)
+
+    def build(self, dest, success=True):
+        result = subprocess.run([sys.executable, str(HERE / "build.py"), str(self.project),
+                                 str(self.root / dest)], capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return self.root / dest
+
+    def test_distribution_and_cache_versions(self):
+        public = self.project / "public"
+        public.mkdir()
+        (public / "message.txt").write_text("first")
+        first = self.build("first")
+        subprocess.run(["node", "--check", str(first / "offline.js")], check=True)
+        self.assertFalse((first / "app.json").exists())
+        self.assertTrue((first / "app.wasm").exists())
+        self.assertEqual(json.loads((first / "manifest.webmanifest").read_text())["name"],
+                         "Memobits Notebook")
+        (public / "message.txt").write_text("second")
+        second = self.build("second")
+        self.assertEqual((first / "app.wasm").read_bytes(), (second / "app.wasm").read_bytes())
+        self.assertNotEqual((first / "offline.js").read_text(), (second / "offline.js").read_text())
+        self.assertIn("message.txt", (second / "offline.js").read_text())
+        self.build("first", False)
+        self.assertEqual((first / "message.txt").read_text(), "first")
+
+    def test_pwa_opt_out(self):
+        policy = self.project / "policy.json"
+        data = json.loads(policy.read_text())
+        data["pwa"] = False
+        policy.write_text(json.dumps(data))
+        out = self.build("plain")
+        self.assertFalse((out / "offline.js").exists())
+        self.assertFalse((out / "manifest.webmanifest").exists())
+
+    def test_invalid_inputs(self):
+        policy = self.project / "policy.json"
+        original = policy.read_text()
+        policy.write_text('{"grants": "ui"}')
+        self.build("invalid", False)
+        policy.unlink()
+        policy.symlink_to(self.project / "src" / "main.mb")
+        self.build("symlink-policy", False)
+        policy.unlink()
+        policy.write_text(original)
+        public = self.project / "public"
+        public.mkdir()
+        (public / "script.js").write_text("alert(1)")
+        self.build("script", False)
+        (public / "script.js").unlink()
+        (public / "link.txt").symlink_to(policy)
+        self.build("symlink-asset", False)
+        (public / "link.txt").unlink()
+        (public / "bad name.txt").write_text("bad")
+        self.build("bad-name", False)
+        self.assertFalse((self.root / "script").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

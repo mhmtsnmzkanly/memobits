@@ -1,5 +1,7 @@
 # Native embedding SDK
 
+Use the [Web platform](web/platform/README.md) to build a browser application from Memobits sources and a declarative policy.
+
 See the [embedded host contract](../../docs/compiler/embedded-hosts.md) for shared capability boundaries and browser verification.
 
 Use `memobits-runner` to run a Memobits artifact in a Rust application.

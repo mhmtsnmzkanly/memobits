@@ -1,0 +1,5 @@
+{
+  "grants": ["ui", "canvas", "webgl", "storage", "timer", "state", "components"],
+  "storage": {"namespace": "memobits-platform-probe", "keys": [1]},
+  "title": "Memobits platform probe"
+}

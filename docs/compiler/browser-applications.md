@@ -1,5 +1,7 @@
 # Browser applications and asynchronous host calls
 
+This page describes the original `startWebApp` interface and its limits. For new projects, see the [Web platform](../../crates/memobits-runner/web/platform/README.md) with a generated shell, packed transfers and a persistent Worker with per-turn deadlines. The two import sets are distinct.
+
 ## Where the boundary lives
 
 A browser application uses a standalone Core Wasm file built with the CLI

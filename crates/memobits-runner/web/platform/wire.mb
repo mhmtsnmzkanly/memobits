@@ -1,0 +1,75 @@
+use host::cli::custom;
+
+pub fn kind() -> i32 { custom::wire_kind() }
+pub fn id() -> i32 { custom::wire_id() }
+pub fn status() -> i32 { custom::wire_status() }
+pub fn x() -> i32 { custom::wire_x() }
+pub fn y() -> i32 { custom::wire_y() }
+pub fn len() -> i32 { custom::wire_len() }
+pub fn byte(i: i32) -> i32 { custom::wire_byte(i) }
+
+pub fn send(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, text: borrow string) {
+    custom::wire_begin(op, a, b, c, d, e, f, 0);
+    var i := 0u32;
+    var word := 0;
+    var factor := 1;
+    var count := 0;
+    loop if i < text.len() {
+        match text.byte_at(i) {
+            Some(v) => { word = word + (v as i32) * factor; }
+            None => { return; }
+        }
+        count = count + 1;
+        if count == 3 {
+            custom::wire_push(word, count);
+            word = 0;
+            factor = 1;
+            count = 0;
+        } else { factor = factor * 256; }
+        i = i + 1u32;
+    }
+    if count > 0 { custom::wire_push(word, count); }
+    custom::wire_finish();
+}
+
+pub fn event(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) {
+    custom::wire_begin(op, a, b, c, d, e, f, custom::wire_mode());
+    var i := 0;
+    let size := len();
+    loop if i < size {
+        var count := size - i;
+        if count > 3 { count = 3; }
+        custom::wire_push(custom::wire_word(i), count);
+        i = i + count;
+    }
+    custom::wire_finish();
+}
+
+pub fn binary_begin(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) {
+    custom::wire_begin(op, a, b, c, d, e, f, 1);
+}
+
+pub fn binary_word(word: i32, count: i32) { custom::wire_push(word, count); }
+pub fn binary_end() { custom::wire_finish(); }
+
+pub fn is_binary() -> bool { custom::wire_mode() == 1 }
+
+// Copies a short text event into an owned string. Error codes 1, 2 and 3
+// indicate excessive size, binary input and invalid UTF-8 respectively.
+pub fn event_text() -> string ! Error {
+    if is_binary() { return Err(Error { code: 2 }); }
+    let size := len();
+    if size > 4096 { return Err(Error { code: 1 }); }
+    var data: array<u8, 4096> = [0; 4096];
+    var i := 0;
+    loop if i < size {
+        let b := byte(i);
+        if b < 0 || b > 255 { return Err(Error { code: 3 }); }
+        data[i] = b as u8;
+        i = i + 1;
+    }
+    match data.to_utf8_string(size) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(Error { code: 3 }),
+    }
+}

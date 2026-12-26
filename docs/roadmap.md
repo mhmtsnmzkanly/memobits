@@ -32,6 +32,7 @@ See the [Core review](language/core-capability-review.md) and
 [embedded host contract](compiler/embedded-hosts.md) for scope and evidence.
 Verify shared Core artifacts across hosts with identical inputs and hashes.
 Record unsupported capabilities and resource limits with the host tests.
+The [Web platform](../crates/memobits-runner/web/platform/README.md) adds an application builder and scoped browser services using the existing custom import contract.
 Keep production deployment and game-engine integration outside this round.
 
 ## Core and Component delivery

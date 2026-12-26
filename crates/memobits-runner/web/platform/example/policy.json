@@ -1,0 +1,6 @@
+{
+  "grants": ["ui", "storage", "state"],
+  "storage": {"namespace": "notebook", "keys": [1, 2, 3]},
+  "title": "Memobits Notebook",
+  "pwa": true
+}

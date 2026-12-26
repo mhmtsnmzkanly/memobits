@@ -1,0 +1,169 @@
+use ui;
+use wire;
+use services;
+use system;
+
+// Each slot has its own editor, actions, and status.
+fn editor(base: i32, label: borrow string, save: borrow string, delete: borrow string) {
+    ui::box(base, 4);
+    ui::padding(base, 16);
+    ui::text(base + 1, base, label);
+    ui::textarea(base + 2, base, "");
+    ui::attribute(base + 2, 4, 0, label);
+    ui::attribute(base + 2, 5, 0, "Write a note...");
+    ui::on_input(base + 2);
+    ui::attribute(base + 2, 0, 1, "");
+    ui::button(base + 3, base, save);
+    ui::on_click(base + 3);
+    ui::attribute(base + 3, 0, 1, "");
+    ui::button(base + 4, base, delete);
+    ui::on_click(base + 4);
+    ui::attribute(base + 4, 0, 1, "");
+    ui::text(base + 5, base, "Loading...");
+}
+
+fn main() -> i32 {
+    let kind := wire::kind();
+    let id := wire::id();
+    if kind == 0 {
+        ui::box(1, 0);
+        ui::padding(1, 20);
+        ui::text(2, 1, "Notebook");
+        ui::style(2, 12, 24);
+        ui::text(3, 1, "Your notes stay in this browser. Save each note when you are ready.");
+        ui::box(4, 1);
+        ui::responsive_grid(4);
+        ui::gap(4, 16);
+        editor(10, "Note 1", "Save note 1", "Delete note 1");
+        editor(20, "Note 2", "Save note 2", "Delete note 2");
+        editor(30, "Note 3", "Save note 3", "Delete note 3");
+        system::state_set(1, "");
+        system::state_set(2, "");
+        system::state_set(3, "");
+        system::state_set(11, "");
+        system::state_set(12, "");
+        system::state_set(13, "");
+        services::get(101, 1, 0);
+        services::get(102, 2, 0);
+        services::get(103, 3, 0);
+    }
+    if kind == 11 {
+        if id == 12 { edit(1, 15); }
+        if id == 22 { edit(2, 25); }
+        if id == 32 { edit(3, 35); }
+    }
+    if kind == 10 {
+        if id == 13 { busy(12, 1); system::state_get(501, 11); }
+        if id == 23 { busy(22, 1); system::state_get(502, 12); }
+        if id == 33 { busy(32, 1); system::state_get(503, 13); }
+        if id == 14 { busy(12, 1); services::remove(301, 1); }
+        if id == 24 { busy(22, 1); services::remove(302, 2); }
+        if id == 34 { busy(32, 1); services::remove(303, 3); }
+    }
+    if kind == 2 {
+        let status := wire::status();
+
+        if id == 101 { loaded(12, 15, 1, status); }
+        if id == 102 { loaded(22, 25, 2, status); }
+        if id == 103 { loaded(32, 35, 3, status); }
+        if id == 401 { saved(15, status); }
+        if id == 402 { saved(25, status); }
+        if id == 403 { saved(35, status); }
+        if id == 301 && status == 0 { cleared(12, 15, 1); }
+        if id == 302 && status == 0 { cleared(22, 25, 2); }
+        if id == 303 && status == 0 { cleared(32, 35, 3); }
+        if (id == 301 || id == 302 || id == 303) && status != 0 {
+            if id == 301 { busy(12, 0); ui::update(15, "Delete failed"); }
+            if id == 302 { busy(22, 0); ui::update(25, "Delete failed"); }
+            if id == 303 { busy(32, 0); ui::update(35, "Delete failed"); }
+        }
+    }
+    if kind == 56 && wire::status() == 0 {
+        if id == 501 { save_check(1, 15); }
+        if id == 502 { save_check(2, 25); }
+        if id == 503 { save_check(3, 35); }
+        if id == 201 { services::put_event(401, 1); }
+        if id == 202 { services::put_event(402, 2); }
+        if id == 203 { services::put_event(403, 3); }
+    }
+    if kind == 3 {
+        if wire::status() == 4 && id == 12 {
+            invalid_edit(1, 15);
+            return 0;
+        }
+        if wire::status() == 4 && id == 22 {
+            invalid_edit(2, 25);
+            return 0;
+        }
+        if wire::status() == 4 && id == 32 {
+            invalid_edit(3, 35);
+            return 0;
+        }
+        return 1;
+    }
+    0
+}
+
+fn busy(input: i32, disabled: i32) {
+    ui::attribute(input, 0, disabled, "");
+    ui::attribute(input + 1, 0, disabled, "");
+    ui::attribute(input + 2, 0, disabled, "");
+}
+
+fn save_check(key: i32, status_node: i32) {
+    if wire::len() != 0 {
+        ui::update(status_node, "Note exceeds 4096 bytes");
+        busy(status_node - 3, 0);
+    } else {
+        system::state_get(200 + key, key);
+    }
+}
+
+fn invalid_edit(key: i32, status_node: i32) {
+    system::state_set(key + 10, "invalid");
+    ui::update(status_node, "Note exceeds 4096 bytes");
+}
+
+fn edit(key: i32, status_node: i32) {
+    if wire::len() > 4096 {
+        invalid_edit(key, status_node);
+    } else {
+        system::state_set(key + 10, "");
+        system::state_set_event(key);
+        ui::update(status_node, "Unsaved");
+    }
+}
+
+fn loaded(input: i32, status_node: i32, key: i32, status: i32) {
+    ui::attribute(input, 0, 0, "");
+    ui::attribute(input + 1, 0, 0, "");
+    ui::attribute(input + 2, 0, 0, "");
+    if status == 0 {
+        ui::update_event(input);
+        system::state_set_event(key);
+        ui::update(status_node, "Loaded");
+    } else {
+        if status == 5 {
+            ui::update(status_node, "Empty");
+        } else {
+            ui::update(status_node, "Load failed");
+        }
+    }
+}
+
+fn saved(status_node: i32, status: i32) {
+    busy(status_node - 3, 0);
+    if status == 0 {
+        ui::update(status_node, "Saved");
+    } else {
+        ui::update(status_node, "Save failed");
+    }
+}
+
+fn cleared(input: i32, status_node: i32, key: i32) {
+    busy(input, 0);
+    ui::update(input, "");
+    system::state_set(key, "");
+    system::state_set(key + 10, "");
+    ui::update(status_node, "Deleted");
+}

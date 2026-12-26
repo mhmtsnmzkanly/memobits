@@ -1,0 +1,109 @@
+use wire;
+
+// HTTP methods are 0 GET, 1 POST, 2 PUT, 3 PATCH and 4 DELETE.
+// The endpoint is a host policy key. Binary responses use format 1.
+pub fn request(
+    id: i32,
+    method: i32,
+    endpoint: i32,
+    timeout_ms: i32,
+    format: i32,
+    body: borrow string,
+) {
+    wire::send(100, id, method, endpoint, timeout_ms, format, 0, body);
+}
+
+pub fn request_bytes(
+    id: i32,
+    method: i32,
+    endpoint: i32,
+    timeout_ms: i32,
+    format: i32,
+    word: i32,
+    count: i32,
+) {
+    wire::binary_begin(100, id, method, endpoint, timeout_ms, format, 0);
+    wire::binary_word(word, count);
+    wire::binary_end();
+}
+
+pub fn socket_open(id: i32, endpoint: i32) { wire::send(101, id, endpoint, 0, 0, 0, 0, ""); }
+pub fn socket_send(id: i32, value: borrow string) { wire::send(102, id, 0, 0, 0, 0, 0, value); }
+pub fn socket_close(id: i32) { wire::send(103, id, 0, 0, 0, 0, 0, ""); }
+pub fn pick(id: i32) { wire::send(104, id, 0, 0, 0, 0, 0, ""); }
+pub fn read_file(id: i32, file: i32) { wire::send(105, id, file, 0, 0, 0, 0, ""); }
+pub fn download(id: i32, value: borrow string) { wire::send(106, id, 0, 0, 0, 0, 0, value); }
+pub fn release_file(file: i32) { wire::send(107, file, 0, 0, 0, 0, 0, ""); }
+pub fn get(id: i32, key: i32, format: i32) { wire::send(110, id, key, format, 0, 0, 0, ""); }
+pub fn put(id: i32, key: i32, value: borrow string) { wire::send(111, id, key, 0, 0, 0, 0, value); }
+pub fn put_event_bytes(id: i32, key: i32) { wire::event(111, id, key, 1, 0, 0, 0); }
+pub fn remove(id: i32, key: i32) { wire::send(112, id, key, 0, 0, 0, 0, ""); }
+pub fn keys(id: i32) { wire::send(113, id, 0, 0, 0, 0, 0, ""); }
+pub fn batch_event(id: i32) { wire::event(114, id, 0, 0, 0, 0, 0); }
+
+// Forward a binary completion as the body of an upload.
+pub fn request_event_bytes(id: i32, method: i32, endpoint: i32, timeout_ms: i32, format: i32) {
+    wire::event(100, id, method, endpoint, timeout_ms, format, 0);
+}
+
+// Forward a binary completion as a download or WebSocket message.
+pub fn download_event(id: i32) { wire::event(106, id, 0, 0, 0, 0, 0); }
+pub fn socket_send_event(id: i32) { wire::event(102, id, 1, 0, 0, 0, 0); }
+// Atomic batch records use little-endian key and length fields.
+pub fn batch_begin(id: i32) { wire::binary_begin(114, id, 0, 0, 0, 0, 0); }
+pub fn batch_word(word: i32, count: i32) { wire::binary_word(word, count); }
+pub fn batch_end() { wire::binary_end(); }
+pub fn put_event(id: i32, key: i32) { wire::event(111, id, key, 0, 0, 0, 0); }
+
+pub const Get: i32 = 0;
+pub const Post: i32 = 1;
+pub const Put: i32 = 2;
+pub const Patch: i32 = 3;
+pub const Delete: i32 = 4;
+pub const Text: i32 = 0;
+pub const Binary: i32 = 1;
+
+// Send a list of bytes without requiring callers to pack wire words.
+fn send_bytes(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, value: borrow List<u8>) {
+    wire::binary_begin(op, a, b, c, d, e, f);
+    var i := 0u32;
+    var word := 0;
+    var factor := 1;
+    var count := 0;
+    loop if i < value.len() {
+        word = word + (value[i] as i32) * factor;
+        count = count + 1;
+        if count == 3 {
+            wire::binary_word(word, count);
+            word = 0;
+            factor = 1;
+            count = 0;
+        } else { factor = factor * 256; }
+        i = i + 1u32;
+    }
+    if count > 0 { wire::binary_word(word, count); }
+    wire::binary_end();
+}
+
+pub fn request_buffer(
+    id: i32,
+    method: i32,
+    endpoint: i32,
+    timeout_ms: i32,
+    format: i32,
+    body: borrow List<u8>,
+) {
+    send_bytes(100, id, method, endpoint, timeout_ms, format, 0, body);
+}
+
+pub fn put_buffer(id: i32, key: i32, value: borrow List<u8>) {
+    send_bytes(111, id, key, 1, 0, 0, 0, value);
+}
+
+pub fn socket_send_buffer(id: i32, value: borrow List<u8>) {
+    send_bytes(102, id, 1, 0, 0, 0, 0, value);
+}
+
+pub fn download_buffer(id: i32, value: borrow List<u8>) {
+    send_bytes(106, id, 0, 0, 0, 0, 0, value);
+}

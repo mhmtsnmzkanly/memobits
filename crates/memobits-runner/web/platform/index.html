@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'"
+        />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#253f72" />
+        <title>Memobits application</title>
+        <style>
+            :root {
+                color-scheme: light;
+                font:
+                    16px/1.5 system-ui,
+                    sans-serif;
+                color: #21304b;
+                background: #f4f6fb;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+            }
+            #app {
+                max-width: 1200px;
+                margin: 2rem auto;
+                padding: 0 1rem;
+            }
+            #app > div {
+                background: white;
+                border: 1px solid #dce3ef;
+                border-radius: 18px;
+                box-shadow: 0 12px 36px #253f7210;
+            }
+            #app textarea,
+            #app input {
+                display: block;
+                width: 100%;
+                min-width: 0;
+                font: inherit;
+                color: inherit;
+                border: 1px solid #aebdd4;
+                border-radius: 8px;
+                padding: 0.65rem;
+                margin: 0.65rem 0;
+                background: #fbfcff;
+            }
+            #app textarea {
+                min-height: 9rem;
+                resize: vertical;
+            }
+            #app button {
+                font: inherit;
+                font-weight: 600;
+                color: white;
+                background: #253f72;
+                border: 0;
+                border-radius: 8px;
+                padding: 0.5rem 0.8rem;
+                margin: 0.25rem 0.4rem 0.5rem 0;
+                cursor: pointer;
+            }
+            #app button:focus-visible,
+            #app textarea:focus-visible,
+            #app input:focus-visible {
+                outline: 3px solid #5387dd;
+                outline-offset: 2px;
+            }
+            #app button:hover {
+                background: #35599a;
+            }
+            #app > div > span {
+                display: block;
+                margin-bottom: 0.65rem;
+            }
+            #app > div > span:first-child {
+                font-weight: 750;
+                letter-spacing: -0.035em;
+            }
+            #app > div > div > div {
+                min-width: 0;
+                background: #f7f9fd;
+                border: 1px solid #dce3ef;
+                border-radius: 12px;
+            }
+            #app > div > div > div > span {
+                display: block;
+                color: #405576;
+            }
+            #startup {
+                max-width: 70rem;
+                margin: 1rem auto;
+                padding: 0 1rem;
+            }
+            @media (max-width: 480px) {
+                #app {
+                    margin: 0.75rem auto;
+                    padding: 0 0.5rem;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div id="app-shell"><main id="app" aria-label="Application"></main></div>
+        <p id="startup" role="status">Loading application…</p>
+        <script type="module" src="./boot.mjs"></script>
+    </body>
+</html>

@@ -1,0 +1,76 @@
+use wire;
+use web;
+use ui;
+use graphics;
+use services;
+use system;
+
+fn main() -> i32 {
+    let kind := web::event_kind();
+    let id := wire::id();
+    if kind == web::EventKind::Start {
+        ui::box(1, 0);
+        ui::responsive_grid(1);
+        ui::gap(1, 12);
+        ui::form(2, 1);
+        let input := web::input(3, 2, "Merhaba 🌍");
+        input.on_input();
+        ui::text(10, 1, "No input");
+        ui::button(4, 2, "Run again");
+        ui::attribute(4, 6, 1, "");
+        ui::on_submit(2);
+        ui::text(5, 1, "Starting");
+        system::component(6, 1, "Probe");
+        system::state_set(1, "Ready");
+        let canvas := web::canvas(7, 1, 96, 64);
+        canvas.circle(32, 32, 20, graphics::Blue);
+        let gl := web::webgl(8, 1, 64, 64);
+        gl.draw();
+        system::timer(9, 10, 0);
+    }
+    if kind == web::EventKind::Input && id == 3 {
+        match wire::event_text() {
+            Ok(value) => { ui::update(10, value.borrow()); }
+            Err(_) => { ui::update(10, "Invalid input"); }
+        }
+    }
+    if kind == web::EventKind::Submit && id == 2 {
+        ui::update(5, "Submitted");
+    }
+    if kind == web::EventKind::Timer && id == 9 {
+        system::component_text(6, "Timer complete");
+        // 5001 bytes, a repeating sequence of 1, 2 and 3.
+        wire::binary_begin(111, 11, 1, 1, 0, 0, 0);
+        var i := 0;
+        loop if i < 1667 {
+            wire::binary_word(197121, 3);
+            i = i + 1;
+        }
+        wire::binary_end();
+    }
+    if kind == web::EventKind::Complete && id == 11 {
+        if web::status() == web::Status::Ok {
+            let req := web::request(12);
+            req.load(web::key(1), web::Format::Binary);
+        } else {
+            ui::update(5, "Write failed");
+        }
+    }
+    if kind == web::EventKind::Complete && id == 12 {
+        match wire::event_text() {
+            Ok(_) => { ui::update(5, "Binary accepted as text"); return 1; }
+            Err(_) => {}
+        }
+        if web::status() == web::Status::Ok && wire::is_binary() && wire::len() == 5001 {
+            var i := 0;
+            var valid := true;
+            loop if i < 5001 {
+                if wire::byte(i) != (i % 3) + 1 { valid = false; }
+                i = i + 1;
+            }
+            if valid { ui::update(5, "PASS: 5001 bytes"); } else { ui::update(5, "Byte mismatch"); }
+        } else { ui::update(5, "Read failed"); }
+    }
+    if kind == web::EventKind::Error { ui::update(5, "Host failure"); }
+    0
+}

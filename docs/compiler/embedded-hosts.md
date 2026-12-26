@@ -112,6 +112,8 @@ new static resources nor this alias changes the artifact format.
 
 ## Host boundary
 
+For the generated shell and scoped interactive Worker see the [Web platform](../../crates/memobits-runner/web/platform/README.md). Its file access uses the browser picker and downloads.
+
 For a trusted, stateful UI and asynchronous services, see [browser applications](browser-applications.md). The table below covers the general-purpose adapters.
 
 | Service | Native CLI | Browser and Worker |

@@ -1,0 +1,113 @@
+use wire;
+
+pub fn canvas(id: i32, parent: i32, width: i32, height: i32) {
+    wire::send(200, id, parent, width, height, 0, 0, "");
+}
+
+pub fn fill(id: i32, x: i32, y: i32, width: i32, height: i32, color: i32) {
+    wire::send(201, id, x, y, width, height, color, "");
+}
+
+pub fn line(id: i32, x: i32, y: i32, end_x: i32, end_y: i32, color: i32) {
+    wire::send(202, id, x, y, end_x, end_y, color, "");
+}
+
+pub fn circle(id: i32, x: i32, y: i32, radius: i32, color: i32) {
+    wire::send(203, id, x, y, 0, radius, color, "");
+}
+
+pub fn text(id: i32, x: i32, y: i32, color: i32, value: borrow string) {
+    wire::send(204, id, x, y, color, 0, 0, value);
+}
+
+pub fn translate(id: i32, x: i32, y: i32) { wire::send(205, id, x, y, 0, 0, 0, ""); }
+
+pub fn image(id: i32, x: i32, y: i32, key: borrow string) {
+    wire::send(206, id, x, y, 0, 0, 0, key);
+}
+
+pub fn clear(id: i32) { wire::send(207, id, 0, 0, 0, 0, 0, ""); }
+pub fn close_canvas(id: i32) { wire::send(208, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn webgl(id: i32, parent: i32, width: i32, height: i32) {
+    wire::send(210, id, parent, width, height, 0, 0, "");
+}
+
+pub fn draw_mesh(id: i32) { wire::send(211, id, 0, 0, 0, 0, 0, ""); }
+pub fn close_webgl(id: i32) { wire::send(212, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn webgpu(id: i32, parent: i32, width: i32, height: i32) {
+    wire::send(220, id, parent, width, height, 0, 0, "");
+}
+
+pub fn draw_gpu(id: i32) { wire::send(221, id, 0, 0, 0, 0, 0, ""); }
+pub fn close_webgpu(id: i32) { wire::send(222, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn audio(id: i32, parent: i32, key: borrow string) {
+    wire::send(230, id, parent, 0, 0, 0, 0, key);
+}
+
+pub fn video(id: i32, parent: i32, key: borrow string) {
+    wire::send(230, id, parent, 1, 0, 0, 0, key);
+}
+
+pub fn play(id: i32) { wire::send(231, id, 0, 0, 0, 0, 0, ""); }
+pub fn pause(id: i32) { wire::send(232, id, 0, 0, 0, 0, 0, ""); }
+pub fn close_media(id: i32) { wire::send(233, id, 0, 0, 0, 0, 0, ""); }
+pub fn camera(id: i32, parent: i32) { wire::send(234, id, parent, 0, 0, 0, 0, ""); }
+pub fn microphone(id: i32, parent: i32) { wire::send(234, id, parent, 1, 0, 0, 0, ""); }
+pub fn camera_and_microphone(id: i32, parent: i32) { wire::send(234, id, parent, 2, 0, 0, 0, ""); }
+pub const Ready: i32 = 40;
+pub const Failed: i32 = 41;
+pub const Black: i32 = 0;
+pub const White: i32 = 1;
+pub const Red: i32 = 2;
+pub const Green: i32 = 3;
+pub const Blue: i32 = 4;
+pub const Yellow: i32 = 5;
+pub const Purple: i32 = 6;
+pub const Transparent: i32 = 7;
+
+pub fn vertex(id: i32, index: i32, x: i32, y: i32) {
+    wire::send(213, id, x, y, index, 0, 0, "");
+}
+
+pub fn texture_rgba(id: i32, width: i32, height: i32, pixels: borrow List<u8>) {
+    wire::binary_begin(214, id, width, height, 0, 0, 0);
+    var i := 0u32;
+    var word := 0;
+    var factor := 1;
+    var count := 0;
+    loop if i < pixels.len() {
+        word = word + (pixels[i] as i32) * factor;
+        count = count + 1;
+        if count == 3 {
+            wire::binary_word(word, count);
+            word = 0;
+            factor = 1;
+            count = 0;
+        } else { factor = factor * 256; }
+        i = i + 1u32;
+    }
+    if count > 0 { wire::binary_word(word, count); }
+    wire::binary_end();
+}
+
+pub fn shader(id: i32, grayscale: i32) { wire::send(215, id, grayscale, 0, 0, 0, 0, ""); }
+
+pub fn transform(id: i32, degrees: i32, scale: i32, x: i32, y: i32) {
+    wire::send(216, id, degrees, scale, x, y, 0, "");
+}
+
+pub fn paint_gpu(id: i32, color: i32, scale: i32, x: i32, y: i32) {
+    wire::send(221, id, color, scale, x, y, 0, "");
+}
+
+pub fn record_start(id: i32) { wire::send(235, id, 0, 0, 0, 0, 0, ""); }
+pub fn record_stop(id: i32) { wire::send(236, id, 0, 0, 0, 0, 0, ""); }
+
+pub fn camera_frame(canvas: i32, capture: i32, x: i32, y: i32, width: i32, height: i32) {
+    wire::send(237, canvas, capture, x, y, width, height, "");
+}
+
+pub const Recorded: i32 = 42;

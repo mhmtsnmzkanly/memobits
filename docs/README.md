@@ -13,7 +13,7 @@ and [application catalog](../examples/README.md).
 | Configure a project or editor | [CLI](../crates/memobits-cli/README.md) · [Packages](language/package-dependencies.md) · [Formatting](language/formatting.md) · [LSP](language/lsp.md) |
 | Link a library | [Memory and placement](language/package-dependencies.md#dependency-memory) · [Component transfers](language/component-model-contract.md#linking-local-packages) · [Runnable codec](../examples/apps/binary-package/README.md) |
 | Upgrade a project | [Compatibility and migration](compatibility.md) |
-| Run on native or browser hosts | [Embedded hosts](compiler/embedded-hosts.md) · [Native runner](../crates/memobits-runner/README.md) · [Browser host](../crates/memobits-runner/web/README.md) · [Interactive web applications](compiler/browser-applications.md) |
+| Run on native or browser hosts | [Embedded hosts](compiler/embedded-hosts.md) · [Native runner](../crates/memobits-runner/README.md) · [Browser host](../crates/memobits-runner/web/README.md) · [Memobits Web platform](../crates/memobits-runner/web/platform/README.md) · [Interactive web applications](compiler/browser-applications.md) |
 | Ship a Wasm artifact | [Header and permissions](language/artifact-header.md) · [Component contract](language/component-model-contract.md) |
 
 ## Change the compiler
