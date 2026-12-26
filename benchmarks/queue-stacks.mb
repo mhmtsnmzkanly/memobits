@@ -1,0 +1,77 @@
+// Two stacks hold the newest and oldest parts of the queue. The outgoing
+// stack is reversed only when it is empty. Reserved space in either stack is
+// usable by enqueue, including under a fixed allocator.
+fn reverse_stack<T>(items: share List<T>) {
+    let count := items.len();
+    loop i in 0u32..count / 2u32 {
+        swap(items[i as i32], items[(count - 1u32 - i) as i32]);
+    }
+}
+
+type StackQueue<T> { incoming: List<T>, outgoing: List<T> } extend {
+    fn new() -> Self {
+        StackQueue<T> { incoming: [], outgoing: [] }
+    }
+    fn with_capacity(n: u32) -> Self {
+        StackQueue<T> { incoming: List::with_capacity(n), outgoing: [] }
+    }
+    fn len(borrow self) -> u32 { self.incoming.len() + self.outgoing.len() }
+    fn capacity(borrow self) -> u32 { self.incoming.capacity() + self.outgoing.capacity() }
+    fn try_enqueue(share self, value: T) -> T? {
+        if self.incoming.len() == self.incoming.capacity() {
+            let growth := if self.incoming.len() < 4 { 4u32 } else { self.incoming.len() };
+            if !self.incoming.try_reserve(growth) {
+                // Exact growth may still fit in a constrained heap.
+                self.incoming.try_reserve(1);
+            }
+        }
+        let pending := try self.incoming.try_push(value) else { return None; };
+        if self.outgoing.len() == self.outgoing.capacity() { return Some(pending); }
+        // Only use the spare output capacity when input growth was refused.
+        // Inserting at the bottom preserves the output stack's order.
+        if self.incoming.len() == 0 {
+            self.outgoing.insert(0, pending);
+        } else {
+            let oldest := self.incoming.remove(0);
+            self.outgoing.insert(0, oldest);
+            self.incoming.push(pending);
+        }
+        None
+    }
+    fn enqueue(share self, value: T) {
+        if self.outgoing.len() == self.outgoing.capacity() {
+            self.incoming.push(value);
+            return;
+        }
+        match self.try_enqueue(value) {
+            None => {},
+            Some(pending) => { self.incoming.push(pending); },
+        }
+    }
+    fn dequeue(share self) -> T? {
+        if self.outgoing.len() == 0 && self.incoming.len() > 0 {
+            swap(self.incoming, self.outgoing);
+            reverse_stack(self.outgoing.share());
+        }
+        self.outgoing.pop()
+    }
+    fn try_reserve(share self, additional: u32) -> bool {
+        let spare := self.outgoing.capacity() - self.outgoing.len();
+        if additional <= spare { return true; }
+        self.incoming.try_reserve(additional - spare)
+    }
+    fn shrink(share self) {
+        self.incoming.shrink();
+        self.outgoing.shrink();
+    }
+    fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        let count := self.outgoing.len();
+        loop i in 0u32..count {
+            if !visitor(self.outgoing[(count - 1u32 - i) as i32].borrow()) { return false; }
+        }
+        loop i in 0u32..self.incoming.len() {
+            if !visitor(self.incoming[i as i32].borrow()) { return false; }
+        }
+        true
+    }
+}

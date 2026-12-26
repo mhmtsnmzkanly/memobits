@@ -1,0 +1,9 @@
+fn main() -> i32 {
+    var queue: Queue<string> = Queue::new();
+    queue.enqueue("owned".concat(" value"));
+    queue.visit(fn(value) => {
+        queue.dequeue();
+        value.len() > 0
+    });
+    42
+}

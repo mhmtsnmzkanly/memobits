@@ -320,6 +320,42 @@ fn collection_scaling() {
             execute(&expose_memory(&bytes), initial, 42);
         }
     }
+    if review {
+        for (name, ty, implementation) in [
+            ("core-queue", "Queue", ""),
+            (
+                "ring-queue",
+                "RingQueue",
+                include_str!("../../../../benchmarks/queue-ring.mb"),
+            ),
+            (
+                "stack-queue",
+                "StackQueue",
+                include_str!("../../../../benchmarks/queue-stacks.mb"),
+            ),
+        ] {
+            for size in [3, 128, 1024, 8192] {
+                let workload = collection_workload("fifo", size, rounds)
+                    .replace("Queue<", &format!("{ty}<"))
+                    .replace("Queue::", &format!("{ty}::"));
+                let source = format!("{implementation}\n{workload}");
+                let project = make_fixture(
+                    "allocator='fixed'\nfixed_heap_pages=8\nstack_size=10240",
+                    &source,
+                );
+                let bytes = build(&project, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+                let layout = shape(&bytes);
+                assert!(!layout.grows);
+                let (initial, maximum) = layout.memory.unwrap();
+                assert_eq!(maximum, Some(initial));
+                println!(
+                    "case {name} size {size} rounds {rounds} bytes {}",
+                    bytes.len()
+                );
+                execute(&expose_memory(&bytes), initial, 42);
+            }
+        }
+    }
 }
 
 fn core_probe(label: &str, source: &str) {

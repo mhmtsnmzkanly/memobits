@@ -1,0 +1,42 @@
+// The stack prototype exposes its two buffers for this pressure test.
+type Item { id: i32, text: string }
+fn main() -> i32 {
+    var q: Queue<Item> = Queue::with_capacity(1500);
+    let cap := q.capacity();
+    loop i in 0u32..cap { q.enqueue(Item { id: i as i32, text: "old" }); }
+    loop i in 0u32..1u32 {
+        match q.dequeue() { Some(v) => assert(v.id == i as i32), None => assert(false) }
+    }
+    assert(q.incoming.try_reserve(4));
+    let input_cap := q.incoming.capacity();
+    loop i in 0u32..input_cap { q.enqueue(Item { id: (cap + i) as i32, text: "new" }); }
+    let fallback := Item { id: -1, text: "fallback".concat("!") };
+    let retry := Item { id: -2, text: "retry".concat("!") };
+    var blocks: List<List<u32>> = [];
+    assert(blocks.try_reserve(32));
+    var n := 8192u32;
+    loop if n > 0 {
+        var block: List<u32> = [];
+        if block.try_reserve(n) { blocks.push(block); }
+        else { n /= 2; }
+    }
+    assert(q.incoming.len() == q.incoming.capacity());
+    assert(q.outgoing.len() > 0);
+    let total := q.capacity();
+    assert(!q.incoming.try_reserve(1));
+    assert(q.try_enqueue(fallback).is_none());
+    assert(q.capacity() == total);
+    let pending := try q.try_enqueue(retry) else { return -1; };
+    match q.dequeue() { Some(v) => assert(v.id == 1), None => assert(false) }
+    assert(q.try_enqueue(pending).is_none());
+    loop i in 2u32..cap {
+        match q.dequeue() { Some(v) => assert(v.id == i as i32), None => assert(false) }
+    }
+    loop i in 0u32..input_cap {
+        match q.dequeue() { Some(v) => assert(v.id == (cap + i) as i32), None => assert(false) }
+    }
+    match q.dequeue() { Some(v) => { assert(v.id == -1); assert(v.text.starts_with("fallback!")); }, None => assert(false) }
+    match q.dequeue() { Some(v) => { assert(v.id == -2); assert(v.text.starts_with("retry!")); }, None => assert(false) }
+    assert(q.dequeue().is_none());
+    42
+}

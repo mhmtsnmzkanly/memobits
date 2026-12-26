@@ -1,0 +1,74 @@
+fn check(queue: borrow Queue<i32>, expected: borrow List<i32>) {
+    assert(queue.len() == expected.len());
+    assert(queue.capacity() >= queue.len());
+    var index := 0u32;
+    assert(queue.visit(fn(value) => {
+        assert(value == expected[index as i32]);
+        index += 1;
+        true
+    }));
+    assert(index == expected.len());
+}
+
+fn main() -> i32 {
+    var queue: Queue<i32> = Queue::with_capacity(7);
+    var expected: List<i32> = [];
+    loop i in 0u32..7u32 {
+        queue.enqueue(i as i32);
+        expected.push(i as i32);
+    }
+    loop i in 0u32..4u32 {
+        match queue.dequeue() {
+            Some(value) => assert(value == expected.remove(0)),
+            None => assert(false),
+        }
+    }
+    loop i in 7u32..11u32 {
+        queue.enqueue(i as i32);
+        expected.push(i as i32);
+    }
+    check(queue.borrow(), expected.borrow());
+    assert(queue.try_reserve(19));
+    check(queue.borrow(), expected.borrow());
+    let capacity := queue.capacity();
+    assert(!queue.try_reserve(4294967295));
+    assert(queue.capacity() == capacity);
+    check(queue.borrow(), expected.borrow());
+    var visited := 0u32;
+    assert(!queue.visit(fn(value) => {
+        assert(value == expected[visited as i32]);
+        visited += 1;
+        visited < 2
+    }));
+    assert(visited == 2);
+    var seed := 17u32;
+    loop step in 0u32..12000u32 {
+        seed = (seed * 109u32 + 89u32) % 65521u32;
+        if (seed % 7u32 < 4u32 || expected.len() > 64) && expected.len() > 0 {
+            match queue.dequeue() {
+                Some(value) => assert(value == expected.remove(0)),
+                None => assert(false),
+            }
+        } else {
+            let value := step as i32;
+            queue.enqueue(value);
+            expected.push(value);
+        }
+        if step % 233u32 == 0 {
+            queue.shrink();
+            check(queue.borrow(), expected.borrow());
+        }
+    }
+    check(queue.borrow(), expected.borrow());
+    loop i in 0u32..expected.len() {
+        match queue.dequeue() {
+            Some(value) => assert(value == expected.remove(0)),
+            None => assert(false),
+        }
+    }
+    assert(queue.dequeue().is_none());
+    queue.shrink();
+    queue.enqueue(42);
+    match queue.dequeue() { Some(value) => assert(value == 42), None => assert(false) }
+    42
+}

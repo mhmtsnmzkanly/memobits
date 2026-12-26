@@ -1,0 +1,34 @@
+type Payload { label: string }
+type Entry { payload: Payload, id: i32 }
+
+fn main() -> i32 {
+    var queue: Queue<Entry> = Queue::with_capacity(2730);
+    let capacity := queue.capacity();
+    loop i in 0u32..capacity {
+        queue.enqueue(Entry { payload: Payload { label: "item" }, id: i as i32 });
+    }
+    assert(!queue.try_reserve(1));
+    let refused := try queue.try_enqueue(Entry {
+        payload: Payload { label: "retained".concat("!") }, id: -1
+    }) else { return -1; };
+    assert(queue.len() == capacity);
+    assert(queue.capacity() == capacity);
+    match queue.dequeue() {
+        Some(entry) => { assert(entry.id == 0); assert(entry.payload.label.starts_with("item")); },
+        None => assert(false),
+    }
+    assert(queue.try_enqueue(refused).is_none());
+    loop i in 1u32..capacity {
+        match queue.dequeue() {
+            Some(entry) => { assert(entry.id == i as i32); assert(entry.payload.label.starts_with("item")); },
+            None => assert(false),
+        }
+    }
+    match queue.dequeue() {
+        Some(entry) => { assert(entry.id == -1); assert(entry.payload.label.starts_with("retained!")); },
+        None => assert(false),
+    }
+    assert(queue.dequeue().is_none());
+    queue.shrink();
+    42
+}

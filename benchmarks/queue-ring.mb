@@ -1,0 +1,103 @@
+// Generic ring prototype. Slots outside the live range contain None.
+type RingQueue<T> { slots: List<T?>, head: u32, count: u32 } extend {
+    fn new() -> Self { Self { slots: [], head: 0, count: 0 } }
+    fn with_capacity(n: u32) -> Self {
+        var q: Self = Self { slots: [], head: 0, count: 0 };
+        q.reserve(n);
+        q
+    }
+    fn len(borrow self) -> u32 { self.count }
+    fn capacity(borrow self) -> u32 { self.slots.len() }
+
+    // Translate a logical offset smaller than the slot count without overflow.
+    fn physical(borrow self, offset: u32) -> u32 {
+        let tail := self.slots.len() - self.head;
+        if offset >= tail { offset - tail } else { self.head + offset }
+    }
+    fn reverse(share self, start: u32, end: u32) {
+        var lo := start;
+        var hi := end;
+        loop if lo < hi {
+            hi -= 1;
+            if lo < hi { swap(self.slots[lo], self.slots[hi]); }
+            lo += 1;
+        }
+    }
+    fn normalize(share self) {
+        if self.head == 0 { return; }
+        let pivot := self.head;
+        let n := self.slots.len();
+        self.reverse(0, pivot);
+        self.reverse(pivot, n);
+        self.reverse(0, n);
+        self.head = 0;
+    }
+    fn try_reserve(share self, additional: u32) -> bool {
+        if additional > 4294967295u32 - self.count { return false; }
+        let required := self.count + additional;
+        let old := self.slots.len();
+        if required <= old { return true; }
+        var target := required;
+        if old <= 2147483647u32 && old * 2u32 > target {
+            target = old * 2u32;
+        }
+        if !self.slots.try_reserve(target - old) {
+            if target == required || !self.slots.try_reserve(required - old) { return false; }
+            target = required;
+        }
+        self.normalize();
+        // Expose the allocation's full capacity as usable ring slots.
+        let allocated := self.slots.capacity();
+        loop if self.slots.len() < allocated { self.slots.push(None); }
+        true
+    }
+    fn reserve(share self, additional: u32) {
+        assert(additional <= 4294967295u32 - self.count);
+        let required := self.count + additional;
+        let old := self.slots.len();
+        if required <= old { return; }
+        self.slots.reserve(required - old);
+        self.normalize();
+        let allocated := self.slots.capacity();
+        loop if self.slots.len() < allocated { self.slots.push(None); }
+    }
+    fn try_enqueue(share self, value: T) -> T? {
+        if !self.try_reserve(1) { return Some(value); }
+        let index := self.physical(self.count);
+        self.slots[index] = Some(value);
+        self.count += 1;
+        None
+    }
+    fn enqueue(share self, value: T) {
+        if self.count == self.slots.len() {
+            if !self.try_reserve(1) { self.reserve(1); }
+        }
+        let index := self.physical(self.count);
+        self.slots[index] = Some(value);
+        self.count += 1;
+    }
+    fn dequeue(share self) -> T? {
+        if self.count == 0 { return None; }
+        let index := self.head;
+        self.count -= 1;
+        if self.head + 1 == self.slots.len() { self.head = 0; } else { self.head += 1; }
+        replace(self.slots[index], None)
+    }
+    fn shrink(share self) {
+        self.normalize();
+        loop if self.slots.len() > self.count { self.slots.pop(); }
+        self.slots.shrink();
+    }
+    fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        var i := 0u32;
+        loop if i < self.count {
+            let index := self.physical(i);
+            match self.slots[index] {
+                Some(value) => { if !visitor(value.borrow()) { return false; } }
+                None => { assert(false); return false; }
+            }
+            i += 1;
+        }
+        true
+    }
+}
