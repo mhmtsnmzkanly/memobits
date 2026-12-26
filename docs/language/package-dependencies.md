@@ -93,6 +93,14 @@ levels. Arguments move into the callee and results move into the caller.
 Successful calls release temporary storage. See the
 [fixed-memory tests](../../crates/memobits-cli/tests/fixed_memory_packages.rs).
 
+When preparing a Core package call, the runtime checks each reserved
+block against memory after the allocator returns. If preparation fails,
+the runtime attempts to release valid pending copies. The callee entry
+does not run. A rejected allocation address is never passed to release
+as a new block. The allocator must still provide fresh, disjoint storage.
+See [allocator checks and rollback](../compiler/refactor/phase-5-1.md)
+for failure ordering and limits.
+
 On Core, Wasmi and Wasmtime retain caller ownership for reference
 parameters. The bridge releases the temporary callee copy after the call.
 For mutations that must be visible across a package boundary, use internal

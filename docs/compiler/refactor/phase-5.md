@@ -32,14 +32,10 @@ equivalent traps. This observation is specific to a fresh zero-filled cell.
 Other tests exercise nested owners, partial copies, refusal, early returns,
 borrowed result families and repeated Component post-return.
 
-**Remaining boundary.** A malformed allocator can return a nonzero block
-whose header offset overflows. Existing record and borrowed input paths
-can then exit before pending rollback. The corresponding view path can
-release its own cells while leaving earlier inputs pending. Some layout
-and source release errors also propagate directly. The extraction preserves
-these paths. Calling a guest release function on an invalid block requires
-a separate failure policy and tests. No claim of leak-free recovery from
-arbitrary failing allocators is made.
+**Follow-up.** Phase 5 preserved early exits on invalid allocator replies
+and some source release and layout failures. [Phase 5.1](phase-5-1.md)
+now checks reserve replies before use and rolls back pending Core inputs
+on preparation failure. See that report for the remaining trust boundary.
 
 ## Core and Component shapes
 

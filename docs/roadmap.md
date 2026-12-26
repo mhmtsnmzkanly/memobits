@@ -7,6 +7,8 @@ checker and isolated test runner. [Phase 3](compiler/refactor/phase-3.md)
 covers native event transport. [Phase 4](compiler/refactor/phase-4.md) covers
 semantic analysis, lowering and editor performance. [Phase 5](compiler/refactor/phase-5.md)
 covers package transfer cleanup and Core and Component outcome shapes.
+[Phase 5.1](compiler/refactor/phase-5-1.md) adds checked allocation and
+rollback on failed Core package preparation.
 Shipped language rules are unchanged.
 
 ## Work list

@@ -6,7 +6,8 @@ Phases 0 and 1 cover measurement and independent review of `fb71d178`.
 needs fresh Wasmi translation state to preserve fuel accounting. [Phase 3](phase-3.md) covers
 native transfer and allocation costs. [Phase 4](phase-4.md) covers semantic
 analysis and lowering. [Phase 5](phase-5.md) covers package transfer cleanup
-and outcome enum classification. Items 6 through 8 remain proposals.
+and outcome enum classification. [Phase 5.1](phase-5-1.md) covers invalid
+allocator replies and pre-entry rollback. Items 6 through 8 remain proposals.
 
 ## Evidence
 

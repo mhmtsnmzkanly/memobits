@@ -661,6 +661,12 @@ entry the bridge owns pending inputs. After entry the callee owns transferred
 payloads, including on a trap. A borrowed result keeps its input alive until
 the adapter has tried to redirect the view into caller storage.
 
+Both Core engines check the block and payload extent against post-reserve
+memory before adding a block to cleanup. Owned data also requires sufficient
+capacity. Copies enter the pending set before the caller releases its source.
+The [preparation boundary](refactor/phase-5-1.md) covers argument copies,
+layout calculations, and result and view allocation.
+
 Core outcome metadata and the Component error record adapter use
 `outcome_enum` for nonempty enums with at most one common non-unit primitive
 payload type. Record and array contexts still select additional encodings,
