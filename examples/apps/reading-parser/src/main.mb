@@ -70,27 +70,88 @@ fn sum_packet(bytes: borrow array<u8, 64>, length: i32) -> i32 ! ReadingError {
     if length < 0 || length > 64 {
         return Err(ReadingError { code: 1, offset: 0 });
     }
-    match bytes.view_str(0, length as u32) {
+    var validation := Utf8Error { code: 0, offset: None };
+    match bytes.view_str_checked(0, length as u32, validation.share()) {
         Some(input) => sum_readings(input),
         None => {
-            // The range is valid, so ask for the first invalid UTF-8 byte.
-            match bytes.validate_utf8(length) {
-                Err(error) => {
-                    let offset := match error.offset {
-                        Some(position) => position as u32,
-                        None => 0u32,
-                    };
-                    Err(ReadingError { code: 6, offset })
-                }
-                Ok(_) => Err(ReadingError { code: 6, offset: 0 }),
-            }
+            let offset := match validation.offset {
+                Some(position) => position as u32,
+                None => 0u32,
+            };
+            Err(ReadingError { code: 6, offset })
         }
     }
 }
 
 fn main() -> i32 {
-    let batch := "温度=12\r\npressure=18\nflow=12";
-    match sum_readings(batch.borrow()) {
+    // UTF-8 bytes for 温度=12, pressure=18 and flow=12 with mixed line endings.
+    let packet: array<u8, 64> = [
+        230,
+        184,
+        169,
+        229,
+        186,
+        166,
+        61,
+        49,
+        50,
+        13,
+        10,
+        112,
+        114,
+        101,
+        115,
+        115,
+        117,
+        114,
+        101,
+        61,
+        49,
+        56,
+        10,
+        102,
+        108,
+        111,
+        119,
+        61,
+        49,
+        50,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ];
+    match sum_packet(packet.borrow(), 30) {
         Ok(total) => total,
         Err(_) => -1,
     }

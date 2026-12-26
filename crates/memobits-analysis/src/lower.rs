@@ -2495,6 +2495,7 @@ impl<'a> Builder<'a> {
                         source,
                         start,
                         end,
+                        error: None,
                     },
                     self.ty(expr),
                 );
@@ -5510,12 +5511,20 @@ impl<'a> Builder<'a> {
                                     self.ty(expr),
                                 );
                             }
-                            BuiltinMethod::ViewStr => {
+                            BuiltinMethod::ViewStr | BuiltinMethod::ViewStrChecked => {
                                 let source = read(self.lower_read_receiver(base)?);
                                 let start = self.lower_expr(&arguments[0])?;
-                                let start = read(self.scalar(start)?);
+                                let start = self.scalar(start)?;
+                                let start = read(self.owned(start)?);
                                 let end = self.lower_expr(&arguments[1])?;
-                                let end = read(self.scalar(end)?);
+                                let end = self.scalar(end)?;
+                                let end = read(self.owned(end)?);
+                                let error = if method == BuiltinMethod::ViewStrChecked {
+                                    let value = self.lower_expr(&arguments[2])?;
+                                    Some(read(value))
+                                } else {
+                                    None
+                                };
                                 let loan = LoanId(self.next_loan);
                                 self.next_loan += 1;
                                 return self.emit(
@@ -5526,6 +5535,7 @@ impl<'a> Builder<'a> {
                                         source,
                                         start,
                                         end,
+                                        error,
                                     },
                                     self.ty(expr),
                                 );

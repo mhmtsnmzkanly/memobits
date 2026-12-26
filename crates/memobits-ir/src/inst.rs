@@ -198,6 +198,8 @@ pub enum InstructionKind {
         source: Operand,
         start: Operand,
         end: Operand,
+        /// Optional exclusive destination for the UTF-8 validation status.
+        error: Option<Operand>,
     },
     /// Decode the scalar that starts at a byte offset known to be a boundary
     /// below the byte length (checked by the loop that emits it). `width: false`
@@ -502,13 +504,19 @@ impl InstructionKind {
             | Self::EnumNew { .. }
             | Self::FieldAddr { .. }
             | Self::VariantAddr { .. }
-            | Self::StringView { .. }
             | Self::Extract { .. }
             | Self::EnumTag { .. }
             | Self::VariantExtract { .. }
             | Self::Copy { .. }
             | Self::ClosureNew { .. }
             | Self::ClosureOwned { .. } => InstructionEffects::PURE,
+
+            Self::StringView { error: None, .. } => InstructionEffects::PURE,
+            Self::StringView { error: Some(_), .. } => InstructionEffects {
+                reads_memory: true,
+                writes_memory: true,
+                ..InstructionEffects::PURE
+            },
 
             Self::Assign { .. } => InstructionEffects::PURE,
 
@@ -723,13 +731,16 @@ macro_rules! impl_instruction_visitors {
                             f(start);
                         }
                     }
-                    Self::StringSlice { source, start, end }
-                    | Self::StringView {
-                        source, start, end, ..
-                    } => {
+                    Self::StringSlice { source, start, end } => {
                         f(source);
                         f(start);
                         f(end);
+                    }
+                    Self::StringView { source, start, end, error, .. } => {
+                        f(source);
+                        f(start);
+                        f(end);
+                        if let Some(error) = error { f(error); }
                     }
                     Self::Capture(operand) | Self::Unary { operand, .. } => f(operand),
                     Self::Borrow { owner, .. } => f(owner),
@@ -815,6 +826,7 @@ mod tests {
                 source: op(0),
                 start: op(1),
                 end: op(2),
+                error: None,
             }
             .loan(),
             Some(LoanId(3))

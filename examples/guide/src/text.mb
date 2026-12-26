@@ -1013,3 +1013,28 @@ test fn owned_text_result() {
     let greeting := greeting_result();
     assert(greeting.len() == 7);
 }
+
+// Checked byte views write validation status into a reusable error record.
+// Offsets are relative to the selected range.
+test fn checked_byte_view_reports_and_resets_status() {
+    let bytes: array<u8, 5> = [0, 195, 169, 255, 65];
+    var validation := Utf8Error { code: 0, offset: None };
+    match bytes.view_str_checked(1, 4, validation.share()) {
+        Some(_) => { assert(false); }
+        None => {}
+    }
+    assert(validation.code == 2);
+    assert(match validation.offset { Some(n) => n == 2, None => false });
+    match bytes.view_str_checked(1, 3, validation.share()) {
+        Some(text) => { assert(text.len() == 2); }
+        None => { assert(false); }
+    }
+    assert(validation.code == 0);
+    assert(validation.offset.is_none());
+    assert(bytes.view_str_checked(3, 2, validation.share()).is_none());
+    assert(validation.code == 1);
+    assert(validation.offset.is_none());
+    assert(bytes.view_str_checked(5, 5, validation.share()).is_some());
+    assert(validation.code == 0);
+    assert(validation.offset.is_none());
+}

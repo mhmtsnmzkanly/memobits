@@ -4818,6 +4818,7 @@ impl Checker {
         base: &Expr,
         arguments: &[Expr],
         receiver_hint: Option<Ty>,
+        checked: bool,
     ) -> Ty {
         if !place_root(base)
             .is_some_and(|path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()))
@@ -4825,7 +4826,14 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "view_str() requires a stable named local or reference receiver",
+                format!(
+                    "{}() requires a stable named local or reference receiver",
+                    if checked {
+                        "view_str_checked"
+                    } else {
+                        "view_str"
+                    }
+                ),
             );
         }
         self.allow_array_value(base);
@@ -4835,19 +4843,42 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "view_str() requires a fixed byte array".to_string(),
+                format!(
+                    "{}() requires a fixed byte array",
+                    if checked {
+                        "view_str_checked"
+                    } else {
+                        "view_str"
+                    }
+                ),
             );
         }
-        for argument in arguments {
-            let bound = read_type(self.expr(argument, Some(&U32)));
-            self.ensure(&bound, &U32, argument.span);
-            diverges |= bound == Ty::Never;
+        for (index, argument) in arguments.iter().enumerate() {
+            if checked && index == 2 {
+                let error = self.table.utf8_error_type(expr.span);
+                let expected = Ty::Reference {
+                    access: IrAccess::Share,
+                    inner: Box::new(error),
+                    origin: ReferenceOrigin::Temporary,
+                };
+                let actual = self.expr(argument, Some(&expected));
+                self.ensure(&actual, &expected, argument.span);
+                diverges |= actual == Ty::Never;
+            } else {
+                let bound = read_type(self.expr(argument, Some(&U32)));
+                self.ensure(&bound, &U32, argument.span);
+                diverges |= bound == Ty::Never;
+            }
         }
-        if arguments.len() != 2 {
+        if arguments.len() != if checked { 3 } else { 2 } {
             self.error(
                 10,
                 expr.span,
-                "view_str() expects a start and an end offset",
+                if checked {
+                    "view_str_checked() expects start, end and shared Utf8Error"
+                } else {
+                    "view_str() expects a start and an end offset"
+                },
             );
             return Ty::Error;
         }
@@ -10106,9 +10137,20 @@ impl Checker {
                             receiver_hint.clone(),
                         );
                     }
-                    if name == "view_str" {
-                        *builtin_method = Some(BuiltinMethod::ViewStr);
-                        return self.byte_view_str(expr, base, arguments, receiver_hint.clone());
+                    if matches!(name.as_str(), "view_str" | "view_str_checked") {
+                        let checked = name == "view_str_checked";
+                        *builtin_method = Some(if checked {
+                            BuiltinMethod::ViewStrChecked
+                        } else {
+                            BuiltinMethod::ViewStr
+                        });
+                        return self.byte_view_str(
+                            expr,
+                            base,
+                            arguments,
+                            receiver_hint.clone(),
+                            checked,
+                        );
                     }
                     if matches!(name.as_str(), "contains" | "index_of") {
                         let method = if name == "index_of" {

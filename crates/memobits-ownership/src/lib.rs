@@ -320,14 +320,26 @@ fn transfer_instruction(
                 transfer_operand(start, state, diagnostics, function);
             }
         }
-        InstructionKind::StringSlice { source, start, end }
-        | InstructionKind::StringView {
-            source, start, end, ..
-        } => {
+        InstructionKind::StringSlice { source, start, end } => {
             let mut diagnostics = diagnostics;
             transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             transfer_operand(start, state, diagnostics.as_deref_mut(), function);
             transfer_operand(end, state, diagnostics, function);
+        }
+        InstructionKind::StringView {
+            source,
+            start,
+            end,
+            error,
+            ..
+        } => {
+            let mut diagnostics = diagnostics;
+            transfer_operand(source, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(start, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(end, state, diagnostics.as_deref_mut(), function);
+            if let Some(error) = error {
+                transfer_operand(error, state, diagnostics, function);
+            }
         }
         InstructionKind::ListLen { source }
         | InstructionKind::ListCapacity { source }

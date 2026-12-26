@@ -229,6 +229,22 @@ pub(super) fn validate(
                     "String operation must read a String or String reference",
                 );
             }
+            if let InstructionKind::StringView {
+                error: Some(error), ..
+            } = &instruction.kind
+            {
+                let ty = operand_type(program, function, error, errors, id, block);
+                let valid = matches!(ty, Some(Type::Reference { access: Access::Share, inner })
+                    if matches!(*inner, Type::Struct(error) if program.utf8_error_layout(error).is_some()));
+                if !valid || error.mode != UseMode::Read || !byte_buffer_view {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "checked byte view requires a shared Utf8Error",
+                    );
+                }
+            }
             if let InstructionKind::StringView { access, .. } = &instruction.kind {
                 if *access != Access::Borrow {
                     push(

@@ -6,24 +6,8 @@ use crate::types::{
 use std::collections::HashSet;
 
 impl Program {
-    /// Check the compiler-known error layout consumed by the UTF-8 backend.
-    pub fn utf8_outcome_error(&self, ty: &Type, success: &Type) -> Option<TypeId> {
-        let Type::Enum(result) = ty else {
-            return None;
-        };
-        let result = self.types.get(result.0 as usize)?;
-        if result.entry_outcome != Some(EntryOutcome::Result) {
-            return None;
-        }
-        let TypeDefKind::Enum { variants } = &result.kind else {
-            return None;
-        };
-        let [ok, err] = variants.as_slice() else {
-            return None;
-        };
-        let [Type::Struct(error)] = err.payload.as_slice() else {
-            return None;
-        };
+    /// Check the compiler-known error layout consumed by UTF-8 operations.
+    pub fn utf8_error_layout(&self, error: TypeId) -> Option<()> {
         let def = self.types.get(error.0 as usize)?;
         let TypeDefKind::Struct { fields } = &def.kind else {
             return None;
@@ -37,8 +21,7 @@ impl Program {
         let Some(ErrorAncestry::Derived(parent)) = def.error_ancestry else {
             return None;
         };
-        (ok.payload.as_slice() == std::slice::from_ref(success)
-            && def.path.module == ["__prelude"]
+        (def.path.module == ["__prelude"]
             && def.path.name == "Utf8Error"
             && code.name == "code"
             && code.ty == Type::Primitive(Primitive::U32)
@@ -48,7 +31,30 @@ impl Program {
                 .types
                 .get(option.0 as usize)?
                 .is_scalar_option("i32?", Primitive::I32))
-        .then_some(*error)
+        .then_some(())
+    }
+
+    /// Check the compiler-known outcome layout consumed by the UTF-8 backend.
+    pub fn utf8_outcome_error(&self, ty: &Type, success: &Type) -> Option<TypeId> {
+        let Type::Enum(result) = ty else { return None };
+        let result = self.types.get(result.0 as usize)?;
+        if result.entry_outcome != Some(EntryOutcome::Result) {
+            return None;
+        }
+        let TypeDefKind::Enum { variants } = &result.kind else {
+            return None;
+        };
+        let [ok, err] = variants.as_slice() else {
+            return None;
+        };
+        let [Type::Struct(error)] = err.payload.as_slice() else {
+            return None;
+        };
+        if ok.payload.as_slice() != std::slice::from_ref(success) {
+            return None;
+        }
+        self.utf8_error_layout(*error)?;
+        Some(*error)
     }
 
     pub(crate) fn is_borrow_option(&self, ty: &Type) -> bool {

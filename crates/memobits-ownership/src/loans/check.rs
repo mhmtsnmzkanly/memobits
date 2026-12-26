@@ -234,6 +234,45 @@ fn check_reference_read(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn check_write_reference(
+    program: &Program,
+    function: &Function,
+    instruction: &Instruction,
+    reference: &Operand,
+    state: &[Provenance],
+    active_before: &HashMap<LoanKey, LoanInfo>,
+    infos: &HashMap<LoanKey, LoanInfo>,
+    diagnostics: &mut Vec<Pending>,
+) {
+    if let Source::Local(local) = reference.source {
+        if !function.locals[local.0 as usize].mutable && !function.parameter_locals.contains(&local)
+        {
+            diagnostics.push(diagnostic(
+                4,
+                instruction.span,
+                "cannot write through an immutable reference handle local",
+            ));
+        }
+    }
+    let provenance = operand_provenance(function, state, reference);
+    if immutable_root(function, &provenance.roots) {
+        diagnostics.push(diagnostic(
+            5,
+            instruction.span,
+            "cannot write through Share access to an immutable owner",
+        ));
+    }
+    let own = parent_closure(&provenance.loans, infos);
+    if let Some(conflict) = active_conflict(&provenance.roots, Access::Share, active_before, &own) {
+        diagnostics.push(conflict_diagnostic(
+            instruction.span,
+            "write",
+            (function, program),
+            conflict,
+        ));
+    }
+}
+
 pub(super) fn check_instruction(
     program: &Program,
     function: &Function,
@@ -261,6 +300,22 @@ pub(super) fn check_instruction(
             function,
             state,
             operand,
+            active_before,
+            infos,
+            diagnostics,
+        );
+    }
+    if let InstructionKind::StringView {
+        error: Some(reference),
+        ..
+    } = &instruction.kind
+    {
+        check_write_reference(
+            program,
+            function,
+            instruction,
+            reference,
+            state,
             active_before,
             infos,
             diagnostics,
@@ -555,36 +610,16 @@ pub(super) fn check_instruction(
             }
         }
         InstructionKind::Store { reference, .. } => {
-            if let Source::Local(local) = reference.source {
-                if !function.locals[local.0 as usize].mutable
-                    && !function.parameter_locals.contains(&local)
-                {
-                    diagnostics.push(diagnostic(
-                        4,
-                        instruction.span,
-                        "cannot write through an immutable reference handle local",
-                    ));
-                }
-            }
-            let provenance = operand_provenance(function, state, reference);
-            if immutable_root(function, &provenance.roots) {
-                diagnostics.push(diagnostic(
-                    5,
-                    instruction.span,
-                    "cannot write through Share access to an immutable owner",
-                ));
-            }
-            let own = parent_closure(&provenance.loans, infos);
-            if let Some(conflict) =
-                active_conflict(&provenance.roots, Access::Share, active_before, &own)
-            {
-                diagnostics.push(conflict_diagnostic(
-                    instruction.span,
-                    "write",
-                    (function, program),
-                    conflict,
-                ));
-            }
+            check_write_reference(
+                program,
+                function,
+                instruction,
+                reference,
+                state,
+                active_before,
+                infos,
+                diagnostics,
+            );
         }
         InstructionKind::EndStructLocal { local }
         | InstructionKind::EndStringLocal { local }

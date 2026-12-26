@@ -455,13 +455,24 @@ pub(super) fn value_use_counts(function: &Function) -> Vec<u32> {
                         count(start);
                     }
                 }
-                InstructionKind::StringSlice { source, start, end }
-                | InstructionKind::StringView {
-                    source, start, end, ..
+                InstructionKind::StringSlice { source, start, end } => {
+                    count(source);
+                    count(start);
+                    count(end);
+                }
+                InstructionKind::StringView {
+                    source,
+                    start,
+                    end,
+                    error,
+                    ..
                 } => {
                     count(source);
                     count(start);
                     count(end);
+                    if let Some(error) = error {
+                        count(error);
+                    }
                 }
                 InstructionKind::ArrayNew { init } => {
                     if let ArrayInit::Elements(elements) = init {

@@ -585,7 +585,11 @@ pub(super) fn compile(
             body.instruction(&WasmInstruction::End);
         }
         InstructionKind::StringView {
-            source, start, end, ..
+            source,
+            start,
+            end,
+            error,
+            ..
         } => {
             let output = output.ok_or("String view lacks output")?;
             let value = instruction.output.ok_or("String view lacks result")?;
@@ -618,13 +622,70 @@ pub(super) fn compile(
                 emit_operand(body, function, param_count, start, layout, Some(frame))?;
                 body.instruction(&WasmInstruction::I32Sub);
                 body.instruction(&WasmInstruction::Call(validator));
+                if error.is_some() {
+                    body.instruction(&WasmInstruction::LocalTee(scratch64));
+                }
                 body.instruction(&WasmInstruction::I64Const(32));
                 body.instruction(&WasmInstruction::I64ShrU);
                 body.instruction(&WasmInstruction::I32WrapI64);
                 body.instruction(&WasmInstruction::I32Eqz);
                 body.instruction(&WasmInstruction::Else);
+                if error.is_some() {
+                    body.instruction(&WasmInstruction::I64Const(1i64 << 32));
+                    body.instruction(&WasmInstruction::LocalSet(scratch64));
+                }
                 body.instruction(&WasmInstruction::I32Const(0));
                 body.instruction(&WasmInstruction::End);
+                if let Some(error) = error {
+                    let Type::Reference { inner, .. } = value_type(function, error)? else {
+                        return Err("checked view error must be a reference".into());
+                    };
+                    let Type::Struct(id) = *inner else {
+                        return Err("checked view error must be Utf8Error".into());
+                    };
+                    let program = utf8.ok_or("missing UTF-8 validator")?.1;
+                    let TypeDefKind::Struct { fields } = &program.types[id.0 as usize].kind else {
+                        return Err("checked view error must be a struct".into());
+                    };
+                    let Type::Enum(option) = fields[1].ty else {
+                        return Err("checked view error offset must be optional".into());
+                    };
+                    let layout_error = &layout.structs[id.0 as usize];
+                    let option_layout = layout.structs[option.0 as usize]
+                        .enum_layout
+                        .as_ref()
+                        .ok_or("checked view offset lacks enum layout")?;
+                    // Preserve the boolean result on the stack while writing status.
+                    emit_operand(body, function, param_count, error, layout, Some(frame))?;
+                    body.instructions()
+                        .i32_const(layout_error.offsets[0] as i32)
+                        .i32_add()
+                        .local_get(scratch64)
+                        .i64_const(32)
+                        .i64_shr_u()
+                        .i32_wrap_i64();
+                    emit_store(body, Primitive::U32);
+                    emit_operand(body, function, param_count, error, layout, Some(frame))?;
+                    body.instructions()
+                        .i32_const(layout_error.offsets[1] as i32)
+                        .i32_add()
+                        .local_get(scratch64)
+                        .i64_const(32)
+                        .i64_shr_u()
+                        .i32_wrap_i64()
+                        .i32_const(1)
+                        .i32_le_u();
+                    emit_store(body, Primitive::U8);
+                    emit_operand(body, function, param_count, error, layout, Some(frame))?;
+                    body.instructions()
+                        .i32_const(
+                            (layout_error.offsets[1] + option_layout.variants[0].offsets[0]) as i32,
+                        )
+                        .i32_add()
+                        .local_get(scratch64)
+                        .i32_wrap_i64();
+                    emit_store(body, Primitive::I32);
+                }
             } else {
                 // Validate the range and both UTF-8 boundaries before constructing
                 // a descriptor. Invalid ranges select None without touching bytes.
