@@ -1,0 +1,145 @@
+// A small warehouse keeps nonnegative unit counts for up to three SKUs.
+type StockLedger { stock: IntMap<i32> }
+
+fn sku_count(stock: borrow IntMap<i32>) -> u32 {
+    stock.len()
+}
+
+extend StockLedger {
+    fn new() -> Self {
+        StockLedger { stock: IntMap::new() }
+    }
+
+    // A missing SKU has zero available units.
+    fn available(borrow self, sku: u32) -> i32 {
+        self.stock.get_or(sku, 0)
+    }
+
+    fn receive(share self, sku: u32, units: i32) -> bool {
+        if units <= 0 {
+            return false;
+        }
+        let previous := self.stock.get_or(sku, -1);
+        if previous < 0 && sku_count(self.stock.borrow()) >= 3 {
+            return false;
+        }
+        let current := if previous < 0 { 0 } else { previous };
+        let Some(next) := current.checked_add(units) else {
+            return false;
+        };
+        self.stock.try_put(sku, next).is_none()
+    }
+
+    fn ship(share self, sku: u32, units: i32) -> bool {
+        if units <= 0 {
+            return false;
+        }
+        let current := self.stock.get_or(sku, -1);
+        if current < units {
+            return false;
+        }
+        self.stock.try_put(sku, current - units).is_none()
+    }
+
+    // Validate both balances before changing either. Insertion can fail,
+    // so update the existing source only after the destination is stored.
+    fn transfer(share self, from: u32, to: u32, units: i32) -> bool {
+        if from == to || units <= 0 {
+            return false;
+        }
+        let source := self.stock.get_or(from, -1);
+        if source < units {
+            return false;
+        }
+        let destination := self.stock.get_or(to, -1);
+        if destination < 0 && sku_count(self.stock.borrow()) >= 3 {
+            return false;
+        }
+        let current := if destination < 0 { 0 } else { destination };
+        let Some(next) := current.checked_add(units) else {
+            return false;
+        };
+        if self.stock.try_put(to, next).is_some() {
+            return false;
+        }
+        self.stock.put(from, source - units);
+        true
+    }
+}
+
+fn main() -> i32 ! Error {
+    var ledger := StockLedger::new();
+    if !ledger.receive(101, 30) || !ledger.receive(202, 20) {
+        return Err(Error { code: 1 });
+    }
+    if !ledger.transfer(101, 202, 5) || !ledger.ship(202, 8) {
+        return Err(Error { code: 2 });
+    }
+    Ok(ledger.available(101) + ledger.available(202))
+}
+
+test fn receiving_and_shipping_preserve_units() {
+    var ledger := StockLedger::new();
+    assert(ledger.receive(101, 30));
+    assert(ledger.receive(101, 12));
+    assert(ledger.ship(101, 5));
+    assert(ledger.available(101) == 37);
+    assert(ledger.available(999) == 0);
+}
+
+test fn transfers_preserve_total() {
+    var ledger := StockLedger::new();
+    assert(ledger.receive(101, 30));
+    assert(ledger.receive(202, 20));
+    assert(ledger.transfer(101, 202, 5));
+    assert(ledger.available(101) == 25);
+    assert(ledger.available(202) == 25);
+}
+
+test fn invalid_transactions_leave_balances_unchanged() {
+    var ledger := StockLedger::new();
+    assert(ledger.receive(101, 10));
+    assert(!ledger.ship(101, 11));
+    assert(!ledger.ship(404, 1));
+    assert(!ledger.receive(101, 0));
+    assert(!ledger.receive(101, -1));
+    assert(!ledger.transfer(101, 101, 1));
+    assert(!ledger.transfer(101, 202, 11));
+    assert(!ledger.transfer(101, 202, 0));
+    assert(ledger.available(101) == 10);
+    assert(ledger.available(202) == 0);
+    assert(sku_count(ledger.stock.borrow()) == 1);
+}
+
+test fn full_ledger_rejects_new_skus_but_updates_existing() {
+    var ledger := StockLedger::new();
+    assert(ledger.receive(101, 10));
+    assert(ledger.receive(202, 20));
+    assert(ledger.receive(303, 30));
+    assert(!ledger.receive(404, 1));
+    assert(!ledger.transfer(101, 404, 2));
+    assert(ledger.receive(202, 1));
+    assert(ledger.available(101) == 10);
+    assert(ledger.available(202) == 21);
+    assert(sku_count(ledger.stock.borrow()) == 3);
+}
+
+test fn overflow_rejects_receipt_and_transfer_without_mutation() {
+    var ledger := StockLedger::new();
+    assert(ledger.receive(101, 10));
+    assert(ledger.receive(202, i32::MAX));
+    assert(!ledger.receive(202, 1));
+    assert(!ledger.transfer(101, 202, 1));
+    assert(ledger.available(101) == 10);
+    assert(ledger.available(202) == i32::MAX);
+}
+
+test fn failed_reservation_keeps_existing_stock() {
+    var stock: IntMap<i32> = IntMap::new();
+    stock.put(101, 10);
+    assert(!stock.try_reserve(1000000));
+    assert(stock.get_or(101, 0) == 10);
+    assert(stock.len() == 1);
+    assert(stock.try_put(202, 3).is_none());
+    assert(stock.get_or(202, 0) == 3);
+}
