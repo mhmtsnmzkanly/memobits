@@ -490,17 +490,22 @@ fn lower_checked_project(
             }
         }
     }
+    let mut facts_by_module = HashMap::<&str, Vec<&FunctionFacts>>::new();
+    for fact in &typed.functions {
+        facts_by_module
+            .entry(&fact.source_module)
+            .or_default()
+            .push(fact);
+    }
     let mut constant_errors = Vec::new();
     for (module_name, source) in &resolution.modules {
-        let module_facts = typed
-            .functions
-            .iter()
-            .filter(|facts| facts.source_module == *module_name)
-            .cloned()
-            .collect::<Vec<_>>();
+        let module_facts = facts_by_module
+            .get(module_name.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         constant_errors.extend(crate::constants::check_module(
             &source.syntax,
-            &module_facts,
+            module_facts.iter().copied(),
         ));
     }
     if !constant_errors.is_empty() {
@@ -938,6 +943,7 @@ struct Builder<'a> {
     facts: &'a FunctionFacts,
     types: &'a [TypeFact],
     expression_ids: HashMap<usize, ExprId>,
+    local_ids: HashMap<usize, LocalId>,
     expressions: HashMap<ExprId, &'a crate::types::ExpressionFact>,
     paths: HashMap<ExprId, PathTarget>,
     variants: HashMap<ExprId, VariantUse>,
@@ -981,6 +987,14 @@ struct Builder<'a> {
     /// before it can be used as an owned value.
     loaded: HashSet<u32>,
     default_result: Option<&'a Expr>,
+}
+
+fn index_local_ids(locals: impl IntoIterator<Item = (usize, LocalId)>) -> HashMap<usize, LocalId> {
+    let mut ids = HashMap::new();
+    for (address, id) in locals {
+        ids.entry(address).or_insert(id);
+    }
+    ids
 }
 
 fn is_string_tuple_type(types: &[TypeFact], ty: &Type) -> bool {
@@ -1098,6 +1112,10 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|f| (f.node_addr, f.id))
             .collect();
+        // Some synthetic bindings share an address. Keep the first fact,
+        // matching the previous ordered search within this function.
+        let local_ids =
+            index_local_ids(facts.locals.iter().map(|local| (local.node_addr, local.id)));
         let expressions = facts.expressions.iter().map(|f| (f.id, f)).collect();
         let paths = facts
             .path_uses
@@ -1164,6 +1182,7 @@ impl<'a> Builder<'a> {
             facts,
             types,
             expression_ids,
+            local_ids,
             expressions,
             paths,
             variants,
@@ -1409,20 +1428,10 @@ impl<'a> Builder<'a> {
         }
     }
     fn local_at(&self, addr: usize) -> LocalId {
-        self.facts
-            .locals
-            .iter()
-            .find(|l| l.node_addr == addr)
-            .expect("checked binding fact")
-            .id
+        *self.local_ids.get(&addr).expect("checked binding fact")
     }
     fn local(&self, statement: &Statement) -> LocalId {
-        self.facts
-            .locals
-            .iter()
-            .find(|l| l.node_addr == statement as *const Statement as usize)
-            .expect("checked binding fact")
-            .id
+        self.local_at(statement as *const Statement as usize)
     }
     fn new_block(&mut self) -> BlockId {
         let id = BlockId(self.function.blocks.len() as u32);
@@ -6297,5 +6306,17 @@ fn access_mode(access: Access) -> UseMode {
         Access::Owned => UseMode::Consume,
         Access::Borrow => UseMode::Borrow,
         Access::Share => UseMode::Share,
+    }
+}
+
+#[cfg(test)]
+mod local_index_tests {
+    use super::{index_local_ids, LocalId};
+
+    #[test]
+    fn duplicate_addresses_keep_first_binding() {
+        let ids = index_local_ids([(0, LocalId(0)), (7, LocalId(1)), (0, LocalId(2))]);
+        assert_eq!(ids[&0], LocalId(0));
+        assert_eq!(ids[&7], LocalId(1));
     }
 }

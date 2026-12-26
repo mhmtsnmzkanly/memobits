@@ -637,19 +637,29 @@ pub(crate) fn shift_assignment_count_out_of_range(expr: &Expr, bits: u32) -> boo
 }
 
 /// Check one syntax module against facts already captured by its type pass.
-pub(crate) fn check_module(module: &Module, facts: &[FunctionFacts]) -> Vec<Diagnostic> {
+pub(crate) fn check_module<'a>(
+    module: &Module,
+    facts: impl IntoIterator<Item = &'a FunctionFacts>,
+) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut children = HashMap::<_, Vec<&FunctionFacts>>::new();
+    let mut declarations = HashMap::<_, Vec<&FunctionFacts>>::new();
     for function in facts {
+        declarations
+            .entry((function.span, function.source_name.as_str()))
+            .or_default()
+            .push(function);
         if let Some(anonymous) = &function.anonymous {
             children.entry(anonymous.parent).or_default().push(function);
         }
     }
     for item in &module.items {
         let mut check_function = |span, name: &str, default: Option<&Expr>, body: &Block| {
-            for facts in facts
-                .iter()
-                .filter(|facts| facts.span == span && facts.source_name == name)
+            for facts in declarations
+                .get(&(span, name))
+                .into_iter()
+                .flatten()
+                .copied()
             {
                 let mut types = HashMap::new();
                 let mut pending = vec![facts];
