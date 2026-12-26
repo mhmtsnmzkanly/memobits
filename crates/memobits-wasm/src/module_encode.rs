@@ -111,7 +111,12 @@ impl<'a> StringData<'a> {
                     if data.offsets.contains_key(text) {
                         continue;
                     }
-                    let layout_error = "Static data exceeds the supported Wasm memory size";
+                    let layout_error = match &instruction.kind {
+                        InstructionKind::Constant(Constant::Bytes(_)) => {
+                            "Embedded bytes exceed the supported Wasm memory size"
+                        }
+                        _ => "String literals exceed the supported Wasm memory size",
+                    };
                     let len = u32::try_from(text.len()).map_err(|_| layout_error)?;
                     let size = string_descriptor::SIZE
                         .checked_add(len)

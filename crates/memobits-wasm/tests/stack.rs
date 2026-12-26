@@ -2082,3 +2082,36 @@ fn growable_lists_preserve_owners_when_the_host_denies_growth() {
         }
     }
 }
+
+#[test]
+fn binary_resources_check_static_memory_before_emission() {
+    use memobits_syntax::{ExprKind, ItemKind};
+    let mut parsed = parse(SourceId(0), r#"fn main() -> u32 { "asset".len() }"#);
+    let ItemKind::Function { body, .. } = &mut parsed.module.items[0].kind else {
+        unreachable!()
+    };
+    let ExprKind::Call { callee, .. } = &mut body.tail.as_mut().unwrap().kind else {
+        unreachable!()
+    };
+    let ExprKind::Field { base, .. } = &mut callee.kind else {
+        unreachable!()
+    };
+    base.kind = ExprKind::EmbeddedBytes(vec![0, 255, 42].into());
+    let program = lower_module(&parsed.module, "test", &["main".into()]).unwrap();
+    let exports = BTreeMap::from([("main".to_owned(), FunctionId(0))]);
+    let error = compile_with(
+        &program,
+        &exports,
+        &CompileOptions {
+            stack_size: 65_535 * 65_536 - 16,
+            fixed_heap_pages: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        error[0]
+            .message
+            .contains("Embedded bytes exceed the supported Wasm memory size"),
+        "{error:?}"
+    );
+}
