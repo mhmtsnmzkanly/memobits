@@ -4,6 +4,7 @@ Core lives in [memobits-core](../../crates/memobits-core/README.md).
 The tables distinguish available operations from design questions. The [language reference](../language/builtins-and-stdlib.md)
 specifies current signatures. Examples illustrate demand and alternatives.
 They do not add names to the prelude.
+See [Core receiver coverage](core-receivers.md) for receiver forms and regression tests.
 
 ## Numbers and text
 
