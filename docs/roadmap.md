@@ -4,7 +4,8 @@ See the [performance baseline and refactor plan](compiler/refactor/README.md)
 for measured priorities, independent review and acceptance criteria.
 The [Phase 2 measurements](compiler/refactor/phase-2.md) cover the loan
 checker and isolated test runner. [Phase 3](compiler/refactor/phase-3.md)
-covers native event transport. Shipped language rules are unchanged.
+covers native event transport. [Phase 4](compiler/refactor/phase-4.md) covers
+semantic analysis, lowering and editor performance. Shipped language rules are unchanged.
 
 ## Work list
 

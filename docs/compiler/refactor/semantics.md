@@ -1,5 +1,7 @@
 # Semantic analysis and editor audit
 
+See [Phase 4](phase-4.md) for the implemented changes and measurements. Line references below describe the original audit.
+
 Baseline source revision `fb71d178aae27cb99a86d72d9e15fe4d2a572e2a`. Findings below distinguish observed code structure from proposed changes. No language or compiler behavior changes are included.
 
 ## Current boundaries
