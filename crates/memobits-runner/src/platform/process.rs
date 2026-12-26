@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, SyncSender},
         Arc,
     },
@@ -129,31 +129,51 @@ impl Processes {
                 let stdout = child.stdout.take().ok_or(3)?;
                 let stderr = child.stderr.take().ok_or(3)?;
                 let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(8);
-                std::thread::spawn(move || {
-                    let mut input = input;
-                    while let Ok(bytes) = input_rx.recv() {
-                        if input.write_all(&bytes).is_err() {
-                            break;
-                        }
-                    }
-                });
                 let cancel = Arc::new(AtomicBool::new(false));
                 let done = Arc::new(AtomicBool::new(false));
                 let signal = Arc::new(AtomicBool::new(false));
+                let fault = Arc::new(AtomicU8::new(0));
                 let signal_worker = signal.clone();
                 let cancel_worker = cancel.clone();
                 let done_worker = done.clone();
                 let exited = Arc::new(AtomicBool::new(false));
-                let output = reader(stdout, 160, req, tx.clone(), cancel.clone(), exited.clone());
-                let errors = reader(stderr, 161, req, tx.clone(), cancel.clone(), exited.clone());
+                let writer = writer(
+                    input,
+                    input_rx,
+                    cancel.clone(),
+                    exited.clone(),
+                    fault.clone(),
+                );
+                let output = reader(
+                    stdout,
+                    160,
+                    req,
+                    tx.clone(),
+                    cancel.clone(),
+                    exited.clone(),
+                    fault.clone(),
+                );
+                let errors = reader(
+                    stderr,
+                    161,
+                    req,
+                    tx.clone(),
+                    cancel.clone(),
+                    exited.clone(),
+                    fault.clone(),
+                );
                 let tx = tx.clone();
                 let timeout = p.timeout;
                 let monitor = std::thread::spawn(move || {
                     let deadline = Instant::now() + timeout;
                     let mut status = 0;
                     let code = loop {
-                        if cancel_worker.load(Ordering::SeqCst) || Instant::now() >= deadline {
-                            status = 3;
+                        let failure = fault.load(Ordering::SeqCst);
+                        if cancel_worker.load(Ordering::SeqCst)
+                            || Instant::now() >= deadline
+                            || failure != 0
+                        {
+                            status = if failure != 0 { i32::from(failure) } else { 3 };
                             let _ = child.kill();
                             let _ = child.wait();
                             break -1;
@@ -180,8 +200,13 @@ impl Processes {
                         }
                     };
                     exited.store(true, Ordering::SeqCst);
+                    let _ = writer.join();
                     let _ = output.join();
                     let _ = errors.join();
+                    let failure = fault.load(Ordering::SeqCst);
+                    if failure != 0 {
+                        status = i32::from(failure);
+                    }
                     let mut event = Event::result(req, status);
                     event.kind = 162;
                     event.x = code;
@@ -238,6 +263,55 @@ impl<T: std::os::fd::AsRawFd> Pipe for T {}
 trait Pipe {}
 #[cfg(not(unix))]
 impl<T> Pipe for T {}
+#[cfg(unix)]
+fn nonblocking(stream: &impl Pipe) -> bool {
+    // The descriptor remains owned by the stream throughout this call.
+    unsafe {
+        let fd = stream.as_raw_fd();
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) >= 0
+    }
+}
+#[cfg(not(unix))]
+fn nonblocking(_: &impl Pipe) -> bool {
+    false
+}
+
+fn writer<W: Write + Pipe + Send + 'static>(
+    mut input: W,
+    rx: mpsc::Receiver<Vec<u8>>,
+    cancel: Arc<AtomicBool>,
+    exited: Arc<AtomicBool>,
+    fault: Arc<AtomicU8>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        if !nonblocking(&input) {
+            fault.store(3, Ordering::SeqCst);
+            return;
+        }
+        while !cancel.load(Ordering::SeqCst) && !exited.load(Ordering::SeqCst) {
+            let bytes = match rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(bytes) => bytes,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return,
+            };
+            let mut remaining = bytes.as_slice();
+            while !remaining.is_empty() {
+                if cancel.load(Ordering::SeqCst) || exited.load(Ordering::SeqCst) {
+                    return;
+                }
+                match input.write(remaining) {
+                    Ok(0) => return,
+                    Ok(n) => remaining = &remaining[n..],
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(_) => return,
+                }
+            }
+        }
+    })
+}
 fn reader<R: Read + Send + Pipe + 'static>(
     mut stream: R,
     kind: i32,
@@ -245,19 +319,12 @@ fn reader<R: Read + Send + Pipe + 'static>(
     tx: SyncSender<Event>,
     cancel: Arc<AtomicBool>,
     exited: Arc<AtomicBool>,
+    fault: Arc<AtomicU8>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        #[cfg(unix)]
-        {
-            // Nonblocking pipes let cleanup finish even if a descendant inherited them.
-            // The file descriptor remains owned by stream throughout this call.
-            unsafe {
-                let fd = stream.as_raw_fd();
-                let flags = libc::fcntl(fd, libc::F_GETFL);
-                if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
-                    return;
-                }
-            }
+        if !nonblocking(&stream) {
+            fault.store(3, Ordering::SeqCst);
+            return;
         }
         let mut buf = [0; 8192];
         let mut total = 0;
@@ -274,6 +341,7 @@ fn reader<R: Read + Send + Pipe + 'static>(
                 Ok(n) => {
                     total += n;
                     if total > LIMIT {
+                        fault.store(4, Ordering::SeqCst);
                         break;
                     }
                     let mut ev = Event::result(id, 0);
@@ -345,5 +413,42 @@ mod tests {
         let now = Instant::now();
         drop(p);
         assert!(now.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
+    fn blocked_stdio_is_cancelled_and_joined() {
+        let mut p = Processes::new(
+            &json!({"commands":{"1":{"path":"/bin/cat","args":[],"timeoutMs":30000}}}),
+        )
+        .unwrap();
+        let (tx, _rx) = mpsc::sync_channel(1);
+        p.dispatch(1100, [1, 1, 0, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        for n in 2..10 {
+            let _ = p.dispatch(1101, [n, 1, 0, 0, 0, 0], vec![42; 65536], true, &tx);
+        }
+        let now = Instant::now();
+        drop(p);
+        assert!(now.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn output_limit_reports_failure() {
+        let mut p=Processes::new(&json!({"commands":{"1":{"path":"/usr/bin/head","args":["-c","1100000","/dev/zero"],"timeoutMs":5000}}})).unwrap();
+        let (tx, rx) = mpsc::sync_channel(32);
+        p.dispatch(1100, [1, 1, 0, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        let mut bytes = 0;
+        loop {
+            let event = rx.recv_timeout(Duration::from_secs(6)).unwrap();
+            if event.kind == 160 {
+                bytes += event.data.len();
+            }
+            if event.kind == 162 {
+                assert_eq!(event.status, 4);
+                assert!(bytes <= LIMIT);
+                break;
+            }
+        }
     }
 }

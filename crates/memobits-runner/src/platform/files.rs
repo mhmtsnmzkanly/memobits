@@ -372,4 +372,29 @@ mod tests {
             .dispatch(1008, [1, 0, 0, 0, 0, 0], vec![], false)
             .unwrap();
     }
+    #[cfg(unix)]
+    #[test]
+    fn fifo_is_rejected_without_blocking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path =
+            std::ffi::CString::new(tmp.path().join("fifo").as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let mut files =
+            Files::new(&json!({"dirs":{"1":{"path":tmp.path(),"read":true,"write":true}}}))
+                .unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(
+            files
+                .dispatch(1004, [1, 1, 0, 0, 0, 0], b"fifo".to_vec(), false)
+                .unwrap_err(),
+            1
+        );
+        assert_eq!(
+            files
+                .dispatch(1004, [1, 1, 2, 0, 0, 0], b"fifo".to_vec(), false)
+                .unwrap_err(),
+            1
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
 }
