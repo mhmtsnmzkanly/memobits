@@ -89,7 +89,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
             }
             if arg != "--entry" {
                 return Err(CliError::usage(format!(
-                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --allow-env, --allow-read, --allow-write, --, --exit-code, --fuel, and --no-fuel-limit",
+                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --allow-env, --allow-cwd, --allow-read, --allow-write, --, --exit-code, --fuel, and --no-fuel-limit",
                     arg.to_string_lossy()
                 )));
             }
@@ -144,7 +144,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
         }
         if arg != "--project" {
             return Err(CliError::usage(format!(
-                "source run accepts only --project, --host, --allow, --allow-env, --allow-read, --allow-write, --, --locked, --exit-code, --fuel, and --no-fuel-limit, found '{}'",
+                "source run accepts only --project, --host, --allow, --allow-env, --allow-cwd, --allow-read, --allow-write, --, --locked, --exit-code, --fuel, and --no-fuel-limit, found '{}'",
                 arg.to_string_lossy()
             )));
         }

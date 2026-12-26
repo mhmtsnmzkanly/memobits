@@ -3,7 +3,7 @@ use memobits_runner::{display_run_value, Engine, Launch};
 use memobits_runtime::RunOptions;
 use std::{env, path::PathBuf, process::ExitCode};
 
-const HELP: &str = "Usage: mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
+const HELP: &str = "Usage: mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]";
 fn execute() -> Result<u8, String> {
     let mut args = env::args_os().skip(1);
     match args.next().as_deref().and_then(|s| s.to_str()) {

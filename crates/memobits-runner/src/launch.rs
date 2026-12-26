@@ -13,11 +13,20 @@ pub struct Launch {
     custom: memobits_host::custom::Registry,
     allow: Option<BTreeSet<String>>,
     names: BTreeSet<String>,
+    cwd_name: Option<String>,
     arguments: Vec<OsString>,
     reads: files::Paths,
     writes: files::Paths,
     deletes: files::Paths,
     moves: files::Paths,
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, c)| c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
 }
 
 impl Launch {
@@ -89,15 +98,25 @@ impl Launch {
                 }
                 paths.insert(key.to_owned(), path.into());
             }
+            Some("--allow-cwd") => {
+                let name = args
+                    .next()
+                    .and_then(|a| a.into_string().ok())
+                    .ok_or_else(|| LoadError::usage("--allow-cwd requires a variable name"))?;
+                if !valid_name(&name) || self.cwd_name.is_some() || self.names.contains(&name) {
+                    return Err(LoadError::usage(
+                        "--allow-cwd requires a distinct portable variable name and may be specified once",
+                    ));
+                }
+                self.cwd_name = Some(name);
+            }
             Some("--allow-env") => {
                 let name = args
                     .next()
                     .and_then(|a| a.into_string().ok())
                     .ok_or_else(|| LoadError::usage("--allow-env requires a variable name"))?;
-                if name.is_empty()
-                    || !name.bytes().enumerate().all(|(i, c)| {
-                        c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
-                    })
+                if !valid_name(&name)
+                    || self.cwd_name.as_ref() == Some(&name)
                     || !self.names.insert(name)
                 {
                     return Err(LoadError::usage(
@@ -147,9 +166,9 @@ impl Launch {
                     "missing required capability 'fs_write'; grant with --allow-write NAME=PATH",
                 ));
             }
-            if name == "env" && self.names.is_empty() {
+            if name == "env" && self.names.is_empty() && self.cwd_name.is_none() {
                 return Err(LoadError::usage(
-                    "missing required capability 'env'; grant with --allow-env NAME",
+                    "missing required capability 'env'; grant with --allow-env NAME or --allow-cwd NAME",
                 ));
             }
             if matches!(name.as_str(), "args" | "wall" | "monotonic" | "random") && !allowed(name) {
@@ -215,7 +234,7 @@ impl Launch {
             };
         }
         if requested("env") {
-            host.inputs.env = if self.names.is_empty() {
+            host.inputs.env = if self.names.is_empty() && self.cwd_name.is_none() {
                 Access::Denied
             } else {
                 let mut values = std::collections::BTreeMap::new();
@@ -228,6 +247,17 @@ impl Launch {
                         })?;
                         values.insert(name.clone(), Arc::from(value));
                     }
+                }
+                if let Some(name) = &self.cwd_name {
+                    let path = std::env::current_dir()
+                        .map_err(|_| LoadError::usage("cannot read working directory"))?;
+                    let value = path
+                        .to_str()
+                        .ok_or_else(|| LoadError::usage("working directory is not valid UTF-8"))?;
+                    if value.len() > 32768 {
+                        return Err(LoadError::usage("working directory exceeds 32768 bytes"));
+                    }
+                    values.insert(name.clone(), Arc::from(value));
                 }
                 Access::Granted(Arc::new(values))
             };
@@ -289,6 +319,32 @@ mod tests {
             assert_eq!(host.inputs.variable(b"OTHER", 0, 5).unwrap(), None);
         }
         assert_eq!(reads, ["KEY", "MISSING"]);
+    }
+    #[test]
+    fn cwd_is_an_explicit_environment_alias() {
+        for args in [
+            &["--allow-cwd", "A", "--allow-env", "A"][..],
+            &["--allow-env", "A", "--allow-cwd", "A"],
+            &["--allow-cwd", "A", "--allow-cwd", "B"],
+            &["--allow-cwd", "1BAD"],
+            &["--allow-cwd"],
+        ] {
+            assert!(launch(args).is_err());
+        }
+        let policy = launch(&["--allow-cwd", "WORKDIR"]).unwrap();
+        let unused = policy
+            .capture(&[], &[], |_| panic!("unexpected env read"))
+            .unwrap();
+        assert_eq!(unused.inputs.env.decision(), None);
+        let host = policy
+            .capture(&["env".into()], &[], |_| panic!("unexpected env read"))
+            .unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            host.inputs.variable(b"WORKDIR", 0, 7).unwrap().as_deref(),
+            cwd.to_str()
+        );
+        assert_eq!(host.inputs.variable(b"OTHER", 0, 5).unwrap(), None);
     }
     #[test]
     fn flags_after_separator_are_data() {

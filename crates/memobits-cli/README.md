@@ -518,6 +518,13 @@ Even `--allow all` leaves environment access disabled until a name is given.
 The runner reads selected names once when the target requests `env`.
 Guest lookups use the exact spelling supplied on the command line.
 
+Use `--allow-cwd WORKDIR` to expose the runner's current directory as
+`env::get("WORKDIR")`. The alias must be a portable name distinct from all
+`--allow-env` names. Only one directory alias is allowed. The path is
+captured once when `env` is requested, must be UTF-8 and may contain at most
+32768 bytes. This grant does not permit file access or change the process
+directory. `--allow all` does not grant it.
+
 From the repository root, exercise [both services](../../examples/guide/src/host_services.mb)
 with `mb test --project examples/guide/project.toml --allow args --allow-env MB_DEMO host_services -- hello`.
 

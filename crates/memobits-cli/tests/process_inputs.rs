@@ -179,3 +179,90 @@ fn engine_flag_after_separator_is_guest_data() {
         "42",
     );
 }
+
+#[test]
+fn cwd_is_opt_in_and_does_not_grant_other_environment_names() {
+    let f = project(
+        "required",
+        r#"
+        if args::count() != 0 { return 1; }
+        if env::get("WORKDIR").is_none() { return 2; }
+        if env::get("MB_HIDDEN").is_some() { return 3; }
+        if (env::get("WORKDIR") ?? "").len() == 0 { return 4; }
+        42
+        "#,
+    );
+    check(
+        run(
+            &f,
+            &[
+                "run",
+                "--project",
+                "project.toml",
+                "--allow",
+                "args",
+                "--allow-cwd",
+                "WORKDIR",
+            ],
+        ),
+        "42",
+    );
+    for (format, engine) in [
+        ("--core", "wasmi"),
+        ("--core", "wasmtime"),
+        ("", "wasmtime"),
+    ] {
+        if engine == "wasmtime" && !cfg!(feature = "wasmtime") {
+            continue;
+        }
+        let mut build = vec!["build", "--output", "cwd.wasm"];
+        if !format.is_empty() {
+            build.push(format);
+        }
+        let out = f.run(&build);
+        assert!(out.status.success(), "{out:?}");
+        check(
+            run(
+                &f,
+                &[
+                    "run",
+                    "cwd.wasm",
+                    "--engine",
+                    engine,
+                    "--allow",
+                    "args",
+                    "--allow-cwd",
+                    "WORKDIR",
+                ],
+            ),
+            "42",
+        );
+        assert!(!run(
+            &f,
+            &["run", "cwd.wasm", "--engine", engine, "--allow", "all"]
+        )
+        .status
+        .success());
+    }
+    assert!(
+        !run(&f, &["run", "--project", "project.toml", "--allow", "all"])
+            .status
+            .success()
+    );
+    assert!(!run(
+        &f,
+        &[
+            "run",
+            "--project",
+            "project.toml",
+            "--allow",
+            "all",
+            "--allow-cwd",
+            "WORKDIR",
+            "--allow-env",
+            "WORKDIR"
+        ]
+    )
+    .status
+    .success());
+}

@@ -1,5 +1,7 @@
 # Native embedding SDK
 
+See the [embedded host contract](../../docs/compiler/embedded-hosts.md) for shared capability boundaries and browser verification.
+
 Use `memobits-runner` to run a Memobits artifact in a Rust application.
 The [standalone runner](src/main.rs) uses the same `Launch::run` path.
 The interpreter is always available. The default `wasmtime` feature adds
@@ -120,3 +122,13 @@ checks every member in the WIT registry. Registered numeric callbacks use the sa
 The [browser suite](web/README.md) covers a smaller set of imports.
 Run it separately with installed browsers. It includes the instrument,
 a missing required grant, unavailable optional callbacks and repeated steps.
+
+## Working directory input
+
+`--allow-cwd WORKDIR` snapshots the runner's current directory under
+the guest environment key `WORKDIR` when the program requests `env`.
+The alias must be a portable variable name and cannot duplicate an
+`--allow-env` name. A launch accepts one directory alias. The path must
+be UTF-8 and at most 32768 bytes. This grant does not change the process
+directory or authorize filesystem operations. `--allow all` does not
+grant directory access.
