@@ -20,7 +20,12 @@ The existing v1 host and isolated runner retain their own contracts.
 `wire.mb` provides text commands, event forwarding and a binary builder.
 The begin/push/finish imports carry six signed i32 arguments and up to
 three little-endian bytes per scalar push. Text is strictly validated UTF-8.
-`wire_word` reads up to three bytes at an offset. A turn permits 128 commands
+`wire::word(offset)` calls `wire_word` and reads up to three bytes in
+little-endian order. Missing high bytes are zero. A negative offset or an
+offset at or past the end returns -1. Use `wire::len()` to distinguish
+zero padding from payload bytes. The length stays fixed during a turn.
+See the [binary probe](../../platform/fixtures/wire-word/src/main.mb).
+A turn permits 128 commands
 and 1 MiB of total payload by default. Events are limited to 1 MiB each, with at most
 128 queued events and 4 MiB of queued payload by default. Worker termination interrupts
 a stuck turn. The broker applies separate capability and resource limits.

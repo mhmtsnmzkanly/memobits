@@ -55,6 +55,26 @@ def guest(tool, wasm, config, engine, expected=42):
     print(engine, wasm.name, result.stdout.strip())
 
 
+def verify_stream(site, cases):
+    (site / "blank.html").write_text("<!doctype html><body></body>")
+    wasm = site / "app.wasm"
+    digest = hashlib.sha256(wasm.read_bytes()).hexdigest()
+    private = site.with_suffix(".json")
+    with serve(site) as base:
+        cfg = json.loads((site / "policy.json").read_text())
+        cfg.update(origins=[base.rstrip("/")], endpoints={"1": base + "stock.txt"}, idleMs=3000)
+        for records, count in cases:
+            (site / "stock.txt").write_bytes(records)
+            cfg["stopOnResult"] = count
+            for tool, engine in [(MB, "wasmi"), (RUNTIME, "wasmtime")]:
+                guest(tool, wasm, policy(private, cfg), engine, count)
+            run("node", HERE / "verify.cjs", "stream", base, digest, count)
+        cfg.update(grants=["network"], stopOnResult=-1)
+        for tool, engine in [(MB, "wasmi"), (RUNTIME, "wasmtime")]:
+            guest(tool, wasm, policy(private, cfg), engine, -1)
+        assert hashlib.sha256(wasm.read_bytes()).hexdigest() == digest
+
+
 def verify(root):
     for app in ["files", "process", "backend", "echo", "ledger"]:
         run(sys.executable, HERE / "build.py", HERE / app, root / (app + ".wasm"))
@@ -79,19 +99,26 @@ def verify(root):
             db.close()
         run("node", HERE / "verify.cjs", "stock", base, digest)
 
-    site = root / "csv"
-    (site / "blank.html").write_text("<!doctype html><body></body>")
-    wasm = site / "app.wasm"
-    digest = hashlib.sha256(wasm.read_bytes()).hexdigest()
-    with serve(site) as base:
-        cfg = json.loads((site / "policy.json").read_text())
-        cfg.update(origins=[base.rstrip("/")], endpoints={"1":base + "stock.txt"}, idleMs=3000)
-        for records, count in [(b"101,12\n102,30\n" * 80000, 160000), (b"42,a\n", -2), (b"42,0", -3)]:
-            (site / "stock.txt").write_bytes(records)
-            cfg["stopOnResult"] = count
-            for engine in ["wasmi", "wasmtime"]:
-                guest(MB, wasm, policy(root / "csv-policy.json", cfg), engine, count)
-            run("node", HERE / "verify.cjs", "csv", base, digest, count)
+    run("node", HERE / "csv-check.cjs", root / "csv" / "app.wasm")
+    # Small records, invalid fields and records spanning the maximum pull.
+    # HTTP can split the input further. The controlled replay checks every split.
+    cases = [
+        (b"101,12\n102,30\n" * 80000, 160000),
+        (b"1,2\n", 1),
+        (b"12,2\n", 1),
+        (b"123,2\n", 1),
+        (b"42,a\n", -2),
+        (b",1\n", -2),
+        (b"1,\n", -2),
+        (b"42,0", -3),
+        (b"1,2\n1", -3),
+        (b"1" * 65535 + b",2\n", 1),
+        (b"1" * 65536 + b",2\n", 1),
+        (b"1" * 65534 + b",2\n", 1),
+    ]
+    verify_stream(root / "csv", cases)
+    run(sys.executable, WEB / "build.py", HERE / "fixtures/wire-word", root / "wire-word")
+    verify_stream(root / "wire-word", [(bytes([0, 255, 128, 65, 53]), 42)])
 
     cfg = json.loads((HERE / "ledger/policy.json").read_text())
     cfg["storage"]["path"] = str(root / "ledger.sqlite")

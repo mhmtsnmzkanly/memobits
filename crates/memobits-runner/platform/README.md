@@ -54,12 +54,20 @@ Restart the server for another request. Only the generated site is public.
 The native locator uses the same stem as the Wasm file. Give the private
 policy a different filename and keep it outside every served directory.
 
+The [CSV replay](csv-check.cjs) drives the compiled guest at precise
+split positions and checks pulls, closing, row limits and read counts.
+The loopback suite separately runs real transfers, including malformed
+input, partial records and missing stream permissions. The guest reads
+the event length once per turn. See the [native measurements](../../../docs/compiler/refactor/phase-3.md)
+for the packed-read alternatives and per-engine costs.
+
 ## What runs where
 
 | Guest | Host | Behavior covered by [verification](verify.py) |
 | --- | --- | --- |
 | [Inventory](inventory/src/main.mb) | Both | Timer, binary HTTP, storage round trip, two little-endian counts summing to 42 |
 | [CSV](csv/src/main.mb) | Both | HTTP stream, 160,000 LF-terminated pairs of unsigned decimal fields, invalid field and incomplete record |
+| [Packed reads](fixtures/wire-word/src/main.mb) | Both | Read a binary response at each offset and check little-endian tails and invalid offsets |
 | [Files](files/src/main.mb) | Native | List, metadata, seek, 64 KiB binary copy, refusal to overwrite or use a denied directory |
 | [Process](process/src/main.mb) | Native Unix | Pipe input to a fixed command, forward stdout into a newly created file and inspect exit status |
 | [Ledger](ledger/src/main.mb) | Native | Bound SQLite statements, missing statement denial, system info, temporary file, lock and cleanup |

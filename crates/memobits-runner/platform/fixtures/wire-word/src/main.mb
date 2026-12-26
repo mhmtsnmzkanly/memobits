@@ -1,0 +1,45 @@
+use wire;
+use services;
+
+// Compare each packed word with independently read bytes in every chunk.
+fn main() -> i32 {
+    if wire::kind() == 0 {
+        services::stream_open(1, 1, 30000);
+        return 0;
+    }
+    if wire::kind() != 2 || wire::status() != 0 {
+        services::stream_close(1);
+        return -1;
+    }
+    if wire::id() == 1 {
+        services::stream_pull(4, 1, 65536);
+        return 0;
+    }
+    let size := wire::len();
+    if wire::word(-1) != -1 || wire::word(size) != -1 {
+        services::stream_close(1);
+        return -2;
+    }
+    var i := 0;
+    loop if i < size {
+        var expected := 0;
+        var factor := 1;
+        var j := 0;
+        loop if j < 3 && i + j < size {
+            expected = expected + wire::byte(i + j) * factor;
+            factor = factor * 256;
+            j = j + 1;
+        }
+        if wire::word(i) != expected {
+            services::stream_close(1);
+            return -2;
+        }
+        i = i + 1;
+    }
+    if wire::x() == 1 {
+        services::stream_close(1);
+        return 42;
+    }
+    services::stream_pull(4, 1, 65536);
+    0
+}

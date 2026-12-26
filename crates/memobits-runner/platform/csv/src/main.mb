@@ -17,7 +17,8 @@ fn main() -> i32 {
     var state := id % 4;
     var rows := id / 4 - 1;
     var i := 0;
-    loop if i < wire::len() {
+    let size := wire::len();
+    loop if i < size {
         let b := wire::byte(i);
         if b >= 48 && b <= 57 {
             if state == 0 || state == 2 { state = state + 1; }

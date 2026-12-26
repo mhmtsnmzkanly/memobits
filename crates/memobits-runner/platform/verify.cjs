@@ -14,7 +14,7 @@ const [mode, base, expected, count] = process.argv.slice(2);
             return u.protocol === "http:" && u.hostname === "127.0.0.1"
                 ? route.continue() : route.abort();
         });
-        if (mode === "stock" || mode === "csv") {
+        if (mode === "stock" || mode === "stream" || mode === "csv") {
             await page.goto(base + "blank.html");
             for (const worker of [false, true]) {
                 const result = await page.evaluate(async worker => {

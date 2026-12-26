@@ -7,6 +7,9 @@ pub fn x() -> i32 { custom::wire_x() }
 pub fn y() -> i32 { custom::wire_y() }
 pub fn len() -> i32 { custom::wire_len() }
 pub fn byte(i: i32) -> i32 { custom::wire_byte(i) }
+// Reads up to three little-endian bytes. The final word is zero padded.
+// An offset outside the event returns -1.
+pub fn word(i: i32) -> i32 { custom::wire_word(i) }
 
 pub fn send(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, text: borrow string) {
     custom::wire_begin(op, a, b, c, d, e, f, 0);
