@@ -109,6 +109,72 @@ pub(super) fn build() -> Vec<Declaration> {
             ),
         ),
         byte_search(),
+        Method {
+            generics: vec![Generic::Size("M")],
+            ..method(
+                "copy_to",
+                Borrow,
+                vec![
+                    bytes(),
+                    ("destination", Share, Ty::Array(Box::new(ty("u8")), "M")),
+                    owned("offset", "u32"),
+                ],
+                ty("bool"),
+                vec![
+                    guard(Var("offset").binary(">", Var("M")), Bool(false)),
+                    guard(
+                        this()
+                            .call("len", [])
+                            .binary(">", Var("M").binary("-", Var("offset"))),
+                        Bool(false),
+                    ),
+                    ForIndex(
+                        Number(0),
+                        this().call("len", []),
+                        vec![Assign(
+                            Var("destination").index(Var("offset").binary("+", Var("i"))),
+                            "=",
+                            read(offset("start").binary("+", Var("i"))),
+                        )],
+                    ),
+                    Result(Bool(true)),
+                ],
+            )
+        },
+        Method {
+            generics: vec![Generic::Size("M")],
+            ..method(
+                "matches",
+                Borrow,
+                vec![
+                    bytes(),
+                    ("other", Borrow, Ty::Array(Box::new(ty("u8")), "M")),
+                    owned("offset", "u32"),
+                ],
+                ty("bool"),
+                vec![
+                    guard(Var("offset").binary(">", Var("M")), Bool(false)),
+                    guard(
+                        this()
+                            .call("len", [])
+                            .binary(">", Var("M").binary("-", Var("offset"))),
+                        Bool(false),
+                    ),
+                    ForIndex(
+                        Number(0),
+                        this().call("len", []),
+                        vec![guard(
+                            read(offset("start").binary("+", Var("i"))).binary(
+                                "!=",
+                                Var("other").index(Var("offset").binary("+", Var("i"))),
+                            ),
+                            Bool(false),
+                        )],
+                    ),
+                    Result(Bool(true)),
+                ],
+            )
+        },
         method(
             "cursor",
             Borrow,
@@ -163,6 +229,7 @@ pub(super) fn build() -> Vec<Declaration> {
     vec![
         range("ByteView", "start", methods),
         range("ByteCursor", "next", operations),
+        embedded_view(),
     ]
 }
 
@@ -238,5 +305,161 @@ fn word(write: bool) -> Method {
     Method {
         public: false,
         ..method(name, Share, params, result, body)
+    }
+}
+
+fn embedded_view() -> Declaration {
+    let record =
+        |start, end| Value::Record(ty("EmbeddedByteView"), vec![("start", start), ("end", end)]);
+    let bytes = || ("bytes", Own, ty("EmbeddedBytes"));
+    let size = || Var("bytes").call("len", []);
+    let byte = |index| {
+        Value::Coalesce(
+            Box::new(Var("bytes").call("byte_at", [index])),
+            Box::new(Number(0).cast("u8")),
+        )
+    };
+    let index = || offset("start").binary("+", Var("index"));
+    let len = || this().call("len", []);
+    let mut methods = vec![
+        constructor(
+            "all",
+            vec![bytes()],
+            ty("Self"),
+            vec![Result(record(Number(0), size()))],
+        ),
+        constructor(
+            "new",
+            vec![bytes(), owned("start", "u32"), owned("end", "u32")],
+            optional(ty("Self")),
+            vec![
+                guard(
+                    Var("start")
+                        .binary(">", Var("end"))
+                        .binary("||", Var("end").binary(">", size())),
+                    none(),
+                ),
+                Result(some(record(Var("start"), Var("end")))),
+            ],
+        ),
+        length("len", "start"),
+        method(
+            "is_empty",
+            Borrow,
+            vec![],
+            ty("bool"),
+            vec![Result(offset("start").binary("==", offset("end")))],
+        ),
+        method(
+            "slice",
+            Borrow,
+            vec![owned("start", "u32"), owned("end", "u32")],
+            optional(ty("Self")),
+            vec![
+                guard(
+                    Var("start")
+                        .binary(">", Var("end"))
+                        .binary("||", Var("end").binary(">", len())),
+                    none(),
+                ),
+                Result(some(record(
+                    offset("start").binary("+", Var("start")),
+                    offset("start").binary("+", Var("end")),
+                ))),
+            ],
+        ),
+        method(
+            "get",
+            Borrow,
+            vec![bytes(), owned("index", "u32")],
+            optional(ty("u8")),
+            vec![
+                guard(
+                    Var("index")
+                        .binary(">=", len())
+                        .binary("||", offset("end").binary(">", size())),
+                    none(),
+                ),
+                Result(Var("bytes").call("byte_at", [index()])),
+            ],
+        ),
+    ];
+    let array = || Ty::Array(Box::new(ty("u8")), "N");
+    methods.push(Method {
+        generics: vec![Generic::Size("N")],
+        ..method(
+            "copy_to",
+            Borrow,
+            vec![
+                bytes(),
+                ("destination", Share, array()),
+                owned("offset", "u32"),
+            ],
+            ty("bool"),
+            vec![
+                guard(
+                    offset("end")
+                        .binary(">", size())
+                        .binary("||", Var("offset").binary(">", Var("N"))),
+                    Bool(false),
+                ),
+                guard(
+                    len().binary(">", Var("N").binary("-", Var("offset"))),
+                    Bool(false),
+                ),
+                ForIndex(
+                    Number(0),
+                    len(),
+                    vec![Assign(
+                        Var("destination").index(Var("offset").binary("+", Var("i"))),
+                        "=",
+                        byte(offset("start").binary("+", Var("i"))),
+                    )],
+                ),
+                Result(Bool(true)),
+            ],
+        )
+    });
+    methods.push(Method {
+        generics: vec![Generic::Size("N")],
+        ..method(
+            "matches",
+            Borrow,
+            vec![bytes(), ("other", Borrow, array()), owned("offset", "u32")],
+            ty("bool"),
+            vec![
+                guard(
+                    offset("end")
+                        .binary(">", size())
+                        .binary("||", Var("offset").binary(">", Var("N"))),
+                    Bool(false),
+                ),
+                guard(
+                    len().binary(">", Var("N").binary("-", Var("offset"))),
+                    Bool(false),
+                ),
+                ForIndex(
+                    Number(0),
+                    len(),
+                    vec![guard(
+                        byte(offset("start").binary("+", Var("i"))).binary(
+                            "!=",
+                            Var("other").index(Var("offset").binary("+", Var("i"))),
+                        ),
+                        Bool(false),
+                    )],
+                ),
+                Result(Bool(true)),
+            ],
+        )
+    });
+    Declaration::Record {
+        name: "EmbeddedByteView",
+        public: true,
+        generics: vec![],
+        bound: None,
+        fields: vec![("start", ty("u32")), ("end", ty("u32"))],
+        public_fields: false,
+        methods,
     }
 }

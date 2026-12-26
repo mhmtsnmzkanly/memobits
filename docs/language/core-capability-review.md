@@ -20,8 +20,40 @@ informed the choice of checked subranges and empty-range behavior.
 and [byteorder](https://docs.rs/byteorder/latest/byteorder/) provide reference
 points for fixed-width endian conversions. Memobits uses explicit endianness
 and checked cursor transfers so wire formats remain independent of the host.
-Additional collection algorithms and serialization formats should be driven
+Further collection algorithms and serialization formats should be driven
 by concrete programs and measured against their ownership and allocation costs.
+
+## Shared source algorithms
+
+The [portable package](../../crates/memobits-core/portable/README.md) ships
+28 functions and a decimal error type. Applications select the package
+explicitly. Its algorithms use ordinary checked Memobits code. This keeps
+the ownership and specialization rules shared with applications.
+
+| Program | Replaced or exercised | Contract |
+| --- | --- | --- |
+| [Sensor report](../../examples/apps/collection-report/src/main.mb) | Local loops for selecting, ordering and mapping records | `filter` consumes a list and compacts it in place. `stable_sort` compares borrowed elements. Ties preserve submission order. |
+| [Reading parser](../../examples/apps/reading-parser/src/main.mb) | Per-digit checked multiplication and addition | `decimal_i32` accepts leading zeros and distinguishes a missing digit from overflow by code and byte offset. |
+| [Configuration](../../examples/apps/embedded-config/src/main.mb) | Local whitespace, token and number readers | `unsigned_i32` checks the JSON leading-zero rule, then shares the decimal scanner. The caller checks delimiters. |
+| [JSON labels](../../crates/memobits-core/portable/src/json.mb) | Escaping, decoding and rejoining labels | `quote` and `quoted_string` round-trip controls and Unicode scalars including paired surrogate escapes. Invalid sequences fail. No normalization is performed. |
+| [Outcome tests](../../crates/memobits-core/portable/src/outcomes.mb) | Repeated matches to transform successful values or errors | Only the selected callback runs. Payloads move. An error passed to `option_to_result` is evaluated eagerly. |
+| [PID robot](../../examples/apps/pid-robot/src/math.mb) | Sixteen Newton iterations for nonnegative square roots | The controller retains its nonpositive input policy. The Core square root uses the Wasm instruction at the original width. |
+| [PNG transfer](../compiler/tools/png/src/main.mb) | Repeated optional reads into a caller buffer | A checked view copies the entire selected range or leaves the array untouched. Only the host adapter writes the bytes. |
+
+Rust [slice partition points](https://doc.rust-lang.org/core/primitive.slice.html#method.partition_point)
+and Go [binary search with a comparator](https://pkg.go.dev/slices#BinarySearchFunc)
+informed the duplicate policy. `lower_bound` returns an insertion index,
+while `binary_search` returns the first equal position or absence.
+[Rust ties-to-even rounding](https://doc.rust-lang.org/std/primitive.f64.html#method.round_ties_even)
+is a reference for `nearest`. The [JSON specification](https://www.rfc-editor.org/rfc/rfc8259)
+defines whitespace and escapes. The package supplies token primitives only.
+
+Traversal is scoped to calls. Stateful borrowing iterators, full Unicode case
+mapping and normalization, a general JSON document model and a binary schema
+framework remain open. Dynamic lists and returned strings use the existing
+allocator and can trap on exhaustion. Fixed array transfers need no heap.
+See the [fixed heap workload](../../crates/memobits-cli/tests/fixtures/portable/owned_stress.mb)
+for repeated consumption and cleanup of records with owned strings.
 
 ## Design choices and examples
 

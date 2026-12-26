@@ -1,0 +1,83 @@
+// Offsets and lengths in these functions count UTF-8 bytes.
+pub fn matches_at(input: borrow string, start: u32, token: borrow string) -> bool {
+    if start > input.len() || token.len() > input.len() - start { return false; }
+    loop i in 0..token.len() {
+        if (input.byte_at(start + i) ?? 0u8) != (token.byte_at(i) ?? 0u8) { return false; }
+    }
+    true
+}
+
+pub fn equal(a: borrow string, b: borrow string) -> bool {
+    a.len() == b.len() && matches_at(a, 0, b)
+}
+
+pub fn skip_json_space(input: borrow string, start: u32) -> u32 {
+    var i := start;
+    loop if i < input.len() {
+        let b := input.byte_at(i) ?? 0u8;
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break; }
+        i += 1;
+    }
+    i
+}
+
+// Join complete UTF-8 strings without splitting code points.
+pub fn join(parts: borrow List<string>, separator: borrow string) -> string {
+    var result := "";
+    loop i in 0..parts.len() {
+        if i > 0 { result.push_str(separator); }
+        result.push_str(parts[i].borrow());
+    }
+    result
+}
+
+pub fn surround(value: borrow string, prefix: borrow string, suffix: borrow string) -> string {
+    var result := "";
+    result.push_str(prefix);
+    result.push_str(value);
+    result.push_str(suffix);
+    result
+}
+
+test fn utf8_matching_and_joining() {
+    assert(matches_at("é🙂end", 2, "🙂"));
+    assert(!matches_at("é🙂end", 1, "🙂"));
+    assert(!matches_at("é", 3, ""));
+    assert(equal("é", "é"));
+    assert(!equal("é", "é"));
+    let parts: List<string> = ["温度", "🙂", ""];
+    assert(equal(join(parts.borrow(), " · ").borrow(), "温度 · 🙂 · "));
+    assert(equal(surround("é", "[", "]").borrow(), "[é]"));
+    assert(skip_json_space(" \t\r\n🙂", 0) == 4);
+}
+
+// Scan decimal digits into i32. Leading zeros are accepted. Errors distinguish
+// a missing digit (code 1) from overflow (code 2) and identify the byte.
+pub type DecimalError: Error { pub offset: u32 }
+
+pub fn decimal_i32(input: borrow string, start: u32) -> (i32, u32) ! DecimalError {
+    var i := start;
+    var value := 0;
+    loop if i < input.len() {
+        let b := (input.byte_at(i) ?? 0u8) as u32;
+        if b < 48 || b > 57 { break; }
+        let shifted := try value.checked_mul(10) else {
+            return Err(DecimalError { code: 2, offset: i });
+        };
+        value = try shifted.checked_add((b - 48) as i32) else {
+            return Err(DecimalError { code: 2, offset: i });
+        };
+        i += 1;
+    }
+    if i == start { return Err(DecimalError { code: 1, offset: i }); }
+    Ok((value, i))
+}
+
+test fn decimal_scanner_reports_offsets_and_overflow() {
+    assert(match decimal_i32("0012x", 0) { Ok(p) => p.0 == 12 && p.1 == 4, Err(_) => false });
+    assert(match decimal_i32("2147483648", 0) {
+        Err(e) => e.code == 2 && e.offset == 9,
+        Ok(_) => false,
+    });
+    assert(match decimal_i32("é", 0) { Err(e) => e.code == 1 && e.offset == 0, Ok(_) => false });
+}

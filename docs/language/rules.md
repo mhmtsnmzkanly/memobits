@@ -302,6 +302,11 @@ type.
   narrowing keeps low bits, float-to-integer truncates and saturates, NaN
   becomes 0) and `char as u32`. There are no implicit numeric conversions.
 - Floats follow IEEE 754, including NaN, infinities and signed zero.
+  Runtime `f32` and `f64` queries `abs()`, `sqrt()`, `floor()`, `ceil()`,
+  `trunc()` and `nearest()` preserve the input width. The last rounds to the
+  nearest integer with ties to even. The square root of a negative nonzero
+  value is NaN. The square root of negative zero is negative zero.
+  `is_nan()` and `is_finite()` return booleans.
 - `char` is one Unicode scalar value. `char::from_u32(n)` returns `char?`.
 - `string` holds valid UTF-8. `.len()` counts bytes; `.scalar_at(offset)`
   reads a scalar at a byte offset; `loop ch in text` visits scalars in
@@ -733,6 +738,12 @@ constant may use `Self` as its entire annotation.
   `array<u8, N>` for the call. It can use any buffer of that length.
   A visit lends one byte at a time in increasing order until the callback
   returns false. Mutation after the call is visible on the next read.
+- `EmbeddedByteView` stores checked offsets. It takes the immutable resource
+  handle by value on each access and rechecks the end against its length.
+  Relative subranges cannot extend beyond the original selection.
+  Both fixed and embedded views check the complete destination range before
+  copying. Failed transfers leave the destination unchanged. Comparison is
+  bytewise and makes no constant-time guarantee.
 - `view.cursor()` starts at the first byte of that view. Cursors read
   and write unsigned 8, 16, 32 and 64 bit values without alignment
   requirements. Multi-byte operations specify little or big endian.

@@ -161,6 +161,7 @@ A failed read or write leaves the position unchanged.
 Use `view.slice(1, 3)` for a checked relative subrange and `view.is_empty()`
 for a zero-length test. For [embedded files](static-resources.md), write
 `let logo := embed_bytes("assets/pixel.png");` and read `logo.byte_at(0)`.
+Use `EmbeddedByteView::all(logo).copy_to(logo, out.share(), 0)` for a fixed byte array. Check the returned boolean before consuming the destination.
 Use `embed_text("assets/config.json")` for compile-time UTF-8 validation.
 
 ## Command line

@@ -64,11 +64,25 @@ fn rust_core_preserves_collection_and_byte_signatures() {
     pub fn slice(borrow self, start: u32, end: u32) -> Self? {{ None }}
     pub fn is_empty(borrow self) -> bool {{ false }}
     pub fn find(borrow self, bytes: borrow array<u8, N>, needle: u8) -> u32? {{ None }}
+    pub fn copy_to<const M: u32>(borrow self, bytes: borrow array<u8, N>, destination: share array<u8, M>, offset: u32) -> bool {{ false }}
+    pub fn matches<const M: u32>(borrow self, bytes: borrow array<u8, N>, other: borrow array<u8, M>, offset: u32) -> bool {{ false }}
 "
         ),
         1,
     );
-    for text in [collections.as_str(), byte_io.as_str()] {
+    let embedded = r#"
+pub type EmbeddedByteView { start: u32, end: u32 } extend {
+    pub fn all(bytes: EmbeddedBytes) -> Self { self }
+    pub fn new(bytes: EmbeddedBytes, start: u32, end: u32) -> Self? { None }
+    pub fn len(borrow self) -> u32 { 0 }
+    pub fn is_empty(borrow self) -> bool { false }
+    pub fn slice(borrow self, start: u32, end: u32) -> Self? { None }
+    pub fn get(borrow self, bytes: EmbeddedBytes, index: u32) -> u8? { None }
+    pub fn copy_to<const N: u32>(borrow self, bytes: EmbeddedBytes, destination: share array<u8, N>, offset: u32) -> bool { false }
+    pub fn matches<const N: u32>(borrow self, bytes: EmbeddedBytes, other: borrow array<u8, N>, offset: u32) -> bool { false }
+}
+"#;
+    for text in [collections.as_str(), byte_io.as_str(), embedded] {
         expected.extend(signatures(parse(id, text)));
     }
     let mut actual = Vec::new();

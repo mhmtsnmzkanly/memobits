@@ -9993,6 +9993,54 @@ impl Checker {
                     }
                 }
                 if let ExprKind::Field { base, name } = &callee.kind {
+                    let mut checked_float_receiver = None;
+                    if let Some(operation) = memobits_core::float::FloatOperation::resolve(name) {
+                        let hint = expected.filter(|ty| {
+                            (floating(ty) && !operation.predicate())
+                                || (integer(ty)
+                                    && memobits_core::CoreRegistry::resolve(name).is_some_and(
+                                        |method| {
+                                            matches!(
+                                                method.signature().result,
+                                                memobits_core::Output::Scalar(_)
+                                            )
+                                        },
+                                    ))
+                        });
+                        self.allow_array_value(base);
+                        let raw = self.expr(base, hint);
+                        let receiver = read_type(raw.clone());
+                        if floating(&receiver) {
+                            if self.extension_candidates.iter().any(|candidate| {
+                                candidate.interface.is_none()
+                                    && candidate.methods.contains_key(name)
+                                    && candidate.target == receiver
+                            }) {
+                                return self.resolve_inherent_method_call(
+                                    expr,
+                                    base,
+                                    raw,
+                                    name,
+                                    type_arguments,
+                                    arguments,
+                                    expected,
+                                    id,
+                                    false,
+                                );
+                            }
+                            *builtin_method = Some(BuiltinMethod::Float(operation));
+                            if !arguments.is_empty() || !type_arguments.is_empty() {
+                                self.error(7, expr.span, "float operation takes no arguments");
+                                return Ty::Error;
+                            }
+                            return if operation.predicate() {
+                                BOOL
+                            } else {
+                                receiver
+                            };
+                        }
+                        checked_float_receiver = Some(raw);
+                    }
                     if name == "to_u32" {
                         *builtin_method = Some(BuiltinMethod::ToU32);
                         if !arguments.is_empty() {
@@ -10015,7 +10063,9 @@ impl Checker {
                                     )
                             });
                             self.allow_array_value(base);
-                            let raw = self.expr(base, hint);
+                            let raw = checked_float_receiver
+                                .take()
+                                .unwrap_or_else(|| self.expr(base, hint));
                             let (target, _) = peel_boxes(read_type(raw.clone()));
                             if matches!(target, Ty::Struct(..) | Ty::Enum(..))
                                 || self.extension_candidates.iter().any(|candidate| {
@@ -10038,7 +10088,7 @@ impl Checker {
                             }
                             Some(read_type(raw))
                         } else {
-                            None
+                            checked_float_receiver.take().map(read_type)
                         };
                         {
                             *core_method = Some(method);
@@ -10094,7 +10144,7 @@ impl Checker {
                         *builtin_method = Some(BuiltinMethod::Copy);
                         return self.copy_conversion(expr, receiver, arguments);
                     }
-                    let mut receiver_hint = None;
+                    let mut receiver_hint = checked_float_receiver;
                     // Resolve inherent methods against the actual receiver type, including
                     // call results and projections. Reuse the checked receiver if a
                     // built-in handles the call instead.
@@ -10106,7 +10156,9 @@ impl Checker {
                         if name != "concat" && name != "view" {
                             self.concat_destination = Some(base.as_ref() as *const Expr as usize);
                         }
-                        let raw = self.expr(base, None);
+                        let raw = receiver_hint
+                            .take()
+                            .unwrap_or_else(|| self.expr(base, None));
                         self.concat_destination = previous;
                         let (target, _) = peel_boxes(read_type(raw.clone()));
                         let outcome = matches!(&target, Ty::Enum(id, _) if self.table.enum_template(*id)

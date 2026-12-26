@@ -36,7 +36,7 @@ pub static MODULES: [Module; 3] = [
     Module {
         path: "$core_byte_io",
         label: "Core byte I/O",
-        names: &["ByteView", "ByteCursor"],
+        names: &["ByteView", "ByteCursor", "EmbeddedByteView"],
         build: bytes::build,
     },
 ];
@@ -181,6 +181,7 @@ pub enum Value {
     Not(Box<Value>),
     Cast(Box<Value>, Ty),
     Propagate(Box<Value>),
+    Coalesce(Box<Value>, Box<Value>),
     Record(Ty, Vec<(Name, Value)>),
     Pair(Box<Value>, Box<Value>),
 }

@@ -1,0 +1,57 @@
+# Portable collections, text, JSON and outcomes
+
+This local source package provides independent algorithms over `List<T>`.
+Import it from a project manifest with `type = "source"`, a relative `path`
+to this directory and `import = []`. Call exported functions through the
+dependency alias, such as `portable::stable_sort`. The
+[collection report](../../../examples/apps/collection-report/README.md) shows
+the complete setup.
+
+From the repository root, run
+
+```sh
+mb test --project crates/memobits-core/portable/project.toml
+```
+
+## Operations
+
+- `visit` stops when its callback returns false and reports whether it
+  completed. `fold` accumulates a result in traversal order.
+- `map` and `filter_map` project borrowed elements into new owned values.
+- `filter` and `partition` consume the input and preserve the order of
+  retained elements. `reverse` updates a list in place.
+- `find_index` scans for the first matching element. `lower_bound` finds the
+  first element not less than the query, and `binary_search` returns the
+  first equal index or `None`. Both require input sorted by the comparator.
+- `stable_sort` sorts in place using insertion sort. It takes quadratic time
+  in the worst case. `merge` consumes two sorted lists and prefers the left
+  list on ties. It takes linear time in the combined length.
+
+Comparators return a negative, zero or positive integer. Use the same
+ordering for sorting, searching and merging. Callbacks borrow elements, so
+records may own strings or lists. Filtering and partitioning transfer ownership
+of retained elements. The functions use ordinary List allocation behavior.
+The package is intended for bundled source dependencies. Generic exports
+cannot currently be built as a standalone binary library.
+
+## Text, JSON and outcomes
+
+The same dependency exports UTF-8 text helpers `equal`, `matches_at`, `join`
+and `surround`. Offsets are byte offsets. `skip_json_space` skips only the
+four whitespace bytes allowed by JSON. `decimal_i32` accepts leading zeros
+and returns a value and end offset, or a `DecimalError` with the failing
+offset. Error code 1 means no digit and code 2 means overflow.
+
+`unsigned_i32` scans a nonnegative JSON integer, rejecting leading zeros
+and values above the i32 maximum. `quoted_string` decodes a JSON string
+including Unicode escapes and paired surrogates. `quote` encodes a string,
+escaping control characters. Scanners return the first unconsumed byte
+offset. The caller must check the delimiter or end of input for a complete
+token. These functions do not parse arbitrary JSON documents.
+
+`option_map` and `option_then` transfer an optional payload to a callback.
+`option_to_result` supplies an error for a missing value. Its error argument is
+evaluated eagerly and released when the value is present.
+`result_to_option` releases an error on failure. `result_map`,
+`result_then` and `result_map_error` transform or chain results while
+preserving the other branch. All these functions consume their input.

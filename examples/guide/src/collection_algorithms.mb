@@ -1,0 +1,29 @@
+// The [collection report](../../apps/collection-report/README.md) imports the
+// portable algorithms package. Its manifest supplies the local source dependency.
+// The guide keeps a small standalone example of stable insertion sorting.
+type Sample { value: i32, order: u32 }
+
+fn sort_samples(samples: share List<Sample>) {
+    var i := 1u32;
+    loop if i < samples.len() {
+        var j := i;
+        loop if j > 0 {
+            if samples[j - 1].value <= samples[j].value { break; }
+            swap(samples[j - 1], samples[j]);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+test fn stable_sort_preserves_order_for_equal_values() {
+    var samples: List<Sample> = [
+        Sample { value: 2, order: 0 },
+        Sample { value: 1, order: 1 },
+        Sample { value: 2, order: 2 },
+    ];
+    sort_samples(samples.share());
+    assert(samples[0].value == 1);
+    assert(samples[1].order == 0);
+    assert(samples[2].order == 2);
+}

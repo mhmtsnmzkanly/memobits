@@ -135,3 +135,50 @@ fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
         false,
     );
 }
+
+#[test]
+fn portable_package_tests_run_in_cli() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../memobits-core/portable/project.toml");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mb"))
+        .args(["test", "--project"])
+        .arg(manifest)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("11 passed; 0 failed"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn owned_algorithms_release_allocations_in_a_fixed_instance() {
+    let f = Fixture::new("portable-owned-stress");
+    f.write("project.toml", "[package]\nname='owned-stress'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n");
+    f.write(
+        "src/app.mb",
+        include_str!("fixtures/portable/owned_stress.mb"),
+    );
+    f.write(
+        "src/algorithms.mb",
+        include_str!("../../memobits-core/portable/src/algorithms.mb"),
+    );
+    f.write(
+        "src/outcomes.mb",
+        include_str!("../../memobits-core/portable/src/outcomes.mb"),
+    );
+    let build = f.run(&["build", "--core", "--output", "stress.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    for engine in ["wasmi", "wasmtime"] {
+        if engine == "wasmtime" && !cfg!(feature = "wasmtime") {
+            continue;
+        }
+        let run = f.run(&["run", "--engine", engine, "stress.wasm"]);
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(run.stdout, b"Result: i32(42)\n");
+    }
+}

@@ -5511,6 +5511,18 @@ impl<'a> Builder<'a> {
                     }
                     if let Some(method) = fact.builtin_method {
                         match method {
+                            BuiltinMethod::Float(operation) => {
+                                let source = self.lower_expr(base)?;
+                                let source = self.scalar(source)?;
+                                return self.emit(
+                                    expr.span,
+                                    InstructionKind::Unary {
+                                        op: UnaryOp::Float(operation),
+                                        operand: read(source),
+                                    },
+                                    self.ty(expr),
+                                );
+                            }
                             BuiltinMethod::ToU32 => {
                                 let source = self.lower_expr(base)?;
                                 let source = self.scalar(source)?;

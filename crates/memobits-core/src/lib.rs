@@ -4,6 +4,7 @@ pub mod arithmetic;
 mod bit_count;
 #[cfg(feature = "wasm-encoder")]
 mod descriptor;
+pub mod float;
 pub mod host;
 pub mod integer;
 pub mod intrinsics;

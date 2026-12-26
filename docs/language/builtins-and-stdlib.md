@@ -182,6 +182,14 @@ For [static inputs](static-resources.md), `embed_bytes("path")` provides
 `EmbeddedBytes.len() -> u32` and `byte_at(offset: u32) -> u8?` without a
 separate array. `embed_text("path")` yields a validated string literal.
 Both paths start in the declaring package's manifest directory.
+Use `EmbeddedByteView::all(bytes)` or `EmbeddedByteView::new(bytes, start, end)`
+to select a range. Both fixed and embedded views support checked bulk copies
+and comparisons. See [transfer signatures](../../crates/memobits-core/byte-io.md).
+
+The [portable source package](../../crates/memobits-core/portable/README.md)
+provides algorithms that specialize at the caller. Add an internal source
+dependency as in the [collection report](../../examples/apps/collection-report/project.toml).
+Its exported names require the dependency alias.
 
 ### Integer-keyed map scoped access
 
@@ -250,6 +258,12 @@ All integer and float types expose `MIN` and `MAX` as typed constants.
 Float bounds are finite. Use `f32::PI`, `f32::TAU` or `f32::EPSILON`
 for single precision and `f64::` for double precision.
 
+Runtime float methods follow [IEEE and Wasm rounding](rules.md#4-numbers-and-text).
+Use `abs()`, `sqrt()`, `floor()`, `ceil()`, `trunc()` or `nearest()` for a
+same-width value. Use `is_finite()` to exclude infinities and NaNs or
+`is_nan()` to test for NaN. Rounding to an integer-valued float leaves
+conversion to an integer type explicit.
+
 ### Primitive types and literals
 
 - **Signed integers**: `i8`, `i16`, `i32`, `i64`.
@@ -301,7 +315,7 @@ All methods below take `self` by value (`core` layer).
 | `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros`, `leading_ones`, `trailing_ones` | `(self) -> u32` | Bit-counting operations at `T`'s width. |
 | `rotate_left`, `rotate_right` | `(self, count: u32) -> T` | Bitwise rotation at `T`'s width. |
 | `pow` | `(self, exp: u32) -> T` | Checked exponentiation (`0.pow(0) == 1`); `LE001` on static overflow, `RE007` on dynamic overflow. |
-| `abs` | `(self) -> T` | **Signed integers (`i8..i64`) only** (`TE007` on unsigned/floats); traps on `MIN.abs()`. |
+| `abs` | `(self) -> T` | Signed integers trap on `MIN.abs()`. Unsigned values have no `abs`. Floating-point values clear the sign bit. |
 
 ## Generic construction
 

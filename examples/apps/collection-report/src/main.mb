@@ -1,0 +1,135 @@
+use host::cli::io::write_owned as write_str;
+
+type Reading { sensor: string, temperature: i32, sequence: u32 }
+
+fn compare_temperature(a: borrow Reading, b: borrow Reading) -> i32 {
+    if a.temperature < b.temperature { return -1; }
+    if a.temperature > b.temperature { return 1; }
+    0
+}
+
+fn readings() -> List<Reading> {
+    var result: List<Reading> = [];
+    result.push(Reading { sensor: "north".concat(""), temperature: 28, sequence: 0 });
+    result.push(Reading { sensor: "south".concat(""), temperature: 19, sequence: 1 });
+    result.push(Reading { sensor: "east".concat(""), temperature: 28, sequence: 2 });
+    result.push(Reading { sensor: "west".concat(""), temperature: 35, sequence: 3 });
+    result
+}
+
+fn hot_readings() -> List<Reading> {
+    let all := readings();
+    let hot := portable::filter(all, fn(r: borrow Reading) => r.temperature >= 25);
+    var sorted := hot;
+    portable::stable_sort(sorted.share(), compare_temperature);
+    sorted
+}
+
+fn main() -> i32 ! Error {
+    let hot := hot_readings();
+    loop r in hot {
+        let sensor := r.sensor.borrow();
+        let temperature := r.temperature;
+        write_str("{sensor}: {temperature}\n");
+    }
+    Ok(0)
+}
+
+test fn report_filters_and_stably_orders_owned_readings() {
+    let hot := hot_readings();
+    assert(hot.len() == 3);
+    assert(hot[0].sequence == 0);
+    assert(hot[1].sequence == 2);
+    assert(hot[2].temperature == 35);
+}
+
+test fn search_returns_first_equal_reading() {
+    let hot := hot_readings();
+    let target := 28;
+    let found := portable::binary_search(
+        hot.borrow(),
+        target.borrow(),
+        fn(r: borrow Reading, q: borrow i32) -> i32 {
+            if r.temperature < q.copy() { return -1; }
+            if r.temperature > q.copy() { return 1; }
+            0
+        },
+    );
+    assert((found ?? 99) == 0);
+}
+
+test fn reports_average_inputs_without_copying_records() {
+    let all := readings();
+    let temperatures := portable::map(all.borrow(), fn(r: borrow Reading) => r.temperature);
+    let total := portable::fold(
+        temperatures.borrow(),
+        0,
+        fn(sum: i32, t: borrow i32) => sum + t.copy(),
+    );
+    assert(total == 110);
+}
+
+// Decode a comma-separated sequence of JSON strings for a report heading.
+fn report_heading(input: borrow string) -> string ! Error {
+    var labels: List<string> = [];
+    var position := portable::skip_json_space(input, 0);
+    loop {
+        let parsed := try portable::quoted_string(input, position) else {
+            return Err(Error { code: position });
+        };
+        let (label, end) := parsed;
+        labels.push(label);
+        position = portable::skip_json_space(input, end);
+        if position == input.len() { break; }
+        if (input.byte_at(position) ?? 0u8) != 44u8 {
+            return Err(Error { code: position });
+        }
+        position = portable::skip_json_space(input, position + 1);
+    }
+    Ok(portable::join(labels.borrow(), " / "))
+}
+
+test fn report_heading_decodes_and_joins_owned_labels() {
+    let heading := report_heading("\"温度\", \"\\uD83D\\uDE42\"");
+    assert(match heading { Ok(s) => portable::equal(s.borrow(), "温度 / 🙂"), Err(_) => false });
+    assert(match report_heading("\"\\uD800\"") { Err(e) => e.code == 0, Ok(_) => false });
+    assert(report_heading("\"north\",").is_err());
+}
+
+test fn outcome_conversions_release_owned_discarded_values() {
+    let failed: string ! Error = Err(Error { code: 7 });
+    let absent := portable::result_to_option(failed);
+    assert(absent.is_none());
+    let value: string? = Some("温度");
+    let converted := portable::option_to_result(value, Error { code: 8 });
+    let length := portable::result_map(converted, fn(s: string) => s.len());
+    assert(match length { Ok(n) => n == 6, Err(_) => false });
+    let error: string ! Error = Err(Error { code: 9 });
+    let mapped := portable::result_map(error, fn(s: string) => s.len());
+    assert(match mapped { Err(e) => e.code == 9, Ok(_) => false });
+}
+
+test fn json_quote_preserves_nul_and_unicode_in_report_labels() {
+    let nul := char::from_u32(0) ?? 'x';
+    let label := "温度{nul}🙂";
+    let encoded := portable::quote(label.borrow());
+    let decoded := portable::quoted_string(encoded.borrow(), 0);
+    assert(match decoded {
+        Some(pair) => portable::equal(pair.0.borrow(), label.borrow()),
+        None => false,
+    });
+}
+
+type ReportError: Error { detail: string }
+
+test fn conversions_accept_heap_owned_errors_and_values() {
+    let label := "sensor".concat("-1");
+    let success: string? = Some(label);
+    let unused := "allocated".concat("-error");
+    let converted := portable::option_to_result(success, ReportError { code: 1, detail: unused });
+    let length := portable::result_map(converted, fn(s: string) => s.len());
+    assert(match length { Ok(n) => n == 8, Err(_) => false });
+    let failed: string ! ReportError = Err(ReportError { code: 2, detail: "allocated error" });
+    let absent := portable::result_to_option(failed);
+    assert(absent.is_none());
+}

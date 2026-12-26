@@ -1,0 +1,12 @@
+[package]
+name = "collection-report"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+
+[dependencies.portable]
+type = "source"
+path = "../../../crates/memobits-core/portable"
+import = []

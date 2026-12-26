@@ -247,6 +247,14 @@ pub(super) fn validate(
                     UnaryOp::Plus | UnaryOp::Negate => is_numeric(&input) && output == &input,
                     UnaryOp::Complement => is_integer(&input) && output == &input,
                     UnaryOp::Absolute => is_signed_integer(&input) && output == &input,
+                    UnaryOp::Float(op) => {
+                        matches!(input, Type::Primitive(Primitive::F32 | Primitive::F64))
+                            && if op.predicate() {
+                                output == &Type::Primitive(Primitive::Bool)
+                            } else {
+                                output == &input
+                            }
+                    }
                     UnaryOp::Core(op) => valid_core(*op, &input, None, output),
                 };
                 if !okay {

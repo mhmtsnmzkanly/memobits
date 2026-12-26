@@ -22,6 +22,17 @@ read resources.
 See the runnable [binary](../../examples/apps/embedded-image/README.md) and
 [text](../../examples/apps/embedded-config/README.md) projects.
 
+## Range transfers
+
+Select the full image with `let view := EmbeddedByteView::all(image);`.
+A relative `view.slice(0, 8)` returns an optional range. A checked range can
+copy to a caller-owned array with `view.copy_to(image, buffer.share(), 0)`.
+The view stores offsets and takes the resource handle on each call.
+A different resource of sufficient length selects its bytes at those offsets.
+See [byte I/O](../../crates/memobits-core/byte-io.md) and
+[PNG output](../compiler/tools/png/src/main.mb). Only output needs
+a console grant. Reading the embedded content needs no runtime service.
+
 ## Access and lifetime
 
 A source binding or import named `embed_text` or `embed_bytes` takes precedence.

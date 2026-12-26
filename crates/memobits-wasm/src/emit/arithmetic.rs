@@ -47,6 +47,9 @@ pub(crate) fn emit_unary(
                 |body| trap_if(body, site, TrapReason::Negate),
             )?;
         }
+        (UnaryOp::Float(operation), Type::Primitive(kind @ (Primitive::F32 | Primitive::F64))) => {
+            operation.emit(body, input, *kind == Primitive::F64);
+        }
         (UnaryOp::Core(operation), Type::Primitive(kind)) => {
             operation.emit(memobits_core::EmitContext {
                 body,

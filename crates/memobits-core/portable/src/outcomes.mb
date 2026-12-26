@@ -1,0 +1,57 @@
+// These combinators consume their input and transfer owned payloads.
+pub fn option_map<T, U>(value: T?, project: borrow fn(T) -> U) -> U? {
+    match value { Some(item) => Some(project(item)), None => None }
+}
+
+pub fn option_then<T, U>(value: T?, next: borrow fn(T) -> U?) -> U? {
+    match value { Some(item) => next(item), None => None }
+}
+
+pub fn option_to_result<T, E>(value: T?, error: E) -> T ! E {
+    match value { Some(item) => Ok(item), None => Err(error) }
+}
+
+pub fn result_to_option<T, E>(value: T ! E) -> T? {
+    match value { Ok(item) => Some(item), Err(_) => None }
+}
+
+pub fn result_map<T, U, E>(value: T ! E, project: borrow fn(T) -> U) -> U ! E {
+    match value { Ok(item) => Ok(project(item)), Err(error) => Err(error) }
+}
+
+pub fn result_then<T, U, E>(value: T ! E, next: borrow fn(T) -> U ! E) -> U ! E {
+    match value { Ok(item) => next(item), Err(error) => Err(error) }
+}
+
+pub fn result_map_error<T, E, F>(value: T ! E, project: borrow fn(E) -> F) -> T ! F {
+    match value { Ok(item) => Ok(item), Err(error) => Err(project(error)) }
+}
+
+type MessageError: Error { detail: string }
+
+fn append_mark(s: string) -> string { var out := s; out.push_str("!"); out }
+
+test fn owned_outcomes_transfer_and_compose() {
+    let name: string? = Some("温度");
+    let size := option_map(name, fn(s: string) => s.len());
+    assert((size ?? 0) == 6);
+    let absent: string? = None;
+    let missing: string ! MessageError = option_to_result(
+        absent,
+        MessageError { code: 1, detail: "missing" },
+    );
+    assert(match missing { Err(e) => e.detail.len() == 7, Ok(_) => false });
+    let present: string ! MessageError = Ok("hello");
+    let upper := result_map(present, append_mark);
+    let length := result_then(upper, fn(s: string) -> u32 ! MessageError { Ok(s.len()) });
+    assert(match length { Ok(n) => n == 6, Err(_) => false });
+    let failed: i32 ! MessageError = Err(MessageError { code: 1, detail: "bad" });
+    let mapped := result_map_error(failed, fn(e: MessageError) => Error { code: e.detail.len() });
+    assert(match mapped { Err(e) => e.code == 3, Ok(_) => false });
+    let another: i32 ! Error = Err(Error { code: 2 });
+    let nothing := result_to_option(another);
+    assert(nothing.is_none());
+    let named: string? = Some("é");
+    let chained := option_then(named, fn(s: string) -> u32? { Some(s.len()) });
+    assert((chained ?? 0) == 2);
+}

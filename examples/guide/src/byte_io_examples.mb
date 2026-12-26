@@ -155,3 +155,57 @@ test fn embedded_resources_are_static_and_byte_indexed() {
     assert(bytes.byte_at(5).is_none());
     assert(bytes.byte_at(0xFFFFFFFF).is_none());
 }
+
+test fn embedded_byte_views_copy_and_compare_checked_ranges() {
+    let bytes := title_bytes();
+    let view := EmbeddedByteView::all(bytes);
+    assert(view.len() == 5);
+    assert(EmbeddedByteView::new(bytes, 4, 3).is_none());
+    assert(EmbeddedByteView::new(bytes, 0, 6).is_none());
+    let part := match view.slice(1, 3) {
+        Some(v) => v,
+        None => { assert(false); return; }
+    };
+    assert((part.get(bytes, 0) ?? 0) == 0xC3);
+    assert(part.get(bytes, 2).is_none());
+    var buffer: array<u8, 4> = [9; 4];
+    assert(!part.copy_to(bytes, buffer.share(), 3));
+    assert(buffer[3] == 9);
+    assert(part.copy_to(bytes, buffer.share(), 1));
+    let expected: array<u8, 2> = [0xC3, 0xA9];
+    assert(part.matches(bytes, expected.borrow(), 0));
+    assert(buffer[1] == 0xC3);
+    assert(!view.matches(bytes, expected.borrow(), 0));
+    assert(!part.matches(bytes, expected.borrow(), 1));
+    assert(!part.matches(bytes, expected.borrow(), 3));
+    assert(!part.matches(bytes, expected.borrow(), 0xFFFFFFFF));
+    assert(!part.copy_to(bytes, buffer.share(), 0xFFFFFFFF));
+    let wrong := embed_bytes("assets/empty.bin");
+    assert(part.get(wrong, 0).is_none());
+    assert(!part.copy_to(wrong, buffer.share(), 0));
+    assert(!part.matches(wrong, expected.borrow(), 0));
+    let empty := match view.slice(5, 5) {
+        Some(v) => v,
+        None => { assert(false); return; }
+    };
+    assert(empty.matches(bytes, expected.borrow(), 2));
+    assert(!empty.matches(bytes, expected.borrow(), 3));
+    assert(empty.copy_to(bytes, buffer.share(), 4));
+}
+
+test fn byte_view_copies_and_compares_fixed_buffers() {
+    let source: array<u8, 4> = [9, 1, 2, 8];
+    let range: ByteView<4>? = ByteView::new(1, 3);
+    let view := match range {
+        Some(v) => v,
+        None => { assert(false); return; }
+    };
+    var destination: array<u8, 3> = [7; 3];
+    assert(!view.copy_to(source.borrow(), destination.share(), 2));
+    assert(destination[2] == 7);
+    assert(view.copy_to(source.borrow(), destination.share(), 1));
+    let expected: array<u8, 2> = [1, 2];
+    assert(view.matches(source.borrow(), expected.borrow(), 0));
+    assert(destination[1] == 1);
+    assert(destination[2] == 2);
+}

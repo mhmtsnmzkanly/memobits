@@ -93,6 +93,7 @@ Interactive examples read standard input. The results below use empty input
 | [args](apps/args/README.md) | Getopt-style command-line parser: short clusters, long options, error enum | `Result: Ok(i32(0))` |
 | [csv](apps/csv/README.md) | CSV field scanning with UTF-8 byte spans | `Result: Ok(i32(4))` |
 | [diff](apps/diff/README.md) | Line diff with Myers and LCS algorithms and unified hunks | `Result: Ok(i32(0))` |
+| [collection-report](apps/collection-report/README.md) | Filter and stably sort owned sensor readings using a bundled source dependency | Three readings in temperature order |
 | [embedded-config](apps/embedded-config/README.md) | Compile-time UTF-8 JSON fixture and decimal scanning | `Result: i32(42)` |
 | [enf-lexer](apps/enf-lexer/README.md) | Bounded ENF byte lexer fixture | `Result: Ok(i32(0))` |
 | [http11-parser](apps/http11-parser/README.md) | Zero-copy HTTP/1.1 request-head parser under `[host.cli] allocator = "fixed"` with the CLI host (interactive) | `Result: i32(0)` |

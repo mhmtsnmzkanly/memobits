@@ -25,3 +25,16 @@ test fn embedded_png_preserves_signature_and_nul() {
     assert((image.byte_at(8) ?? 255) == 0);
     assert(image.byte_at(69).is_none());
 }
+
+test fn png_signature_can_be_copied_and_compared() {
+    let image := embed_bytes("assets/pixel.png");
+    let signature := match EmbeddedByteView::new(image, 0, 8) {
+        Some(v) => v,
+        None => { assert(false); return; }
+    };
+    let expected: array<u8, 8> = [137, 80, 78, 71, 13, 10, 26, 10];
+    var actual: array<u8, 8> = [0; 8];
+    assert(signature.copy_to(image, actual.share(), 0));
+    assert(signature.matches(image, expected.borrow(), 0));
+    assert(actual[0] == 137);
+}

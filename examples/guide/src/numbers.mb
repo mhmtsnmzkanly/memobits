@@ -692,3 +692,35 @@ test fn constant_functions_share_checked_arithmetic() {
     assert(!ZERO_GROUP);
     assert(fits_group(SAMPLE_BYTES, 0) == ZERO_GROUP);
 }
+
+// Float operations retain the receiver width. Nearest rounds ties to even.
+test fn float_math() {
+    assert((-3.0f32).abs() == 3.0f32);
+    assert((9.0f64).sqrt() == 3.0f64);
+    assert((-1.25f32).floor() == -2.0f32);
+    assert((-1.25f64).ceil() == -1.0f64);
+    assert((-1.75f32).trunc() == -1.0f32);
+    assert((2.5f64).nearest() == 2.0f64);
+    assert((3.5f32).nearest() == 4.0f32);
+    assert((1.0f64).is_finite());
+    let zero := 0.0f32;
+    let nan := zero / zero;
+    assert(nan.is_nan());
+    assert(!nan.is_finite());
+    let infinity := 1.0f32 / zero;
+    assert(!infinity.is_finite());
+    assert(!infinity.is_nan());
+    assert((-1.0f64).sqrt().is_nan());
+}
+
+fn float_magnitude(value: borrow f64) -> f64 {
+    value.abs()
+}
+
+test fn float_math_receivers_and_ties() {
+    let value := -4.0f64;
+    assert(float_magnitude(value.borrow()) == 4.0f64);
+    assert((float_magnitude(value.borrow()) + 5.0f64).sqrt() == 3.0f64);
+    assert((-2.5f64).nearest() == -2.0f64);
+    assert((-3.5f32).nearest() == -4.0f32);
+}

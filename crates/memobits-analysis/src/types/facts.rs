@@ -16,6 +16,7 @@ pub struct ExprId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinMethod {
     ToU32,
+    Float(memobits_core::float::FloatOperation),
     Reference(IrAccess),
     Copy,
     ValidateUtf8,
@@ -46,6 +47,7 @@ pub enum BuiltinMethod {
 impl BuiltinMethod {
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::Float(_) => "float operation",
             Self::ToU32 => "to_u32",
             Self::Reference(IrAccess::Borrow) => "borrow",
             Self::Reference(IrAccess::Share) => "share",

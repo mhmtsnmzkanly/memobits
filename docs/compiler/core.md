@@ -10,7 +10,7 @@ See [Core receiver coverage](core-receivers.md) for receiver forms and regressio
 
 | Family | Available now | Decision before expansion |
 | --- | --- | --- |
-| Math | Integer `abs` on signed values and `pow`. [Matrix LU](../../examples/apps/matrix-lu/src/lu.mb) uses floating-point arithmetic. | Specify NaN, signed zero and rounding behavior across both engines before adding float helpers. |
+| Math | Integer `abs` on signed values and `pow`. Float absolute value, square root, rounding and classification for both widths. [Matrix LU](../../examples/apps/matrix-lu/src/lu.mb) uses floating-point arithmetic. | See [float rules](../language/rules.md#4-numbers-and-text). Transcendental functions still require an accuracy contract. |
 | Checked arithmetic | [34 integer methods](#current-integer-path) include checked shifts, negation and division, wrapping, saturation and overflow flags. | Distinguish an optional result from a trapping operator. Check widths and constant evaluation together. |
 | Conversions | Explicit `as`, `byte.to_u32()` on a `u8` and `char::from_u32`. | Define failure for out-of-range input and lossy float conversion before adding more fallible forms. |
 | Comparison | Primitive operators, `core::ops` interfaces and source key equality. | Sorting needs an ordering contract. A partial order alone does not resolve unordered float pairs. |
@@ -23,7 +23,7 @@ See [Core receiver coverage](core-receivers.md) for receiver forms and regressio
 ## Traversal, outcomes and storage
 
 [Static files](../language/static-resources.md) use compiler intrinsics.
-Use `EmbeddedBytes` for immutable resource data. A `ByteView<N>` instead
+Use `EmbeddedBytes` for immutable resource data and `EmbeddedByteView` for checked ranges and transfers. A `ByteView<N>` instead
 stores offsets into a separately supplied array. Its checked `slice` takes
 relative endpoints and `is_empty` recognizes coincident endpoints.
 
@@ -32,17 +32,24 @@ relative endpoints and `is_empty` recognizes coincident endpoints.
 | Slices | UTF-8 string views and [byte windows](../../crates/memobits-core/byte-io.md) with checked offsets. | General slices need lifetime, mutation and overlap rules. The view borrows the array on each operation. |
 | Ranges | [Range values and loops](../../examples/guide/src/numbers.mb), inclusive bounds, steps and reversal. | Preserve endpoint and overflow rules when composing traversals. |
 | Iterators | `loop`, List comprehensions and [ordered visits](../../crates/memobits-core/collections.md). | Compare scoped callbacks with stateful cursors before permitting a loan to escape a step. |
-| Option | `T?`, matching, propagation, lazy `??`, `is_some` and `is_none`. | A new transformation must specify whether it transfers or lends the payload and when fallback code runs. |
-| Result | `T ! E`, optional success, `try`, propagation and predicates. | Specify error conversion, cleanup and short-circuit order for composition. |
+| Option | `T?`, matching, propagation, lazy `??`, `is_some` and `is_none`. | Portable map and chaining functions consume the option. An error argument is eager. |
+| Result | `T ! E`, optional success, `try`, propagation and predicates. | Portable combinators map a payload or error and chain successes. Unselected callbacks do not run. |
 | Memory | [Fixed pools and growable storage](#mem-01-acceptance-review), fallible List operations, `Box` and explicit ownership. | Measure refusal, retained pages and release order on the same instance. Keep raw allocation private. |
 
 ## Algorithms and data structures
 
+The [portable package](../../crates/memobits-core/portable/README.md) uses
+the existing bundled source dependency mechanism. The application chooses
+its alias. Generic algorithms are specialized for their callers.
+[Collection report](../../examples/apps/collection-report/README.md)
+exercises owned values, comparison callbacks and stable ordering.
+
+
 | Family | Available now | Decision before expansion |
 | --- | --- | --- |
 | Hashing | Linear equality maps and sets, plus an [application table](../../examples/apps/lru-cache/src/hashmap.mb). | The [B13 measurements](#hashing-demand-decision) leave general hashing conditional on workload size, collision policy and iteration order. |
-| Search | String `find`, `contains` and `index_of` on numeric or bool arrays and non-Unit primitive Lists, key lookup. | A binary search must define sorted input, duplicate handling and the insertion point. |
-| Sorting | [Scheduler algorithms](../../examples/apps/generic-scheduler/src/algo.mb) include stable insertion sorting. | Compare stable and in-place costs, comparator access and movement of owners. |
+| Search | String `find`, `contains` and `index_of` on numeric or bool arrays and non-Unit primitive Lists, key lookup. | The portable package provides lower bounds and first-equal binary search on sorted lists. |
+| Sorting | The portable package provides in-place stable insertion sort and consuming stable merge. | Compare stable and in-place costs, comparator access and movement of owners. |
 | Deque | FIFO Queue and a [bounded application ring](../../examples/apps/generic-scheduler/src/ring.mb). The Queue retains List storage after [measurement](queue-measurements.md) and a [segmented storage trial](segmented-storage.md). | A general deque needs contracts for both ends, empty behavior and ownership on capacity refusal. |
 | Priority queue | [Scheduler heap](../../examples/apps/generic-scheduler/src/heap.mb) uses a local ranking interface. | Define tie order and comparator requirements before sharing it across applications. |
 | Deterministic random | [Seeded generators](../../examples/apps/prng-harness/src/rng.mb) and [repeatability tests](../../examples/apps/prng-harness/src/props.mb). | A public generator fixes the algorithm, seed mapping and stream vectors. Entropy belongs to a separately granted platform service. |
@@ -70,8 +77,8 @@ and 127 for the two 64-bit types. Wasmi and Wasmtime returned 42 for all
 sixteen artifacts. This measures output size only.
 
 Prioritize other candidates only where a caller shows a concrete gap.
-The [portable APIs](#algorithms-and-data-structures) still need agreement
-on ordering, capacity and error handling before registration.
+For new [portable APIs](#algorithms-and-data-structures), specify ordering,
+capacity and error handling before registration.
 
 ### Hashing demand decision
 

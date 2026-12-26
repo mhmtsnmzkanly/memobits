@@ -1,6 +1,6 @@
 # memobits-core
 
-This Rust crate supplies integer, String and List operations to the compiler. It has no
+This Rust crate supplies integer, floating-point, String and List operations to the compiler. It has no
 dependency on syntax, typed IR, the runtime or a host. Only the backend
 requires the optional `wasm-encoder` feature. The guest receives ordinary
 Wasm instructions with no dynamic registry or separate Core binary.
@@ -29,6 +29,17 @@ and rebuild the CLI. Core names need no imports. When migrating from an
 explicit dependency, remove its manifest entry and imports together across
 all modules. Independently supplied packages retain distinct type identities.
 The CLI tests keep frozen pre-migration packages for compatibility checks.
+
+## Portable algorithms
+
+The [portable package](portable/README.md) is an optional source dependency.
+It specializes generic algorithms through ordinary calls and provides text,
+JSON and outcome helpers. Its exports are qualified by the chosen dependency
+alias. The Rust crate does not read files from this package.
+
+[Float operations](src/float.rs) lower to width-specific Wasm instructions
+and produce either the input type or a boolean. They do not use the integer
+registry or call the host.
 
 ## Extension contract
 

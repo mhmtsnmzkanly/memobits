@@ -810,3 +810,29 @@ fn main() -> i32 {\n    let s := size(M { name: \"a\".concat(\"b\"), k: Kind::Nu
     );
     run_source_and_wasm(&f, OK);
 }
+
+#[test]
+fn float_method_probe_preserves_integer_widths_and_linear_chains() {
+    let f = Fixture::new("memobits-float-method-probe");
+    let chain = ".abs()".repeat(32);
+    project(
+        &f,
+        "",
+        &format!(
+            r#"
+fn main() -> i32 {{
+    let narrow: i8 = (-7){chain};
+    let wide: i64 = (-5000000000).abs();
+    assert(narrow == 7);
+    assert(wide == 5000000000);
+    let negative: f32 = -9.0;
+    assert(negative.abs() == 9.0);
+    let zero: f64 = -0.0;
+    assert((1.0 / zero.abs()) > 0.0);
+    42
+}}
+"#
+        ),
+    );
+    run_source_and_wasm(&f, OK);
+}

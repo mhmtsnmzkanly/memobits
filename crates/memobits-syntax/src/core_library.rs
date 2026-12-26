@@ -390,6 +390,45 @@ impl Builder {
                 target: self.ty(t),
             },
             Value::Propagate(v) => E::Propagate(self.boxed(*v)),
+            Value::Coalesce(v, fallback) => {
+                let span = self.span();
+                let marker = |name: &str, slots| Pattern {
+                    span,
+                    kind: PatternKind::Variant {
+                        path: vec![name.into()],
+                        slots,
+                    },
+                };
+                let binding = Pattern {
+                    span,
+                    kind: PatternKind::Binding("$try_value".into()),
+                };
+                let success = Node {
+                    span,
+                    kind: E::Path(vec!["$try_value".into()]),
+                };
+                E::Match {
+                    scrutinee: self.boxed(*v),
+                    arms: vec![
+                        MatchArm {
+                            must_diverge: false,
+                            mutable: false,
+                            span,
+                            pattern: marker("$coalesce", vec![binding]),
+                            guard: None,
+                            body: success,
+                        },
+                        MatchArm {
+                            must_diverge: false,
+                            mutable: false,
+                            span,
+                            pattern: marker("$try_err", vec![]),
+                            guard: None,
+                            body: self.expr(*fallback),
+                        },
+                    ],
+                }
+            }
             Value::Pair(a, b) => E::Tuple(
                 [*a, *b]
                     .into_iter()

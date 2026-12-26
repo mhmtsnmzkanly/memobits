@@ -1,0 +1,227 @@
+// Independent algorithms over List. Borrowed callbacks can inspect owned elements
+// without copying them. Comparators return negative, zero or positive values.
+
+pub fn visit<T>(items: borrow List<T>, action: share fn(borrow T) -> bool) -> bool {
+    loop i in 0..items.len() {
+        if !action(items[i].borrow()) { return false; }
+    }
+    true
+}
+
+pub fn fold<T, A>(items: borrow List<T>, initial: A, step: borrow fn(A, borrow T) -> A) -> A {
+    var result := initial;
+    loop i in 0..items.len() { result = step(result, items[i].borrow()); }
+    result
+}
+
+pub fn map<T, U>(items: borrow List<T>, project: borrow fn(borrow T) -> U) -> List<U> {
+    var result: List<U> = [];
+    loop i in 0..items.len() { result.push(project(items[i].borrow())); }
+    result
+}
+
+// Filtering transfers ownership. Removing rejected entries releases them.
+pub fn filter<T>(items: List<T>, keep: borrow fn(borrow T) -> bool) -> List<T> {
+    var result := items;
+    var write: u32 = 0;
+    loop read in 0..result.len() {
+        if keep(result[read].borrow()) {
+            if write != read { swap(result[write], result[read]); }
+            write += 1;
+        }
+    }
+    loop if result.len() > write { result.pop(); }
+    result
+}
+
+pub fn reverse<T>(items: share List<T>) {
+    let n := items.len();
+    loop i in 0..n / 2 { swap(items[i], items[n - 1 - i]); }
+}
+
+// Return the first matching index, or None when no element matches.
+pub fn find_index<T>(items: borrow List<T>, matches: borrow fn(borrow T) -> bool) -> u32? {
+    loop i in 0..items.len() {
+        if matches(items[i].borrow()) { return Some(i); }
+    }
+    None
+}
+
+// The input must already be sorted by the same comparator. Returns the first
+// position whose element is not less than the query, or len if none exists.
+pub fn lower_bound<T, Q>(
+    items: borrow List<T>,
+    query: borrow Q,
+    compare: borrow fn(borrow T, borrow Q) -> i32,
+) -> u32 {
+    var lo: u32 = 0;
+    var hi := items.len();
+    loop if lo < hi {
+        let mid := lo + (hi - lo) / 2;
+        if compare(items[mid].borrow(), query) < 0 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+pub fn binary_search<T, Q>(
+    items: borrow List<T>,
+    query: borrow Q,
+    compare: borrow fn(borrow T, borrow Q) -> i32,
+) -> u32? {
+    let i := lower_bound(items, query, compare);
+    if i < items.len() && compare(items[i].borrow(), query) == 0 { Some(i) } else { None }
+}
+
+// Stable insertion sort. Equal elements retain their original order.
+pub fn stable_sort<T>(items: share List<T>, compare: borrow fn(borrow T, borrow T) -> i32) {
+    var i := 1u32;
+    loop if i < items.len() {
+        var j := i;
+        loop if j > 0 {
+            if compare(items[j - 1].borrow(), items[j].borrow()) <= 0 { break; }
+            swap(items[j - 1], items[j]);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+// Merge two sorted lists, taking from the left first when keys compare equal.
+pub fn merge<T>(
+    left: List<T>,
+    right: List<T>,
+    compare: borrow fn(borrow T, borrow T) -> i32,
+) -> List<T> {
+    var a := left;
+    var b := right;
+    reverse(a.share());
+    reverse(b.share());
+    var result: List<T> = [];
+    loop if a.len() > 0 || b.len() > 0 {
+        if b
+            .len() == 0
+            || (a.len() > 0 && compare(a[a.len() - 1].borrow(), b[b.len() - 1].borrow()) <= 0) {
+            match a.pop() { Some(item) => result.push(item), None => {} }
+        } else {
+            match b.pop() { Some(item) => result.push(item), None => {} }
+        }
+    }
+    result
+}
+
+fn compare_i32(a: borrow i32, b: borrow i32) -> i32 {
+    if a.copy() < b.copy() { return -1; }
+    if a.copy() > b.copy() { return 1; }
+    0
+}
+
+test fn traversal_transform_and_filter() {
+    let values: List<i32> = [1, 2, 3, 4];
+    var visits := 0u32;
+    let completed := visit(values.borrow(), fn(x: borrow i32) -> bool {
+        visits += 1;
+        x.copy() < 3
+    });
+    assert(!completed);
+    assert(visits == 3);
+    let doubled := map(values.borrow(), fn(x: borrow i32) => x.copy() * 2);
+    assert(doubled.len() == 4);
+    assert(doubled[3] == 8);
+    let even := filter(doubled, fn(x: borrow i32) => x.copy() % 4 == 0);
+    assert(even.len() == 2);
+    assert(even[0] == 4);
+    assert(even[1] == 8);
+    assert(fold(even.borrow(), 0, fn(sum: i32, x: borrow i32) => sum + x.copy()) == 12);
+}
+
+test fn search_handles_duplicates_and_boundaries() {
+    let values: List<i32> = [1, 2, 2, 5];
+    let two := 2;
+    let zero := 0;
+    let six := 6;
+    assert((binary_search(values.borrow(), two.borrow(), compare_i32) ?? 99) == 1);
+    assert(lower_bound(values.borrow(), zero.borrow(), compare_i32) == 0);
+    assert(lower_bound(values.borrow(), six.borrow(), compare_i32) == 4);
+    assert(binary_search(values.borrow(), six.borrow(), compare_i32).is_none());
+    let empty: List<i32> = [];
+    assert(binary_search(empty.borrow(), two.borrow(), compare_i32).is_none());
+    assert(find_index(values.borrow(), fn(x: borrow i32) => x.copy() == 2).is_some());
+    assert(find_index(values.borrow(), fn(x: borrow i32) => x.copy() == 7).is_none());
+}
+
+test fn sorting_merging_and_reversing() {
+    var values: List<i32> = [3, 1, 2, 2];
+    stable_sort(values.share(), compare_i32);
+    assert(values[0] == 1);
+    assert(values[1] == 2);
+    assert(values[3] == 3);
+    let extra: List<i32> = [0, 2, 4];
+    let combined := merge(values, extra, compare_i32);
+    assert(combined.len() == 7);
+    assert(combined[0] == 0);
+    assert(combined[4] == 2);
+    assert(combined[6] == 4);
+    var reversed := combined;
+    reverse(reversed.share());
+    assert(reversed[0] == 4);
+    assert(reversed[6] == 0);
+}
+
+test fn empty_inputs_and_merge_identity() {
+    let empty: List<i32> = [];
+    assert(visit(empty.borrow(), fn(x: borrow i32) => x.copy() == 0));
+    let left: List<i32> = [];
+    let right: List<i32> = [1, 2];
+    let merged := merge(left, right, compare_i32);
+    assert(merged.len() == 2);
+    assert(merged[0] == 1);
+}
+
+// Project only the elements for which the callback returns Some.
+pub fn filter_map<T, U>(items: borrow List<T>, project: borrow fn(borrow T) -> U?) -> List<U> {
+    var result: List<U> = [];
+    loop i in 0..items.len() {
+        match project(items[i].borrow()) {
+            Some(value) => result.push(value),
+            None => {}
+        }
+    }
+    result
+}
+
+// Transfer each element into one of two lists, preserving order in both.
+pub fn partition<T>(items: List<T>, keep: borrow fn(borrow T) -> bool) -> (List<T>, List<T>) {
+    var input := items;
+    reverse(input.share());
+    var yes: List<T> = [];
+    var no: List<T> = [];
+    loop if input.len() > 0 {
+        let last := input.len() - 1;
+        let selected := keep(input[last].borrow());
+        match input.pop() {
+            Some(item) => if selected { yes.push(item); } else { no.push(item); }
+            None => {}
+        }
+    }
+    (yes, no)
+}
+
+test fn partition_and_filter_map_preserve_order() {
+    let values: List<i32> = [1, 2, 3, 4, 5];
+    let (even, odd) := partition(values, fn(x: borrow i32) => x.copy() % 2 == 0);
+    assert(even.len() == 2);
+    assert(even[0] == 2);
+    assert(even[1] == 4);
+    assert(odd[0] == 1);
+    assert(odd[2] == 5);
+    let halves := filter_map(odd.borrow(), fn(x: borrow i32) -> i32? {
+        if x.copy() > 1 { Some(x.copy() / 2) } else { None }
+    });
+    assert(halves.len() == 2);
+    assert(halves[0] == 1);
+    assert(halves[1] == 2);
+}

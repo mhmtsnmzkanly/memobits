@@ -49,6 +49,7 @@ pub enum UnaryOp {
     /// Absolute value of a signed integer, trapping for the minimum value.
     Absolute,
     Core(CoreOperation),
+    Float(memobits_core::float::FloatOperation),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,0 +1,43 @@
+use algorithms;
+use outcomes;
+
+type Entry { label: string, key: i32 }
+type Failure: Error { detail: string }
+
+fn compare(a: borrow Entry, b: borrow Entry) -> i32 {
+    if a.key < b.key { return -1; }
+    if a.key > b.key { return 1; }
+    0
+}
+
+fn round() {
+    var input: List<Entry> = [];
+    loop i in 0u32..12 {
+        let label := "sensor".concat(" owned allocation");
+        input.push(Entry { label, key: (i % 4) as i32 });
+    }
+    let selected := algorithms::filter(input, fn(e: borrow Entry) => e.key != 1);
+    let (even, odd) := algorithms::partition(selected, fn(e: borrow Entry) => e.key % 2 == 0);
+    var a := even;
+    var b := odd;
+    algorithms::stable_sort(a.share(), compare);
+    algorithms::stable_sort(b.share(), compare);
+    let merged := algorithms::merge(a, b, compare);
+    assert(merged.len() == 9);
+    assert(merged[0].key == 0);
+    assert(merged[8].key == 3);
+    assert(merged[8].label.len() > 0);
+    let allocated := "discard".concat(" this owned error");
+    let failure: string ! Failure = Err(Failure { code: 1, detail: allocated });
+    assert(outcomes::result_to_option(failure).is_none());
+    let value: string? = Some("ok");
+    let discarded := "unused".concat(" error allocation");
+    let converted := outcomes::option_to_result(value, Failure { code: 2, detail: discarded });
+    let length := outcomes::result_map(converted, fn(s: string) => s.len());
+    assert(match length { Ok(n) => n == 2, Err(_) => false });
+}
+
+fn main() -> i32 {
+    loop _ in 0u32..3000 { round(); }
+    42
+}

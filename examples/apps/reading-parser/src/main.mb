@@ -31,22 +31,15 @@ fn sum_readings(input: borrow string) -> i32 ! ReadingError {
         }
         position += 1;
         let digits_start := position;
-        var value := 0;
-        loop if position < length {
-            let current := byte(input, position);
-            if current < 48 || current > 57 { break; }
-            let digit := (current - 48) as i32;
-            let shifted := try value.checked_mul(10) else {
-                return Err(ReadingError { code: 4, offset: position });
-            };
-            value = try shifted.checked_add(digit) else {
-                return Err(ReadingError { code: 4, offset: position });
-            };
-            position += 1;
-        }
-        if position == digits_start {
-            return Err(ReadingError { code: 3, offset: position });
-        }
+        let parsed := match portable::decimal_i32(input, position) {
+            Ok(pair) => pair,
+            Err(error) => {
+                let code := if error.code == 1 { 3u32 } else { 4u32 };
+                return Err(ReadingError { code, offset: error.offset });
+            }
+        };
+        let (value, end) := parsed;
+        position = end;
         total = try total.checked_add(value) else {
             return Err(ReadingError { code: 4, offset: digits_start });
         };

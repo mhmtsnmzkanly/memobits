@@ -1,0 +1,159 @@
+use text;
+
+// Scan a JSON nonnegative integer into i32. The returned offset is the first
+// unconsumed byte. Leading zeros and overflow are rejected.
+pub fn unsigned_i32(input: borrow string, start: u32) -> (i32, u32)? {
+    if start >= input.len() { return None; }
+    let first := (input.byte_at(start) ?? 0u8) as u32;
+    if first < 48 || first > 57 { return None; }
+    if first == 48 {
+        let next := start + 1;
+        let b := (input.byte_at(next) ?? 0u8) as u32;
+        if b >= 48 && b <= 57 { return None; }
+        return Some((0, next));
+    }
+    match text::decimal_i32(input, start) {
+        Ok(pair) => Some(pair),
+        Err(_) => None,
+    }
+}
+
+fn hex_digit(b: u32) -> u32? {
+    if b >= 48 && b <= 57 { return Some(b - 48); }
+    if b >= 65 && b <= 70 { return Some(b - 55); }
+    if b >= 97 && b <= 102 { return Some(b - 87); }
+    None
+}
+
+fn hex_four(input: borrow string, start: u32) -> u32? {
+    if start > input.len() || input.len() - start < 4 { return None; }
+    var n := 0u32;
+    loop i in 0u32..4 {
+        let b := (input.byte_at(start + i) ?? 0u8) as u32;
+        let d := try hex_digit(b) else { return None; };
+        n = n * 16 + d;
+    }
+    Some(n)
+}
+
+// Read one quoted JSON string. Escape sequences and surrogate pairs are
+// decoded. The offset points immediately after the closing quote.
+pub fn quoted_string(input: borrow string, start: u32) -> (string, u32)? {
+    if (input.byte_at(start) ?? 0u8) != 34u8 { return None; }
+    var i := start + 1;
+    var chunk := i;
+    var out := "";
+    loop if i < input.len() {
+        let b := (input.byte_at(i) ?? 0u8) as u32;
+        if b == 34 {
+            let tail := try input.slice(chunk, i) else { return None; };
+            out.push_str(tail.borrow());
+            return Some((out, i + 1));
+        }
+        if b < 32 { return None; }
+        if b == 92 {
+            let prefix := try input.slice(chunk, i) else { return None; };
+            out.push_str(prefix.borrow());
+            if input.len() - i < 2 { return None; }
+            let esc := (input.byte_at(i + 1) ?? 0u8) as u32;
+            i += 2;
+            if esc == 117 {
+                let mut_code := try hex_four(input, i) else { return None; };
+                var code := mut_code;
+                i += 4;
+                if code >= 0xD800 && code <= 0xDBFF {
+                    if input.len() - i < 6 { return None; }
+                    if (input.byte_at(i) ?? 0u8) != 92u8 || (input.byte_at(i + 1) ?? 0u8) != 117u8 {
+                        return None;
+                    }
+                    let low := try hex_four(input, i + 2) else { return None; };
+                    if low < 0xDC00 || low > 0xDFFF { return None; }
+                    code = 0x10000 + (code - 0xD800) * 1024 + (low - 0xDC00);
+                    i += 6;
+                }
+                let scalar := try char::from_u32(code) else { return None; };
+                let encoded := "{scalar}";
+                out.push_str(encoded.borrow());
+            } else {
+                let code := match esc {
+                    34 => 34u32,
+                    92 => 92u32,
+                    47 => 47u32,
+                    98 => 8u32,
+                    102 => 12u32,
+                    110 => 10u32,
+                    114 => 13u32,
+                    116 => 9u32,
+                    _ => { return None; }
+                };
+                let scalar := try char::from_u32(code) else { return None; };
+                let escaped := "{scalar}";
+                out.push_str(escaped.borrow());
+            }
+            chunk = i;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+test fn integer_scanner_checks_json_boundaries() {
+    assert(match unsigned_i32("2147483647,", 0) {
+        Some(pair) => pair.0 == 2147483647 && pair.1 == 10,
+        None => false,
+    });
+    assert(unsigned_i32("2147483648", 0).is_none());
+    assert(unsigned_i32("01", 0).is_none());
+    assert(unsigned_i32("-1", 0).is_none());
+    assert(unsigned_i32("", 0).is_none());
+    assert(match unsigned_i32("0]", 0) { Some(pair) => pair.0 == 0 && pair.1 == 1, None => false });
+}
+
+test fn quoted_strings_decode_unicode_and_reject_invalid_escapes() {
+    let parsed := quoted_string("\"é\\uD83D\\uDE42\\n\"", 0);
+    assert(match parsed { Some(pair) => text::equal(pair.0.borrow(), "é🙂\n"), None => false });
+    assert(quoted_string("\"\\uD800\"", 0).is_none());
+    assert(quoted_string("\"\\uDC00\"", 0).is_none());
+    assert(quoted_string("\"\\x\"", 0).is_none());
+    assert(quoted_string("\"unterminated", 0).is_none());
+}
+
+// Encode a UTF-8 string as a JSON string, escaping control bytes and quotes.
+pub fn quote(value: borrow string) -> string {
+    let digits := "0123456789abcdef";
+    var out := "\"";
+    var chunk := 0u32;
+    loop i in 0u32..value.len() {
+        let b := (value.byte_at(i) ?? 0u8) as u32;
+        if b < 32 || b == 34 || b == 92 {
+            let prefix := value.slice(chunk, i) ?? "";
+            out.push_str(prefix.borrow());
+            if b == 34 { out.push_str("\\\""); } else if b == 92 { out.push_str("\\\\"); } else {
+                out.push_str("\\u00");
+                let hi := digits.slice(b / 16, b / 16 + 1) ?? "";
+                let lo := digits.slice(b % 16, b % 16 + 1) ?? "";
+                out.push_str(hi.borrow());
+                out.push_str(lo.borrow());
+            }
+            chunk = i + 1;
+        }
+    }
+    let tail := value.slice(chunk, value.len()) ?? "";
+    out.push_str(tail.borrow());
+    out.push_str("\"");
+    out
+}
+
+test fn quote_round_trips_controls_and_unicode() {
+    let nul := char::from_u32(0) ?? 'x';
+    let original := "温度{nul}🙂\"\\";
+    let encoded := quote(original.borrow());
+    let decoded := quoted_string(encoded.borrow(), 0);
+    assert(match decoded {
+        Some(pair) => text::equal(pair.0.borrow(), original.borrow()),
+        None => false,
+    });
+    assert(quoted_string("\"\\u0000\"", 0).is_some());
+    assert(quoted_string("\"\\uD800x\"", 0).is_none());
+}

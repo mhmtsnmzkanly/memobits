@@ -1,5 +1,9 @@
 # Sensor reading parser
 
+The [portable decimal scanner](../../../crates/memobits-core/portable/src/text.mb)
+accepts leading zeros and reports the offset of the first overflowing digit.
+This application maps its errors into the existing reading error codes.
+
 Parse a bounded batch of UTF-8 sensor records such as `温度=12` and
 `pressure=18`. Each nonempty label is followed by `=` and one or more
 ASCII decimal digits. LF and CRLF end records, and the final record may

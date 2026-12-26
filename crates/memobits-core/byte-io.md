@@ -50,3 +50,26 @@ A successful read returns `Some(value)` and a successful write returns
 true. Both advance by the full width. Insufficient remaining bytes give
 `None` or false and preserve the cursor and every byte, even when more
 storage exists outside the view.
+
+## Embedded bytes
+
+`EmbeddedByteView::all(bytes)` selects an entire immutable embedded resource.
+`EmbeddedByteView::new(bytes, start, end)` checks a half-open range and
+returns an optional view. `view.slice(start, end)` uses relative offsets.
+`view.get(bytes, index)` returns an optional byte. Supply the same resource
+when using a view. Operations also check the supplied resource's length.
+
+`view.copy_to(bytes, destination.share(), offset)` copies into a fixed
+byte array. It returns false without modifying the array when the complete
+range does not fit. `view.matches(bytes, other.borrow(), offset)` compares the
+selected bytes with the range beginning at offset in a fixed byte array.
+Out-of-bounds ranges return false.
+
+## Fixed buffer transfers
+
+`view.copy_to(source.borrow(), destination.share(), offset)` copies the
+selected range from a fixed array into a separate fixed array. The operation
+returns false and leaves the destination unchanged if the range does not fit.
+`view.matches(source.borrow(), other.borrow(), offset)` compares the range
+with bytes starting at the given offset in another fixed array.
+An out-of-bounds range returns false.
