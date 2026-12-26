@@ -1278,9 +1278,8 @@ fn component_rejects_reference_imports_before_publication() {
     assert!(core.status.success(), "{core:?}");
 }
 
-#[cfg(feature = "wasmtime")]
 #[test]
-fn component_traps_on_unwritten_or_invalid_utf8_package_results() {
+fn package_engines_validate_string_descriptors_and_report_traps() {
     use memobits_package_abi::{
         FunctionSignature, PackageExport, PackageIdentity, PackageInterface, ValueType,
     };
@@ -1305,17 +1304,68 @@ fn component_traps_on_unwritten_or_invalid_utf8_package_results() {
         }],
     )
     .unwrap();
-    for body in ["", "local.get 0 i32.const 16 i32.store local.get 0 i32.const 1 i32.store offset=4 local.get 0 i32.const 0 i32.store offset=8"] {
-        let wasm=wat::parse_str(format!(r#"(module
+    let descriptor = |address| {
+        format!(
+            "local.get 0 i32.const {address} i32.store
+         local.get 0 i32.const 1 i32.store offset=4
+         local.get 0 i32.const 0 i32.store offset=8"
+        )
+    };
+    for (case, body, core_error) in [
+        ("unwritten", String::new(), None),
+        (
+            "invalid UTF-8",
+            descriptor(16),
+            Some("String package result is not valid UTF-8"),
+        ),
+        (
+            "out of bounds",
+            descriptor(65536),
+            Some("String package value exceeds its memory"),
+        ),
+        ("callee trap", "unreachable".into(), Some("unreachable")),
+    ] {
+        let wasm = wat::parse_str(format!(
+            r#"(module
             (memory (export "__memobits_package_memory_v1") 1 1)
             (data (i32.const 16) "\ff")
             (func (export "__memobits_package_reserve_v1") (param i32) (result i32) i32.const 128)
             (func (export "__memobits_package_release_v1") (param i32))
-            (func (export "text") (param i32) {body}))"#)).unwrap();
-        f.write("codec.wasm",interface.append_to_wasm(&wasm).unwrap());
-        let build=f.run(&["build","--output","app.wasm"]);
-        assert!(build.status.success(),"{build:?}");
-        let run=f.run(&["run","app.wasm"]);
-        assert!(!run.status.success() && String::from_utf8_lossy(&run.stderr).contains("RE007"),"{run:?}");
+            (func (export "text") (param i32) {body}))"#
+        ))
+        .unwrap();
+        f.write("codec.wasm", interface.append_to_wasm(&wasm).unwrap());
+        let build = f.run(&["build", "--core", "--output", "app.wasm"]);
+        assert!(build.status.success(), "{case}: {build:?}");
+        for engine in [
+            "wasmi",
+            #[cfg(feature = "wasmtime")]
+            "wasmtime",
+        ] {
+            // This fixture reserves a fresh zero-filled cell. Core reads its
+            // three zeros as an empty String. The Component bridge guards
+            // against unwritten results separately.
+            let run = f.run(&["run", "--engine", engine, "app.wasm"]);
+            let Some(reason) = core_error else {
+                assert!(run.status.success(), "{engine} {case}: {run:?}");
+                assert_eq!(run.stdout, b"Result: i32(0)\n");
+                continue;
+            };
+            let error = String::from_utf8_lossy(&run.stderr);
+            assert!(
+                !run.status.success() && error.contains("RE007") && error.contains(reason),
+                "{engine} {case}: {run:?}"
+            );
+        }
+        #[cfg(feature = "wasmtime")]
+        {
+            let build = f.run(&["build", "--output", "component.wasm"]);
+            assert!(build.status.success(), "{case}: {build:?}");
+            let run = f.run(&["run", "component.wasm"]);
+            assert!(
+                !run.status.success() && String::from_utf8_lossy(&run.stderr).contains("RE007"),
+                "Component {case}: {run:?}"
+            );
+        }
     }
 }
