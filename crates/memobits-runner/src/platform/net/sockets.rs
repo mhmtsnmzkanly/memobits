@@ -15,7 +15,7 @@ enum Resource {
     Listener(TcpListener, i32, Option<String>),
     Udp(UdpSocket),
     Http(TcpStream, Vec<u8>, Option<String>),
-    Ws(WebSocket<TcpStream>),
+    Ws(Box<WebSocket<TcpStream>>),
 }
 pub(super) struct Sockets {
     policy: Value,
@@ -211,7 +211,7 @@ impl Sockets {
                         let socket =
                             tungstenite::accept_with_config(stream, Some(config)).map_err(|_| 3)?;
                         socket.get_ref().set_nonblocking(true).map_err(io_status)?;
-                        Resource::Ws(socket)
+                        Resource::Ws(Box::new(socket))
                     } else {
                         stream.set_nonblocking(true).map_err(io_status)?;
                         if op == 1221 {
@@ -413,7 +413,7 @@ impl Sockets {
                         tungstenite::client::client_with_config(url.as_str(), stream, Some(config))
                             .map_err(|_| 3)?;
                     socket.get_ref().set_nonblocking(true).map_err(io_status)?;
-                    self.resources.insert(id, Resource::Ws(socket));
+                    self.resources.insert(id, Resource::Ws(Box::new(socket)));
                     self.clients.insert(id);
                     self.next = self.next.max(id.checked_add(1).ok_or(4)?);
                     event.kind = 30;

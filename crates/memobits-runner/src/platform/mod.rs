@@ -8,7 +8,7 @@ use memobits_host::custom::{Kind, Registry, Value};
 use memobits_runtime::{Host, RunOptions};
 use serde_json::Value as Json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     io::Read,
     path::Path,
     sync::{
@@ -333,6 +333,20 @@ impl Broker {
         }
     }
 }
+fn fair_event(
+    next: &mut usize,
+    mut poll: impl FnMut(usize) -> Result<Option<Event>, String>,
+) -> Result<Option<Event>, String> {
+    for offset in 0..3 {
+        let source = (*next + offset) % 3;
+        if let Some(event) = poll(source)? {
+            *next = (source + 1) % 3;
+            return Ok(Some(event));
+        }
+    }
+    Ok(None)
+}
+
 fn positive_limit(
     value: &Json,
     name: &str,
@@ -356,11 +370,11 @@ pub fn run(
     engine: crate::Engine,
     options: &RunOptions,
 ) -> Result<i32, String> {
-    let policy_bytes = std::fs::File::open(policy_path)
+    let mut policy_bytes = Vec::new();
+    std::fs::File::open(policy_path)
         .map_err(|e| e.to_string())?
         .take((LIMIT + 1) as u64)
-        .bytes()
-        .collect::<Result<Vec<_>, _>>()
+        .read_to_end(&mut policy_bytes)
         .map_err(|e| e.to_string())?;
     if policy_bytes.len() > LIMIT {
         return Err("policy exceeds size limit".into());
@@ -427,6 +441,8 @@ pub fn run(
         ..Host::default()
     };
     let mut turns = 0usize;
+    let mut next_source = 0usize;
+    let mut socket_events = VecDeque::new();
     let after = |value: i32| -> Result<bool, String> {
         turns += 1;
         if turns > max_turns {
@@ -457,25 +473,32 @@ pub fn run(
         if broker.stopped || stop == Some(i64::from(value)) {
             return Ok(false);
         }
+        if turns >= max_turns {
+            return Err("turn budget exceeded".into());
+        }
         let deadline = Instant::now() + Duration::from_millis(idle);
         let event = loop {
-            if let Some(event) = broker.timers.due() {
-                break event;
+            if Instant::now() >= deadline {
+                return Err("platform session idle timeout".into());
             }
-            if let Ok(event) = rx.try_recv() {
-                break event;
-            }
-            let polled = broker.network.poll();
-            if polled.len() > queue {
-                return Err("platform event queue exceeded".into());
-            }
-            if !polled.is_empty() {
-                for event in polled {
-                    if tx.try_send(event).is_err() {
-                        return Err("platform event queue exceeded".into());
+            let ready = fair_event(&mut next_source, |source| {
+                Ok(match source {
+                    0 => broker.timers.due(),
+                    1 => rx.try_recv().ok(),
+                    _ => {
+                        if socket_events.is_empty() {
+                            let polled = broker.network.poll();
+                            if polled.len() > queue {
+                                return Err("platform event queue exceeded".into());
+                            }
+                            socket_events.extend(polled);
+                        }
+                        socket_events.pop_front()
                     }
-                }
-                continue;
+                })
+            })?;
+            if let Some(event) = ready {
+                break event;
             }
             let until = broker
                 .timers
@@ -484,9 +507,12 @@ pub fn run(
                 .min(deadline)
                 .min(Instant::now() + Duration::from_millis(10));
             match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(event) => break event,
-                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
-                _ => return Err("platform session idle timeout".into()),
+                Ok(event) => {
+                    next_source = 2;
+                    break event;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err("platform event queue closed".into()),
             }
         };
         wire.lock().map_err(|_| "wire poisoned")?.current = Some(event);
@@ -587,6 +613,27 @@ pub fn command(args: Vec<std::ffi::OsString>) -> Result<(i32, bool), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ready_sources_rotate_fairly() {
+        let mut next = 0;
+        for expected in [0, 1, 2, 0, 1, 2] {
+            let event = fair_event(&mut next, |source| {
+                let mut event = Event::result(source as i32, 0);
+                event.x = source as i32;
+                Ok(Some(event))
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(event.x, expected);
+        }
+        let event = fair_event(&mut next, |source| {
+            Ok((source == 1).then(|| Event::result(1, 0)))
+        })
+        .unwrap();
+        assert!(event.is_some());
+        assert_eq!(next, 2);
+    }
 
     #[test]
     fn policy_limits_reject_invalid_values() {

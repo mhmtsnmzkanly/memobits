@@ -40,34 +40,24 @@ impl Storage {
                 .ok_or("invalid storage key")?;
             out.keys.insert(k as i32);
         }
-        let path = s["path"]
-            .as_str()
-            .ok_or("native storage requires explicit path")?;
-        let db = Connection::open(path).map_err(|e| e.to_string())?;
-        db.busy_timeout(std::time::Duration::from_millis(100))
-            .map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS mb_values(namespace TEXT NOT NULL,key INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(namespace,key));").map_err(|e|e.to_string())?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS mb_chunks(namespace TEXT NOT NULL,key INTEGER NOT NULL,chunk INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(namespace,key,chunk));").map_err(|e|e.to_string())?;
-        let max_bytes = s["maxBytes"].as_u64().unwrap_or(64 * 1048576);
+        let max_bytes = match s.get("maxBytes") {
+            None => 64 * 1048576,
+            Some(value) => value.as_u64().ok_or("invalid storage maxBytes")?,
+        };
         if !(1048576..=1073741824).contains(&max_bytes) {
             return Err("storage maxBytes must be 1 MiB through 1 GiB".into());
         }
-        let page_size: u64 = db
-            .query_row("PRAGMA page_size", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        let pages = max_bytes / page_size;
-        let actual: u64 = db
-            .query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if actual > pages {
-            return Err("existing database exceeds storage quota".into());
+        if !out.statements.is_null() && !out.statements.is_object() {
+            return Err("storage statements must be an object".into());
         }
-        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 1048576);
-        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_SQL_LENGTH, 65536);
-        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 128);
         if let Some(statements) = out.statements.as_object() {
             for (id, definition) in statements {
-                if id.parse::<i32>().ok().filter(|id| *id > 0).is_none() {
+                if id
+                    .parse::<i32>()
+                    .ok()
+                    .filter(|n| *n > 0 && n.to_string() == *id)
+                    .is_none()
+                {
                     return Err("statement IDs must be positive integers".into());
                 }
                 let sql = definition["sql"].as_str().ok_or("statement SQL required")?;
@@ -82,6 +72,27 @@ impl Storage {
                 }
             }
         }
+        let path = s["path"]
+            .as_str()
+            .ok_or("native storage requires explicit path")?;
+        let db = Connection::open(path).map_err(|e| e.to_string())?;
+        db.busy_timeout(std::time::Duration::from_millis(100))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS mb_values(namespace TEXT NOT NULL,key INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(namespace,key));").map_err(|e|e.to_string())?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS mb_chunks(namespace TEXT NOT NULL,key INTEGER NOT NULL,chunk INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(namespace,key,chunk));").map_err(|e|e.to_string())?;
+        let page_size: u64 = db
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let pages = max_bytes / page_size;
+        let actual: u64 = db
+            .query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if actual > pages {
+            return Err("existing database exceeds storage quota".into());
+        }
+        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 1048576);
+        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_SQL_LENGTH, 65536);
+        db.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 128);
         out.db = Some(db);
         Ok(out)
     }
@@ -352,6 +363,25 @@ mod tests {
         s.dispatch(op, [1, key, mode, 0, 0, 0], data.to_vec(), true, &tx)
             .map(|e| e.unwrap())
     }
+    #[test]
+    fn invalid_policy_does_not_create_database() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("invalid.sqlite");
+        for bad in [
+            serde_json::json!(null),
+            serde_json::json!("1048576"),
+            serde_json::json!(-1),
+            serde_json::json!(1.5),
+        ] {
+            let policy = serde_json::json!({"grants":["storage"],"storage":{"path":path,"namespace":"test","keys":[],"maxBytes":bad}});
+            assert!(Storage::new(&policy).is_err());
+            assert!(!path.exists());
+        }
+        let policy = serde_json::json!({"grants":["storage"],"storage":{"path":path,"namespace":"test","keys":[],"statements":{"01":{"sql":"SELECT 1","mode":"read"}}}});
+        assert!(Storage::new(&policy).is_err());
+        assert!(!path.exists());
+    }
+
     #[test]
     fn persistent_kv_chunks_permissions_and_namespace() {
         let file = tempfile::NamedTempFile::new().unwrap();

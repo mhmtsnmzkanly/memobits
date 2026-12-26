@@ -39,16 +39,27 @@ a directory created by the operator and an explicit SQLite database path.
 children of the granted directory, and symlinks cannot be opened as files.
 The host limits chunks to 64 KiB, open files to 16, and total transfers to
 1 GiB per session. Directory grants should contain only data intended for the
-guest. System temporary files are anonymous and removed when closed. On Unix,
-file locks are advisory.
+guest. Named directory grants require Unix atomic no-follow support and are
+rejected on other platforms. System temporary files are anonymous and removed
+when closed. File locks are advisory where supported.
 
 The `process` grant additionally requires `commands`, a map from numeric IDs
 to objects with an absolute `path`, fixed `args` array and optional
-`timeoutMs`. The environment is cleared. Guests cannot select executable
-paths or arguments. Process execution requires Unix. Termination sends SIGTERM
+`timeoutMs` and `cwd`. The working directory defaults to the resolved
+program's parent. Executable paths and working directories must be absolute,
+owned by root or the host user, and have no group or other write permission
+on any ancestor. Writable directory grants and the storage directory cannot
+overlap the working directory or executable installation tree. For programs
+in bin, sbin or libexec, the installation tree is their parent directory's
+parent. The environment is cleared and the configured path is preserved as
+argv[0]. Guests cannot select executable paths or arguments. Process execution
+requires Unix. Termination sends SIGTERM
 and the timeout or session cleanup kills and reaps the direct child. Commands
 are trusted programs with the host user's OS privileges. They can create
-descendants or access other resources, so grant only programs you trust.
+descendants or access other resources, so grant only programs and runtime
+dependencies you trust. Ownership and mode checks cover the resolved paths
+and their ancestors. The operator must keep the installation and its runtime
+dependencies immutable to untrusted users.
 
 HTTP uses the `network` grant, an `endpoints` map, an exact `origins` array,
 and optional `httpMethods` keyed by endpoint ID. GET is the default method.

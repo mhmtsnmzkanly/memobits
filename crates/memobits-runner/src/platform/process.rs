@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
@@ -15,6 +15,9 @@ use std::{
 };
 struct Program {
     path: PathBuf,
+    #[cfg(unix)]
+    argv0: PathBuf,
+    cwd: PathBuf,
     args: Vec<String>,
     timeout: Duration,
 }
@@ -37,6 +40,38 @@ pub(super) struct Processes {
     programs: BTreeMap<i32, Program>,
     running: BTreeMap<i32, Running>,
 }
+/// Resolve and inspect every ancestor before a trusted command is admitted.
+/// Ownership by root or the host user and no group/other write access keep the
+/// tree outside the guest's writable capabilities.
+#[cfg(unix)]
+fn trusted_path(path: &Path, directory: bool) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
+    if !path.is_absolute() {
+        return Err("trusted paths must be absolute".into());
+    }
+    let resolved = path.canonicalize().map_err(|e| e.to_string())?;
+    let metadata = resolved.metadata().map_err(|e| e.to_string())?;
+    if (directory && !metadata.is_dir()) || (!directory && !metadata.is_file()) {
+        return Err("trusted path has the wrong type".into());
+    }
+    // SAFETY: geteuid has no arguments and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    for entry in resolved.ancestors() {
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        if (meta.uid() != 0 && meta.uid() != uid) || meta.mode() & 0o022 != 0 {
+            return Err(format!("untrusted writable path: {}", entry.display()));
+        }
+    }
+    Ok(resolved)
+}
+#[cfg(not(unix))]
+fn trusted_path(_: &Path, _: bool) -> Result<PathBuf, String> {
+    Err("process grants require Unix".into())
+}
+fn overlaps(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
 impl Processes {
     pub(super) fn new(policy: &Value) -> Result<Self, String> {
         #[cfg(not(unix))]
@@ -50,6 +85,27 @@ impl Processes {
             programs: BTreeMap::new(),
             running: BTreeMap::new(),
         };
+        let mut writable = Vec::new();
+        if let Some(dirs) = policy["dirs"].as_object() {
+            for dir in dirs
+                .values()
+                .filter(|d| d["write"] == true || d["delete"] == true)
+            {
+                let path = PathBuf::from(dir["path"].as_str().ok_or("directory path required")?);
+                writable.push(path.canonicalize().map_err(|e| e.to_string())?);
+            }
+        }
+        if let Some(path) = policy["storage"]["path"].as_str() {
+            let path = Path::new(path);
+            if let Some(parent) = path.parent() {
+                let parent = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                writable.push(parent.canonicalize().map_err(|e| e.to_string())?);
+            }
+        }
         if let Some(programs) = policy["commands"].as_object() {
             if programs.len() > 32 {
                 return Err("too many command grants".into());
@@ -60,13 +116,32 @@ impl Processes {
                     .ok()
                     .filter(|n| *n > 0 && n.to_string() == *key)
                     .ok_or("invalid command ID")?;
-                let path = PathBuf::from(v["path"].as_str().ok_or("command path required")?);
-                if !path.is_absolute() {
-                    return Err("command path must be absolute".into());
-                }
-                let path = path.canonicalize().map_err(|e| e.to_string())?;
-                if !path.is_file() {
-                    return Err("command must be a regular file".into());
+                let argv0 = PathBuf::from(v["path"].as_str().ok_or("command path required")?);
+                let path = trusted_path(&argv0, false)?;
+                let default_cwd = path.parent().ok_or("command parent required")?;
+                let cwd = match v.get("cwd") {
+                    Some(value) => trusted_path(
+                        Path::new(value.as_str().ok_or("invalid command cwd")?),
+                        true,
+                    )?,
+                    None => trusted_path(default_cwd, true)?,
+                };
+                let parent = path.parent().ok_or("command parent required")?;
+                // Standard executable directories may load adjacent libraries
+                // and resources from the same installation tree.
+                let tree = if parent
+                    .file_name()
+                    .is_some_and(|n| n == "bin" || n == "sbin" || n == "libexec")
+                {
+                    parent.parent().unwrap_or(parent)
+                } else {
+                    parent
+                };
+                if writable
+                    .iter()
+                    .any(|dir| overlaps(dir, &cwd) || overlaps(dir, tree))
+                {
+                    return Err("command or cwd overlaps a writable capability".into());
                 }
                 let args = v["args"]
                     .as_array()
@@ -81,7 +156,10 @@ impl Processes {
                 if args.len() > 64 || args.iter().map(String::len).sum::<usize>() > 32768 {
                     return Err("command arguments too large".into());
                 }
-                let ms = v["timeoutMs"].as_u64().unwrap_or(30000);
+                let ms = match v.get("timeoutMs") {
+                    None => 30000,
+                    Some(value) => value.as_u64().ok_or("invalid process timeout")?,
+                };
                 if !(1..=300000).contains(&ms) {
                     return Err("invalid process timeout".into());
                 }
@@ -89,6 +167,9 @@ impl Processes {
                     key,
                     Program {
                         path,
+                        #[cfg(unix)]
+                        argv0,
+                        cwd,
                         args,
                         timeout: Duration::from_millis(ms),
                     },
@@ -117,8 +198,15 @@ impl Processes {
                     return Err(4);
                 }
                 let p = self.programs.get(&key).ok_or(1)?;
-                let mut child = Command::new(&p.path)
+                let mut command = Command::new(&p.path);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::CommandExt;
+                    command.arg0(&p.argv0);
+                }
+                let mut child = command
                     .args(&p.args)
+                    .current_dir(&p.cwd)
                     .env_clear()
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -370,6 +458,60 @@ fn reader<R: Read + Send + Pipe + 'static>(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn invalid_timeout_and_writable_overlap_are_rejected() {
+        for timeout in [json!(null), json!("30000"), json!(-1), json!(1.5)] {
+            let policy =
+                json!({"commands":{"1":{"path":"/bin/cat","args":[],"timeoutMs":timeout}}});
+            assert!(Processes::new(&policy).is_err());
+        }
+        let parent = std::fs::canonicalize("/bin/cat")
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+        let policy = json!({"commands":{"1":{"path":"/bin/cat","args":[]}},
+            "dirs":{"1":{"path":parent,"write":true}}});
+        assert!(Processes::new(&policy).is_err());
+    }
+
+    #[test]
+    fn configured_argv0_and_working_directory_are_preserved() {
+        let mut p=Processes::new(&json!({"commands":{"1":{"path":"/bin/sh","args":["-c","printf %s \"$0\""],"cwd":"/"}}})).unwrap();
+        let (tx, rx) = mpsc::sync_channel(32);
+        p.dispatch(1100, [1, 1, 0, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        let mut data = Vec::new();
+        loop {
+            let event = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            if event.kind == 160 {
+                data.extend(event.data);
+            }
+            if event.kind == 162 {
+                assert_eq!(event.status, 0);
+                break;
+            }
+        }
+        assert_eq!(data, b"/bin/sh");
+        let mut cwd =
+            Processes::new(&json!({"commands":{"1":{"path":"/bin/pwd","args":[],"cwd":"/"}}}))
+                .unwrap();
+        cwd.dispatch(1100, [2, 1, 0, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        let mut data = Vec::new();
+        loop {
+            let event = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            if event.kind == 160 {
+                data.extend(event.data);
+            }
+            if event.kind == 162 {
+                assert_eq!(event.status, 0);
+                break;
+            }
+        }
+        assert_eq!(data, b"/\n");
+    }
+
     #[test]
     fn fixed_command_io_and_shutdown() {
         let mut p = Processes::new(
