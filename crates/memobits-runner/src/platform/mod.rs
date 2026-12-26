@@ -368,7 +368,7 @@ pub fn run(
         .ok_or("platform requires a Memobits artifact header")?;
     if header.host != "cli"
         || header.kind != memobits_package_abi::artifact::Kind::Application
-        || header.entry.as_deref() != Some("main")
+        || header.entry.as_deref() != Some("main::main")
         || header.required != ["custom"]
         || !header.optional.is_empty()
         || !header.dependencies.is_empty()
