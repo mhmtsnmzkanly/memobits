@@ -34,14 +34,7 @@ pub fn send(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, text: borro
 
 pub fn event(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) {
     custom::wire_begin(op, a, b, c, d, e, f, custom::wire_mode());
-    var i := 0;
-    let size := len();
-    loop if i < size {
-        var count := size - i;
-        if count > 3 { count = 3; }
-        custom::wire_push(custom::wire_word(i), count);
-        i = i + count;
-    }
+    custom::wire_forward(0, len());
     custom::wire_finish();
 }
 

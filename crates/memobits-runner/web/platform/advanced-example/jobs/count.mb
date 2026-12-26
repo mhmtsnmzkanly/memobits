@@ -1,0 +1,4 @@
+use wire;
+
+// A command-free job returns the input's UTF-8 byte count.
+fn main() -> i32 { wire::len() }

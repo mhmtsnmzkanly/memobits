@@ -5,7 +5,7 @@ self.onmessage = async ({ data }) => {
     try {
         if (data?.type === "init" && !transport && !busy) {
             busy = true;
-            transport = await createTransport(data.bytes, data.descriptor);
+            transport = await createTransport(data.bytes, data.descriptor, data.limits);
             busy = false;
             self.postMessage({ type: "ready" });
         } else if (data?.type === "step" && transport && !busy) {

@@ -1,0 +1,56 @@
+use wire;
+use ui;
+use graphics;
+use advanced;
+
+fn main() -> i32 {
+    if wire::kind() == 0 {
+        ui::text(20, 0, "Select a device test");
+        ui::button(1, 0, "Location");
+        ui::button(2, 0, "Gamepad");
+        ui::button(3, 0, "Open serial");
+        ui::button(4, 0, "Open USB");
+        ui::button(5, 0, "Open Bluetooth");
+        ui::button(6, 0, "Share screen");
+        ui::button(7, 0, "Read serial");
+        ui::button(8, 0, "Read USB");
+        ui::button(9, 0, "Read Bluetooth");
+        ui::button(10, 0, "Close serial");
+        ui::button(11, 0, "Close USB");
+        ui::button(12, 0, "Close Bluetooth");
+        ui::button(13, 0, "Stop screen");
+        graphics::canvas(30, 0, 160, 90);
+        var i := 1;
+        loop if i <= 13 {
+            ui::on_click(i);
+            i = i + 1;
+        }
+    }
+    if wire::kind() == 10 {
+        let id := wire::id();
+        if id == 1 { advanced::location(101); }
+        if id == 2 { advanced::gamepad(102, 0); }
+        if id == 3 { advanced::open_device(103, 1, 101); }
+        if id == 4 { advanced::open_device(104, 2, 102); }
+        if id == 5 { advanced::open_device(105, 3, 103); }
+        if id == 6 { advanced::screen(106, 104); }
+        if id == 7 { advanced::read_device(107, 101, 64); }
+        if id == 8 { advanced::read_device(108, 102, 64); }
+        if id == 9 { advanced::read_bluetooth(109, 103); }
+        if id == 10 { advanced::close_device(110, 101); }
+        if id == 11 { advanced::close_device(111, 102); }
+        if id == 12 { advanced::close_device(112, 103); }
+        if id == 13 { advanced::close_screen(104); }
+    }
+    if wire::kind() == 2 {
+        if wire::status() == 0 {
+            if wire::id() == 106 { advanced::draw_screen(104, 30); }
+            match wire::event_text() {
+                Ok(value) => { ui::update(20, value.borrow()); }
+                Err(_) => { ui::update(20, "Invalid result"); }
+            }
+        } else { ui::update(20, "Device operation failed or denied"); }
+    }
+    if wire::kind() == 3 { ui::update(20, "Command rejected"); }
+    0
+}

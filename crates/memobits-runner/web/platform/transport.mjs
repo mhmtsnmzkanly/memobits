@@ -13,6 +13,7 @@ const wireSignatures = {
     wire_len: [0, 1],
     wire_byte: [1, 1],
     wire_word: [1, 1],
+    wire_forward: [2, 0],
     wire_mode: [0, 1],
 };
 export const MAX_BYTES = 1024 * 1024;
@@ -118,7 +119,7 @@ function inspectAbi(bytes) {
         throw Error("invalid main signature");
 }
 
-export function inspectV2(bytes, descriptor) {
+export function inspectV2(bytes, descriptor, limits = {}) {
     if (
         !descriptor ||
         !Array.isArray(descriptor.required) ||
@@ -130,7 +131,7 @@ export function inspectV2(bytes, descriptor) {
     )
         throw Error("invalid web descriptor");
     if (bytes.byteLength > 4 * 1024 * 1024) throw Error("module budget exceeded");
-    inspectMemory(bytes, 256);
+    inspectMemory(bytes, budget(limits.memoryPages, 256, 1024));
     inspectAbi(bytes);
 }
 
@@ -146,8 +147,14 @@ export function validEvent(e) {
     );
 }
 
-export async function createTransport(bytes, descriptor) {
-    inspectV2(bytes, descriptor);
+export function budget(value, fallback, ceiling) {
+    if (value === undefined) return fallback;
+    if (!Number.isSafeInteger(value) || value < 1 || value > ceiling) throw RangeError("invalid budget");
+    return value;
+}
+export async function createTransport(bytes, descriptor, limits = {}) {
+    inspectV2(bytes, descriptor, limits);
+    const turnBytes = budget(limits.turnBytes, MAX_TURN_BYTES, 4 * MAX_TURN_BYTES);
     let input = new Uint8Array(),
         mode = 0,
         pending = null,
@@ -174,7 +181,7 @@ export async function createTransport(bytes, descriptor) {
                 word >= 256 ** count
             )
                 throw Error("invalid word");
-            if (total + count > MAX_TURN_BYTES) throw Error("turn byte budget exceeded");
+            if (total + count > turnBytes) throw Error("turn byte budget exceeded");
             const needed = pending.size + count;
             if (needed > pending.data.length) {
                 const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
@@ -182,6 +189,21 @@ export async function createTransport(bytes, descriptor) {
                 pending.data = grown;
             }
             for (let i = 0; i < count; i++) pending.data[pending.size++] = (word >>> (8 * i)) & 255;
+            total += count;
+        },
+        wire_forward(offset, count) {
+            if (!active || !pending || pending.mode !== mode || !int(offset) || !int(count) ||
+                offset < 0 || count < 0 || offset > input.length || count > input.length - offset)
+                throw Error("invalid forward");
+            if (total + count > turnBytes) throw Error("turn byte budget exceeded");
+            const needed = pending.size + count;
+            if (needed > pending.data.length) {
+                const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
+                grown.set(pending.data);
+                pending.data = grown;
+            }
+            pending.data.set(input.subarray(offset, offset + count), pending.size);
+            pending.size = needed;
             total += count;
         },
         wire_finish() {

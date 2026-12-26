@@ -14,7 +14,7 @@ import zlib
 
 HERE = Path(__file__).resolve().parent
 ROOT = next(p for p in HERE.parents if (p / "Cargo.toml").is_file() and (p / "crates").is_dir())
-RUNTIME = ["broker.mjs", "gpu.mjs", "graphics.mjs", "services.mjs", "system.mjs", "ui.mjs",
+RUNTIME = ["audio.mjs", "jobs.mjs", "job-worker.mjs", "advanced.mjs", "broker.mjs", "gpu.mjs", "graphics.mjs", "services.mjs", "system.mjs", "ui.mjs",
            "session.mjs", "transport.mjs", "worker.mjs", "boot.mjs"]
 
 
@@ -72,6 +72,23 @@ def main():
         for name in ("host.mjs", "isolated-limits.mjs"):
             shutil.copyfile(HERE.parent / name, dist / name)
         shutil.copyfile(HERE / "index.html", dist / "index.html")
+        jobs = policy.get("jobs", {})
+        if not isinstance(jobs, dict) or len(jobs) > 16:
+            raise ValueError("invalid jobs")
+        for key, source in jobs.items():
+            if not re.fullmatch(r"[1-9][0-9]{0,5}", key) or not isinstance(source, str) or not re.fullmatch(r"[A-Za-z0-9_-]+\.mb", source):
+                raise ValueError("invalid job source")
+            jobfile = project / "jobs" / source
+            if jobfile.is_symlink() or (project / "jobs").is_symlink() or not jobfile.is_file():
+                raise ValueError("missing job source")
+            jobproject = stage / ("job-src-" + key)
+            (jobproject / "src").mkdir(parents=True)
+            shutil.copyfile(jobfile, jobproject / "src" / "main.mb")
+            (jobproject / "policy.json").write_text('{"grants":[]}')
+            jobdist = stage / ("job-dist-" + key)
+            subprocess.run([os.sys.executable, str(HERE / "build.py"), str(jobproject), str(jobdist)], check=True)
+            shutil.copyfile(jobdist / "app.wasm", dist / ("job-" + key + ".wasm"))
+            shutil.copyfile(jobdist / "app.web.json", dist / ("job-" + key + ".web.json"))
         (dist / "policy.json").write_text(json.dumps(policy, ensure_ascii=False))
         public = project / "public"
         if public.is_symlink():
@@ -104,6 +121,19 @@ def main():
             for name in names:
                 digest.update(name.encode()); digest.update(hashlib.sha256((dist / name).read_bytes()).digest())
             script = template.replace("/* FILES */ []", json.dumps(names)).replace("/* VERSION */ " + chr(34) * 2, json.dumps(digest.hexdigest()))
+            background = policy.get("background", {})
+            if not isinstance(background, dict) or len(background) > 16:
+                raise ValueError("invalid background routes")
+            for key, route in background.items():
+                if not re.fullmatch(r"[1-9][0-9]{0,5}", key) or not isinstance(route, str) or not re.fullmatch(r"\./[A-Za-z0-9_-]+\.txt", route):
+                    raise ValueError("background routes must be local text files")
+            push = policy.get("push")
+            if push is not None and (not isinstance(push, dict) or
+                not isinstance(push.get("id"), int) or not 1 <= push["id"] <= 999999 or
+                not isinstance(push.get("title"), str) or not 1 <= len(push["title"]) <= 80):
+                raise ValueError("invalid push policy")
+            script = script.replace("/* PUSH */ null", json.dumps(push))
+            script = script.replace("/* BACKGROUND */ {}", json.dumps(background))
             (dist / "offline.js").write_text(script)
         output.parent.mkdir(parents=True, exist_ok=True)
         if output.exists():
