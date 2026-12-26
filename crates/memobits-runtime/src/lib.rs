@@ -1101,321 +1101,290 @@ fn string_package_bridge(
                     }
                 };
 
-            for &index in &string_parameters {
-                let source = match parameters.get(index) {
-                    Some(Val::I32(pointer)) => *pointer as u32,
-                    _ => {
-                        return Err(WasmiError::new(
-                            "String package argument is not an i32 pointer",
-                        ));
-                    }
-                };
-                let copied = copy_string_into_package(
-                    &mut caller,
-                    caller_memory,
-                    source,
-                    memory,
-                    reserve,
-                    release,
-                    caller_release,
-                );
-                let (descriptor, data_block, cell_block) = match copied {
-                    Ok(copied) => copied,
-                    Err(error) => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(error);
-                    }
-                };
-                target_parameters[index] = Val::I32(descriptor as i32);
-                transfer.string(data_block, cell_block);
-            }
-
-            for (index, list_type) in &list_parameters {
-                let source = match parameters.get(*index) {
-                    Some(Val::I32(pointer)) => *pointer as u32,
-                    _ => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(WasmiError::new(
-                            "List package argument is not an i32 pointer",
-                        ));
-                    }
-                };
-                let block = match reserve_package(
-                    &mut caller,
-                    reserve,
-                    12,
-                    "callee List argument descriptor",
-                ) {
-                    Ok(block) => block,
-                    Err(error) => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(error);
-                    }
-                };
-                let descriptor = match block.checked_add(8) {
-                    Some(descriptor) => descriptor,
-                    None => {
-                        release_package(&mut caller, release, block)?;
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(WasmiError::new("List descriptor address overflow"));
-                    }
-                };
-                let copied = {
-                    let mut access = WasmiPackageAccess {
-                        caller: &mut caller,
-                    };
-                    memobits_package_abi::copy_owned_value_with_aggregates(
-                        &mut access,
-                        caller_memory,
-                        source,
-                        memory,
-                        reserve,
-                        release,
-                        descriptor,
-                        list_type,
-                        &package_types,
-                        &package_enums,
-                    )
-                    .map_err(|error| format!("callee argument copy: {error}"))
-                };
-                if let Err(error) = copied {
-                    release_package(&mut caller, release, block)?;
-                    transfer.rollback(|action| release_value(&mut caller, action))?;
-                    return Err(WasmiError::new(error));
-                }
-                {
-                    let mut access = WasmiPackageAccess {
-                        caller: &mut caller,
-                    };
-                    memobits_package_abi::release_owned_value_with_aggregates(
-                        &mut access,
-                        caller_memory,
-                        source,
-                        caller_release,
-                        list_type,
-                        &package_types,
-                        &package_enums,
-                    )
-                    .map_err(WasmiError::new)?;
-                }
-                target_parameters[*index] = Val::I32(descriptor as i32);
-                transfer.input(descriptor, block, list_type.clone(), true);
-            }
-
-            for (index, record_type) in &record_parameters {
-                let size = memobits_package_abi::value_storage_size(
-                    record_type,
-                    &package_types,
-                    &package_enums,
-                )
-                .map_err(WasmiError::new)?;
-                let source = match parameters.get(*index) {
-                    Some(Val::I32(pointer)) => *pointer as u32,
-                    _ => {
-                        return Err(WasmiError::new(
-                            "record package argument is not an i32 pointer",
-                        ));
-                    }
-                };
-                let block =
-                    match reserve_package(&mut caller, reserve, size, "callee record argument") {
-                        Ok(block) => block,
-                        Err(error) => {
-                            transfer.rollback(|action| release_value(&mut caller, action))?;
-                            return Err(error);
+            // Every preparation error rolls back the complete copies recorded so far.
+            let prepared = (|| {
+                for &index in &string_parameters {
+                    let source = match parameters.get(index) {
+                        Some(Val::I32(pointer)) => *pointer as u32,
+                        _ => {
+                            return Err(WasmiError::new(
+                                "String package argument is not an i32 pointer",
+                            ));
                         }
                     };
-                let pointer = block
-                    .checked_add(8)
-                    .ok_or_else(|| WasmiError::new("record address overflow"))?;
-                let copied = {
-                    let mut access = WasmiPackageAccess {
-                        caller: &mut caller,
-                    };
-                    memobits_package_abi::copy_owned_value_with_aggregates(
-                        &mut access,
+                    let descriptor = copy_string_into_package(
+                        &mut caller,
                         caller_memory,
                         source,
                         memory,
                         reserve,
                         release,
-                        pointer,
-                        record_type,
-                        &package_types,
-                        &package_enums,
-                    )
-                    .map_err(|error| format!("callee argument copy: {error}"))
-                };
-                if let Err(error) = copied {
-                    release_package(&mut caller, release, block)?;
-                    transfer.rollback(|action| release_value(&mut caller, action))?;
-                    return Err(WasmiError::new(error));
-                }
-                {
-                    let mut access = WasmiPackageAccess {
-                        caller: &mut caller,
-                    };
-                    memobits_package_abi::release_owned_value_with_aggregates(
-                        &mut access,
-                        caller_memory,
-                        source,
                         caller_release,
+                        &mut transfer,
+                    )?;
+                    target_parameters[index] = Val::I32(descriptor as i32);
+                }
+
+                for (index, list_type) in &list_parameters {
+                    let source = match parameters.get(*index) {
+                        Some(Val::I32(pointer)) => *pointer as u32,
+                        _ => {
+                            return Err(WasmiError::new(
+                                "List package argument is not an i32 pointer",
+                            ));
+                        }
+                    };
+                    let (block, descriptor) = reserve_cell(
+                        &mut caller,
+                        memory,
+                        reserve,
+                        12,
+                        "callee List argument descriptor",
+                    )?;
+                    let copied = {
+                        let mut access = WasmiPackageAccess {
+                            caller: &mut caller,
+                        };
+                        memobits_package_abi::copy_owned_value_with_aggregates(
+                            &mut access,
+                            caller_memory,
+                            source,
+                            memory,
+                            reserve,
+                            release,
+                            descriptor,
+                            list_type,
+                            &package_types,
+                            &package_enums,
+                        )
+                        .map_err(|error| format!("callee argument copy: {error}"))
+                    };
+                    if let Err(error) = copied {
+                        release_package(&mut caller, release, block)?;
+                        return Err(WasmiError::new(error));
+                    }
+                    transfer.input(descriptor, block, list_type.clone(), true);
+                    {
+                        let mut access = WasmiPackageAccess {
+                            caller: &mut caller,
+                        };
+                        memobits_package_abi::release_owned_value_with_aggregates(
+                            &mut access,
+                            caller_memory,
+                            source,
+                            caller_release,
+                            list_type,
+                            &package_types,
+                            &package_enums,
+                        )
+                        .map_err(WasmiError::new)?;
+                    }
+                    target_parameters[*index] = Val::I32(descriptor as i32);
+                }
+
+                for (index, record_type) in &record_parameters {
+                    let size = memobits_package_abi::value_storage_size(
                         record_type,
                         &package_types,
                         &package_enums,
                     )
                     .map_err(WasmiError::new)?;
-                }
-                target_parameters[*index] = Val::I32(pointer as i32);
-                transfer.input(pointer, block, record_type.clone(), true);
-            }
-
-            for (index, reference_type) in &reference_parameters {
-                let source = match parameters.get(*index) {
-                    Some(Val::I32(pointer)) => *pointer as u32,
-                    _ => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(WasmiError::new(
-                            "borrowed package argument is not an i32 pointer",
-                        ));
-                    }
-                };
-                let size = memobits_package_abi::value_storage_size(
-                    reference_type,
-                    &package_types,
-                    &package_enums,
-                )
-                .map_err(WasmiError::new)?;
-                let block = match reserve_package(
-                    &mut caller,
-                    reserve,
-                    size,
-                    "callee reference argument",
-                ) {
-                    Ok(block) => block,
-                    Err(error) => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(error);
-                    }
-                };
-                let pointer = block
-                    .checked_add(8)
-                    .ok_or_else(|| WasmiError::new("borrowed package argument address overflow"))?;
-                let copied = {
-                    let mut access = WasmiPackageAccess {
-                        caller: &mut caller,
+                    let source = match parameters.get(*index) {
+                        Some(Val::I32(pointer)) => *pointer as u32,
+                        _ => {
+                            return Err(WasmiError::new(
+                                "record package argument is not an i32 pointer",
+                            ));
+                        }
                     };
-                    memobits_package_abi::copy_value_with_aggregates(
-                        &mut access,
-                        caller_memory,
-                        source,
-                        memory,
-                        reserve,
-                        release,
-                        pointer,
+                    let (block, pointer) =
+                        reserve_cell(&mut caller, memory, reserve, size, "callee record argument")?;
+                    let copied = {
+                        let mut access = WasmiPackageAccess {
+                            caller: &mut caller,
+                        };
+                        memobits_package_abi::copy_owned_value_with_aggregates(
+                            &mut access,
+                            caller_memory,
+                            source,
+                            memory,
+                            reserve,
+                            release,
+                            pointer,
+                            record_type,
+                            &package_types,
+                            &package_enums,
+                        )
+                        .map_err(|error| format!("callee argument copy: {error}"))
+                    };
+                    if let Err(error) = copied {
+                        release_package(&mut caller, release, block)?;
+                        return Err(WasmiError::new(error));
+                    }
+                    transfer.input(pointer, block, record_type.clone(), true);
+                    {
+                        let mut access = WasmiPackageAccess {
+                            caller: &mut caller,
+                        };
+                        memobits_package_abi::release_owned_value_with_aggregates(
+                            &mut access,
+                            caller_memory,
+                            source,
+                            caller_release,
+                            record_type,
+                            &package_types,
+                            &package_enums,
+                        )
+                        .map_err(WasmiError::new)?;
+                    }
+                    target_parameters[*index] = Val::I32(pointer as i32);
+                }
+
+                for (index, reference_type) in &reference_parameters {
+                    let source = match parameters.get(*index) {
+                        Some(Val::I32(pointer)) => *pointer as u32,
+                        _ => {
+                            return Err(WasmiError::new(
+                                "borrowed package argument is not an i32 pointer",
+                            ));
+                        }
+                    };
+                    let size = memobits_package_abi::value_storage_size(
                         reference_type,
                         &package_types,
                         &package_enums,
                     )
-                    .map_err(|error| format!("callee argument copy: {error}"))
-                };
-                if let Err(error) = copied {
-                    release_package(&mut caller, release, block)?;
-                    transfer.rollback(|action| release_value(&mut caller, action))?;
-                    return Err(WasmiError::new(error));
-                }
-                target_parameters[*index] = Val::I32(pointer as i32);
-                transfer.input(pointer, block, reference_type.clone(), false);
-            }
-
-            let result_cell = if let Some(result_type) = owned_result.as_ref() {
-                let output = match parameters.get(parameter_count) {
-                    Some(Val::I32(pointer)) => *pointer as u32,
-                    _ => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(WasmiError::new(
-                            "owned aggregate package result is missing its output cell",
-                        ));
-                    }
-                };
-                let result_size = memobits_package_abi::value_storage_size(
-                    result_type,
-                    &package_types,
-                    &package_enums,
-                )
-                .map_err(WasmiError::new)?;
-                let block = match reserve_package(
-                    &mut caller,
-                    reserve,
-                    result_size,
-                    "callee result storage",
-                ) {
-                    Ok(block) => block,
-                    Err(error) => {
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(error);
-                    }
-                };
-                let descriptor = match block.checked_add(8) {
-                    Some(descriptor) => descriptor,
-                    None => {
+                    .map_err(WasmiError::new)?;
+                    let (block, pointer) = reserve_cell(
+                        &mut caller,
+                        memory,
+                        reserve,
+                        size,
+                        "callee reference argument",
+                    )?;
+                    let copied = {
+                        let mut access = WasmiPackageAccess {
+                            caller: &mut caller,
+                        };
+                        memobits_package_abi::copy_value_with_aggregates(
+                            &mut access,
+                            caller_memory,
+                            source,
+                            memory,
+                            reserve,
+                            release,
+                            pointer,
+                            reference_type,
+                            &package_types,
+                            &package_enums,
+                        )
+                        .map_err(|error| format!("callee argument copy: {error}"))
+                    };
+                    if let Err(error) = copied {
                         release_package(&mut caller, release, block)?;
-                        transfer.rollback(|action| release_value(&mut caller, action))?;
-                        return Err(WasmiError::new("owned aggregate result address overflow"));
+                        return Err(WasmiError::new(error));
                     }
-                };
-                target_parameters[parameter_count] = Val::I32(descriptor as i32);
-                let borrowed_view = if transfer::needs_view(result_type) {
-                    let caller_view = match parameters.get(parameter_count + 1) {
+                    target_parameters[*index] = Val::I32(pointer as i32);
+                    transfer.input(pointer, block, reference_type.clone(), false);
+                }
+
+                let result_cell = if let Some(result_type) = owned_result.as_ref() {
+                    let output = match parameters.get(parameter_count) {
                         Some(Val::I32(pointer)) => *pointer as u32,
                         _ => {
-                            release_package(&mut caller, release, block)?;
-                            transfer.rollback(|action| release_value(&mut caller, action))?;
                             return Err(WasmiError::new(
-                                "borrowed String result is missing its view output cell",
+                                "owned aggregate package result is missing its output cell",
                             ));
                         }
                     };
-                    let view_size = result_type
-                        .borrowed_string_array()
-                        .map(|(_, _, length)| length.saturating_mul(12))
-                        .unwrap_or(12);
-                    let view_block = match reserve_package(
+                    let result_size = memobits_package_abi::value_storage_size(
+                        result_type,
+                        &package_types,
+                        &package_enums,
+                    )
+                    .map_err(WasmiError::new)?;
+                    let view = if let Some(index) = transfer::view_source(result_type) {
+                        let Some(Val::I32(caller_view)) = parameters.get(parameter_count + 1)
+                        else {
+                            return Err(WasmiError::new(
+                                "borrowed String result is missing its view output cell",
+                            ));
+                        };
+                        let Some(Val::I32(caller_source)) = parameters.get(index) else {
+                            return Err(WasmiError::new(
+                                "borrowed String result source is not an i32 descriptor",
+                            ));
+                        };
+                        let Some(Val::I32(callee_source)) = target_parameters.get(index) else {
+                            return Err(WasmiError::new(
+                                "callee borrowed String source is not an i32 descriptor",
+                            ));
+                        };
+                        let length = result_type
+                            .borrowed_string_array()
+                            .map_or(1, |(_, _, length)| length);
+                        let size = length
+                            .checked_mul(12)
+                            .ok_or_else(|| WasmiError::new("borrowed String view size overflow"))?;
+                        Some((
+                            size,
+                            *caller_view as u32,
+                            *caller_source as u32,
+                            *callee_source as u32,
+                        ))
+                    } else {
+                        None
+                    };
+                    let (block, descriptor) = reserve_cell(
                         &mut caller,
+                        memory,
                         reserve,
-                        view_size,
-                        "callee borrowed string view",
-                    ) {
-                        Ok(block) => block,
-                        Err(error) => {
-                            release_package(&mut caller, release, block)?;
-                            transfer.rollback(|action| release_value(&mut caller, action))?;
-                            return Err(error);
-                        }
-                    };
-                    let view_descriptor = match view_block.checked_add(8) {
-                        Some(pointer) => pointer,
-                        None => {
-                            release_package(&mut caller, release, view_block)?;
-                            release_package(&mut caller, release, block)?;
-                            return Err(WasmiError::new("borrowed String view address overflow"));
-                        }
-                    };
-                    target_parameters[parameter_count + 1] = Val::I32(view_descriptor as i32);
-                    Some((view_descriptor, view_block, caller_view))
+                        result_size,
+                        "callee result storage",
+                    )?;
+                    target_parameters[parameter_count] = Val::I32(descriptor as i32);
+                    let borrowed_view =
+                        if let Some((size, caller_view, caller_source, callee_source)) = view {
+                            let (view_block, view_descriptor) = match reserve_cell(
+                                &mut caller,
+                                memory,
+                                reserve,
+                                size,
+                                "callee borrowed string view",
+                            ) {
+                                Ok(cell) => cell,
+                                Err(error) => {
+                                    release_package(&mut caller, release, block)?;
+                                    return Err(error);
+                                }
+                            };
+                            target_parameters[parameter_count + 1] =
+                                Val::I32(view_descriptor as i32);
+                            Some(transfer::View {
+                                view_descriptor,
+                                view_block,
+                                caller_view,
+                                caller_source,
+                                callee_source,
+                            })
+                        } else {
+                            None
+                        };
+                    Some((
+                        descriptor,
+                        block,
+                        output,
+                        result_type.clone(),
+                        borrowed_view,
+                    ))
                 } else {
                     None
                 };
-                Some((
-                    descriptor,
-                    block,
-                    output,
-                    result_type.clone(),
-                    borrowed_view,
-                ))
-            } else {
-                None
-            };
+
+                Ok(result_cell)
+            })();
+            let (mut transfer, result_cell) =
+                transfer.prepared(prepared, |action| release_value(&mut caller, action))?;
 
             let call_result = target.call(&mut caller, &target_parameters, results);
             transfer.after_call(
@@ -1424,7 +1393,7 @@ fn string_package_bridge(
                     .as_ref()
                     .map(|(_, block, _, _, view)| transfer::ResultCell {
                         block: *block,
-                        view: view.as_ref().map(|(_, block, _)| *block),
+                        view: view.as_ref().map(|view| view.view_block),
                     }),
                 |action| release_value(&mut caller, action),
             )?;
@@ -1443,30 +1412,19 @@ fn string_package_bridge(
                         output,
                     )?,
                     ValueType::BorrowedStringOptionRecord {
-                        source_parameter,
+                        source_parameter: _,
                         depth,
                         ref module,
                         ref name,
                         ref field_path,
                     } => {
-                        let (view_descriptor, view_block, caller_view) =
-                            borrowed_view.expect("borrowed record result has a view cell");
-                        let caller_source = match parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "borrowed String result source is not an i32 descriptor",
-                                ))
-                            }
-                        };
-                        let callee_source = match target_parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "callee borrowed String source is not an i32 descriptor",
-                                ))
-                            }
-                        };
+                        let transfer::View {
+                            view_descriptor,
+                            view_block,
+                            caller_view,
+                            caller_source,
+                            callee_source,
+                        } = borrowed_view.expect("borrowed record result has a view cell");
                         let copied = {
                             let mut access = WasmiPackageAccess {
                                 caller: &mut caller,
@@ -1520,31 +1478,20 @@ fn string_package_bridge(
                         )?;
                     }
                     ValueType::BorrowedStringOptionEnum {
-                        source_parameter,
+                        source_parameter: _,
                         depth,
                         ref module,
                         ref name,
                         variant_index,
                         field_index,
                     } => {
-                        let (view_descriptor, view_block, caller_view) =
-                            borrowed_view.expect("borrowed enum result has a view cell");
-                        let caller_source = match parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "borrowed String result source is not an i32 descriptor",
-                                ))
-                            }
-                        };
-                        let callee_source = match target_parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "callee borrowed String source is not an i32 descriptor",
-                                ))
-                            }
-                        };
+                        let transfer::View {
+                            view_descriptor,
+                            view_block,
+                            caller_view,
+                            caller_source,
+                            callee_source,
+                        } = borrowed_view.expect("borrowed enum result has a view cell");
                         let copied = {
                             let mut access = WasmiPackageAccess {
                                 caller: &mut caller,
@@ -1599,28 +1546,17 @@ fn string_package_bridge(
                         )?;
                     }
                     ValueType::BorrowedStringOptionArray {
-                        source_parameter,
+                        source_parameter: _,
                         depth,
                         length,
                     } => {
-                        let (view_descriptor, view_block, caller_view) =
-                            borrowed_view.expect("borrowed array result has a view cell");
-                        let caller_source = match parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "borrowed String result source is not an i32 descriptor",
-                                ))
-                            }
-                        };
-                        let callee_source = match target_parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "callee borrowed String source is not an i32 descriptor",
-                                ))
-                            }
-                        };
+                        let transfer::View {
+                            view_descriptor,
+                            view_block,
+                            caller_view,
+                            caller_source,
+                            callee_source,
+                        } = borrowed_view.expect("borrowed array result has a view cell");
                         let rehomed = {
                             let mut access = WasmiPackageAccess {
                                 caller: &mut caller,
@@ -1675,25 +1611,14 @@ fn string_package_bridge(
                         )?;
                     }
                     ty if ty.borrowed_string_option().is_some() => {
-                        let (source_parameter, depth) = ty.borrowed_string_option().unwrap();
-                        let (view_descriptor, view_block, caller_view) =
-                            borrowed_view.expect("borrowed option has a view cell");
-                        let caller_source = match parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "borrowed String result source is not an i32 descriptor",
-                                ));
-                            }
-                        };
-                        let callee_source = match target_parameters.get(source_parameter as usize) {
-                            Some(Val::I32(pointer)) => *pointer as u32,
-                            _ => {
-                                return Err(WasmiError::new(
-                                    "callee borrowed String source is not an i32 descriptor",
-                                ));
-                            }
-                        };
+                        let (_, depth) = ty.borrowed_string_option().unwrap();
+                        let transfer::View {
+                            view_descriptor,
+                            view_block,
+                            caller_view,
+                            caller_source,
+                            callee_source,
+                        } = borrowed_view.expect("borrowed option has a view cell");
                         let rehome = {
                             let mut access = WasmiPackageAccess {
                                 caller: &mut caller,

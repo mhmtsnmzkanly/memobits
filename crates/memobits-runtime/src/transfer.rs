@@ -23,11 +23,21 @@ pub(super) struct ResultCell {
     pub view: Option<u32>,
 }
 
-pub(super) fn needs_view(ty: &ValueType) -> bool {
-    ty.borrowed_string_option().is_some()
-        || ty.borrowed_string_record().is_some()
-        || ty.borrowed_string_array().is_some()
-        || ty.borrowed_string_enum().is_some()
+pub(super) struct View {
+    pub view_descriptor: u32,
+    pub view_block: u32,
+    pub caller_view: u32,
+    pub caller_source: u32,
+    pub callee_source: u32,
+}
+
+pub(super) fn view_source(ty: &ValueType) -> Option<usize> {
+    ty.borrowed_string_option()
+        .map(|v| v.0)
+        .or_else(|| ty.borrowed_string_record().map(|v| v.0))
+        .or_else(|| ty.borrowed_string_array().map(|v| v.0))
+        .or_else(|| ty.borrowed_string_enum().map(|v| v.0))
+        .map(|source| source as usize)
 }
 
 impl Transfer {
@@ -51,12 +61,23 @@ impl Transfer {
         });
     }
 
+    pub fn prepared<T, E>(
+        self,
+        result: Result<T, E>,
+        release: impl FnMut(Release<'_>) -> Result<(), E>,
+    ) -> Result<(Self, T), E> {
+        match result {
+            Ok(value) => Ok((self, value)),
+            Err(error) => {
+                self.rollback(release)?;
+                Err(error)
+            }
+        }
+    }
+
     // Before entry even the inputs intended for transfer are still ours.
     // A malformed nested descriptor must not prevent releasing its outer block.
-    pub fn rollback<E>(
-        self,
-        mut release: impl FnMut(Release<'_>) -> Result<(), E>,
-    ) -> Result<(), E> {
+    fn rollback<E>(self, mut release: impl FnMut(Release<'_>) -> Result<(), E>) -> Result<(), E> {
         for input in self.inputs {
             if input.ty.is_owned_aggregate() {
                 let _ = release(Release::Contents(input.descriptor, &input.ty));
@@ -199,8 +220,33 @@ mod tests {
     }
 
     #[test]
+    fn preparation_error_reclaims_current_copy_and_prior_inputs_once() {
+        for (failures, expected, order) in [
+            (&[][..], 99, &[13, 5, 14, 6, 2, 1, 4, 3][..]),
+            (&[14, 6], 6, &[13, 5, 14, 6]),
+        ] {
+            let mut trace = Vec::new();
+            let result = pending().prepared(Err::<(), _>(99), |a| record(&mut trace, failures, a));
+            assert_eq!(result.err(), Some(expected));
+            assert_eq!(trace, order);
+        }
+    }
+
+    #[test]
+    fn preparation_success_keeps_inputs_pending_for_entry() {
+        let mut trace = Vec::new();
+        let (transfer, output) = pending()
+            .prepared(Ok(7), |a| record(&mut trace, &[], a))
+            .unwrap();
+        assert_eq!(output, 7);
+        assert!(trace.is_empty());
+        transfer.rollback(|a| record(&mut trace, &[], a)).unwrap();
+        assert_eq!(trace, [13, 5, 14, 6, 2, 1, 4, 3]);
+    }
+
+    #[test]
     fn ordinary_return_keeps_transferred_contents_and_drops_borrows() {
-        assert!(!needs_view(&ValueType::String));
+        assert_eq!(view_source(&ValueType::String), None);
         let mut trace = vec![];
         pending()
             .after_call(Ok(()), None, |a| record(&mut trace, &[], a))
@@ -210,9 +256,12 @@ mod tests {
 
     #[test]
     fn borrowed_result_keeps_inputs_until_rehome_then_releases_cells_first() {
-        assert!(needs_view(&ValueType::BorrowedStringOption {
-            source_parameter: 0
-        }));
+        assert_eq!(
+            view_source(&ValueType::BorrowedStringOption {
+                source_parameter: 4
+            }),
+            Some(4)
+        );
         let mut trace = vec![];
         let mut transfer = pending();
         transfer

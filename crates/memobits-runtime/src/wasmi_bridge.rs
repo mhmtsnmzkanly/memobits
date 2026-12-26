@@ -60,6 +60,38 @@ pub(super) fn validate_string_descriptor(
     Ok(())
 }
 
+pub(super) fn reserve_cell(
+    caller: &mut Caller<'_, ()>,
+    memory: Memory,
+    reserve: Func,
+    length: u32,
+    step: &str,
+) -> Result<(u32, u32), WasmiError> {
+    let block = reserve_package(caller, reserve, length, step)?;
+    // Reserve can grow memory. Only a checked block can enter cleanup.
+    let address =
+        memobits_package_abi::validate_reserved_block(block, length, memory.data_size(&*caller))
+            .map_err(|error| WasmiError::new(format!("{step}: {error}")))?;
+    Ok((block, address))
+}
+
+fn reserve_string_data(
+    caller: &mut Caller<'_, ()>,
+    memory: Memory,
+    reserve: Func,
+    length: u32,
+    step: &str,
+) -> Result<(u32, u32), WasmiError> {
+    let (block, address) = reserve_cell(caller, memory, reserve, length, step)?;
+    let mut capacity = [0; 4];
+    memory
+        .read(&*caller, block as usize, &mut capacity)
+        .map_err(|error| WasmiError::new(error.to_string()))?;
+    memobits_package_abi::validate_reserved_capacity(u32::from_le_bytes(capacity), length)
+        .map_err(|error| WasmiError::new(format!("{step}: {error}")))?;
+    Ok((block, address))
+}
+
 pub(super) fn reserve_package(
     caller: &mut Caller<'_, ()>,
     reserve: Func,
@@ -90,7 +122,8 @@ pub(super) fn copy_string_into_package(
     target_reserve: Func,
     target_release: Func,
     caller_release: Func,
-) -> Result<(u32, u32, u32), WasmiError> {
+    transfer: &mut transfer::Transfer,
+) -> Result<u32, WasmiError> {
     let descriptor = read_string_descriptor(caller, caller_memory, source_pointer)?;
     let result = (|| {
         memobits_package_abi::validate_package_utf8(
@@ -101,19 +134,13 @@ pub(super) fn copy_string_into_package(
             "String package argument is not valid UTF-8",
         )
         .map_err(WasmiError::new)?;
-        let data_block = reserve_package(
+        let (data_block, data_address) = reserve_string_data(
             caller,
+            target_memory,
             target_reserve,
             descriptor.length,
             "callee string argument",
         )?;
-        let data_address = match data_block.checked_add(8) {
-            Some(address) => address,
-            None => {
-                release_package(caller, target_release, data_block)?;
-                return Err(WasmiError::new("String argument address overflow"));
-            }
-        };
         if let Err(error) = memobits_package_abi::copy_package_bytes(
             &mut WasmiPackageAccess { caller },
             caller_memory,
@@ -125,8 +152,9 @@ pub(super) fn copy_string_into_package(
             release_package(caller, target_release, data_block)?;
             return Err(WasmiError::new(error));
         }
-        let cell_block = match reserve_package(
+        let (cell_block, cell) = match reserve_cell(
             caller,
+            target_memory,
             target_reserve,
             12,
             "callee string argument descriptor",
@@ -137,11 +165,6 @@ pub(super) fn copy_string_into_package(
                 return Err(error);
             }
         };
-        let Some(cell) = cell_block.checked_add(8) else {
-            release_package(caller, target_release, cell_block)?;
-            release_package(caller, target_release, data_block)?;
-            return Err(WasmiError::new("String descriptor address overflow"));
-        };
         let mut data_descriptor = [0u8; 12];
         data_descriptor[0..4].copy_from_slice(&data_address.to_le_bytes());
         data_descriptor[4..8].copy_from_slice(&descriptor.length.to_le_bytes());
@@ -151,7 +174,8 @@ pub(super) fn copy_string_into_package(
             release_package(caller, target_release, data_block)?;
             return Err(WasmiError::new(error.to_string()));
         }
-        Ok((cell, data_block, cell_block))
+        transfer.string(data_block, cell_block);
+        Ok(cell)
     })();
     if descriptor.allocation != 0 {
         release_package(caller, caller_release, descriptor.allocation)?;
@@ -186,19 +210,13 @@ pub(super) fn copy_string_result_to_caller(
             "String package result is not valid UTF-8",
         )
         .map_err(WasmiError::new)?;
-        let output_block = reserve_package(
+        let (output_block, output_address) = reserve_string_data(
             caller,
+            caller_memory,
             caller_reserve,
             descriptor.length,
             "caller string result",
         )?;
-        let output_address = match output_block.checked_add(8) {
-            Some(address) => address,
-            None => {
-                release_package(caller, caller_release, output_block)?;
-                return Err(WasmiError::new("String result address overflow"));
-            }
-        };
         if let Err(error) = memobits_package_abi::copy_package_bytes(
             &mut WasmiPackageAccess { caller },
             target_memory,
@@ -222,11 +240,13 @@ pub(super) fn copy_string_result_to_caller(
         }
         Ok(())
     })();
-    if descriptor.allocation != 0 {
-        release_package(caller, target_release, descriptor.allocation)?;
-    }
-    release_package(caller, target_release, descriptor_block)?;
-    result
+    let contents = if descriptor.allocation != 0 {
+        release_package(caller, target_release, descriptor.allocation)
+    } else {
+        Ok(())
+    };
+    let block = release_package(caller, target_release, descriptor_block);
+    contents.and(block).and(result)
 }
 
 pub(super) struct WasmiPackageAccess<'a, 'b> {
