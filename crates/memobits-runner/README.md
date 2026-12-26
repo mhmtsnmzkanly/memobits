@@ -39,6 +39,15 @@ The application prints `Recorded [42], returned Ok(i32(0))`.
    operation must be registered with its exact signature. A partial
    registry fails even for an optional request.
 
+## Event applications
+
+For a persistent Core session use
+`mb-runtime platform FILE.wasm --policy POLICY.json`. The
+[SDK and application suite](platform/README.md) show how to share request
+and completion logic with a browser. The runner owns the event queue,
+directory grants, network endpoints, command allowlist and database.
+The following HTTP adapters describe the separate `Launch` API.
+
 ## HTTP adapters
 
 Use `http::Destinations::default()`, then call

@@ -2,6 +2,11 @@
 // crates/memobits-runner/web/app. Their DOM, graphics, network and storage
 // behavior requires a browser host and cannot run through the CLI alone.
 // See docs/compiler/browser-applications.md for setup and limits.
+// For shared event logic see crates/memobits-runner/platform/inventory/src/main.mb.
+// Build mb, mb-runtime and web_descriptor, then run
+// python3 crates/memobits-runner/platform/verify.py from the repository root.
+// Only the separate platform command installs the native event registry.
+// Directory and subprocess services require Unix. Browser UI stays on the page.
 // The manifest requests optional console access. An empty write checks the
 // result without adding text to the test log. See topics/optional-console
 // for the same program run with and without --allow console.

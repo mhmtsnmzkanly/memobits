@@ -112,8 +112,12 @@ bash .github/scripts/cli-smoke.sh release light
 The light pair runs core Wasm with Wasmi. It cannot execute Components
 or use Wasmtime. The default pair also supports Wasmtime. Both enforce
 startup grants. Install both binaries from one build. Ship required
-dependencies and locators with the application. Neither configuration
-includes an HTTP transport or a browser runtime.
+dependencies and locators with the application. Both configurations include the
+[policy-based event host](agents/native-platform-host.md) for standalone Core
+modules, with scoped HTTP(S) in `platform`. Named directory grants and child
+processes in that host require Unix. Ordinary `run` does not install an HTTP
+provider. The [browser distribution](../crates/memobits-runner/web/platform/README.md)
+runs separately in a browser.
 
 Before distribution, run the [documented examples and Masterclass checks](compiler/verification.md#regression-corpus)
 on a clean checkout. Verify the installed commands outside the build tree.

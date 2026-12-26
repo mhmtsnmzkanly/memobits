@@ -452,8 +452,10 @@ failures keep their diagnostics and status 1.
 
 ### HTTP
 
-Only an [embedding application](../memobits-runner/README.md#http-adapters)
-can supply HTTP destinations and a transport. `--allow all` does not grant
+For `host::cli::http`, an [embedding application](../memobits-runner/README.md#http-adapters)
+supplies destinations and a transport. The separate
+[event host](../memobits-runner/platform/README.md) provides scoped HTTP(S)
+through custom wire imports with `mb platform FILE.wasm --policy POLICY.json`. `--allow all` does not grant
 network access. Use the in-memory router tests without a network connection.
 
 ```sh
@@ -463,7 +465,7 @@ mb test --project crates/memobits-cli/tests/fixtures/http_router/project.toml
 ### Embedded applications
 
 Use the [Rust SDK](../memobits-runner/README.md) to register `host::cli::custom`
-callbacks. The CLI can build these modules. Standalone execution always
+callbacks. The CLI can build these modules. The ordinary `mb run` command
 denies the optional custom service and rejects required custom access.
 
 ### Clocks and randomness

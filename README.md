@@ -81,6 +81,7 @@ and the tests that check their output.
 - [Compiler architecture](docs/compiler/architecture.md) and [Core](docs/compiler/core.md)
 - [Compiler research](docs/compiler/research.md) and [verification](docs/compiler/verification.md)
 - [Portable source algorithms, JSON and outcomes](crates/memobits-core/portable/README.md)
+- [Build native and browser event applications](crates/memobits-runner/platform/README.md) with portable CSV and inventory logic, a SQLite backend and a WebSocket client
 - [Build Web applications in Memobits](crates/memobits-runner/web/platform/README.md) with the offline notebook, [streaming and GPU examples](crates/memobits-runner/web/platform/README.md#choose-an-api) and [hardware checks](crates/memobits-runner/web/platform/hardware/README.md)
 - [Interactive browser application](docs/compiler/browser-applications.md) with typed UI, graphics, network and storage operations
 - [Embedded hosts](docs/compiler/embedded-hosts.md) and [Core capability review](docs/language/core-capability-review.md)

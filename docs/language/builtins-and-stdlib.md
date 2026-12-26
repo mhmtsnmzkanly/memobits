@@ -445,6 +445,14 @@ calls return a permission error when no registry was supplied. Check
 [reporter](../../examples/topics/optional-console/README.md) and the
 [Rust SDK](../../crates/memobits-runner/README.md).
 
+Use `mb platform` or `mb-runtime platform` with an explicit policy for
+[hosted event programs](../../crates/memobits-runner/platform/README.md).
+They use the custom scalar registry and preserve the Core instance across
+turns. Shared services include timer, HTTP, streaming and key/value operations.
+The [native SDK](../../crates/memobits-runner/platform/sdk/native.mb) also
+exposes named directory grants, fixed commands and bound SQLite statements.
+None of these operations changes `host::cli::http` or ordinary `run` grants.
+
 The [Web platform builder](../../crates/memobits-runner/web/platform/README.md) supplies the wire imports and SDK modules for browser projects. Browser [streaming](../../crates/memobits-runner/web/platform/services.md), [GPU](../../crates/memobits-runner/web/platform/gpu.md) and [capture](../../crates/memobits-runner/web/platform/graphics.md) depend on explicit grants. They are outside the Core prelude.
 
 The [browser example](../compiler/browser-applications.md) uses required custom imports to submit UI commands and asynchronous requests. Its adapter dispatches completion events through the existing entry on the same instance.

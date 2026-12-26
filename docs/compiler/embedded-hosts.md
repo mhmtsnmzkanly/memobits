@@ -112,6 +112,12 @@ new static resources nor this alias changes the artifact format.
 
 ## Host boundary
 
+The [event application suite](../../crates/memobits-runner/platform/README.md)
+compares a second shared subset on Wasmi, Wasmtime, a Chromium page and a
+persistent Worker. Run `python3 crates/memobits-runner/platform/verify.py`
+after building the CLI, runtime and descriptor tool. It hashes each shared
+binary and compares storage and streaming results on loopback.
+
 For the generated shell and scoped interactive Worker see the [Web platform](../../crates/memobits-runner/web/platform/README.md). Its file access uses the browser picker and downloads. Large transfers use [bounded chunks](../../crates/memobits-runner/web/platform/services.md). [GPU programs](../../crates/memobits-runner/web/platform/gpu.md) require a suitable browser adapter and trusted policy.
 
 For a trusted, stateful UI and asynchronous services, see [browser applications](browser-applications.md). The table below covers the general-purpose adapters.

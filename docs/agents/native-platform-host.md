@@ -50,8 +50,8 @@ program's parent. Executable paths and working directories must be absolute,
 owned by root or the host user, and have no group or other write permission
 on any ancestor. Writable directory grants and the storage directory cannot
 overlap the working directory or executable installation tree. For programs
-in bin, sbin or libexec, the installation tree is their parent directory's
-parent. The environment is cleared and the configured path is preserved as
+in bin, sbin or libexec, the installation tree includes the enclosing directory unless
+that directory is the filesystem root. The environment is cleared and the configured path is preserved as
 argv[0]. Guests cannot select executable paths or arguments. Process execution
 requires Unix. Termination sends SIGTERM
 and the timeout or session cleanup kills and reaps the direct child. Commands
@@ -119,7 +119,11 @@ WebSockets. Each route specifies an address and permitted operations such as
 `tcp-connect`, `tcp-listen`, `http-listen` and `ws-listen`. Use port zero
 for an ephemeral listener and read the assigned port from the completion.
 These listeners bind only to loopback. A route may specify a single
-`corsOrigin` for HTTP responses. Socket resources must be closed explicitly
+`corsOrigin` for HTTP responses. A WebSocket listener accepts only clients without Origin unless
+`wsOrigin` names the required exact HTTP(S) origin. See the
+[network protocol](../../crates/memobits-runner/src/platform/net/PROTOCOL.md)
+and [SDK examples](../../crates/memobits-runner/platform/README.md).
+Socket resources must be closed explicitly
 or are released on session exit.
 
 The `storage` grant permits key operations only for the listed keys in its

@@ -1,6 +1,9 @@
 # Browser applications and asynchronous host calls
 
-This page describes the original `startWebApp` interface and its limits. For new projects, see the [Web platform](../../crates/memobits-runner/web/platform/README.md) with a generated shell, packed transfers and a persistent Worker with per-turn deadlines. The two import sets are distinct.
+This page describes the original `startWebApp` interface and its limits. For new projects, see the [Web platform](../../crates/memobits-runner/web/platform/README.md) with a generated shell, packed transfers and a persistent Worker with per-turn deadlines. The two import sets are distinct. The newer
+[portable application examples](../../crates/memobits-runner/platform/README.md)
+use the v2 wire imports with both the browser and the native `platform`
+command. The original adapter below remains browser-only.
 
 ## Where the boundary lives
 
