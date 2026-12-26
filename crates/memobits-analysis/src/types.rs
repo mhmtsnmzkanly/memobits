@@ -106,6 +106,28 @@ struct GenericFunctionTemplate {
     result: Option<Type>,
 }
 
+/// Qualified templates are shared across checkers. Module-local names shadow
+/// them exactly as they did in the installed function environment.
+#[derive(Clone, Default)]
+struct GenericFunctions {
+    qualified: Rc<HashMap<String, GenericFunctionTemplate>>,
+    local: Rc<HashMap<String, GenericFunctionTemplate>>,
+}
+
+impl GenericFunctions {
+    fn get(&self, name: &str) -> Option<&GenericFunctionTemplate> {
+        self.local.get(name).or_else(|| self.qualified.get(name))
+    }
+
+    fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    fn insert(&mut self, name: String, template: GenericFunctionTemplate) {
+        Rc::make_mut(&mut self.local).insert(name, template);
+    }
+}
+
 #[derive(Clone)]
 struct GenericSpecialization {
     template: GenericFunctionTemplate,
@@ -1216,17 +1238,17 @@ struct Checker {
     generic_types: HashMap<String, Ty>,
     generic_consts: HashMap<String, u32>,
     generic_evidence: Vec<GenericEvidence>,
-    generic_functions: HashMap<String, GenericFunctionTemplate>,
+    generic_functions: GenericFunctions,
     specialization_registry: Option<Rc<RefCell<SpecializationRegistry>>>,
     generic_path_targets: HashMap<usize, (FunctionId, Ty)>,
-    functions: HashMap<String, Ty>,
-    function_ids: HashMap<String, FunctionId>,
+    functions: Rc<HashMap<String, Ty>>,
+    function_ids: Rc<HashMap<String, FunctionId>>,
     facts: Option<FunctionFacts>,
-    qualified_overrides: BTreeMap<String, String>,
-    qualified_functions: HashMap<String, Ty>,
-    qualified_function_ids: HashMap<String, FunctionId>,
-    imports: HashMap<String, String>,
-    extension_candidates: Vec<ExtensionCandidate>,
+    qualified_overrides: Rc<BTreeMap<String, String>>,
+    qualified_functions: Rc<HashMap<String, Ty>>,
+    qualified_function_ids: Rc<HashMap<String, FunctionId>>,
+    imports: Rc<HashMap<String, String>>,
+    extension_candidates: Rc<Vec<ExtensionCandidate>>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Scopes of the functions that enclose the anonymous function being
     /// checked. A use of one of their names is a capture.
@@ -1342,7 +1364,7 @@ impl Checker {
             generic_types: substitution.clone(),
             generic_consts: const_substitution.clone(),
             generic_evidence: type_evidence.clone(),
-            imports: candidate.declaration_imports.clone(),
+            imports: Rc::new(candidate.declaration_imports.clone()),
             ..checker()
         };
         let mut specialized = candidate.clone();
@@ -2640,7 +2662,8 @@ impl Checker {
                                                 }
                                             }
                                             if let Some(Ty::Function(parameters, _, _, _)) =
-                                                self.functions.get_mut(&function_name)
+                                                Rc::make_mut(&mut self.functions)
+                                                    .get_mut(&function_name)
                                             {
                                                 if let Some(parameter) =
                                                     parameters.get_mut(position)
@@ -5808,13 +5831,12 @@ impl Checker {
         let (receiver, boxed) = peel_boxes(receiver);
         let available = self.extension_candidates.clone();
         let mut matching = Vec::new();
-        for candidate in available.into_iter().filter(|candidate| {
+        for candidate in available.iter().filter(|candidate| {
             candidate.interface.is_none() && candidate.methods.contains_key(name)
         }) {
             if candidate.target == receiver {
-                matching.push(candidate);
-            } else if let Some(candidate) =
-                self.specialize_inherent_candidate(&candidate, &receiver)
+                matching.push(candidate.clone());
+            } else if let Some(candidate) = self.specialize_inherent_candidate(candidate, &receiver)
             {
                 matching.push(candidate);
             }
@@ -10923,7 +10945,7 @@ fn extension_candidates_for(
             alloc: project.manifest.alloc(),
             module: declaration_module.clone(),
             table: Rc::clone(table),
-            imports: imports.clone(),
+            imports: Rc::new(imports.clone()),
             ..checker()
         };
         let target = if generic_target.is_some() {
@@ -11125,26 +11147,28 @@ fn check_standalone_once(
         generic_types: HashMap::new(),
         generic_consts: HashMap::new(),
         generic_evidence: Vec::new(),
-        generic_functions: HashMap::new(),
+        generic_functions: GenericFunctions::default(),
         specialization_registry: None,
         generic_path_targets: HashMap::new(),
-        functions: HashMap::new(),
-        function_ids: HashMap::new(),
+        functions: Rc::default(),
+        function_ids: Rc::default(),
         facts: None,
-        qualified_overrides: BTreeMap::new(),
-        qualified_functions: HashMap::new(),
-        qualified_function_ids: HashMap::new(),
+        qualified_overrides: Rc::default(),
+        qualified_functions: Rc::default(),
+        qualified_function_ids: Rc::default(),
         // A standalone file has no resolver; `use alloc::Box;` still enables `Box(..)`.
-        imports: module
-            .items
-            .iter()
-            .filter(|item| {
-                matches!(&item.kind, ItemKind::Use { path, alias: None, .. }
+        imports: Rc::new(
+            module
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(&item.kind, ItemKind::Use { path, alias: None, .. }
                     if path.as_slice() == ["alloc", "Box"])
-            })
-            .map(|_| ("Box".to_owned(), "alloc::Box".to_owned()))
-            .collect(),
-        extension_candidates: Vec::new(),
+                })
+                .map(|_| ("Box".to_owned(), "alloc::Box".to_owned()))
+                .collect(),
+        ),
+        extension_candidates: Rc::default(),
         scopes: Vec::new(),
         outer_scopes: Vec::new(),
         outer_boundary: 0,
@@ -11254,8 +11278,7 @@ fn check_standalone_once(
                         );
                     }
                 }
-                c.function_ids
-                    .insert(name.clone(), FunctionId(next_function));
+                Rc::make_mut(&mut c.function_ids).insert(name.clone(), FunctionId(next_function));
                 next_function += 1;
                 let params = parameters
                     .iter()
@@ -11271,7 +11294,7 @@ fn check_standalone_once(
                     })
                     .collect();
                 let result = result.as_ref().map(|t| c.type_path(t)).unwrap_or(UNIT);
-                if c.functions
+                if Rc::make_mut(&mut c.functions)
                     .insert(
                         name.clone(),
                         Ty::Function(
@@ -11478,6 +11501,40 @@ pub fn check_resolved_types(project: &Project, resolution: &Resolution) -> Vec<D
         .collect()
 }
 
+/// Immutable name and visibility context for one resolved module. Specializations
+/// use the declaration module's context, including its imports and extensions.
+#[derive(Clone)]
+struct ModuleEnvironment {
+    generic_functions: GenericFunctions,
+    functions: Rc<HashMap<String, Ty>>,
+    function_ids: Rc<HashMap<String, FunctionId>>,
+    qualified_overrides: Rc<BTreeMap<String, String>>,
+    imports: Rc<HashMap<String, String>>,
+    extension_candidates: Rc<Vec<ExtensionCandidate>>,
+}
+
+impl ModuleEnvironment {
+    fn from_checker(checker: &Checker) -> Self {
+        Self {
+            generic_functions: checker.generic_functions.clone(),
+            functions: Rc::clone(&checker.functions),
+            function_ids: Rc::clone(&checker.function_ids),
+            qualified_overrides: Rc::clone(&checker.qualified_overrides),
+            imports: Rc::clone(&checker.imports),
+            extension_candidates: Rc::clone(&checker.extension_candidates),
+        }
+    }
+
+    fn install(&self, checker: &mut Checker) {
+        checker.generic_functions = self.generic_functions.clone();
+        checker.functions = Rc::clone(&self.functions);
+        checker.function_ids = Rc::clone(&self.function_ids);
+        checker.qualified_overrides = Rc::clone(&self.qualified_overrides);
+        checker.imports = Rc::clone(&self.imports);
+        checker.extension_candidates = Rc::clone(&self.extension_candidates);
+    }
+}
+
 fn install_function_environment(
     checker: &mut Checker,
     module_name: &str,
@@ -11488,9 +11545,8 @@ fn install_function_environment(
     signatures: &HashMap<String, Ty>,
     ids: &HashMap<String, FunctionId>,
 ) {
-    checker
-        .qualified_overrides
-        .clone_from(&resolution.modules[module_name].qualified_overrides);
+    checker.qualified_overrides =
+        Rc::new(resolution.modules[module_name].qualified_overrides.clone());
     for item in &syntax.items {
         match &item.kind {
             // Test declarations are compiled separately and bind no value name.
@@ -11509,8 +11565,8 @@ fn install_function_environment(
                     }
                 }
                 if let Some(signature) = signatures.get(&key) {
-                    checker.functions.insert(name.clone(), signature.clone());
-                    checker.function_ids.insert(name.clone(), ids[&key]);
+                    Rc::make_mut(&mut checker.functions).insert(name.clone(), signature.clone());
+                    Rc::make_mut(&mut checker.function_ids).insert(name.clone(), ids[&key]);
                 }
             }
             ItemKind::Use { path, alias, .. } => {
@@ -11521,8 +11577,7 @@ fn install_function_environment(
                         .any(|candidate| candidate.name == path[0]);
                 if !module_only {
                     if let Some(local) = alias.as_ref().or(path.last()) {
-                        checker
-                            .imports
+                        Rc::make_mut(&mut checker.imports)
                             .insert(local.clone(), resolved_use_target(resolution, path));
                     }
                 }
@@ -11539,12 +11594,11 @@ fn install_function_environment(
         .get(module_name)
         .unwrap_or(&project.manifest.prelude)
     {
-        checker
-            .imports
+        Rc::make_mut(&mut checker.imports)
             .entry(alias.clone())
             .or_insert_with(|| path.clone());
     }
-    for (alias, path) in &checker.imports {
+    for (alias, path) in checker.imports.iter() {
         let key = path.strip_prefix("self::").unwrap_or(path);
         if let Some(template) = generic_templates.get(key) {
             checker
@@ -11552,9 +11606,9 @@ fn install_function_environment(
                 .insert(alias.clone(), template.clone());
         }
         if let Some(signature) = signatures.get(key) {
-            checker.functions.insert(alias.clone(), signature.clone());
+            Rc::make_mut(&mut checker.functions).insert(alias.clone(), signature.clone());
             if let Some(id) = ids.get(key) {
-                checker.function_ids.insert(alias.clone(), *id);
+                Rc::make_mut(&mut checker.function_ids).insert(alias.clone(), *id);
             }
         }
     }
@@ -11905,6 +11959,9 @@ fn check_resolved_mode_once(
             }
         }
     }
+    let generic_templates = Rc::new(generic_templates);
+    let signatures = Rc::new(signatures);
+    let ids = Rc::new(ids);
     let mut all_facts = Vec::with_capacity(next_id as usize);
     for (module_name, source) in &resolution.modules {
         let mut c = Checker {
@@ -11912,17 +11969,20 @@ fn check_resolved_mode_once(
             lowering,
             module: module_name.clone(),
             table: Rc::clone(&table),
-            generic_functions: generic_templates.clone(),
+            generic_functions: GenericFunctions {
+                qualified: Rc::clone(&generic_templates),
+                ..GenericFunctions::default()
+            },
             specialization_registry: Some(Rc::clone(&specialization_registry)),
-            extension_candidates: extension_candidates_for(
+            extension_candidates: Rc::new(extension_candidates_for(
                 module_name,
                 project,
                 resolution,
                 &table,
                 &extension_ids,
-            ),
-            qualified_functions: signatures.clone(),
-            qualified_function_ids: ids.clone(),
+            )),
+            qualified_functions: Rc::clone(&signatures),
+            qualified_function_ids: Rc::clone(&ids),
             ..checker()
         };
         install_function_environment(
@@ -12317,6 +12377,43 @@ fn check_resolved_mode_once(
         }
         diagnostics.extend(c.diagnostics);
     }
+    // Only retain contexts for modules that actually receive specialization
+    // requests. Build them with the same declaration imports and visibility
+    // used for ordinary module checking.
+    let mut environments: HashMap<String, ModuleEnvironment> = HashMap::new();
+    let build_environment = |module_name: &str, syntax: &Module| {
+        let mut c = Checker {
+            alloc: project.manifest.alloc(),
+            lowering,
+            module: module_name.to_owned(),
+            table: Rc::clone(&table),
+            generic_functions: GenericFunctions {
+                qualified: Rc::clone(&generic_templates),
+                ..GenericFunctions::default()
+            },
+            extension_candidates: Rc::new(extension_candidates_for(
+                module_name,
+                project,
+                resolution,
+                &table,
+                &extension_ids,
+            )),
+            qualified_functions: Rc::clone(&signatures),
+            qualified_function_ids: Rc::clone(&ids),
+            ..checker()
+        };
+        install_function_environment(
+            &mut c,
+            module_name,
+            syntax,
+            project,
+            resolution,
+            &generic_templates,
+            &signatures,
+            &ids,
+        );
+        ModuleEnvironment::from_checker(&c)
+    };
     let mut specialization_index = 0usize;
     let mut method_index = 0usize;
     let mut generic_limit_reported = false;
@@ -12384,29 +12481,15 @@ fn check_resolved_mode_once(
                 generic_types: request.substitution.clone(),
                 generic_consts: request.const_substitution.clone(),
                 generic_evidence: request.evidence.clone(),
-                generic_functions: generic_templates.clone(),
                 specialization_registry: Some(Rc::clone(&specialization_registry)),
-                extension_candidates: extension_candidates_for(
-                    &request.template.module,
-                    project,
-                    resolution,
-                    &table,
-                    &extension_ids,
-                ),
-                qualified_functions: signatures.clone(),
-                qualified_function_ids: ids.clone(),
+                qualified_functions: Rc::clone(&signatures),
+                qualified_function_ids: Rc::clone(&ids),
                 ..checker()
             };
-            install_function_environment(
-                &mut c,
-                &request.template.module,
-                &source.syntax,
-                project,
-                resolution,
-                &generic_templates,
-                &signatures,
-                &ids,
-            );
+            environments
+                .entry(request.template.module.clone())
+                .or_insert_with(|| build_environment(&request.template.module, &source.syntax))
+                .install(&mut c);
             let params = parameters
                 .iter()
                 .map(|parameter| FunctionParameter {
@@ -12574,29 +12657,15 @@ fn check_resolved_mode_once(
                 generic_types: request.substitution.clone(),
                 generic_consts: request.const_substitution.clone(),
                 generic_evidence: request.evidence.clone(),
-                generic_functions: generic_templates.clone(),
                 specialization_registry: Some(Rc::clone(&specialization_registry)),
-                extension_candidates: extension_candidates_for(
-                    &request.module,
-                    project,
-                    resolution,
-                    &table,
-                    &extension_ids,
-                ),
-                qualified_functions: signatures.clone(),
-                qualified_function_ids: ids.clone(),
+                qualified_functions: Rc::clone(&signatures),
+                qualified_function_ids: Rc::clone(&ids),
                 ..checker()
             };
-            install_function_environment(
-                &mut c,
-                &request.module,
-                &source.syntax,
-                project,
-                resolution,
-                &generic_templates,
-                &signatures,
-                &ids,
-            );
+            environments
+                .entry(request.module.clone())
+                .or_insert_with(|| build_environment(&request.module, &source.syntax))
+                .install(&mut c);
             let mut parameter_types = vec![FunctionParameter {
                 access: ir_access(method.receiver),
                 reassignable: false,
@@ -12719,17 +12788,17 @@ fn checker() -> Checker {
         generic_types: HashMap::new(),
         generic_consts: HashMap::new(),
         generic_evidence: Vec::new(),
-        generic_functions: HashMap::new(),
+        generic_functions: GenericFunctions::default(),
         specialization_registry: None,
         generic_path_targets: HashMap::new(),
-        functions: HashMap::new(),
-        function_ids: HashMap::new(),
+        functions: Rc::default(),
+        function_ids: Rc::default(),
         facts: None,
-        qualified_overrides: BTreeMap::new(),
-        qualified_functions: HashMap::new(),
-        qualified_function_ids: HashMap::new(),
-        imports: HashMap::new(),
-        extension_candidates: Vec::new(),
+        qualified_overrides: Rc::default(),
+        qualified_functions: Rc::default(),
+        qualified_function_ids: Rc::default(),
+        imports: Rc::default(),
+        extension_candidates: Rc::default(),
         scopes: Vec::new(),
         outer_scopes: Vec::new(),
         outer_boundary: 0,
@@ -12922,3 +12991,6 @@ fn table_owns_heap(table: &TypeTable, ty: &Ty, visited: &mut HashSet<u32>) -> bo
 
 #[cfg(test)]
 mod access_tests;
+
+#[cfg(test)]
+mod environment_tests;
