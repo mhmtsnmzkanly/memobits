@@ -407,7 +407,7 @@ impl Server {
             if !self.documents.contains_key(&key) {
                 continue;
             }
-            let tokens = memobits_syntax::lex(source.id, &source.text).tokens;
+            let (parsed, tokens) = memobits_syntax::parse_with_tokens(source.id, &source.text);
             let mut record = |id, span: Span, declaration, edit| {
                 if key == uri && span.start <= offset && offset < span.end {
                     selected = Some(id);
@@ -430,7 +430,7 @@ impl Server {
             }
             // The resolver indexes value/type uses. Import declarations are
             // separate occurrences, including members of grouped imports.
-            for item in memobits_syntax::parse(source.id, &source.text).module.items {
+            for item in parsed.module.items {
                 let ItemKind::Use { path, .. } = item.kind else {
                     continue;
                 };

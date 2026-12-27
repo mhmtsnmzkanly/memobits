@@ -31,13 +31,25 @@ pub fn parse(source: SourceId, text: &str) -> ParseResult {
     parse_with(source, text, true).0
 }
 
+/// Return the original lexer tokens alongside the rewritten module.
+/// Both have the same source identity, even after parser recovery.
+pub fn parse_with_tokens(source: SourceId, text: &str) -> (ParseResult, Vec<Token>) {
+    let (parsed, _, tokens) = parse_with(source, text, true);
+    (parsed, tokens)
+}
+
 /// The tree as written, without rewriting associated functions into module
 /// functions; the formatter needs the source layout.
 pub(crate) fn parse_surface(source: SourceId, text: &str) -> (ParseResult, Vec<usize>) {
-    parse_with(source, text, false)
+    let (parsed, coalescing, _) = parse_with(source, text, false);
+    (parsed, coalescing)
 }
 
-fn parse_with(source: SourceId, text: &str, rewrite: bool) -> (ParseResult, Vec<usize>) {
+fn parse_with(
+    source: SourceId,
+    text: &str,
+    rewrite: bool,
+) -> (ParseResult, Vec<usize>, Vec<Token>) {
     #[cfg(feature = "editor-timings")]
     let started = std::time::Instant::now();
     let result = parse_tokens(lex(source, text), rewrite, |_, _| {});
@@ -55,7 +67,7 @@ fn parse_tokens(
     lexed: crate::LexResult,
     rewrite: bool,
     mut event: impl FnMut(Span, Option<&Item>),
-) -> (ParseResult, Vec<usize>) {
+) -> (ParseResult, Vec<usize>, Vec<Token>) {
     let mut p = Parser {
         tokens: lexed.tokens,
         pos: 0,
@@ -141,6 +153,7 @@ fn parse_tokens(
             warnings: p.warnings,
         },
         p.coalescing,
+        p.tokens,
     )
 }
 pub(crate) struct Parser {

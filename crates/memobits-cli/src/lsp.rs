@@ -34,8 +34,7 @@ struct Document {
     version: Option<i64>,
     diagnostics: OnceLock<Vec<Value>>,
     locals: OnceLock<LocalIndex>,
-    syntax: OnceLock<memobits_syntax::ParseResult>,
-    tokens: OnceLock<Vec<memobits_syntax::Token>>,
+    syntax: OnceLock<(memobits_syntax::ParseResult, Vec<memobits_syntax::Token>)>,
 }
 
 impl Document {
@@ -46,18 +45,20 @@ impl Document {
             diagnostics: OnceLock::new(),
             locals: OnceLock::new(),
             syntax: OnceLock::new(),
-            tokens: OnceLock::new(),
         })
     }
 
-    fn parsed(&self) -> &memobits_syntax::ParseResult {
+    fn snapshot(&self) -> &(memobits_syntax::ParseResult, Vec<memobits_syntax::Token>) {
         self.syntax
-            .get_or_init(|| memobits_syntax::parse(SourceId(0), &self.text))
+            .get_or_init(|| memobits_syntax::parse_with_tokens(SourceId(0), &self.text))
+    }
+
+    fn parsed(&self) -> &memobits_syntax::ParseResult {
+        &self.snapshot().0
     }
 
     fn tokens(&self) -> &[memobits_syntax::Token] {
-        self.tokens
-            .get_or_init(|| memobits_syntax::lex(SourceId(0), &self.text).tokens)
+        &self.snapshot().1
     }
 }
 
@@ -652,7 +653,9 @@ impl Server {
         if self.open_documents.contains_key(uri) {
             if let Some(text) = params.get("text").and_then(Value::as_str) {
                 if let Some(document) = self.documents.get_mut(uri) {
-                    *document = Document::new(text.to_owned(), document.version);
+                    if text != document.text {
+                        *document = Document::new(text.to_owned(), document.version);
+                    }
                 }
             }
         }
@@ -944,11 +947,8 @@ impl Server {
             let (parsed, tokens) = if self.open_documents.contains_key(uri) {
                 (document.parsed(), document.tokens())
             } else {
-                transient = (
-                    memobits_syntax::parse(SourceId(0), &document.text),
-                    memobits_syntax::lex(SourceId(0), &document.text),
-                );
-                (&transient.0, transient.1.tokens.as_slice())
+                transient = memobits_syntax::parse_with_tokens(SourceId(0), &document.text);
+                (&transient.0, transient.1.as_slice())
             };
             for item in &parsed.module.items {
                 if canceled.is_some_and(|canceled| canceled.load(Ordering::Relaxed)) {
@@ -2206,6 +2206,8 @@ mod tests {
         let request = server.clone();
         let old = &request.documents[uri];
         assert!(!old.parsed().diagnostics.is_empty());
+        server.did_save(&json!({"textDocument":{"uri":uri},"text":"("}));
+        assert!(Arc::ptr_eq(old, &server.documents[uri]));
         assert!(std::ptr::eq(old.parsed(), server.documents[uri].parsed()));
         assert!(std::ptr::eq(old.tokens(), server.documents[uri].tokens()));
         let change = json!({

@@ -27,8 +27,10 @@ asynchronously and respond with JSON-RPC error `-32800` when canceled.
 ## Revision lifetime
 
 An in-flight request keeps the document revisions captured at dispatch.
-Each accepted change or save with replacement text creates a fresh revision,
-even if a save keeps the same client version. Requests can share an immutable
+Each accepted change or save with different text creates a fresh revision,
+even if a save keeps the same client version. An identical save reuses the
+revision. Parsing returns its original tokens in the same lexer pass, including
+syntax recovery. Requests can share an immutable
 parse, tokens and local symbol index within that revision. An edit to a
 tracked file without a preceding open also establishes an in-memory overlay
 until close.
