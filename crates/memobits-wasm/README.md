@@ -20,8 +20,11 @@ basic-block edges. The CLI applies additional gates when generating public
 application, library, package and Component boundaries; those supported shapes
 and limits are documented in the [Component contract](../../docs/language/component-model-contract.md)
 and [package dependency contract](../../docs/language/package-dependencies.md).
-The backend uses a dispatcher loop for control flow and stages edge arguments
-before copying block parameters. Integer arithmetic checks overflow, division
+A single block ending in a return or an unreachable trap emits directly.
+Functions with edges keep the dispatcher loop, including a one-block
+self-loop. The backend stages edge arguments before copying block parameters.
+Adjacent Wasm locals with equal types share one declaration group. Frame
+addresses at offset zero use the base directly. Integer arithmetic checks overflow, division
 by zero, and signed minimum divided by negative one. Floating operations use
 Wasm IEEE behavior. Invalid bool, Unit, and narrow integer parameters trap at
 function entry.

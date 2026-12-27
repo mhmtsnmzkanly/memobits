@@ -11,7 +11,8 @@ covers package transfer cleanup and Core and Component outcome shapes.
 rollback on failed Core package preparation. [Phase 6](compiler/refactor/phase-6.md)
 covers browser event snapshots, command buffers and Worker transfers.
 [Phase 7](compiler/refactor/phase-7.md) covers editor revisions, structural
-validation and function erasure. Shipped language rules are unchanged.
+validation and function erasure. [Phase 8](compiler/refactor/phase-8.md)
+covers List append and Wasm code generation. Shipped language rules are unchanged.
 
 ## Work list
 

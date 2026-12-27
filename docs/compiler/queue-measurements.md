@@ -1,5 +1,9 @@
 # Queue measurements
 
+[Phase 8](refactor/phase-8.md) remeasures all four implementations after
+List append and Wasm encoding changes, including a separate 20,000-item
+Core Queue workload with fixed and growable memory.
+
 The [segmented storage follow-up](segmented-storage.md) adds a fourth
 implementation to the current scripts. The tables below describe the original
 run before that prototype was added.

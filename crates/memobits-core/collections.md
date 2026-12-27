@@ -202,6 +202,14 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
 `shrink`. To handle allocation refusal, start with `new()` and check
 `try_reserve(n)`. The backing Lists are private.
 
+When a List already has allocated space for another element, the append
+helper reuses its data pointer and updates only the length in the descriptor.
+Growth retains the doubled request and exact-size fallback. It moves live
+elements before releasing the previous allocation. Failed growth leaves
+the descriptor intact. Empty zero-width slots retain their existing address
+convention.
+See the [storage measurements](../../docs/compiler/refactor/phase-8.md).
+
 - `Queue<T>` removes the oldest item and shifts remaining items. See [Queue measurements](../../docs/compiler/queue-measurements.md) for
   the cost of shifting and the storage decision. A refused
   `try_enqueue` returns the original value in `Some`.

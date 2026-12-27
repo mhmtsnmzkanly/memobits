@@ -9,8 +9,9 @@ analysis and lowering. [Phase 5](phase-5.md) covers package transfer cleanup
 and outcome enum classification. [Phase 5.1](phase-5-1.md) covers invalid
 allocator replies and pre-entry rollback. [Phase 6](phase-6.md) covers
 browser payload allocation and Worker transfer. [Phase 7](phase-7.md) covers
-editor revisions, validated IR and conditional function erasure. Item 8
-remains a proposal.
+editor revisions, validated IR and conditional function erasure. [Phase 8](phase-8.md)
+covers List append, Queue and map measurements, Wasm encoding and optional
+passes.
 
 ## Evidence
 
@@ -46,7 +47,7 @@ number of clients affected. Risk refers to changing existing semantics.
 | 5 | High | Runtime and packaging. Shared the release order for package transfers, retaining engine handles and memory access in adapters. Added a shared enum classifier and Core and Component acceptance matrix. | Exercise nested owners, borrowed results, refusal, invalid descriptors, early return, partial transfer and post-return cleanup. Require identical bytes for pure extraction. Keep separate predicates for intentional ABI differences. |
 | 6 | Medium | Browser. Implemented lazy turn storage, a single broker snapshot and transfer of exact private binary buffers. | Compare page and Worker separately. Check sender detachment, cancellation, closed sessions, queue overflow, memory growth, stale handles and ID reuse. Never transfer guest memory or retained caller storage. |
 | 7 | High | Editor and compiler. Implemented immutable document revisions, fresh project checks, borrowed structural validation and a no-erasure fast path. | Compare edits, bursts, recovery, cancellation and multiple roots against fresh checks. Invalidate on source, dependency, resource, feature or target changes. Retain validation at public boundaries and after transformations. |
-| 8 | High | Core storage and codegen. Benchmark Queue, small maps, collisions, owner-heavy values and fragmentation under both memory policies. Reassess optional passes one by one. | Require FIFO, stable order, rollback, fixed-page fit, live-block cleanup and actual speed or size benefit. Keep current storage and flags until these gates pass. |
+| 8 | High | Core storage and codegen. Optimized append with spare capacity and Wasm encoding. Measured queues, maps, collisions, owners, fragmentation and optional passes. Retained storage layouts and pass defaults. | Require FIFO, stable order, rollback, fixed-page fit, live-block cleanup and actual speed or size benefit. Keep current storage and flags until these gates pass. |
 
 ## Architectural limits
 
