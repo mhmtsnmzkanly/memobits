@@ -1,6 +1,7 @@
 //! Explicit trusted build storage. Source execution never consults this file.
 mod semantic;
 use super::errors::{CliError, CliResult};
+use memobits_compiler::passes::OptimizationCache;
 use memobits_project::{BinaryPackageArtifact, Project};
 use memobits_resolve::Resolution;
 use memobits_wasm::{BodyCache, BuildFingerprint as Inputs};
@@ -22,13 +23,14 @@ fn fingerprint(input: impl Hash) -> Key {
 
 pub(super) struct Revision {
     context: Key,
-    exact: Key,
+    pub(super) exact: Key,
 }
 pub(super) fn revision_key(
     project: &Project,
     r: &Resolution,
     deps: &[BinaryPackageArtifact],
     flags: [bool; 10],
+    profile: Option<Key>,
 ) -> Revision {
     let context = fingerprint((
         env!("MB_BACKEND_ID"),
@@ -44,6 +46,7 @@ pub(super) fn revision_key(
     ));
     let mut hash = Inputs::default();
     context.hash(&mut hash);
+    profile.hash(&mut hash);
     for (name, module) in &r.modules {
         (
             name,
@@ -70,6 +73,7 @@ pub(super) fn revision_key(
 
 pub(super) struct Store {
     pub(super) bodies: BodyCache,
+    pub(super) plans: Option<OptimizationCache>,
     path: PathBuf,
     compiler: Key,
     revision: Revision,
@@ -79,11 +83,12 @@ pub(super) struct Store {
 }
 
 const MAX_SEMANTIC: usize = 8 * 1024 * 1024;
-const MAGIC: &[u8] = b"MB-build-4";
+const MAGIC: &[u8] = b"MB-build-5";
+pub(super) const FILE: &str = "memobits-v1.bodies";
 
 impl Store {
-    pub(super) fn open(dir: &Path, revision: Revision) -> CliResult<Self> {
-        let path = dir.join("memobits-v1.bodies");
+    pub(super) fn open(dir: &Path, revision: Revision, optimize: bool) -> CliResult<Self> {
+        let path = dir.join(FILE);
         let compiler = Sha256::digest(env!("MB_BACKEND_ID").as_bytes()).into();
         let mut store = Self {
             path,
@@ -92,6 +97,7 @@ impl Store {
             semantic: Vec::new(),
             index: None,
             bodies: BodyCache::default(),
+            plans: optimize.then(OptimizationCache::default),
             hit: None,
         };
         if let Err(error) = store.restore() {
@@ -115,7 +121,7 @@ impl Store {
     }
 
     fn read_sections(&mut self, file: &mut (impl Read + Seek), len: usize) -> io::Result<()> {
-        let mut header = [0; MAGIC.len() + 48];
+        let mut header = [0; MAGIC.len() + 52];
         file.read_exact(&mut header)?;
         let Some(fields) = header.strip_prefix(MAGIC) else {
             return Ok(());
@@ -123,10 +129,11 @@ impl Store {
         let field = |i: usize| u32::from_le_bytes(fields[i..i + 4].try_into().unwrap()) as usize;
         let size = field(36);
         let body_size = field(44);
+        let plan_size = field(48);
         let Some(rest) = len.checked_sub(header.len() + 32) else {
             return Ok(());
         };
-        if size > rest || body_size > rest - size {
+        if size > rest || body_size > rest - size || plan_size > rest - size - body_size {
             return Ok(());
         }
         // Exact hits never read the snapshots. Edits seek past the executable.
@@ -151,9 +158,23 @@ impl Store {
             self.bodies = bodies;
         }
         drop(snapshot);
+        // The plan section is optional. Its checksum is verified by decode.
+        // Keep compiler identity separate from artifact and semantic keys.
+        if plan_size > 0 && self.plans.is_some() && plan_size <= MAX_SEMANTIC + 72 {
+            let mut data = vec![0; plan_size];
+            file.read_exact(&mut data)?;
+            if let Some(plans) = data
+                .strip_prefix(&self.compiler[..])
+                .and_then(OptimizationCache::decode)
+            {
+                self.plans = Some(plans);
+            }
+        } else {
+            file.seek(SeekFrom::Current(plan_size as i64))?;
+        }
         // Semantic evidence has an independent checksum and declaration key.
         // A damaged Wasm section need not discard matching checked bodies.
-        if let Some(size) = (rest - size - body_size)
+        if let Some(size) = (rest - size - body_size - plan_size)
             .checked_sub(32)
             .filter(|&n| n <= MAX_SEMANTIC)
         {
@@ -211,7 +232,7 @@ impl Store {
         bytes.extend(self.revision.exact);
         bytes.extend((exports as u32).to_le_bytes());
         let Some(remaining) =
-            BodyCache::MAX_BYTES.checked_sub(bytes.len() + 12 + 32 + snapshot.len())
+            BodyCache::MAX_BYTES.checked_sub(bytes.len() + 16 + 32 + snapshot.len())
         else {
             return Ok(());
         };
@@ -223,13 +244,23 @@ impl Store {
         bytes.extend((artifact.len() as u32).to_le_bytes());
         bytes.extend((self.bodies.len() as u32).to_le_bytes());
         bytes.extend((snapshot.len() as u32).to_le_bytes());
+        let plan = self
+            .plans
+            .map(|cache| cache.encode())
+            .filter(|data| data.len() + 32 <= remaining - artifact.len());
+        let plan_size = plan.as_ref().map_or(0, |p| p.len() + 32);
+        bytes.extend((plan_size as u32).to_le_bytes());
         // Reused records usually fill a similar budget on the next edit.
         let prior = (self.semantic.len() + 32).min(remaining - artifact.len());
-        bytes.reserve(artifact.len() + 32 + snapshot.len() + prior);
+        bytes.reserve(artifact.len() + 32 + snapshot.len() + plan_size + prior);
         bytes.extend_from_slice(artifact);
         bytes.extend(Sha256::digest(&bytes));
         bytes.extend_from_slice(&snapshot);
         drop(snapshot);
+        if let Some(plan) = plan {
+            bytes.extend(self.compiler);
+            bytes.extend(plan);
+        }
         if let Some(index) = self.index {
             let start = bytes.len();
             let budget = BodyCache::MAX_BYTES

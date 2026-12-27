@@ -774,7 +774,11 @@ pub(super) fn compile_with_locations(
 
 pub(super) enum EmissionPolicy<'a> {
     Manual(&'a [memobits_compiler::passes::Pass]),
-    Optimized { explain: bool },
+    Optimized {
+        explain: bool,
+        profile: Option<&'a [u64]>,
+        plans: Option<&'a mut memobits_compiler::passes::OptimizationCache>,
+    },
 }
 
 pub(super) fn emit_with_locations(
@@ -786,25 +790,28 @@ pub(super) fn emit_with_locations(
     policy: EmissionPolicy<'_>,
     cache: Option<&mut memobits_wasm::BodyCache>,
 ) -> CliResult<Vec<u8>> {
-    let compiled =
-        match policy {
-            EmissionPolicy::Manual(passes) => memobits_compiler::passes::emit_cached(
-                program, output, options, component, passes, cache,
-            ),
-            EmissionPolicy::Optimized { explain } => memobits_compiler::passes::emit_optimized(
-                program, output, options, component, cache,
-            )
-            .map(|(compiled, decisions)| {
-                if explain {
-                    for decision in decisions {
-                        eprintln!("Optimization: {decision}");
-                    }
-                    eprintln!("Optimization: Wasm dispatch and direct binding selection enabled");
+    let compiled = match policy {
+        EmissionPolicy::Manual(passes) => memobits_compiler::passes::emit_cached(
+            program, output, options, component, passes, cache,
+        ),
+        EmissionPolicy::Optimized {
+            explain,
+            profile,
+            plans,
+        } => memobits_compiler::passes::emit_planned(
+            program, output, options, component, cache, profile, plans,
+        )
+        .map(|(compiled, decisions)| {
+            if explain {
+                for decision in decisions {
+                    eprintln!("Optimization: {decision}");
                 }
-                compiled
-            }),
-        }
-        .map_err(|diagnostics| source_error(diagnostics, resolution))?;
+                eprintln!("Optimization: Wasm dispatch and direct binding selection enabled");
+            }
+            compiled
+        }),
+    }
+    .map_err(|diagnostics| source_error(diagnostics, resolution))?;
     if compiled.trap_sites.is_empty() {
         return Ok(compiled.bytes);
     }

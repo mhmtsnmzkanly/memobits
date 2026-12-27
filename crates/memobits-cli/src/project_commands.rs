@@ -34,6 +34,8 @@ pub(super) fn project_command(
         )));
     }
     let mut cache_dir = None;
+    let mut training = None;
+    let mut profile_path = None;
     let mut selected = None;
     let mut host = None;
     let mut library = false;
@@ -122,6 +124,20 @@ pub(super) fn project_command(
             set_flag(&mut core_output, "--core")?;
             continue;
         }
+        if command == "build" && (arg == "--profile-generate" || arg == "--profile-use") {
+            let (slot, name) = if arg == "--profile-generate" {
+                (&mut training, "--profile-generate")
+            } else {
+                (&mut profile_path, "--profile-use")
+            };
+            ensure_unique(slot.is_some(), name)?;
+            let path = take_value(&mut args, "expected a profile path")?;
+            if path.is_empty() {
+                return Err(CliError::usage("empty profile path"));
+            }
+            *slot = Some(PathBuf::from(path));
+            continue;
+        }
         if arg == "--cache-dir" && command == "build" {
             ensure_unique(cache_dir.is_some(), "--cache-dir")?;
             let dir = PathBuf::from(take_value(
@@ -154,6 +170,27 @@ pub(super) fn project_command(
         ));
     }
     let manual = fold || prune || inline || fixed_indices || return_copies;
+    if training.is_some()
+        && (library
+            || tests
+            || session
+            || strip
+            || manual
+            || optimize
+            || explain
+            || output.is_some()
+            || profile_path.is_some()
+            || cache_dir.is_some())
+    {
+        return Err(CliError::usage(
+            "--profile-generate trains an application and writes only a new profile",
+        ));
+    }
+    if profile_path.is_some() && (!optimize || library || tests || session) {
+        return Err(CliError::usage(
+            "--profile-use requires --optimize on an application",
+        ));
+    }
     if explain && !optimize {
         return Err(CliError::usage(
             "--explain-optimizations requires --optimize",
@@ -316,6 +353,34 @@ pub(super) fn project_command(
                 );
                 Ok(CommandOutcome::success(output))
             };
+            let profile_revision = || {
+                super::build_cache::revision_key(
+                    project,
+                    &result,
+                    &compilation.binary_artifacts,
+                    [false; 10],
+                    None,
+                )
+                .exact
+            };
+            if (training.is_some() || profile_path.is_some())
+                && !compilation.binary_artifacts.is_empty()
+            {
+                return Err(CliError::usage(
+                    "profiling requires an application without binary dependencies",
+                ));
+            }
+            let profile = profile_path
+                .as_deref()
+                .map(|path| {
+                    super::profile::read(
+                        path,
+                        profile_revision(),
+                        &output_path,
+                        cache_dir.as_deref(),
+                    )
+                })
+                .transpose()?;
             let mut cache = if let Some(dir) = cache_dir.as_deref() {
                 let flags = [
                     library,
@@ -334,8 +399,9 @@ pub(super) fn project_command(
                     &result,
                     &compilation.binary_artifacts,
                     flags,
+                    profile.as_ref().map(|p| p.digest),
                 );
-                let store = super::build_cache::Store::open(dir, key)?;
+                let store = super::build_cache::Store::open(dir, key, optimize)?;
                 if let Some((bytes, exports)) = store.artifact() {
                     if explain {
                         eprintln!("Optimization: exact artifact hit, no rules rerun");
@@ -357,6 +423,24 @@ pub(super) fn project_command(
             };
             let exports = build_exports(project, &result, &program, library)?;
             let options = backend_options(project, &program, &exports)?;
+            if let Some(path) = training.as_deref() {
+                return super::profile::generate(
+                    path,
+                    profile_revision(),
+                    &program,
+                    exports["main"],
+                    &options,
+                )
+                .map(CommandOutcome::success);
+            }
+            if profile
+                .as_ref()
+                .is_some_and(|p| p.counts.len() != program.functions.len())
+            {
+                return Err(CliError::export(
+                    "execution profile function count mismatch",
+                ));
+            }
             let mut passes = memobits_compiler::passes::select_scalar(&program, fold, prune);
             if inline && memobits_compiler::passes::has_inline_candidate(&program) {
                 passes.push(memobits_compiler::passes::inline_comparisons);
@@ -383,6 +467,10 @@ pub(super) fn project_command(
             };
             // Persist only pre-pass semantic evidence. Wasm caching sees the
             // verified revision after the last selected transformation.
+            let (bodies, plans) = match cache.as_mut() {
+                Some(store) => (Some(&mut store.bodies), store.plans.as_mut()),
+                None => (None, None),
+            };
             let bytes = super::compiler::emit_with_locations(
                 &program,
                 roots,
@@ -390,11 +478,15 @@ pub(super) fn project_command(
                 &result,
                 component_output,
                 if optimize {
-                    super::compiler::EmissionPolicy::Optimized { explain }
+                    super::compiler::EmissionPolicy::Optimized {
+                        explain,
+                        profile: profile.as_ref().map(|p| p.counts.as_slice()),
+                        plans,
+                    }
                 } else {
                     super::compiler::EmissionPolicy::Manual(&passes)
                 },
-                cache.as_mut().map(|c| &mut c.bodies),
+                bodies,
             )?;
             let bytes = if session {
                 super::session::attach(bytes, &program, &exports)?
