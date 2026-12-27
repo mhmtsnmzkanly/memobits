@@ -36,6 +36,12 @@ fn poll_cancel_and_stale_replies_on_one_page() {
 fn invalid_tasks_do_not_escape_ownership_checks() {
     let f = fixture();
     for (source, code) in [
+        ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> bool using(u32,bool) { false && (await 1u32) } fn main() {}", "SE002"),
+        ("async fn bad(a:List<string>) -> u32 { loop v in a { return await 1u32; } 0u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { return await task other(); } fn main() {}", "SE002"),
+        ("async fn bad(n:u32) -> u32 { return await task bad(true); } fn main() {}", "TE"),
+        ("async fn bad(a:List<u32>) -> u32 { loop v in a { a.push(v); return await v; } 0u32 } fn main() {}", "TE017"),
         ("async fn a() -> u32 { if await 1u32 { return 1u32; } 0u32 } fn main() {}", "TE"),
         ("async fn a() -> bool { return await 1u32; } fn main() {}", "TE"),
         ("async fn read() -> u32 { loop { let n := await 1u32; n += 1; break; } 0u32 } fn main() {}", "TE"),

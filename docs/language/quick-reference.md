@@ -194,4 +194,7 @@ source/core/Component example.
 `poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
 the next turn. [Structured tasks](rules.md#cooperative-control-flow)
 support `if await request`, `loop if await request` (boolean replies) and `return await request;`. Resume `Yielded` with `poll(None)`.
-See [fetch_count and batch_sum](../../examples/guide/src/functions.mb).
+Use `(await key)` in eager operands, `loop x in values` over an immutable
+owned primitive List, and `return await task countdown(n - 1);` for a
+self tail call. Bind earlier calls and calculations separately before
+awaiting another operand. See [survey, local_walk and countdown](../../examples/guide/src/functions.mb).

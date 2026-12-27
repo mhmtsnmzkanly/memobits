@@ -2,7 +2,7 @@
 
 The async and incremental work from `679774de` passed 2,845 workspace tests and the
 separate extended fixed-memory test. The [guide](../../examples/guide/README.md)
-passed 421 tests and returned Ok(42) from source, both Core engines and
+passed 424 tests and returned Ok(42) from source, both Core engines and
 the Component. The [timer session](../../benchmarks/async-session/README.md)
 returned 42 in Chromium on both the page and a Worker with 18 total pages
 and one fixed heap page. The [Unicode client](../../benchmarks/unicode-client/src/main.mb)
@@ -16,10 +16,15 @@ one parent and cancelled another in each of 256 rounds per call. The
 source, Wasmi, Wasmtime and Component. On Chromium 161.0.8219.4 eight
 calls per page and Worker held 18 and 19 total pages respectively.
 
+The task loop probe transfers an owned list through 1,024 tail calls
+before issuing paired requests, including cancellation while waiting.
+It returns Ok(42) across the four native paths. Eight calls each on
+the Chromium page and Worker held 18 total pages with one fixed heap page.
+
 | Core module | SHA-256 shared by native engines, page and Worker |
 | --- | --- |
 | Task tree | `6a52f6ff0ea745c3b9fc3bc6b8b90306f66b62c0d184b36046d3a50b1f451b09` |
-| [Task loops](../../benchmarks/task-flow/src/main.mb) | `2be2b66bb36221a7895bc40a39cacb9378267d09f94935bb19d44bd3e06e7ea6` |
+| [Task loops](../../benchmarks/task-flow/src/main.mb) | `d5f85dc27961c22ec50c6b509d0575198d8eae0ef91b572bc2b0c8a9ea078e0a` |
 | Sparse slots | `95d8d94ba126415ab069ff014f8b33234f91121c8a015e72a6f427a78f7af0d5` |
 
 | Area | Working behavior | Boundary |

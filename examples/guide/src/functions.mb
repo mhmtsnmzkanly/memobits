@@ -758,3 +758,77 @@ test fn await_guard_and_return() {
     }
     job.cancel();
 }
+
+async fn survey(items: List<u32>) -> u32 {
+    var sum: u32 = 0;
+    loop item in items {
+        sum += (await item) + (await 2u32);
+    }
+    sum
+}
+
+async fn countdown(n: u32) -> u32 {
+    if n == 0 { return await 9u32; }
+    return await task countdown(n - 1);
+}
+
+test fn ordered_list_replies() {
+    var items: List<u32> = [];
+    items.push(7);
+    var job := survey(items);
+    match job.poll(None) {
+        surveyStep::Pending(id, key) => { assert(id == 1); assert(key == 7); }
+        _ => assert(false),
+    }
+    match job.poll(Some((1, 20))) {
+        surveyStep::Pending(id, key) => { assert(id == 2); assert(key == 2); }
+        _ => assert(false),
+    }
+    match job.poll(Some((2, 22))) {
+        surveyStep::Ready(n) => assert(n == 42),
+        _ => assert(false),
+    }
+    job.cancel();
+}
+
+test fn bounded_tail_recursion() {
+    var job := countdown(300);
+    var yields := 0u32;
+    loop i in 0..32u32 {
+        match job.poll(None) {
+            countdownStep::Yielded => { yields += 1; }
+            countdownStep::Pending(id, key) => {
+                assert(yields > 0);
+                assert(id == 1);
+                assert(key == 9);
+                match job.poll(Some((id, 42))) {
+                    countdownStep::Ready(n) => assert(n == 42),
+                    _ => assert(false),
+                }
+                job.cancel();
+                return;
+            }
+            _ => assert(false),
+        }
+    }
+    assert(false);
+}
+
+async fn local_walk() -> i32 using(i32, i32) {
+    let items: List < i32 > = make_list(1);
+    loop item in items { return 2 + (await item); }
+    0
+}
+
+test fn suspend_with_local_list() {
+    var job := local_walk();
+    match job.poll(None) {
+        local_walkStep::Pending(id, key) => assert(key == 0),
+        _ => assert(false),
+    }
+    match job.poll(Some((1, 40))) {
+        local_walkStep::Ready(n) => assert(n == 42),
+        _ => assert(false),
+    }
+    job.cancel();
+}

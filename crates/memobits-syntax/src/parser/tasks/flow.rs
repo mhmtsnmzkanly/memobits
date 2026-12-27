@@ -1,12 +1,19 @@
 //! Structured suspension. Each edge moves exactly the destination's lexical
 //! environment. Ordinary ownership analysis checks the generated transitions.
 use super::*;
+mod operands;
 use crate::ast::Statement;
 
 pub(super) fn needed(tokens: &[Token]) -> bool {
     let mut depth = 0;
     for (i, t) in tokens.iter().enumerate() {
         match &t.kind {
+            TokenKind::Symbol(s)
+                if s == "("
+                    && matches!(tokens.get(i+1).map(|t|&t.kind),Some(TokenKind::Word(w)) if w=="await") =>
+            {
+                return true
+            }
             TokenKind::Symbol(s) if s == "{" => depth += 1,
             TokenKind::Symbol(s) if s == "}" => {
                 if depth == 0 {
@@ -53,6 +60,7 @@ struct Flow {
     reply: String,
     stages: Vec<Stage>,
     waits: usize,
+    lifted: usize,
 }
 impl Flow {
     fn stage(&mut self, scope: &[Slot]) -> usize {
@@ -86,11 +94,21 @@ impl Flow {
             span,
         }) = &mut self.stages[at].node
         {
-            *annotation = Some(Type {
+            let simple = |name: &str| Type {
                 span: *span,
-                path: vec![ty.to_owned()],
+                path: vec![name.into()],
                 arguments: vec![],
-            });
+            };
+            *annotation = Some(
+                if let Some(element) = ty.strip_prefix("List<").and_then(|t| t.strip_suffix('>')) {
+                    let mut list = simple("List");
+                    list.arguments
+                        .push(crate::ast::TypeArgument::Type(simple(element)));
+                    list
+                } else {
+                    simple(ty)
+                },
+            );
         }
         self.stages[at].code = format!("let {local} := __taskValue; {}", self.jump(next));
     }
@@ -130,18 +148,29 @@ impl Parser {
             reply,
             stages: vec![],
             waits: 0,
+            lifted: 0,
         };
         let scope: Scope = params
             .iter()
             .map(|p| Slot {
                 name: p.name.clone(),
-                ty: "u32".into(),
+                ty: list_element(&p.ty).map_or_else(|| "u32".into(), |t| format!("List<{t}>")),
                 mutable: false,
             })
             .collect();
         flow.stage(&scope);
         let begin = self.pos;
-        let end = self.flow_block(&mut flow, scope, 0, None, 0)?;
+        let marks = self.mark_requests();
+        let end = self.flow_block(&mut flow, scope, 0, None, 0);
+        for &i in &marks {
+            self.tokens[i].kind = TokenKind::Symbol("(".into());
+            self.tokens[i + 1].kind = TokenKind::Word("await".into());
+        }
+        let end = end?;
+        if marks.len() != flow.lifted {
+            return self
+                .fail("bind earlier work or conditional awaits in separate task statements");
+        }
         if flow.stages.len() > 128 {
             return self.fail("task control flow exceeds 128 stages");
         }
@@ -172,11 +201,12 @@ impl Parser {
         guard: bool,
     ) -> PResult<usize> {
         let waiting = self.eat("await");
-        let expr = if guard {
+        let mut expr = if guard {
             self.before_block()?
         } else {
             self.task_expression()?
         };
+        let issue = self.lift(f, scope, issue, &mut expr)?;
         f.value(issue, expr);
         if !waiting {
             return Ok(issue);
@@ -250,6 +280,42 @@ impl Parser {
                     let index = self.task_binding(&names)?;
                     self.expect("in")?;
                     let range = self.before_block()?;
+                    if let ExprKind::Path(path) = &range.kind {
+                        let Some((list, element)) = scope.iter().find_map(|slot| {
+                            if slot.mutable || path.len() != 1 || path[0] != slot.name {
+                                return None;
+                            }
+                            let element = slot.ty.strip_prefix("List<")?.strip_suffix('>')?;
+                            Some((slot.name.clone(), element.to_owned()))
+                        }) else {
+                            return self.fail("task iteration requires an immutable owned List of primitive elements");
+                        };
+                        self.expect("{")?;
+                        let cursor = format!("__taskCursor{at}");
+                        let mut inner = scope.clone();
+                        inner.push(Slot {
+                            name: cursor.clone(),
+                            ty: "u32".into(),
+                            mutable: true,
+                        });
+                        let guard = f.stage(&inner);
+                        inner.push(Slot {
+                            name: index.clone(),
+                            ty: element,
+                            mutable: false,
+                        });
+                        let body = f.stage(&inner);
+                        let exit = f.stage(&scope);
+                        f.stages[at].code = format!("let {cursor} := 0u32; {}", f.jump(guard));
+                        f.stages[guard].code=format!("match {list}.get({cursor}) {{ Some({index}) => {{ {cursor} += 1; {} }} None => {{ {} }} }}",f.jump(body),f.jump(exit));
+                        if let Some(end) =
+                            self.flow_block(f, inner, body, Some((guard, exit)), depth + 1)?
+                        {
+                            f.transition(end, guard);
+                        }
+                        at = exit;
+                        continue;
+                    }
                     let ExprKind::Binary {
                         operator,
                         left,
@@ -346,7 +412,15 @@ impl Parser {
                 let names = scope.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
                 let local = self.task_binding(&names)?;
                 let annotation = if self.eat(":") {
-                    let ty = self.protocol_name()?;
+                    let ty = if self.at("List") && self.next_at("<") {
+                        let list = self.ty()?;
+                        let Some(element) = list_element(&list) else {
+                            return self.fail("task List locals require primitive elements");
+                        };
+                        format!("List<{element}>")
+                    } else {
+                        self.protocol_name()?
+                    };
                     self.expect("=")?;
                     Some(ty)
                 } else {
@@ -366,7 +440,8 @@ impl Parser {
                 } else {
                     None
                 };
-                let value = self.task_expression()?;
+                let mut value = self.task_expression()?;
+                at = self.lift(f, &scope, at, &mut value)?;
                 self.expect(";")?;
                 let ty = if waiting {
                     annotation.unwrap_or_else(|| f.reply.clone())
@@ -400,6 +475,43 @@ impl Parser {
             } else {
                 if self.at("return") && self.next_at("await") {
                     self.advance();
+                    if matches!(self.tokens.get(self.pos+1).map(|t|&t.kind),Some(TokenKind::Word(w)) if w=="task")
+                    {
+                        self.expect("await")?;
+                        self.expect("task")?;
+                        let mut call = self.task_expression()?;
+                        self.expect(";")?;
+                        self.expect("}")?;
+                        let ExprKind::Call {
+                            callee,
+                            arguments,
+                            argument_names,
+                            type_arguments,
+                            ..
+                        } = &mut call.kind
+                        else {
+                            return self.fail("expected a tail call to this task");
+                        };
+                        if !matches!(&callee.kind,ExprKind::Path(p) if p.len()==1 && f.step==format!("{}Step",p[0]))
+                            || argument_names.iter().any(Option::is_some)
+                            || !type_arguments.is_empty()
+                        {
+                            return self.fail("expected a positional tail call to this task");
+                        }
+                        let target = ExprKind::Path(vec![format!("\0{}", f.state), "At0".into()]);
+                        if arguments.is_empty() {
+                            call.kind = target;
+                        } else {
+                            callee.kind = target;
+                        }
+                        f.value(at, call);
+                        f.stages[at].code = "self.__taskState = __taskValue;".into();
+                        f.waits += 1;
+                        if f.waits > 32 {
+                            return self.fail("at most 32 await points per async function");
+                        }
+                        return Ok(None);
+                    }
                     let result = self.flow_operand(f, &scope, at, false)?;
                     self.expect(";")?;
                     self.expect("}")?;
@@ -418,7 +530,8 @@ impl Parser {
                 if !extra.is_empty() {
                     return self.fail("expected a single task statement");
                 }
-                if let Some(expr) = tail {
+                if let Some(mut expr) = tail {
+                    at = self.lift(f, &scope, at, &mut expr)?;
                     if !early && edges.is_some() {
                         return self.fail("use return for a result inside a loop");
                     }
@@ -427,14 +540,18 @@ impl Parser {
                     self.expect("}")?;
                     return Ok(None);
                 }
-                let Some(stmt) = stmt else {
+                let Some(mut stmt) = stmt else {
                     return self.fail("expected a task statement");
                 };
-                if !matches!(
-                    stmt.kind,
-                    StatementKind::Assign { .. } | StatementKind::Expression(_)
-                ) {
-                    return self.fail("unsupported task statement");
+                match &mut stmt.kind {
+                    StatementKind::Assign { target, value, .. }
+                        if matches!(target.kind, ExprKind::Path(_)) =>
+                    {
+                        at = self.lift(f, &scope, at, value)?
+                    }
+                    StatementKind::Expression(expr) => at = self.lift(f, &scope, at, expr)?,
+                    StatementKind::Assign { .. } => {}
+                    _ => return self.fail("unsupported task statement"),
                 }
                 f.stages[at].node = Some(stmt);
                 let next = f.stage(&scope);
@@ -632,4 +749,31 @@ impl Flow {
         }
         patched.then_some((ctor, helpers))
     }
+}
+
+fn list_element(ty: &Type) -> Option<&str> {
+    let [crate::ast::TypeArgument::Type(t)] = ty.arguments.as_slice() else {
+        return None;
+    };
+    let [element] = t.path.as_slice() else {
+        return None;
+    };
+    (ty.path == ["List"]
+        && t.arguments.is_empty()
+        && matches!(
+            element.as_str(),
+            "bool"
+                | "char"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "f32"
+                | "f64"
+        ))
+    .then_some(element.as_str())
 }

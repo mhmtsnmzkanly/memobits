@@ -17,6 +17,7 @@ async fn tally(limit: u32) -> u32 using(u32, u32) {
 }
 
 fn main() -> i32 ! Error {
+    walk_probe();
     range_prices();
     check_cancel();
     delegated();
@@ -128,4 +129,49 @@ fn delegated() {
         }
     }
     assert(false);
+}
+
+// Tail jumps transfer the list into the next turn without another task frame.
+async fn walk(values: List<u32>, rounds: u32) -> u32 {
+    if rounds > 0 { return await task walk(values, rounds - 1); }
+    var total: u32 = 0;
+    loop value in values {
+        if value == 0 { continue; }
+        total += (await value) + (await 1u32);
+    }
+    total
+}
+
+fn walk_probe() {
+    loop trial in 0..8u32 {
+        var values: List<u32> = [];
+        values.push(0);
+        values.push(10);
+        values.push(30);
+        var job := walk(values, 1024);
+        var input: (u32, u32)? = None;
+        var count := 0u32;
+        var turns := 0u32;
+        loop {
+            turns += 1;
+            assert(turns < 128);
+            match job.poll(replace(input, None)) {
+                walkStep::Yielded => {}
+                walkStep::Pending(ticket, key) => {
+                    count += 1;
+                    assert(ticket == count);
+                    if trial == 0 { break; }
+                    input = Some((ticket, key));
+                }
+                walkStep::Ready(value) => {
+                    assert(turns > 32);
+                    assert(count == 4);
+                    assert(value == 42);
+                    break;
+                }
+                _ => assert(false),
+            }
+        }
+        job.cancel();
+    }
 }

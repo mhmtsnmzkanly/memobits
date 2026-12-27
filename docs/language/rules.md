@@ -1036,8 +1036,32 @@ releases its current state. A loop can revisit an await with a fresh ticket.
 The bound counts state transitions, not CPU instructions or wall time.
 Synchronous calls and expression evaluation must return. Use Worker
 isolation for untrusted code. The structured form allows 32 static awaits,
-128 stages and 24 nested blocks. Suspension inside arbitrary subexpressions,
-collection iteration and recursive task frames are outside this form.
+128 stages and 24 nested blocks. A direct tail transfer counts as one
+static suspension point.
+
+Parenthesized `(await request)` in a structured task can supply an operand
+of an eager expression. For example, `(await a) + (await b)` issues the
+second request after accepting the first reply. The first reply belongs to
+the suspended task until the expression completes or the task is dropped.
+Calls, casts, arithmetic, indexing and simple assignment values use this
+rule. Earlier paths, numeric, boolean and character literals and received
+replies can be carried forward. Bind earlier calculations or calls explicitly
+before a later await to preserve effects and trap order. Put conditional
+requests in separate branches. Short-circuit right operands, match arms
+and nested function bodies do not implicitly create suspension states.
+
+`loop item in values` can visit an immutable owned List parameter or
+explicitly typed local List of primitive numbers, bool or char. The task
+stores an index and the current copied value alongside the list. Continue
+advances once. Break, cancellation and completion use ordinary owner drops.
+A mutable source or a loan into the list cannot span a suspension.
+
+`return await task countdown(n - 1);` inside countdown transfers positional
+arguments to the initial state of the same task. The old frame is consumed,
+the ticket counter continues, and the current poll keeps its remaining
+budget. This uses constant frame depth. Non-tail recursion and mutually
+recursive inline task layouts remain unsupported.
+
 See the [control flow probe](../../benchmarks/task-flow/src/main.mb) and
 [browser turns](../../benchmarks/async-session/README.md).
 
