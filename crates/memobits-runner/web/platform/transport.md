@@ -43,6 +43,30 @@ aggregate turn budget. The [native adapter](../../platform/README.md)
 implements the same operation. Use the SDK and host from the same revision
 when building new modules. Older modules using only scalar pushes still run.
 
+## Buffer ownership
+
+The broker snapshots the visible bytes of a binary event in a fresh
+`Uint8Array`. The session owns that snapshot. It counts the bytes against
+the queue until dispatch. Mutating or detaching the original after enqueue
+cannot change the snapshot. A shared source still needs producer-side
+synchronization if another thread writes during the copy.
+
+The Worker path transfers the snapshot when dequeuing and transfers each
+nonempty binary result back after the turn. Transfer detaches the sender's
+private buffer. The page path consumes the snapshot locally. Neither path
+transfers the caller's storage or guest memory. Zero-length binary events
+keep their mode. FIFO order, handle checks and cancellation rules are unchanged.
+
+Beginning a command allocates no payload storage. Scalar pushes share one
+lazy scratch buffer of at most 256 bytes per turn. Forwarding first copies
+the requested range into exact storage. Subsequent writes may grow the
+buffer within command and turn limits. Strict text decoding reads the used
+range directly. Binary commands take their exact private buffer or a copy
+of the used range if the buffer is shared scratch or has spare capacity.
+The transport clears the current event, scratch and unfinished batch on
+return or failure. Aborting direct startup also closes a transport that
+finishes initialization after cancellation.
+
 ## Multi-event transfers
 
 For [network and file streams](services.md), accept one piece and request

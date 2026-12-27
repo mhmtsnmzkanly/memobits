@@ -150,7 +150,9 @@ See [policy ceilings](advanced.md#budgets-and-isolation) for optional budget cha
 Per-service limits in the API guides apply in addition to these budgets.
 A large event can be forwarded in one turn without allocating a guest
 string. Passing a limit in the host does not guarantee space in the guest
-allocator. The wire protocol uses scalar calls and copies. Use the stream
+allocator. Binary events are copied once into queue-owned storage.
+The application Worker transfers private buffers in both directions.
+See [buffer ownership](transport.md#buffer-ownership). Use the stream
 operations for large transfers. Unbounded messages are rejected. Keep
 decoded video frames inside browser media surfaces where possible.
 
@@ -166,12 +168,18 @@ python3 "$web/build.py" "$web/probe" target/web-probe
 node "$web/verify.cjs" target/web-platform target/web-probe
 node "$web/shell.cjs" target/web-platform
 node "$web/check-advanced.cjs"
+node --test "$web/command-buffer.cjs"
 node "$web/platform-regression.cjs"
 node "$web/advanced-audit.cjs"
 python3 "$web/build.py" "$web/advanced-example" target/web-advanced
 node "$web/check-generated.cjs" target/web-advanced
 xvfb-run -a node "$web/notifications.cjs" target/web-platform
 ```
+
+The [command buffer tests](command-buffer.cjs) exercise quota boundaries,
+mixed writes and isolation across turns. The platform regression suite
+includes [Worker ownership checks](transfer.cjs) for detachment, abort,
+queue overflow, reused handles and Wasm memory growth.
 
 The last command runs the [native notification checks](notifications.cjs)
 with a virtual display on Linux. On a desktop with a display, omit

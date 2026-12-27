@@ -7,7 +7,8 @@ needs fresh Wasmi translation state to preserve fuel accounting. [Phase 3](phase
 native transfer and allocation costs. [Phase 4](phase-4.md) covers semantic
 analysis and lowering. [Phase 5](phase-5.md) covers package transfer cleanup
 and outcome enum classification. [Phase 5.1](phase-5-1.md) covers invalid
-allocator replies and pre-entry rollback. Items 6 through 8 remain proposals.
+allocator replies and pre-entry rollback. [Phase 6](phase-6.md) covers
+browser payload allocation and Worker transfer. Items 7 and 8 remain proposals.
 
 ## Evidence
 
@@ -41,7 +42,7 @@ number of clients affected. Risk refers to changing existing semantics.
 | 3 | Low to medium | Native wire. Implemented checked fixed arities, typed integer callbacks and one length read per CSV chunk. Packed reads remain available for binary fields. | Compare bytes per second, allocation requests and call counts in both engines. Test 0–3 byte tails, split records, malformed input, fixed budgets and denied capabilities. Preserve the scalar ABI. |
 | 4 | Medium | Semantic data. Implemented borrowed module facts, local identity indexes, shared environments and a separately measured type instance index. | Verify the same IDs, order, specialization bounds, shadowing, default results and diagnostics in type-only, full and editor paths. No syntax addresses may survive their snapshot. |
 | 5 | High | Runtime and packaging. Shared the release order for package transfers, retaining engine handles and memory access in adapters. Added a shared enum classifier and Core and Component acceptance matrix. | Exercise nested owners, borrowed results, refusal, invalid descriptors, early return, partial transfer and post-return cleanup. Require identical bytes for pure extraction. Keep separate predicates for intentional ABI differences. |
-| 6 | Medium | Browser. First measure per-turn working set and message sizes. Prototype lazy command buffers and ownership transfer of exact, private binary buffers. | Compare page and Worker separately. Check sender detachment, cancellation, closed sessions, queue overflow, memory growth, stale handles and ID reuse. Never transfer guest memory or retained caller storage. |
+| 6 | Medium | Browser. Implemented lazy turn storage, a single broker snapshot and transfer of exact private binary buffers. | Compare page and Worker separately. Check sender detachment, cancellation, closed sessions, queue overflow, memory growth, stale handles and ID reuse. Never transfer guest memory or retained caller storage. |
 | 7 | High | Editor and compiler. Build an immutable per-revision analysis snapshot only after measuring the improvements above. Consider validated IR views and a no-erasure fast path separately. | Compare edits, bursts, recovery, cancellation and multiple roots against fresh checks. Invalidate on source, dependency, resource, feature or target changes. Retain validation at public boundaries and after transformations. |
 | 8 | High | Core storage and codegen. Benchmark Queue, small maps, collisions, owner-heavy values and fragmentation under both memory policies. Reassess optional passes one by one. | Require FIFO, stable order, rollback, fixed-page fit, live-block cleanup and actual speed or size benefit. Keep current storage and flags until these gates pass. |
 

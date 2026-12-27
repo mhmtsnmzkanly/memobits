@@ -1,5 +1,7 @@
 # Host and wire boundary audit
 
+For current browser allocation and transfer behavior see [Phase 6](phase-6.md).
+
 This audit records the Phase 0 baseline at `fb71d178`. See [Phase 3](phase-3.md) for the implemented native changes and measurements.
 
 ## Baseline architecture
