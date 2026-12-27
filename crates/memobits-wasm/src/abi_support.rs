@@ -217,6 +217,47 @@ pub(super) fn component_record_supported(program: &Program, ty: &Type) -> bool {
         })
 }
 
+// The package metadata codec requires source identifiers for every path
+// component. Reject synthetic Core paths and monomorphized names at the
+// export site, before they can appear in a package encoding diagnostic.
+fn package_path_supported(definition: &TypeDef) -> bool {
+    fn identifier(value: &str) -> bool {
+        let mut chars = value.chars();
+        matches!(chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    }
+    identifier(&definition.path.name) && definition.path.module.iter().all(|part| identifier(part))
+}
+
+pub(super) fn package_record_error<'a>(
+    program: &Program,
+    types: impl IntoIterator<Item = &'a Type>,
+    action: &str,
+) -> String {
+    for ty in types {
+        let Type::Struct(id) = ty else { continue };
+        let Some(definition) = program.types.get(id.0 as usize) else {
+            continue;
+        };
+        if !package_path_supported(definition) {
+            continue;
+        }
+        if let TypeDefKind::Struct { fields } = &definition.kind {
+            for field in fields {
+                if program.borrowed_string_option_depth(&field.ty).is_none()
+                    && !package_reference_supported(program, &field.ty)
+                {
+                    return format!(
+                        "Core package ABI does not support the type of field '{}.{}'",
+                        definition.path.name, field.name
+                    );
+                }
+            }
+        }
+    }
+    format!("Wasm exported signatures cannot {action} structs unsupported by the Core package ABI")
+}
+
 pub(super) fn package_record_supported(program: &Program, ty: &Type) -> bool {
     package_record_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
 }
@@ -235,12 +276,7 @@ pub(super) fn package_record_supported_inner(
         active_records.remove(id);
         return false;
     };
-    if definition
-        .path
-        .module
-        .iter()
-        .any(|part| part.starts_with('\0'))
-    {
+    if !package_path_supported(definition) {
         active_records.remove(id);
         return false;
     }
@@ -287,19 +323,7 @@ pub(super) fn package_enum_supported_inner(
         active_enums.remove(id);
         return false;
     };
-    let mut name_chars = definition.path.name.chars();
-    if !matches!(name_chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
-        || !name_chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-    {
-        active_enums.remove(id);
-        return false;
-    }
-    if definition
-        .path
-        .module
-        .iter()
-        .any(|part| part.starts_with('\0'))
-    {
+    if !package_path_supported(definition) {
         active_enums.remove(id);
         return false;
     }

@@ -178,6 +178,38 @@ fn local_struct_entries_stay_gated_and_package_structs_are_exportable() {
 }
 
 #[test]
+fn package_record_exports_reject_private_core_collections() {
+    let f = make_fixture();
+    f.write(
+        "project.toml",
+        "[package]\nname='structs'\n[exports]\nmake='app::make'\n",
+    );
+    for (ty, init) in [
+        ("List<u32>", "[]"),
+        ("IntMap<i32>", "IntMap::new()"),
+        ("Queue<u32>", "Queue::new()"),
+    ] {
+        f.write(
+            "src/app.mb",
+            format!(
+                "pub type Holder {{ pub items: {ty} }}\n\
+                 pub fn make() -> Holder {{ Holder {{ items: {init} }} }}\n"
+            ),
+        );
+        let output = f.run(&["build", "--lib", "--core"]);
+        if ty == "List<u32>" {
+            assert!(output.status.success(), "{ty}: {output:?}");
+        } else {
+            assert!(!output.status.success(), "{ty}: {output:?}");
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert!(message.contains("LE900"), "{ty}: {message}");
+            assert!(message.contains("Holder.items"), "{ty}: {message}");
+            assert!(!message.contains("$core_collections"), "{ty}: {message}");
+        }
+    }
+}
+
+#[test]
 fn still_gated_struct_forms_have_clear_diagnostics() {
     let f = make_fixture();
     for (source, code, text) in [

@@ -611,7 +611,11 @@ pub fn compile_core(
                 })
             {
                 errors.push(diagnostic(
-                    "Wasm exported signatures cannot take structs or struct references; the external struct ABI is not defined",
+                    if package_abi && !application {
+                        package_record_error(program, function.signature.parameters.iter().map(|p| &p.ty), "take")
+                    } else {
+                        "Wasm exported signatures cannot take structs or struct references; the external struct ABI is not defined".into()
+                    },
                     Some(function.span),
                 ));
             } else if (!component_abi
@@ -662,7 +666,11 @@ pub fn compile_core(
                 && matches!(function.signature.result.as_ref(), Type::Struct(_))
             {
                 errors.push(diagnostic(
-                    "Wasm exported signatures cannot return structs; the external struct ABI is not defined",
+                    if package_abi && !application {
+                        package_record_error(program, [function.signature.result.as_ref()], "return")
+                    } else {
+                        "Wasm exported signatures cannot return structs; the external struct ABI is not defined".into()
+                    },
                     Some(function.span),
                 ));
             } else if !component_abi
