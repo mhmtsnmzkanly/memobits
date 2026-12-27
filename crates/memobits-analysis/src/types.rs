@@ -11660,7 +11660,7 @@ pub(crate) fn check_resolved_mode(
     resolution: &Resolution,
     mode: CheckMode,
 ) -> Result<TypedModule, Vec<Diagnostic>> {
-    with_wrappers(|| check_resolved_mode_once(project, resolution, mode, None))
+    with_wrappers(|| check_resolved_mode_once(project, resolution, mode, None, None))
 }
 
 pub(crate) fn check_resolved_for_diagnostics(
@@ -11674,9 +11674,28 @@ pub(crate) fn check_resolved_for_diagnostics(
             resolution,
             CheckMode::Execution,
             Some(&mut diagnostics),
+            None,
         )
     });
     (typed, diagnostics)
+}
+
+type BodyLookup<'a> = dyn FnMut(&memobits_syntax::Item, FunctionId, &Signature) -> bool + 'a;
+
+pub(crate) fn check_reusing(
+    project: &Project,
+    resolution: &Resolution,
+    lookup: &mut BodyLookup<'_>,
+) -> Result<TypedModule, Vec<Diagnostic>> {
+    with_wrappers(|| {
+        check_resolved_mode_once(
+            project,
+            resolution,
+            CheckMode::Execution,
+            None,
+            Some(lookup),
+        )
+    })
 }
 
 fn check_resolved_mode_once(
@@ -11684,6 +11703,7 @@ fn check_resolved_mode_once(
     resolution: &Resolution,
     mode: CheckMode,
     body_diagnostics: Option<&mut Vec<Diagnostic>>,
+    mut lookup: Option<&mut BodyLookup<'_>>,
 ) -> Result<TypedModule, Vec<Diagnostic>> {
     let lowering = mode != CheckMode::Types;
     if !resolution.diagnostics.is_empty() {
@@ -12256,6 +12276,14 @@ fn check_resolved_mode_once(
                             anonymous_functions: Vec::new(),
                             share_function_arguments: Vec::new(),
                         });
+                    }
+                    // Reused bodies need only declaration facts. Their prior
+                    // node addresses must never enter the new syntax tree.
+                    if let (Some(lookup), Some(facts)) = (lookup.as_mut(), c.facts.as_ref()) {
+                        if lookup(item, *id, &facts.signature) {
+                            all_facts.push(c.facts.take().unwrap());
+                            continue;
+                        }
                     }
                     // External declarations have no guest body to type-check.
                     // Their declared signature is still retained for call

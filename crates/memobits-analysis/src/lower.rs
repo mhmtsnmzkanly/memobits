@@ -24,7 +24,9 @@ use interpolation::TakeFunctions;
 mod operations;
 mod patterns;
 mod recovery;
+mod reuse;
 use operations::{binary_op, primitive_type, unary_op};
+pub use reuse::{relower_local_changes, BodyCache};
 
 fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
     definition
@@ -280,7 +282,13 @@ pub fn lower_resolved(
     resolution: &Resolution,
 ) -> Result<Program, Vec<Diagnostic>> {
     let typed = check_resolved_mode(project, resolution, CheckMode::Execution)?;
-    lower_checked_project(project, resolution, typed, &Default::default())
+    lower_checked_project(
+        project,
+        resolution,
+        typed,
+        &Default::default(),
+        &HashMap::new(),
+    )
 }
 
 /// Collect additional diagnostics from validated IR after errors in supported
@@ -294,7 +302,13 @@ pub fn lower_resolved_for_check(
     let (typed, mut diagnostics) = check_resolved_for_diagnostics(project, resolution);
     let typed = typed?;
     if diagnostics.is_empty() {
-        return lower_checked_project(project, resolution, typed, &Default::default());
+        return lower_checked_project(
+            project,
+            resolution,
+            typed,
+            &Default::default(),
+            &HashMap::new(),
+        );
     }
 
     // Skip the declarations each error affects and everything that depends
@@ -334,7 +348,13 @@ pub fn lower_resolved_for_check(
                 break;
             }
         }
-        let failures = match lower_checked_project(project, resolution, typed.clone(), &skipped) {
+        let failures = match lower_checked_project(
+            project,
+            resolution,
+            typed.clone(),
+            &skipped,
+            &HashMap::new(),
+        ) {
             Ok(program) => {
                 diagnostics.extend(analyze(&program));
                 break;
@@ -368,6 +388,7 @@ fn lower_checked_project(
     resolution: &Resolution,
     typed: TypedModule,
     skipped: &std::collections::HashSet<memobits_ir::FunctionId>,
+    reused: &HashMap<memobits_ir::FunctionId, &Function>,
 ) -> Result<Program, Vec<Diagnostic>> {
     for (module_name, source) in &resolution.modules {
         for item in &source.syntax.items {
@@ -492,6 +513,9 @@ fn lower_checked_project(
     }
     let mut facts_by_module = HashMap::<&str, Vec<&FunctionFacts>>::new();
     for fact in &typed.functions {
+        if reused.contains_key(&fact.id) {
+            continue;
+        }
         facts_by_module
             .entry(&fact.source_module)
             .or_default()
@@ -814,6 +838,12 @@ fn lower_checked_project(
             }],
             entry: BlockId(0),
         };
+        if let Some(&cached) = reused.get(&fact.id) {
+            let mut body = cached.clone();
+            body.path = function.path;
+            functions.push(body);
+            continue;
+        }
         if skipped.contains(&fact.id) {
             // Preserve the canonical ID and signature for calls in valid bodies.
             // The unreachable body contains no instructions from the failed AST.

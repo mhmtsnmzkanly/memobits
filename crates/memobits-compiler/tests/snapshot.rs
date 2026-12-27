@@ -222,6 +222,7 @@ fn incremental_revisions_preserve_diagnostics_and_invalidate_artifacts() {
         assert!(!session.reuse.semantic);
         if round == 1 {
             assert!(session.reuse.modules >= 1);
+            assert!(session.reuse.local_edit);
             assert!(session.reuse.ownership_functions >= 1);
         }
         let options = memobits_wasm::CompileOptions::default();
@@ -322,4 +323,141 @@ fn resource_edits_and_deletion_are_visible_on_parse_hits() {
     assert!(!session.reuse.semantic);
     std::fs::remove_dir(dir.join("src")).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn changed_bodies_reuse_only_independent_checked_ir() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    let mut check = |source: String, expected: usize, valid: bool| {
+        sources.insert(path.clone(), source);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let revision = session.check(request());
+        assert_eq!(
+            revision.program(),
+            cold.program.as_ref().map_err(Vec::as_slice)
+        );
+        assert_eq!(revision.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(revision.program().is_ok(), valid);
+        assert_eq!(session.reuse.checked_bodies, expected);
+        if let Ok(program) = cold.program {
+            let entry = program
+                .functions
+                .iter()
+                .position(|f| f.path.name == "main")
+                .unwrap();
+            let output = || Output::Application(FunctionId(entry as u32));
+            let options = memobits_wasm::CompileOptions::default();
+            let expected = emit(&program, output(), &options, false).unwrap();
+            assert_eq!(
+                session
+                    .compile(request(), output(), options, false)
+                    .unwrap(),
+                &expected
+            );
+        }
+    };
+    let prefix =
+        "fn sum(n: i32) -> i32 { var i := 0; var s := 0; loop if i < n { s += i; i += 1; } s }";
+    check(format!("{prefix} fn main() -> i32 {{ sum(8) }}"), 0, true);
+    check(format!("{prefix} fn main() -> i32 {{ sum(10) }}"), 1, true);
+    check(
+        format!("{prefix} fn main() -> i32 {{ sum(true) }}"),
+        0,
+        false,
+    );
+    check(format!("{prefix} fn main() -> i32 {{ sum(11) }}"), 0, true);
+    check(format!(" {prefix} fn main() -> i32 {{ sum(11) }}"), 0, true);
+    check(format!("{prefix} fn main() -> i32 {{ sum(12) }}"), 0, true);
+    check(
+        format!(
+            "{} fn main() -> i32 {{ sum(12) }}",
+            prefix.replace("s += i", "s -= i")
+        ),
+        1,
+        true,
+    );
+    check(format!("{prefix} fn main() -> i32 {{ 1 / 0 }}"), 0, false);
+}
+
+#[test]
+fn measure_repeated_edits() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let functions=(0..256).map(|i| format!("fn add{i}(n: i32) -> i32 {{ var j := 0; var s := n; loop if j < 12 {{ s += j; j += 1; }} s + {i} }}\n")).collect::<String>();
+    let mut session = memobits_compiler::incremental::Session::default();
+    let mut cold = Vec::new();
+    let mut warm = Vec::new();
+    for turn in 0..22 {
+        sources.insert(
+            path.clone(),
+            format!("{functions}fn main() -> i32 {{ add1({turn}) }}"),
+        );
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let now = std::time::Instant::now();
+        let checked = request().check().program.unwrap();
+        let c = now.elapsed().as_micros();
+        let now = std::time::Instant::now();
+        let incremental = session.check(request()).program().unwrap();
+        let w = now.elapsed().as_micros();
+        assert_eq!(&checked, incremental);
+        if turn > 0 {
+            assert_eq!(session.reuse.checked_bodies, 256);
+            cold.push(c);
+            warm.push(w);
+        }
+    }
+    cold.sort();
+    warm.sort();
+    println!("cold {} incremental {} us", cold[10], warm[10]);
+}
+
+#[test]
+fn isolated_edit_preserves_aggregate_callers_and_rejects_new_errors() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for (expression, hit, valid) in [
+        ("n + 1", false, true),
+        ("n - 1", true, true),
+        ("1 / 0", false, false),
+        ("n + 2", false, true),
+        ("false", false, false),
+    ] {
+        let text=format!("fn value(n: i32) -> i32 {{ {expression} }} fn main() -> i32 {{ let s := \"x\".concat(\"y\"); value(s.len() as i32) }}");
+        sources.insert(path.clone(), text);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let checked = request().check();
+        let inc = session.check(request());
+        assert_eq!(
+            inc.program(),
+            checked.program.as_ref().map_err(Vec::as_slice)
+        );
+        assert_eq!(inc.editor_diagnostics(), checked.editor_diagnostics());
+        assert_eq!(inc.program().is_ok(), valid);
+        assert_eq!(session.reuse.local_edit, hit);
+    }
 }

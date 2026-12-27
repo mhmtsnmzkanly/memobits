@@ -75,7 +75,7 @@ emission. Inspect `session.reuse` after releasing the borrow.
   expansion operate on fresh copies. Unreachable parse entries are evicted.
 - The session keeps one resolved revision, including editor diagnostics.
   Target, project and complete resolution equality permit a semantic hit.
-  On a change, type checking and lowering run again. Structural validation
+  On a change, the session checks which bodies require fresh analysis. Structural validation
   runs on the new IR before reusing move and loan results for exactly equal
   functions with unchanged type tables and function paths and signatures.
   Only successful ownership checks can serve as evidence.
@@ -90,3 +90,32 @@ emission. Inspect `session.reuse` after releasing the borrow.
 [Snapshot regressions](tests/snapshot.rs) compare cold and warm results
 for valid and broken edits, embedded data changes and removal, mode switches,
 heap settings and target changes.
+
+### Function body reuse
+
+A [local computation](../memobits-analysis/src/lower/reuse.rs) has owned
+primitive parameters and results, local arithmetic, conditions or loops.
+The session takes two paths when the resolved revision changes.
+
+1. If only such bodies changed in place, the session checks the exact
+   declaration headers, locations and resolution metadata. It lowers the
+   edited bodies independently, keeping unchanged callers and generated
+   functions. `reuse.local_edit` records this path.
+2. On broader edits the session checks declarations again. It skips typing
+   and lowering unchanged local computations only when the entire item,
+   spans and current signature match. Cached IR is independent of syntax
+   addresses. The current declaration supplies the canonical path.
+
+`reuse.checked_bodies` counts reused functions. Both paths validate the
+assembled program. Unsupported edits and failed attempts fall back to the
+regular checks and error recovery. Calls, closures, generic instantiations,
+aggregates and external data require the ordinary checker when edited.
+The cache retains syntax and IR for eligible bodies in memory. Source edits
+that shift locations can invalidate otherwise identical bodies.
+
+Run `cargo test --locked -p memobits-compiler --test snapshot measure_repeated_edits -- --nocapture`.
+With 256 unchanged numeric functions and 21 edits to the caller, a local
+unoptimized test run measured median cold and incremental checks of
+71.87 ms and 41.63 ms. Each pair checks IR equality. Timings exclude Wasm
+emission and are descriptive. Other tests compare emitted bytes and trap
+spans and verify diagnostic recovery after invalid changes.

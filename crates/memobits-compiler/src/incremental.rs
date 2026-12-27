@@ -8,12 +8,15 @@ use memobits_wasm::{CompileOptions, Compiled};
 pub struct Reuse {
     pub modules: usize,
     pub semantic: bool,
+    pub local_edit: bool,
+    pub checked_bodies: usize,
     pub ownership_functions: usize,
     pub artifact: bool,
 }
 
 #[derive(Default)]
 pub struct Session {
+    bodies: memobits_analysis::BodyCache,
     parses: memobits_resolve::ParseCache,
     last: Option<Revision>,
     artifact: Option<(Emission, Compiled)>,
@@ -82,13 +85,34 @@ impl Session {
             self.artifact = None;
             let old = self.last.as_ref().and_then(|r| r.checked.as_ref().ok());
             let checked = if resolution.diagnostics.is_empty() {
-                lower(project, &resolution).and_then(|program| {
+                let local = self
+                    .last
+                    .as_ref()
+                    .filter(|r| r.target == target && r.project == *project)
+                    .and_then(|r| {
+                        memobits_analysis::relower_local_changes(
+                            &r.resolution,
+                            &resolution,
+                            r.program().ok()?,
+                        )
+                    });
+                let program = if let Some((program, count)) = local {
+                    self.reuse.checked_bodies = count;
+                    self.reuse.local_edit = true;
+                    Ok(program)
+                } else {
+                    let program = self.bodies.lower(project, &resolution, check_ownership);
+                    self.reuse.checked_bodies = self.bodies.hits();
+                    program
+                };
+                program.and_then(|program| {
                     CheckedRevision::check(program, old).map(|(checked, reused)| {
                         self.reuse.ownership_functions = reused;
                         checked
                     })
                 })
             } else {
+                self.bodies = Default::default();
                 Err(resolution.diagnostics.clone())
             };
             self.last = Some(Revision {
