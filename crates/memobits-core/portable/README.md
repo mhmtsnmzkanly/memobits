@@ -64,3 +64,21 @@ alone. `put_slot` returns the incoming owner on conflict or bad index.
 `take_slot` leaves a vacancy and returns None for a missing owner.
 These use the existing fallible allocator. Optional tags cost space.
 [Storage tests](src/storage.mb) cover partial cleanup and overflow.
+
+## 2. Opt-in collections
+
+Use both `use portable;` for method activation and selective imports for
+type names, as in [the cross-engine probe](../../../benchmarks/portable-collections/src/main.mb).
+Run `mb run --project benchmarks/portable-collections/project.toml` for 42.
+
+* `ring_queue<T>` creates a fixed-size FIFO. Construction initializes each
+  option. Enqueue and dequeue are constant time. Full queues return the
+  input. A two-slot test cycles 20,000 times with owned strings. The
+  [existing Queue](../collections.md) retains its dense memory budget.
+* `hash_map<V>` and `hash_set` take a nonzero bucket count. Keys are u32.
+  Fixed bucket count means linear worst case and no automatic rehash.
+  Duplicate keys and failed reservation both refuse insertion. Map
+  refusal returns the input. Tests force collisions in a single bucket.
+* `priority_queue<T>` is a binary min-heap using `Ranked.rank` from the
+  [scheduler pattern](../../../examples/apps/generic-scheduler/src/heap.mb).
+  Push and pop take logarithmic comparisons. Equal ranks have no FIFO guarantee.

@@ -1,0 +1,11 @@
+use portable;
+use portable::{HashMap, RingQueue};
+fn main() -> i32 ! Error {
+    let created: HashMap<i32>? = portable::hash_map(4);
+    var m := try created else { return Err(Error { code: 1 }); };
+    let r: RingQueue<i32>? = portable::ring_queue(2);
+    var q := try r else { return Err(Error { code: 2 }); };
+    m.try_insert(1, 42);
+    q.try_enqueue(m.take(1) ?? 0);
+    Ok(q.dequeue() ?? 0)
+}

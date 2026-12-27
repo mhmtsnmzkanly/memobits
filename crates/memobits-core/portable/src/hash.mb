@@ -1,0 +1,72 @@
+// Fixed bucket count with separate chaining. Identity is the full unsigned key.
+pub type HashMap<V> { bins: List<List<(u32, V)>>, count: u32 } extend {
+    pub fn len(borrow self) -> u32 { self.count }
+    fn bucket(borrow self, key: u32) -> u32 {
+        (key ^ (key >> 16u32)) % self.bins.len()
+    }
+    fn position(borrow self, key: u32) -> u32? {
+        let b := self.bucket(key);
+        loop i in 0..self.bins[b].len() {
+            if self.bins[b][i].0 == key { return Some(i); }
+        }
+        None
+    }
+    pub fn contains(borrow self, key: u32) -> bool { !self.position(key).is_none() }
+    pub fn try_insert(share self, key: u32, value: V) -> V? {
+        if self.contains(key) { return Some(value); }
+        let b := self.bucket(key);
+        if !self.bins[b].try_reserve(1) { return Some(value); }
+        self.bins[b].push((key, value));
+        self.count += 1;
+        None
+    }
+    pub fn take(share self, key: u32) -> V? {
+        let i := try self.position(key) else { return None; };
+        let b := self.bucket(key);
+        let (_, value) := self.bins[b].remove(i);
+        self.count -= 1;
+        Some(value)
+    }
+}
+
+pub fn hash_map<V>(size: u32) -> HashMap<V>? {
+    var bins: List<List<(u32, V)>> = [];
+    if size == 0 || !bins.try_reserve(size) { return None; }
+    loop i in 0..size {
+        let bin: List<(u32, V)> = [];
+        bins.push(bin);
+    }
+    Some(HashMap<V> { bins, count: 0 })
+}
+
+pub type HashSet { map: HashMap<bool> } extend {
+    pub fn len(borrow self) -> u32 { self.map.len() }
+    pub fn contains(borrow self, key: u32) -> bool { self.map.contains(key) }
+    pub fn try_insert(share self, key: u32) -> bool { self.map.try_insert(key, true).is_none() }
+    pub fn remove(share self, key: u32) -> bool { self.map.take(key) ?? false }
+}
+
+pub fn hash_set(size: u32) -> HashSet? {
+    let created: HashMap<bool>? = hash_map(size);
+    let map := try created else { return None; };
+    Some(HashSet { map })
+}
+
+test fn colliding_keys_keep_distinct_owners() {
+    let created: HashMap<string>? = hash_map(1);
+    var m := try created else { assert(false); return; };
+    assert(m.try_insert(0, "a".concat("b")).is_none());
+    assert(m.try_insert(4294967295u32, "xyz").is_none());
+    assert((m.try_insert(0, "other") ?? "").len() == 5);
+    assert((m.take(0) ?? "").len() == 2);
+    assert(m.take(0).is_none());
+    assert(m.len() == 1);
+    assert((m.take(4294967295u32) ?? "").len() == 3);
+    assert(hash_set(0).is_none());
+    var s := try hash_set(4) else { assert(false); return; };
+    assert(s.try_insert(9));
+    assert(!s.try_insert(9));
+    assert(s.contains(9));
+    assert(s.remove(9));
+    assert(s.len() == 0);
+}

@@ -1,0 +1,11 @@
+[package]
+name = "portable-probe"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+
+[dependencies.portable]
+type = "source"
+path = "../../crates/memobits-core/portable"
+import = []

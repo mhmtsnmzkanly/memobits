@@ -1,0 +1,43 @@
+use storage::{grow_slots, take_slot, put_slot};
+
+pub type RingQueue<T> { slots: List<T?>, head: u32, count: u32 } extend {
+    pub fn len(borrow self) -> u32 { self.count }
+    pub fn capacity(borrow self) -> u32 { self.slots.len() }
+
+    pub fn try_enqueue(share self, value: T) -> T? {
+        if self.count == self.slots.len() { return Some(value); }
+        let tail := self.slots.len() - self.head;
+        let i := if self.count >= tail { self.count - tail } else { self.head + self.count };
+        let refused := put_slot(self.slots.share(), i, value);
+        if refused.is_none() { self.count += 1; }
+        refused
+    }
+
+    pub fn dequeue(share self) -> T? {
+        if self.count == 0 { return None; }
+        let index := self.head;
+        self.count -= 1;
+        self.head += 1;
+        if self.head == self.slots.len() { self.head = 0; }
+        take_slot(self.slots.share(), index)
+    }
+}
+
+pub fn ring_queue<T>(size: u32) -> RingQueue<T>? {
+    var slots: List<T?> = [];
+    if !grow_slots(slots.share(), size) { return None; }
+    Some(RingQueue<T> { slots, head: 0, count: 0 })
+}
+
+test fn bounded_fifo_wrap_and_refusal() {
+    let created: RingQueue<string>? = ring_queue(2);
+    var q := try created else { assert(false); return; };
+    assert(q.try_enqueue("x".concat("x")).is_none());
+    loop i in 0..20000u32 {
+        assert(q.try_enqueue("a".concat("b")).is_none());
+        assert((q.try_enqueue("r".concat("ef")) ?? "").len() == 3);
+        assert((q.dequeue() ?? "").len() == 2);
+    }
+    assert(q.len() == 1);
+    assert(q.capacity() == 2);
+}
