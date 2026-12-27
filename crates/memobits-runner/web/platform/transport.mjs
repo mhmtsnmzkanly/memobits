@@ -196,11 +196,16 @@ export async function createTransport(bytes, descriptor, limits = {}) {
                 count > 3 ||
                 !Number.isInteger(word) ||
                 word < 0 ||
-                word >= 256 ** count
+                word >= (1 << (8 * count))
             )
                 throw Error("invalid word");
             reserve(count, true);
-            for (let i = 0; i < count; i++) pending.data[pending.size++] = (word >>> (8 * i)) & 255;
+            const { data, size } = pending;
+            // Uint8Array stores the low byte of each shifted word.
+            data[size] = word;
+            if (count >= 2) data[size + 1] = word >>> 8;
+            if (count === 3) data[size + 2] = word >>> 16;
+            pending.size += count;
         },
         wire_forward(offset, count) {
             if (!active || !pending || pending.mode !== mode || !int(offset) || !int(count) ||
@@ -234,10 +239,10 @@ export async function createTransport(bytes, descriptor, limits = {}) {
         wire_len: () => input.length,
         wire_byte: (i) => (i >= 0 && i < input.length ? input[i] : -1),
         wire_word: (i) => {
-            if (i < 0 || i >= input.length) return -1;
-            let n = 0;
-            for (let j = 0; j < 3 && i + j < input.length; j++) n += input[i + j] * 256 ** j;
-            return n;
+            const remaining = input.length - i;
+            if (i < 0 || remaining <= 0) return -1;
+            if (remaining >= 3) return input[i] | (input[i + 1] << 8) | (input[i + 2] << 16);
+            return remaining === 2 ? input[i] | (input[i + 1] << 8) : input[i];
         },
     };
     let current = null;

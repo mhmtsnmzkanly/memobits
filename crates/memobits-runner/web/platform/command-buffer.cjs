@@ -33,11 +33,36 @@ async function guest(t, body, limits) {
         ["wire_push", 2, false],
         ["wire_forward", 2, false],
         ["wire_finish", 0, false],
+        ["wire_word", 1, true],
     ]);
     const host = await transport.createTransport(Uint8Array.from(bytes), descriptor, limits);
     t.after(() => host.close());
     return host;
 }
+
+test("packed words are little endian with zero-padded tails and exact output widths", async (t) => {
+    const copy = (offset, count) => [...call(4, offset), ...constant(count), 16, 1];
+    const host = await guest(t, [
+        begin(1), copy(0, 3), copy(1, 3), copy(2, 3), copy(3, 3),
+        copy(4, 2), copy(5, 1), push(0xff, 1), push(0xffff, 2), push(0xffffff, 3), finish,
+    ]);
+    const bytes = Uint8Array.of(99, 1, 128, 254, 255, 255, 255, 99).subarray(1, 7);
+    assert.deepEqual([...host.step({ ...event, bytes }).commands[0].bytes], [
+        1, 128, 254, 128, 254, 255, 254, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255,
+    ]);
+    const tail = await guest(t, [begin(1), copy(4, 3), copy(5, 3), finish]);
+    assert.deepEqual([...tail.step({ ...event, bytes }).commands[0].bytes], [255, 255, 0, 255, 0, 0]);
+});
+
+test("packed reads outside input return -1", async (t) => {
+    for (const [offset, bytes] of [[-1, [1]], [0, []], [1, [1]], [2147483647, [1]]]) {
+        const index = offset === -1 ? [65, 127] : constant(offset);
+        // Return wire_word(index) directly from main.
+        const host = await guest(t, [[...index, 16, 4, 15]]);
+        assert.equal(host.step({ ...event, bytes: Uint8Array.from(bytes) }).result, -1);
+    }
+});
 
 test("forward and mixed commands transfer privately, even from a Wasm memory view", async (t) => {
     const host = await guest(t, [
@@ -75,6 +100,11 @@ test("bounds, mode, word and turn validation", async (t) => {
         [[begin(1), forward(1, 0)], /invalid forward/],
         [[begin(0), forward(0, 0)], /invalid forward/],
         [[begin(1), push(256, 1)], /invalid word/],
+        [[begin(1), push(0x10000, 2)], /invalid word/],
+        [[begin(1), push(0x1000000, 3)], /invalid word/],
+        [[begin(1), [65, 127, ...constant(3), 16, 1]], /invalid word/], // -1
+        [[begin(1), push(0, 0)], /invalid word/],
+        [[begin(1), push(0, 4)], /invalid word/],
         [[begin(1)], /invalid turn/],
         [Array(transport.MAX_COMMANDS + 1).fill([begin(1), finish]).flat(), /command budget exceeded/],
     ]) {
