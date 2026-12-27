@@ -3,6 +3,7 @@ mod bounds;
 pub use bounds::{fixed_indices, has_fixed_index};
 mod inline;
 pub use inline::{has_inline_candidate, inline_comparisons};
+mod buffers;
 mod collections;
 mod loops;
 mod repeated;
