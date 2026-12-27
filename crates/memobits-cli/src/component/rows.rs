@@ -40,6 +40,7 @@ struct Shape {
     canon: u32,
     flat: Vec<(u32, Primitive)>,
     body: String,
+    dense: bool,
 }
 
 fn shape(ty: &Type, p: &Program, r: &Resolution, nodes: &mut Vec<Shape>) -> Result<usize, String> {
@@ -48,6 +49,10 @@ fn shape(ty: &Type, p: &Program, r: &Resolution, nodes: &mut Vec<Shape>) -> Resu
     if let Some(existing) = nodes.iter().position(|node| &node.ty == ty) {
         return Ok(existing);
     }
+    // Only owner-free, padding-free, identical layouts may cross in bulk.
+    // Equal sizes alone do not establish identical field offsets.
+    let mut dense = true;
+    let mut end = 0;
     let mut flat = vec![];
     let mut body = String::new();
     let (guest, canon) = match ty {
@@ -66,11 +71,16 @@ fn shape(ty: &Type, p: &Program, r: &Resolution, nodes: &mut Vec<Shape>) -> Resu
                 let child = shape(&field.ty, p, r, nodes)?;
                 let g = field.guest_offset;
                 let c = field.canonical_offset;
+                dense &= nodes[child].dense && g == c && g == end;
+                end = g
+                    .checked_add(nodes[child].guest)
+                    .ok_or("row layout overflow")?;
                 flat.extend(nodes[child].flat.iter().map(|(off, k)| (c + off, *k)));
                 write!(body,"(call $convert{child} (local.get $mode)
                   (i32.add (local.get $src) (select (i32.const {g}) (i32.const {c}) (i32.eq (local.get $mode) (i32.const 1))))
                   (i32.add (local.get $dst) (select (i32.const {c}) (i32.const {g}) (local.get $mode))))").unwrap();
             }
+            dense &= end == rec.size && end == rec.canonical_size;
             (rec.size, rec.canonical_size)
         }
         Type::List(_) | Type::String => {
@@ -79,7 +89,8 @@ fn shape(ty: &Type, p: &Program, r: &Resolution, nodes: &mut Vec<Shape>) -> Resu
                 _ => &Type::Primitive(Primitive::U8),
             };
             let child = shape(element, p, r, nodes)?;
-            let visit = if matches!(element, Type::Primitive(_)) {
+            dense = false;
+            let visit = if nodes[child].dense {
                 "(if (i32.ne (local.get $mode) (i32.const 2)) (then (memory.copy (local.get $to) (local.get $from) (local.get $bytes))))".to_string()
             } else {
                 format!(
@@ -110,6 +121,7 @@ fn shape(ty: &Type, p: &Program, r: &Resolution, nodes: &mut Vec<Shape>) -> Resu
         canon,
         flat,
         body,
+        dense,
     });
     Ok(nodes.len() - 1)
 }

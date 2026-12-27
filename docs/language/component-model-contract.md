@@ -317,3 +317,14 @@ for repeated transfers, nested lists and invalid results.
 Isolated Component calls reject reference parameters and borrowed results
 before publication. Use internal source or a supported Core package call
 for those signatures. The outer WIT export contract is independent.
+
+### Dense row transport
+
+Component list adapters use a bulk copy for rows whose recursive field
+layouts agree at every offset, with no gaps, tail padding or owned
+descriptors. Other rows retain field conversion and recursive post-return
+cleanup. The fast path still copies bytes between independently owned
+buffers. It preserves all previous shape limits and wire formats.
+
+Run `cargo test --locked -p memobits-cli --test cli row_lists` for empty,
+dense, padded and nested owned round trips on a two-page fixed heap.

@@ -5063,3 +5063,57 @@ fn nested_owned_row_lists_round_trip_and_release_in_fixed_memory() {
         .push_str("cargo.wit", &wit)
         .unwrap();
 }
+
+#[test]
+#[cfg(feature = "wasmtime")]
+fn dense_and_padded_row_lists_preserve_values_across_repeated_returns() {
+    use wasmtime::component::{Component, Linker, Val};
+    let f = Fixture::new("row-layouts");
+    f.write("project.toml", "[package]\nname='layout'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages=2\n[exports]\ndense='main::dense'\npadded='main::padded'\n");
+    f.write(
+        "src/main.mb",
+        "pub type Pair { pub a:u32, pub b:i32 }
+        pub type Dense { pub pair:Pair, pub tag:u32 }
+        pub type Padded { pub tag:u8, pub price:f64 }
+        pub fn dense(rows:List<Dense>) -> List<Dense> { rows }
+        pub fn padded(rows:List<Padded>) -> List<Padded> { rows }",
+    );
+    let build = f.run(&["build", "--lib", "--output", "layout.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let engine = wasmtime::Engine::default();
+    let component = Component::from_file(&engine, f.0.join("layout.wasm")).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    for name in ["dense", "padded"] {
+        let func = instance.get_func(&mut store, name).unwrap();
+        let rows = Val::List(
+            (0..256)
+                .map(|i| {
+                    if name == "dense" {
+                        let pair = Val::Record(vec![
+                            ("a".into(), Val::U32(u32::MAX - i)),
+                            ("b".into(), Val::S32(-(i as i32))),
+                        ]);
+                        Val::Record(vec![("pair".into(), pair), ("tag".into(), Val::U32(i))])
+                    } else {
+                        Val::Record(vec![
+                            ("tag".into(), Val::U8(i as u8)),
+                            ("price".into(), Val::Float64(i as f64 + 0.5)),
+                        ])
+                    }
+                })
+                .collect(),
+        );
+        let mut result = [Val::U32(0)];
+        for input in [Val::List(vec![]), rows] {
+            for _ in 0..64 {
+                func.call(&mut store, std::slice::from_ref(&input), &mut result)
+                    .unwrap();
+                assert_eq!(result[0], input);
+                func.post_return(&mut store).unwrap();
+            }
+        }
+    }
+}
