@@ -150,7 +150,7 @@ deployment and a virtual filesystem are outside this contract.
 
 See [static resources](../language/static-resources.md), the
 [Core review](../language/core-capability-review.md), the
-[prior portability audit](../memobits-portability-audit.md) and
+[browser transfer measurements](refactor/phase-6.md) and
 [earlier measurements](portable-round.md) for scope and historical evidence.
 
 ## Cost of sharing Core code

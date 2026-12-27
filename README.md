@@ -86,6 +86,7 @@ and the tests that check their output.
 - [Interactive browser application](docs/compiler/browser-applications.md) with typed UI, graphics, network and storage operations
 - [Embedded hosts](docs/compiler/embedded-hosts.md) and [Core capability review](docs/language/core-capability-review.md)
 - [Roadmap and priorities](docs/roadmap.md#work-list)
+- [Compiler and host performance results](docs/compiler/refactor/README.md)
 
 ## Workspace
 

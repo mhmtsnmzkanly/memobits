@@ -84,7 +84,7 @@ a change to any particular function.
 | ownership 100 | analyze-project | 4.31 | 3.71–5.42 | 10,960 | 6,272 | 981,779 | — |
 | ownership 100 | ownership-project | 158.67 | 154.72–167.48 | 98,192 | 1,153,532 | 87,673,679 | — |
 
-The guide's [whole-project check](../../../crates/memobits-cli/src/project_commands.rs#L341)
+The guide's [whole-project check](https://github.com/mhmtsnmzkanly/memobits/blob/fb71d178aae27cb99a86d72d9e15fe4d2a572e2a/crates/memobits-cli/src/project_commands.rs#L341)
 includes test compilation even for modules unreachable from main. Checking
 only the test target reproduces most of the observed time and allocation
 traffic. A normal build of the guide compiles a much smaller program.

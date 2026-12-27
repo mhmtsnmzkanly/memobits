@@ -1,4 +1,8 @@
-# Memobits refactor plan
+# Compiler and host refactor results
+
+Phases 0 through 8 are complete. The [verification contract](../verification.md)
+sets the acceptance criteria for subsequent changes. Historical source links
+point to the audited revision so their line numbers remain reproducible.
 
 Phases 0 and 1 cover measurement and independent review of `fb71d178`.
 [Phase 2 results](phase-2.md) cover the first two experiments on top of
@@ -23,7 +27,7 @@ passes.
 | [Platform](hosts.md) | Native and browser sessions, Worker delivery, streaming, copies, grants and cleanup |
 | [Architecture](architecture.md) | Package graph, overlap, slow test paths, independent review and corrections |
 
-The starting point for performance work is the **loan checker**. At 100
+The original measurements prioritized the **loan checker**. At 100
 moved-string blocks, type-only analysis took 4.31 ms and full project
 ownership analysis took 158.67 ms at the median. At 100 independent
 scalar helpers, those paths were 3.91 and 4.63 ms. The generated cases
@@ -31,14 +35,14 @@ have different instruction counts and control flow. Use the same shape
 before and after each change. Neither a large file nor a repeated pattern
 alone demonstrates a hot path.
 
-## Execution order
+## Completed experiments
 
 Each row is a separate experiment. The first two ran independently
 with a single measurement queue. Start with counters and a reversible
 prototype. Assign priority by measured cost, correctness exposure and the
 number of clients affected. Risk refers to changing existing semantics.
 
-| Order | Risk | Scope and first change | Decision and rollback criteria |
+| Experiment | Risk | Implemented scope | Decision and rollback criteria |
 | --- | --- | --- | --- |
 | 1 | High | Ownership. Implemented block-local liveness boundaries, adjacent active-loan reuse and monotone provenance joins. Packed bits remain a separate experiment. | Compare 10, 30 and 100 moved-string blocks, simple helpers and guide tests. Require lower peak memory or time with identical move/loan diagnostics. Stop on any alias, drop, control-flow or diagnostic divergence. |
 | 2 | Medium | Test runner. Implemented one root validation per test command. Create a fresh engine, module, store and instance for every selected export. | Compare one artifact with zero, one, thirteen and all tests. Check traps, fuel reset, initialization, grants, memory, ordering and filters. Reject state leakage or a material small-selection regression. |
@@ -53,7 +57,7 @@ number of clients affected. Risk refers to changing existing semantics.
 
 * Keep syntax, semantic decisions, lowering and verification distinct. Extract
   a focused operation when its evidence and contracts are clear. Avoid a
-  broad rewrite of the 12,924-line type checker or 6,301-line lowering file.
+  rewrite that combines independent type checking and lowering changes.
 * Keep the portable Core free of host dependencies. Compare a shared table
   of wire signatures, opcodes, status codes, grants, ownership transitions
   and limits with both implementations before proposing code generation.
@@ -66,7 +70,7 @@ number of clients affected. Risk refers to changing existing semantics.
   faster engine. Treat heap requests, live allocations, reserved pages and
   process RSS as separate quantities.
 
-## Acceptance for the next implementation phase
+## Acceptance for future changes
 
 1. Record the candidate commit, baseline, toolchain, workloads, flags and
    memory/fuel settings. Alternate matched runs in a quiet environment.

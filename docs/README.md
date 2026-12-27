@@ -25,9 +25,15 @@ Changing a rule requires an owner decision.
 
 | Task | Reference |
 | --- | --- |
-| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) · [Portable round evidence](compiler/portable-round.md#related-research-and-decisions) |
+| Choose work | [Roadmap](roadmap.md#work-list) · [Decision gates](roadmap.md#compiler-decision-gates) · [Performance results](compiler/refactor/README.md) · [Portability decisions](compiler/portable-round.md#related-research-and-decisions) |
 | Trace a program | [Architecture](compiler/architecture.md) · [Compiler API](../crates/memobits-compiler/README.md) · [Typed IR](compiler/typed-ir.md) · [Owned heap](compiler/architecture.md#owner-cleanup) |
 | Investigate a design | [Feature inventory](language/feature-inventory.md) · [Core](compiler/core.md) · [Source package](../crates/memobits-core/portable/README.md) · [Core capability review](language/core-capability-review.md) · [Experiments](compiler/research.md) |
 | Verify a change | [Repository instructions](../AGENTS.md) · [Verification](compiler/verification.md) · [Tools](compiler/tools/README.md) · [CI](../.github/CI.md) |
 
-The [portability audit](memobits-portability-audit.md) records the historical baseline and Rust comparisons. Use the current inventory and host contracts for shipped behavior.
+## Portability and measurements
+
+Use the [Core inventory](compiler/core.md) to select host-independent operations.
+The [embedded host checks](compiler/embedded-hosts.md#reproduce) compare the
+same Core artifact across hosts. Component builds have a separate contract.
+See the [storage and code generation results](compiler/refactor/phase-8.md)
+for current workload measurements and the limits of those comparisons.
