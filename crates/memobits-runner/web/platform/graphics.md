@@ -9,6 +9,31 @@ Canvas supports rectangles, lines, circles, fixed-font text, translation,
 image drawing and clearing. Coordinates are pixels. Colors are named constants
 in graphics.mb. Image drawing completes asynchronously.
 
+With the same `canvas` grant, cache a drawing on a detached 2D surface.
+The [integration probe](probe/src/main.mb) draws once and stamps twice onto
+the visible canvas with ID 7.
+
+```mb
+graphics::layer(20, 8, 8);
+graphics::fill(20, 0, 0, 8, 8, graphics::Green);
+graphics::blit(7, 20, 64, 16);
+graphics::blit(7, 20, 64, 32);
+graphics::close_canvas(20);
+```
+
+`layer(id, width, height)` has no DOM parent and lives until explicitly
+closed or the session ends. It uses a normal handle and shares all canvas
+count, dimension and pixel limits below. Existing drawing and clear calls
+accept its ID. Named images still need `canvas.image` and a Ready event
+before stamping.
+
+`blit(target, source, x, y)` draws the entire current layer at native size
+onto a different 2D surface, including another layer. The destination
+translation applies. Coordinates range from −8192 through 8192, with normal
+canvas clipping. Visible canvases, closed handles and non-layer resources
+are invalid sources. Later edits or closure leave previously drawn copies
+intact. Neither operation exposes pixels to the guest.
+
 `webgl` enables WebGL2. Create a surface with `webgl`, optionally set three
 vertices with `vertex`, upload an RGBA byte list with `texture_rgba`, select
 the color or grayscale shader with `shader`, and set rotation, scale and

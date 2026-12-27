@@ -8,8 +8,19 @@ let req := web::request(10);
 req.fetch(web::Method::Get, web::endpoint(1), 2000, web::Format::Text, "");
 let canvas := web::canvas(2, 0, 100, 60);
 canvas.circle(30, 30, 10, graphics::Blue);
+let stamp := web::layer(3, 8, 8);
+stamp.fill(0, 0, 8, 8, graphics::Green);
+canvas.blit(stamp.borrow(), 64, 16);
+canvas.blit(stamp.borrow(), 64, 32);
+stamp.release();
 canvas.release();
 ```
+
+Under the `canvas` grant, `Canvas` and `Layer` both support `fill`, `circle`,
+`clear` and `blit`. Only a borrowed `Layer` can supply the image for `blit`.
+The layer stays off the page and shares the [graphics limits](graphics.md).
+Release the layer after its final use. See the [probe](probe/src/main.mb)
+for a runnable example using `web` and `graphics`.
 
 A request's `load`, `save`, `save_event` and `remove` methods take a
 Key. A fetch takes an Endpoint. The host checks IDs against its policy.

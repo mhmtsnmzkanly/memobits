@@ -22,6 +22,11 @@ module.exports = async ({ page, base, assert }) => {
         );
         assert.equal(await page.locator("#probe-root input").inputValue(), "Merhaba 🌍");
         assert.equal(await page.locator("#probe-root canvas").count(), 2);
+        const stamps = await page.locator("#probe-root canvas").first().evaluate((el) => {
+            const g = el.getContext("2d");
+            return [20, 36].map((y) => [...g.getImageData(68, y, 1, 1).data]);
+        });
+        assert.deepEqual(stamps, [[67, 160, 71, 255], [67, 160, 71, 255]]);
         assert.ok((await page.locator("#probe-root").textContent()).includes("Timer complete"));
         for (const value of ["Café 🌍", "İstanbul 🧪", "Final café 😀", "Café 🌍"]) {
             await page.locator("#probe-root input").fill(value);

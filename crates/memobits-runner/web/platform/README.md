@@ -221,14 +221,14 @@ changing the guest.
 
 | Guest | Wasm bytes | SHA-256 |
 | --- | ---: | --- |
-| Notebook | 27,056 | `ba6f90ae24fb2851169aec2d2ecb92cc9fe63247249f60db2dcfa1e105557c74` |
-| Integration probe | 27,168 | `42244643923975daedd7d225f6a4f1b48b2807c528b366752a7795e21c5b2716` |
-| Stream reader | 6,720 | `0e87e7cacdc0343f47c1be3f09b4c45fa92b952b0fe597b4eb8bbd428fa51624` |
-| GPU | 12,146 | `b9496fc968c0c5a86669b275ab978f73c068f2205a60346c98227261185ac327` |
-| Hardware diagnostics | 22,999 | `4f59f134967fe1e4750b465ec915636c984373a8fd2ba060d2387465ab92c970` |
-| Private files and jobs | 12,285 | `485678fdbbb651e6a808644ef96be772d77927b6fafe125a88919ccc2cc6e9cf` |
-| Counting job | 208 | `a31d0131c945cf5da71954c50299523eb3179195510193e66687e53c2f091e7c` |
-| Advanced diagnostics | 16,867 | `b442dc85f6cfbe33d09ef541bcdff41f6598e91fe369aad866e1563193a428d4` |
+| Notebook | 21,851 | `db1d64e1a28f95307ffab411429e2eb43006755d58d221025253c367aa56561a` |
+| Integration probe | 26,608 | `1a884d21e0b17c480c71ae2dd4f5d25059cb067191f5bdf21c3fe2fc8c51068d` |
+| Stream reader | 5,558 | `03302da1b8a16facb85ea55258e855be08f4922c11cf8f0010e20ae6ce975528` |
+| GPU | 10,146 | `7b67325ed81a124cdc6606c41c59d32bc46003d9c74aa529653d8e921579ae24` |
+| Hardware diagnostics | 18,696 | `36e13b7901b905927fe47e15c4c10d39fae8eabe9aaffe3bbb7b2c7091d2b60f` |
+| Private files and jobs | 10,226 | `e43e4a00df9f92a3a6267e9f620dc2b8e525ef28f7bfbf099a565149b363f6eb` |
+| Counting job | 166 | `e8042cc1e369ecaae6692cce5cc3930aec607e9f717e949ba565921ce2cd1199` |
+| Advanced diagnostics | 13,957 | `0be96003d7a18599157652dfe23272d90e39f194c6b3b63fa9c0a1eeacaa0754` |
 
 The stream guest received 104,857,600 bytes through its Worker in chunks of
 at most 65,536 bytes. Its Wasm module declares 17 initial and maximum pages
@@ -236,8 +236,8 @@ at most 65,536 bytes. Its Wasm module declares 17 initial and maximum pages
 piece. The broker test checks every byte separately. The test server generates
 the response incrementally. Neither the page nor the Worker needs a guest
 allocation the size of that response. Browser and network memory were not
-profiled. In one local run the Worker received 1,630 binary events including
-EOF and completed in 592 ms from the test timer start to completion.
+profiled. In one local run the Worker received 1,634 binary events including
+EOF and completed in 418 ms from the test timer start to completion.
 This loopback timing varies with scheduling, chunk boundaries and hardware.
 It is not a network throughput guarantee. The save test uses a real origin-private writable file with a
 substituted picker. The upload endpoint is a loopback test server.

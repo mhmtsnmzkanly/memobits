@@ -58,11 +58,17 @@ exports.run = async (browser, base, assert) => {
         const results = await page.evaluate(async ({ bytes, descriptor }) => {
             const { start } = await import("./session.mjs");
             const traces = [], steps = [];
-            let rejectPost = false;
+            let rejectPost = false, sparse = false;
             window.Worker = class extends Worker {
                 constructor(...args) {
                     super(...args);
                     this.addEventListener("message", e => {
+                        if (sparse && e.data.type === "batch") {
+                            const args = [1, 0, 0, 0, 0, 0];
+                            const command = {op:1, args, text:"", bytes:new Uint8Array()};
+                            e.data.commands = [command, structuredClone(command)];
+                            delete e.data.commands[1].args[2];
+                        }
                         if (e.data.type !== "trace") return;
                         e.stopImmediatePropagation();
                         traces.push(e.data.lengths);
@@ -150,8 +156,20 @@ exports.run = async (browser, base, assert) => {
                     }
                 }
             }
-            return { runs, traces, steps, cancellation };
+            // A malformed second command must prevent dispatch of the first.
+            sparse = true;
+            rejectPost = false;
+            const root = Object.assign(document.createElement("main"), {received:[], closed:0});
+            const errors = [];
+            const app = await start(module, descriptor, root, {}, {
+                worker:true, onError:e => errors.push(e.message),
+            });
+            await wait(() => app.stats().closed || app.stats().turns);
+            app.close();
+            return { runs, traces, steps, cancellation, errors, dispatched:root.received.length };
         }, guest);
+        assert.deepEqual(results.errors, ["invalid command"]);
+        assert.equal(results.dispatched, 0);
         assert.deepEqual(results.cancellation, {
             rejection: "session closed", startupErrors: ["execution cancelled"],
             brokerCloses: 1, transportCloses: 1,

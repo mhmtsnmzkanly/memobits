@@ -7,6 +7,15 @@ import * as advanced from "./advanced.mjs";
 import {install as installAudio} from "./audio.mjs";
 const MAX = 1048576;
 const i32 = (n) => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+// Check all six wire fields. Array.every skips missing elements.
+export function validCommandArgs(args) {
+    if (!Array.isArray(args) || args.length !== 6) return false;
+    for (let i = 0; i < 6; i++) {
+        if (!Object.hasOwn(args, i) || !i32(args[i])) return false;
+    }
+    return true;
+}
+
 function payload(text, bytes) {
     if (typeof text !== "string" || new TextEncoder().encode(text).length > MAX) throw 2;
     if (
@@ -76,7 +85,8 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
         )
             throw 2;
         const container = parentNode?.el || root;
-        container.appendChild(el);
+        // Off-DOM surfaces still occupy a normal session handle.
+        if (kind !== "canvas-layer") container.appendChild(el);
         handles.set(id, { parent, kind, el, cleanup, children: new Set(), disposers: new Set() });
         parentNode?.children.add(id);
     }
@@ -113,7 +123,7 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
             const { op, args, text = "", bytes } = req;
             if (Array.isArray(args) && i32(args[0])) id = args[0];
             if (closed) throw 1;
-            if (!i32(op) || !Array.isArray(args) || args.length !== 6 || !args.every(i32)) throw 2;
+            if (!i32(op) || !validCommandArgs(args)) throw 2;
             payload(text, bytes);
             const index = op >= 700 && op < 710 ? 6 : op >= 500 && op < 600 ? 4 : op >= 600 && op < 700 ? 5 : Math.floor(op / 100);
             if (index < 0 || index >= modules.length) throw 2;

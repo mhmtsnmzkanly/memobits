@@ -104,6 +104,7 @@ module.exports = async ({ page, base, assert }) => {
             root.querySelector("canvas").getContext("2d").getImageData(5, 5, 1, 1).data[3] === 0,
         );
         check("webgl create", send(210, 2, 0, 64, 64) === 0);
+        check("wrong source kind", send(247, 1, 2) === -2);
         check("webgl mesh", send(211, 2) === 0);
         check("shader denied", send(211, 2, 1) === -2);
         send(213, 2, -800, -800, 0);
@@ -174,11 +175,47 @@ module.exports = async ({ page, base, assert }) => {
         const denied = createBroker(root, { grants: [] });
         check(
             "denied",
-            [200, 210, 220, 230, 234].every(
+            [200, 210, 220, 230, 234, 246, 247].every(
                 (op) => denied.command({ op, args: [1, 0, 1, 1, 0, 0] }) === -1,
             ),
         );
         denied.close();
+        const layers = createBroker(root, { grants: ["canvas"] });
+        const draw = (op, ...args) =>
+            layers.command({ op, args: [...args, ...Array(6 - args.length).fill(0)] });
+        const sparse = [2, 0, 8, 8, 0, 0];
+        delete sparse[2];
+        check("missing width", layers.command({op:246, args:sparse}) === -2 && !layers.stats().handles);
+        check("oversized layer", draw(246, 2, 0, 2048, 1025) === -4);
+        check("large layer", draw(246, 2, 0, 2048, 1024) === 0);
+        check("combined pixels", draw(200, 1, 0, 2048, 1024) === 0 && draw(246, 3, 0, 1, 1) === -4);
+        draw(208, 2);
+        draw(208, 1);
+        check("visible canvas", draw(200, 1, 0, 32, 32) === 0);
+        for (let id = 2; id <= 8; id++)
+            check("hidden layer " + id, draw(246, id, 0, 4, 4) === 0);
+        check("shared canvas cap", draw(246, 9, 0, 1, 1) === -4 && draw(200, 9, 0, 1, 1) === -4);
+        check("detached", root.children.length === 1 && layers.stats().handles === 8);
+        check("no extra image grant", draw(206, 2) === -1);
+        check("no visible source", draw(247, 2, 1) === -2);
+        check("no self blit", draw(247, 2, 2) === -2);
+        check("no missing source", draw(247, 1, 42) === -2);
+        check("coordinate bound", draw(247, 1, 2, 8193, 0) === -2);
+        const g = root.querySelector("canvas").getContext("2d");
+        const rgba = (x, y) => g.getImageData(x, y, 1, 1).data.join(",");
+        draw(201, 2, 0, 0, 4, 4, 2);
+        draw(205, 1, 1, 2);
+        draw(247, 1, 2, 0, 0);
+        draw(247, 1, 2, 8, 8);
+        check("two stamps", rgba(1, 2) === "229,57,53,255" && rgba(9, 10) === rgba(1, 2));
+        check("target translation", rgba(0, 0) === "0,0,0,0");
+        draw(207, 2);
+        draw(247, 1, 2, 18, 18);
+        check("clear independent", rgba(19, 20) === "0,0,0,0" && rgba(1, 2) === "229,57,53,255");
+        check("close layer", draw(208, 2) === 0 && draw(247, 1, 2) === -2);
+        check("reuse slot", draw(246, 2, 0, 2, 2) === 0);
+        layers.close();
+        check("release layers", layers.stats().handles === 0 && root.children.length === 0);
         const noRecord = createBroker(root, { grants: ["camera"] });
         check("recording denied", noRecord.command({ op: 235, args: [7, 0, 0, 0, 0, 0] }) === -1);
         noRecord.close();

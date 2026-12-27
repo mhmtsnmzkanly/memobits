@@ -50,10 +50,10 @@ export function install(ctx) {
         if (!r || r.type !== type) invalid();
         return r;
     }
-    function register(id, parent, type, el, cleanup = () => {}) {
+    function register(id, parent, type, el, cleanup = () => {}, layer = false) {
         quota(type);
-        const r = { type, el, alive: true };
-        ctx.add(id, parent, type, el, () => {
+        const r = { type, el, layer, alive: true };
+        ctx.add(id, parent, layer ? "canvas-layer" : type, el, () => {
             r.alive = false;
             resources.delete(id);
             cleanup(r);
@@ -77,13 +77,13 @@ export function install(ctx) {
             })
             .finally(() => pending--);
     }
-    function canvas(id, parent, w, h, type) {
+    function canvas(id, parent, w, h, type, layer = false) {
         size(w, h);
         quota(type, w, h);
         const el = document.createElement("canvas");
         el.width = w;
         el.height = h;
-        return register(id, parent, type, el);
+        return register(id, parent, type, el, undefined, layer);
     }
     const CHUNK = 65536;
     const STREAM_LIMIT = 3600000;
@@ -239,10 +239,11 @@ export function install(ctx) {
     }
     function command(op, args, text = "", bytes) {
         const [id, a, b, c, d, e] = args;
-        if (op >= 200 && op <= 207) {
+        if ((op >= 200 && op <= 207) || op === 246 || op === 247) {
             ctx.need("canvas");
-            if (op === 200) {
-                const r = canvas(id, a, b, c, "canvas2d");
+            if (op === 200 || op === 246) {
+                if (op === 246 && a !== 0) invalid();
+                const r = canvas(id, a, b, c, "canvas2d", op === 246);
                 r.ctx = r.el.getContext("2d");
                 if (!r.ctx) {
                     ctx.release(id);
@@ -332,6 +333,10 @@ export function install(ctx) {
             } else if (op === 207) {
                 g.setTransform(1, 0, 0, 1, 0, 0);
                 g.clearRect(0, 0, r.el.width, r.el.height);
+            } else if (op === 247) {
+                const source = get(a, "canvas2d");
+                if (!source.layer || source === r) invalid();
+                g.drawImage(source.el, point(b), point(c));
             }
             return 0;
         }
@@ -856,6 +861,7 @@ export function install(ctx) {
     }
     function dispose(r) {
         closeMeter(r);
+        if (r.layer) r.el.width = 0;
         if (r.gl) {
             const gl = r.gl;
             r.el.removeEventListener("webglcontextlost", r.lost);

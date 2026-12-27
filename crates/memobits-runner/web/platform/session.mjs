@@ -1,4 +1,4 @@
-import { createBroker } from "./broker.mjs";
+import { createBroker, validCommandArgs } from "./broker.mjs";
 import { createTransport, inspectV2, validEvent, MAX_BYTES, MAX_COMMANDS, MAX_TURN_BYTES, budget } from "./transport.mjs";
 
 // A Worker is retained across turns so guest-owned state survives. Each turn has
@@ -109,9 +109,7 @@ export async function start(
                 if (
                     !c ||
                     !int(c.op) ||
-                    !Array.isArray(c.args) ||
-                    c.args.length !== 6 ||
-                    !c.args.every(int) ||
+                    !validCommandArgs(c.args) ||
                     typeof c.text !== "string" ||
                     !(c.bytes instanceof Uint8Array) ||
                     (c.bytes.length && c.text)

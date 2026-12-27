@@ -4,6 +4,14 @@ pub fn canvas(id: i32, parent: i32, width: i32, height: i32) {
     wire::send(200, id, parent, width, height, 0, 0, "");
 }
 
+pub fn layer(id: i32, width: i32, height: i32) {
+    wire::send(246, id, 0, width, height, 0, 0, "");
+}
+
+pub fn blit(target: i32, source: i32, x: i32, y: i32) {
+    wire::send(247, target, source, x, y, 0, 0, "");
+}
+
 pub fn fill(id: i32, x: i32, y: i32, width: i32, height: i32, color: i32) {
     wire::send(201, id, x, y, width, height, color, "");
 }

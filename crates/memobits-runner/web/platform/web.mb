@@ -13,6 +13,7 @@ pub type Endpoint { id: i32 }
 pub type Key { id: i32 }
 pub type Element { id: i32 }
 pub type Canvas { id: i32 }
+pub type Layer { id: i32 }
 pub type GlCanvas { id: i32 }
 
 pub fn request(id: i32) -> Request { Request { id: id } }
@@ -123,6 +124,29 @@ pub extend Canvas {
     }
     pub fn circle(borrow self, x: i32, y: i32, radius: i32, color: i32) {
         graphics::circle(self.id, x, y, radius, color);
+    }
+    pub fn clear(borrow self) { graphics::clear(self.id); }
+    pub fn blit(borrow self, source: borrow Layer, x: i32, y: i32) {
+        graphics::blit(self.id, source.id, x, y);
+    }
+    pub fn release(self) { graphics::close_canvas(self.id); }
+}
+
+pub fn layer(id: i32, width: i32, height: i32) -> Layer {
+    graphics::layer(id, width, height);
+    Layer { id: id }
+}
+
+pub extend Layer {
+    pub fn fill(borrow self, x: i32, y: i32, width: i32, height: i32, color: i32) {
+        graphics::fill(self.id, x, y, width, height, color);
+    }
+    pub fn circle(borrow self, x: i32, y: i32, radius: i32, color: i32) {
+        graphics::circle(self.id, x, y, radius, color);
+    }
+    pub fn clear(borrow self) { graphics::clear(self.id); }
+    pub fn blit(borrow self, source: borrow Layer, x: i32, y: i32) {
+        graphics::blit(self.id, source.id, x, y);
     }
     pub fn release(self) { graphics::close_canvas(self.id); }
 }

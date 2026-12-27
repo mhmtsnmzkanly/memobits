@@ -24,6 +24,11 @@ fn main() -> i32 {
         system::state_set(1, "Ready");
         let canvas := web::canvas(7, 1, 96, 64);
         canvas.circle(32, 32, 20, graphics::Blue);
+        let stamp := web::layer(20, 8, 8);
+        stamp.fill(0, 0, 8, 8, graphics::Green);
+        canvas.blit(stamp.borrow(), 64, 16);
+        canvas.blit(stamp.borrow(), 64, 32);
+        stamp.release();
         let gl := web::webgl(8, 1, 64, 64);
         gl.draw();
         system::timer(9, 10, 0);
