@@ -1,0 +1,26 @@
+[package]
+name = "record"
+version = "1.0.0"
+
+[host.cli]
+allocator = "growable"
+
+[exports]
+start = "main::start"
+step = "main::step"
+peek = "main::peek"
+preview = "main::preview"
+dispose = "main::dispose"
+update = "main::update"
+resize = "main::resize"
+bad = "main::bad"
+fail = "main::fail"
+save = "main::save"
+load = "main::load"
+nested = "main::nested"
+nested_peek = "main::nested_peek"
+nested_dispose = "main::nested_dispose"
+inventory = "main::inventory"
+restock = "main::restock"
+value = "main::value"
+close_inventory = "main::close_inventory"

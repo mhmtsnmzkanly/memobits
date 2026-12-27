@@ -81,9 +81,10 @@ Worker can be terminated by its owner. For untrusted entry programs use
 [isolated execution](README.md#isolated-execution). The payload limit applies
 per live list or copy, defaults to 256 MiB and may be lowered. It cannot
 bound work, total allocations or memory growth inside an export. Only
-private, attached typed arrays on little-endian hosts are accepted. No
-shared views, callbacks, nested lists, record layout guessing, mutable
-borrow parameters or cross-instance handles are supported.
+private, attached typed arrays on little-endian hosts are accepted.
+The flat list API excludes shared views, callbacks, nested lists, mutable
+borrow parameters and cross-instance handles. For nested lists, records
+and exclusive in-place updates see [typed state sessions](state-session.md).
 
 ## Reproduce
 

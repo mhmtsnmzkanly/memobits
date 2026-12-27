@@ -13,7 +13,7 @@ function accepts(type, value) {
     return type === "u32" && value >= 0 && value <= 4294967295;
 }
 
-function signatures(module) {
+function signatures(module, dispose) {
     if (WebAssembly.Module.imports(module).length) throw Error("Expected a standalone library");
     const sections = WebAssembly.Module.customSections(module, "memobits.package.interface");
     if (sections.length !== 1) throw Error("Missing or ambiguous package interface");
@@ -28,20 +28,117 @@ function signatures(module) {
         }
         result.set(alias, signature);
     }
-    return result;
+    return {types:result, root:dispose && stateContract(iface, result, dispose)};
+}
+
+// Use the consuming destructor to identify one nominal root. Only inline
+// storage is measured here. Nested allocations never cross into JS.
+function stateContract(iface, types, dispose) {
+    const drop = types.get(dispose);
+    const param = drop?.parameters?.[0];
+    if (drop?.parameters?.length !== 1 || param.access !== "owned" ||
+        !(drop.result === null || scalars.has(drop.result))) {
+        throw TypeError("Expected a consuming state disposer");
+    }
+    const root = param.ty;
+    if (!root?.list && !root?.record) throw TypeError("Expected a record or list owner");
+
+    const records = new Map();
+    for (const entry of iface.types ?? []) {
+        const key = nominal(entry);
+        if (records.has(key)) throw TypeError("Duplicate record layout");
+        records.set(key, entry);
+    }
+    function nominal(ref) {
+        if (typeof ref.module !== "string" || typeof ref.name !== "string" || !ref.name) {
+            throw TypeError("Invalid nominal type");
+        }
+        return JSON.stringify([ref.module, ref.name]);
+    }
+    function same(ty) {
+        let expected = root;
+        while (expected?.list) {
+            if (!ty?.list) return false;
+            expected = expected.list;
+            ty = ty.list;
+        }
+        if (expected?.record) {
+            return expected.record.module === ty?.record?.module && expected.record.name === ty.record.name;
+        }
+        return expected === ty;
+    }
+    // Confirm the canonical inline extent before allocating the two owner
+    // cells. Numeric list elements and strings live behind guest descriptors.
+    const widths = new Map([
+        ["bool", 1], ["u8", 1], ["i8", 1], ["u16", 2], ["i16", 2],
+        ["char", 4], ["u32", 4], ["i32", 4], ["f32", 4],
+        ["u64", 8], ["i64", 8], ["f64", 8],
+    ]);
+    const roundUp = (n, a) => Math.ceil(n / a) * a;
+    const checked = new Map();
+    function layout(ty) {
+        if (widths.has(ty)) return [widths.get(ty), widths.get(ty)];
+        if (ty === "string") return [descriptorSize, 4];
+        if (ty?.list) {
+            let leaf = ty, depth = 0;
+            while (leaf?.list) {
+                if (++depth > 16) throw TypeError("Unsupported list depth");
+                leaf = leaf.list;
+            }
+            if (!widths.has(leaf) && leaf !== "string") throw TypeError("Unsupported list element");
+            return [descriptorSize, 4];
+        }
+        if (ty?.array) {
+            const {element, length} = ty.array;
+            const [stride, align] = layout(element);
+            if (!Number.isSafeInteger(length) || length <= 0 || length * stride > maxPayload) {
+                throw TypeError("Invalid fixed array layout");
+            }
+            return [stride * length, align];
+        }
+        if (!ty?.record) throw TypeError("Unsupported inline state type");
+        const key = nominal(ty.record);
+        const record = records.get(key);
+        if (!record?.fields?.length || checked.get(key) === null) throw TypeError("Invalid record");
+        if (checked.has(key)) return checked.get(key);
+        checked.set(key, null);
+        let offset = 0, align = 1;
+        for (const field of record.fields) {
+            const [size, fieldAlign] = layout(field.ty);
+            offset = roundUp(offset, fieldAlign);
+            if (offset !== field.offset) throw TypeError("Invalid state field offset");
+            offset += size;
+            align = Math.max(align, fieldAlign);
+        }
+        if (record.align !== align || record.size !== roundUp(offset, align) ||
+            !record.size || record.size > maxPayload) throw TypeError("Invalid state layout");
+        checked.set(key, [record.size, align]);
+        return checked.get(key);
+    }
+    const [size, align] = layout(root);
+    return {dispose, same, size, align};
 }
 
 export async function openListSession(bytes, {maxBytes = maxPayload} = {}) {
+    return open(bytes, maxBytes, null);
+}
+
+export async function openStateSession(bytes, {dispose, maxBytes = maxPayload} = {}) {
+    if (typeof dispose !== "string" || !dispose) throw TypeError("Missing state disposer");
+    return open(bytes, maxBytes, dispose);
+}
+
+async function open(bytes, maxBytes, dispose) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > maxPayload) {
         throw RangeError("Invalid payload limit");
     }
     if (new Uint8Array(new Uint32Array([1]).buffer)[0] !== 1) throw Error("Little endian required");
     const module = await WebAssembly.compile(bytes);
-    const types = signatures(module);
-    return bind((await WebAssembly.instantiate(module)).exports, types, maxBytes);
+    const {types, root} = signatures(module, dispose);
+    return bind((await WebAssembly.instantiate(module)).exports, types, maxBytes, root);
 }
 
-function bind(w, types, maxBytes) {
+function bind(w, types, maxBytes, root) {
     let memory = w.__memobits_package_memory_v1;
     if (!(memory instanceof WebAssembly.Memory) || !(memory.buffer instanceof ArrayBuffer) ||
         w.__memobits_package_release_v1?.length !== 1 || w.__memobits_package_reserve_v1?.length !== 1) {
@@ -73,7 +170,8 @@ function bind(w, types, maxBytes) {
         if (block?.header) w.__memobits_package_release_v1(block.header);
     }
     // Scratch owns two independent descriptor cells, never the lists they describe.
-    const scratch = reserve(2 * descriptorSize);
+    const stateBytes = root ? 2 * root.size + root.align - 1 : 0;
+    const scratch = reserve(2 * descriptorSize + stateBytes);
     const input = scratch.ptr, output = input + descriptorSize;
     function readResult(Type, borrowed) {
         const [ptr, length, header] = new Uint32Array(memory.buffer, output, 3);
@@ -154,17 +252,21 @@ function bind(w, types, maxBytes) {
                 current = next;
                 return;
             }
-            if (destination) {
-                const length = next.length * Type.BYTES_PER_ELEMENT;
-                const fits = length <= destination.bytes.byteLength;
-                if (fits) read(next, 0, destination.bytes.subarray(0, length));
-                release(next);
-                return fits ? next.length : -1;
-            }
-            const value = copy(next, 0, next.length);
-            release(next);
-            return value;
+            return takeList(next, destination);
         });
+    }
+    function takeList(next, destination) {
+        const Type = next.Type;
+        if (destination) {
+            const length = next.length * Type.BYTES_PER_ELEMENT;
+            const fits = length <= destination.bytes.byteLength;
+            if (fits) read(next, 0, destination.bytes.subarray(0, length));
+            release(next);
+            return fits ? next.length : -1;
+        }
+        const value = copy(next, 0, next.length);
+        release(next);
+        return value;
     }
     function range(offset, count) {
         ready();
@@ -193,9 +295,9 @@ function bind(w, types, maxBytes) {
         privateByteLength.call(buffer); // Brand check also rejects disguised shared buffers.
         return {Type, bytes:new Uint8Array(buffer, typedOffset.call(value), typedBytes.call(value))};
     }
-    function queryInto(destination, name, ...args) {
+    function queryInto(destination, name, args, call) {
         const view = checkedView(destination, null);
-        const count = invoke("query", name, args, view);
+        const count = call("query", name, args, view);
         // The borrower has returned and its result has already been released.
         if (count < 0) throw RangeError("Query destination too small");
         return count;
@@ -239,11 +341,110 @@ function bind(w, types, maxBytes) {
             retire();
         });
     }
+    function bindState() {
+        if (typeof w[root.dispose] !== "function" || w[root.dispose].length !== 1) {
+            throw TypeError("Invalid state disposer");
+        }
+        // Keep old and new roots disjoint. The allocator guarantees four-byte
+        // alignment, but a record containing f64 may require eight.
+        let owner = Math.ceil((output + descriptorSize) / root.align) * root.align;
+        let next = owner + root.size;
+        let live = false;
+
+        function call(kind, name, args, view) {
+            ready();
+            const load = kind === "load", init = kind === "start" || load;
+            if (live === init) throw Error("Invalid state session lifecycle");
+            const transition = init || kind === "step";
+            const query = kind === "query";
+            const signature = types.get(name);
+            const params = signature?.parameters;
+            const last = params?.at(-1);
+            const result = signature?.result;
+            const Type = arrays.get(result?.list);
+            const access = query ? "borrow" : kind === "update" ? "share" : "owned";
+            if (!params || params.length !== args.length + Number(kind !== "start") ||
+                args.some((v, i) => params[i].access !== "owned" || !accepts(params[i].ty, v)) ||
+                (last && kind !== "start" && (last.access !== access ||
+                    (load ? arrays.get(last.ty?.list) !== view.Type : !root.same(last.ty)))) ||
+                (transition ? !root.same(result) :
+                    !(scalars.has(result) || (query ? Type : result === null))) ||
+                (query && view && view.Type !== Type) ||
+                typeof w[name] !== "function" ||
+                w[name].length !== params.length + Number(transition || !!Type)) {
+                throw TypeError("Unexpected state signature or argument");
+            }
+            return execute(() => {
+                if (load) {
+                    const size = view.bytes.byteLength;
+                    const block = size ? reserve(size) : {ptr:0, header:0};
+                    distinct(block, scratch);
+                    new Uint8Array(memory.buffer, block.ptr, size).set(view.bytes);
+                    new Uint32Array(memory.buffer, input, 3).set([
+                        block.ptr, size / view.Type.BYTES_PER_ELEMENT, block.header,
+                    ]);
+                    bytesWritten += size;
+                    args.push(input);
+                } else if (!init) {
+                    args.push(owner);
+                }
+                if (transition) {
+                    new Uint8Array(memory.buffer, next, root.size).fill(0);
+                    args.push(next);
+                    live = false;
+                } else if (Type) {
+                    new Uint32Array(memory.buffer, output, 3).fill(0);
+                    args.push(output);
+                }
+                calls++;
+                const value = w[name](...args);
+                if (transition) {
+                    [owner, next] = [next, owner];
+                    live = true;
+                    return;
+                }
+                if (Type) return takeList(readResult(Type, false), view);
+                return result === "u32" ? value >>> 0 : value;
+            });
+        }
+        function load(name, value, ...args) {
+            const view = checkedView(value);
+            if (view.bytes.byteLength > maxBytes) throw RangeError("State input exceeds payload limit");
+            call("load", name, args, view);
+        }
+        function close() {
+            if (!w) return;
+            ready();
+            execute(() => {
+                if (live) {
+                    live = false;
+                    w[root.dispose](owner);
+                }
+                release(scratch);
+                retire();
+            });
+        }
+        return Object.freeze({
+            start: (name, ...args) => call("start", name, args),
+            load,
+            step: (name, ...args) => call("step", name, args),
+            update: (name, ...args) => call("update", name, args),
+            query: (name, ...args) => call("query", name, args),
+            queryInto: (dest, name, ...args) => queryInto(dest, name, args, call),
+            stats() {
+                ready();
+                return {pages:memory.buffer.byteLength / 65536, calls, bytesRead, bytesWritten};
+            },
+            close,
+        });
+    }
+    if (root) return bindState();
     return Object.freeze({
         start: (name, ...args) => invoke("start", name, args),
         step: (name, ...args) => invoke("step", name, args),
         query: (name, ...args) => invoke("query", name, args),
-        queryInto, snapshot, readInto, restore, close,
+        queryInto: (dest, name, ...args) => queryInto(dest, name, args, invoke),
+        snapshot, readInto, restore, close,
         stats() {
             ready();
             return {pages:memory.buffer.byteLength / 65536, length:current?.length ?? 0,
