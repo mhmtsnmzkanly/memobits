@@ -189,22 +189,15 @@ pub(crate) fn compile_function(
     let direct = matches!(function.blocks.as_slice(), [block] if function.entry.0 == 0
         && matches!(block.terminator.kind, TerminatorKind::Return(_) | TerminatorKind::Unreachable));
     if !direct {
-        // Wasm initializes the dedicated pc local to zero.
-        if function.entry.0 != 0 {
-            body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
-            body.instruction(&WasmInstruction::LocalSet(pc));
-        }
+        body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
+        body.instruction(&WasmInstruction::LocalSet(pc));
         body.instruction(&WasmInstruction::Loop(BlockType::Empty));
     }
     for (block_id, block) in function.blocks.iter().enumerate() {
         if !direct {
             body.instruction(&WasmInstruction::LocalGet(pc));
-            if block_id == 0 {
-                body.instruction(&WasmInstruction::I32Eqz);
-            } else {
-                body.instruction(&WasmInstruction::I32Const(block_id as i32));
-                body.instruction(&WasmInstruction::I32Eq);
-            }
+            body.instruction(&WasmInstruction::I32Const(block_id as i32));
+            body.instruction(&WasmInstruction::I32Eq);
             body.instruction(&WasmInstruction::If(BlockType::Empty));
         }
         for instruction in &block.instructions {
