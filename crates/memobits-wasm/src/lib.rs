@@ -432,7 +432,7 @@ pub fn compile_core_cached(
     abi: ExportAbi,
     cache: Option<&mut BodyCache>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_with_dispatch(program, output, options, abi, cache, false)
+    compile_with_dispatch(program, output, options, abi, cache, Emission::Baseline)
 }
 
 /// Enable direct dense switch dispatch and adjacent block fallthrough.
@@ -443,7 +443,35 @@ pub fn compile_core_optimized(
     abi: ExportAbi,
     cache: Option<&mut BodyCache>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_with_dispatch(program, output, options, abi, cache, true)
+    compile_with_dispatch(program, output, options, abi, cache, Emission::Optimized)
+}
+
+/// Private training modules are transient and must never enter the artifact cache.
+/// Each reachable IR definition exports an i64 entry count keyed by FunctionId.
+pub fn compile_training(
+    program: &Program,
+    entry: FunctionId,
+    options: &CompileOptions,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_with_dispatch(
+        program,
+        Output::Application(entry),
+        options,
+        ExportAbi::Bare,
+        None,
+        Emission::Training,
+    )
+}
+
+pub fn training_counter(id: FunctionId) -> String {
+    format!("__mb_training_{}", id.0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Emission {
+    Baseline,
+    Optimized,
+    Training,
 }
 
 fn compile_with_dispatch(
@@ -452,7 +480,7 @@ fn compile_with_dispatch(
     options: &CompileOptions,
     abi: ExportAbi,
     cache: Option<&mut BodyCache>,
-    optimize_dispatch: bool,
+    emission: Emission,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let session = matches!(output, Output::Session(_));
     if session && abi != ExportAbi::Package {
@@ -1169,7 +1197,7 @@ fn compile_with_dispatch(
         component_abi,
         package_abi,
         options.fixed_heap_pages,
-        optimize_dispatch,
+        emission,
         cache,
     )
     .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })

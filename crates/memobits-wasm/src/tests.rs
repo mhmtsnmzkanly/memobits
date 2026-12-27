@@ -515,7 +515,7 @@ mod activation_tests {
                 &program.heap_strings(),
                 false,
                 fixed,
-                false,
+                Emission::Baseline,
                 None,
             )
             .unwrap();
@@ -551,11 +551,33 @@ mod activation_tests {
         }
     }
 
+    fn recursive_program() -> Program {
+        lower(
+            "fn recurse(n: i32) -> i32 { if n == 0 { return 42; } recurse(n - 1) } fn main() -> i32 { recurse(3) }",
+        )
+    }
+
+    #[test]
+    fn training_counts_recursive_entries_without_changing_normal_exports() {
+        let program = recursive_program();
+        let options = CompileOptions::default();
+        let trained = compile_training(&program, FunctionId(1), &options).unwrap();
+        let (mut store, trained) = instance(&trained.bytes);
+        let main = trained.get_typed_func::<(), i32>(&store, "main").unwrap();
+        assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+        let plain = compile_application_traced(&program, FunctionId(1), &options).unwrap();
+        let (plain_store, plain) = instance(&plain.bytes);
+        for (id, expected) in [(0, 4), (1, 1)] {
+            let name = training_counter(FunctionId(id));
+            let counter = trained.get_global(&store, &name).unwrap();
+            assert_eq!(counter.get(&store).i64(), Some(expected));
+            assert!(plain.get_global(&plain_store, &name).is_none());
+        }
+    }
+
     #[test]
     fn nested_recursive_and_early_returns_restore_each_activation() {
-        let program = lower(
-            "fn recurse(n: i32) -> i32 { if n == 0 { return 42; } recurse(n - 1) } fn main() -> i32 { recurse(3) }",
-        );
+        let program = recursive_program();
         let exports = BTreeMap::from([("main".into(), FunctionId(1))]);
         let wasm =
             encode_with_frame_sizes(&program, &exports, &[16, 32], DEFAULT_STACK_SIZE).unwrap();

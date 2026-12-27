@@ -48,6 +48,7 @@ pub(crate) fn compile_function(
     frame_size: u32,
     observe: bool,
     optimize_dispatch: bool,
+    counter: Option<u32>,
     structs: &[StructLayout],
     stack_size: u32,
     strings: &BTreeMap<&[u8], u32>,
@@ -110,6 +111,12 @@ pub(crate) fn compile_function(
         power_count + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
     // Group consecutive locals of the same type without renumbering them.
     let mut wasm = WasmFunction::new_with_locals_types(local_types);
+    if let Some(index) = counter {
+        wasm.instruction(&WasmInstruction::GlobalGet(index));
+        wasm.instruction(&WasmInstruction::I64Const(1));
+        wasm.instruction(&WasmInstruction::I64Add);
+        wasm.instruction(&WasmInstruction::GlobalSet(index));
+    }
     let body = &mut wasm;
     let frame = (frame_size != 0).then_some(FrameState {
         base: power_count + 1 + if has_string_search { 3 } else { 0 },

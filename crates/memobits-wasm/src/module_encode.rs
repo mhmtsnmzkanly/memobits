@@ -12,7 +12,7 @@ pub(super) fn encode(
     component_abi: bool,
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
-    optimize_dispatch: bool,
+    emission: Emission,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let structs = struct_layouts(&program.types)?;
@@ -38,7 +38,7 @@ pub(super) fn encode(
         heap_strings,
         package_abi,
         fixed_heap_pages,
-        optimize_dispatch,
+        emission,
         cache,
     )
 }
@@ -76,7 +76,7 @@ pub(super) fn encode_frames(
         &program.heap_strings(),
         false,
         None,
-        false,
+        Emission::Baseline,
         None,
     )
     .map(|(bytes, _)| bytes)
@@ -153,9 +153,11 @@ pub(super) fn encode_frames_traced(
     heap_strings: &[memobits_ir::HeapStrings],
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
-    optimize_dispatch: bool,
+    emission: Emission,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
+    let optimize_dispatch = emission == Emission::Optimized;
+    let training = emission == Emission::Training;
     let mut reachable = BTreeSet::new();
     let mut pending = exports.values().copied().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
@@ -880,6 +882,16 @@ pub(super) fn encode_frames_traced(
         global: if has_frames { TRAP_GLOBAL } else { 0 },
         spans: Vec::new(),
     };
+    // Training always reserves the trap slot, even for trap-free bodies.
+    // This fixes the first counter index before trap sites are discovered.
+    let mut counters = Vec::new();
+    let counter_base = traps.global
+        + 1
+        + if heap_copy_index.is_some() {
+            2 + recursive::head_count()
+        } else {
+            0
+        };
     for id in &reachable {
         if host_import(&program.functions[*id as usize]).is_some() {
             continue;
@@ -927,6 +939,11 @@ pub(super) fn encode_frames_traced(
             sizes[*id as usize],
             observe,
             optimize_dispatch,
+            training.then(|| {
+                let index = counter_base + counters.len() as u32;
+                counters.push((*id, index));
+                index
+            }),
             &structs,
             stack_size,
             &strings.offsets,
@@ -1203,7 +1220,7 @@ pub(super) fn encode_frames_traced(
     }
     // Check sites may exist without any frame (pure arithmetic), so the trap
     // record needs a global of its own then.
-    let has_traps = heap_copy_index.is_some() || !traps.spans.is_empty();
+    let has_traps = training || heap_copy_index.is_some() || !traps.spans.is_empty();
     if has_traps {
         export_section.export(TRAP_EXPORT, ExportKind::Global, traps.global);
     }
@@ -1318,6 +1335,18 @@ pub(super) fn encode_frames_traced(
                 shared: false,
             },
             &ConstExpr::i32_const(heap_table as i32),
+        );
+    }
+    for (id, index) in counters {
+        debug_assert_eq!(globals.len(), index);
+        export_section.export(&training_counter(FunctionId(id)), ExportKind::Global, index);
+        globals.global(
+            GlobalType {
+                val_type: ValType::I64,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i64_const(0),
         );
     }
     let mut module = Module::new();
