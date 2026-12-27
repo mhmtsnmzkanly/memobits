@@ -8,6 +8,7 @@ enum Rule {
     Prune,
     ReuseScalar,
     HoistInvariant,
+    Collections,
     InlineComparison,
     FixedIndex,
     ReturnCopy,
@@ -20,7 +21,8 @@ impl Rule {
             Fold => Some(Prune),
             Prune => Some(ReuseScalar),
             ReuseScalar => Some(HoistInvariant),
-            HoistInvariant => Some(InlineComparison),
+            HoistInvariant => Some(Collections),
+            Collections => Some(InlineComparison),
             InlineComparison => Some(FixedIndex),
             FixedIndex => Some(ReturnCopy),
             ReturnCopy => None,
@@ -31,6 +33,7 @@ impl Rule {
         match self {
             ReuseScalar => repeated::applicable(p),
             HoistInvariant => loops::applicable(p),
+            Collections => collections::applicable(p),
             Fold => !select_scalar(p, true, false).is_empty(),
             // Removing the only reachable call can change a module's import
             // requirements. Keep the automatic policy conservative.
@@ -48,6 +51,7 @@ impl Rule {
         match self {
             ReuseScalar => repeated::apply,
             HoistInvariant => loops::apply,
+            Collections => collections::apply,
             Fold => constants,
             Prune => dead_code,
             InlineComparison => inline_comparisons,

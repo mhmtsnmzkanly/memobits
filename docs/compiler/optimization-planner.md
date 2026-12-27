@@ -59,6 +59,9 @@ evidence before rewrites and Wasm bodies after rewrites.
 | --- | --- | --- |
 | Fold | Same integer kind, literal inputs and a defined checked result | Division by zero or overflow |
 | Prune | Scalar control flow with a proven condition or unused discardable literal | A call with unknown effects |
+| ReuseScalar | [Same total operation](optimizer-scalar.md) on two unchanged parameters | Checked division |
+| HoistInvariant | Same input proof in a bounded cycle search | Mutable parameter |
+| Collections | Adjacent length or capacity queries on the same List | Intervening update |
 | Inline comparison | Direct call in a loop to a single supported comparison on two owned i32 parameters | Host import, indirect call or extra side effect |
 | Fixed index | Locally proven in-range constant on a fixed array, with independent verifier check | Dynamic index or mutable List length |
 | Return copy | Last scalar local copy used exactly once by the adjacent return | An owner, another use or intervening cleanup |
