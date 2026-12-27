@@ -88,6 +88,8 @@ and [bounded-memory tests](../../crates/memobits-cli/tests/fw07_memory_stability
 
 ### Overlapping loans (BE005)
 
+For two dynamic List positions, [portable update_pair](../../crates/memobits-core/portable/README.md#3-checked-pair-access) checks indices before lending both elements.
+
 The compiler can distinguish `xs[i].a` from `xs[j].b` even if `i` and `j`
 might be equal. It rejects conflicting loans of `xs[i]` and `xs[j]` unless
 they are the two operands of `swap`. A whole-owner loan covers all its

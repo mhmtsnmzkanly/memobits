@@ -82,3 +82,12 @@ Run `mb run --project benchmarks/portable-collections/project.toml` for 42.
 * `priority_queue<T>` is a binary min-heap using `Ranked.rank` from the
   [scheduler pattern](../../../examples/apps/generic-scheduler/src/heap.mb).
   Push and pop take logarithmic comparisons. Equal ranks have no FIFO guarantee.
+
+## 3. Checked pair access
+
+`update_pair(items.share(), a, b, transfer)` checks both indices and
+rejects equal indices before calling the writer. One element temporarily
+moves to a separate local. The other stays in the list. The function
+restores both positions on normal return without growing the list.
+The [account test](src/algorithms.mb) covers either argument at the tail.
+Ordinary unchecked dynamic loans still conflict under BE005.

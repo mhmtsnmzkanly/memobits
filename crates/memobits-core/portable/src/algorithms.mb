@@ -225,3 +225,41 @@ test fn partition_and_filter_map_preserve_order() {
     assert(halves[0] == 1);
     assert(halves[1] == 2);
 }
+
+// Move one owner to a local so the callback receives provably disjoint loans.
+pub fn update_pair<T>(items: share List<T>, a: u32, b: u32, action: borrow fn(share T, share T)) -> bool {
+    if a == b || a >= items.len() || b >= items.len() { return false; }
+    let last := items.len() - 1;
+    swap(items[a], items[last]);
+    var first := items.remove(last);
+    let second := if b == last { a } else { b };
+    action(first.share(), items[second].share());
+    items.push(first);
+    swap(items[a], items[last]);
+    true
+}
+
+type Account { balance: i32, name: string }
+fn transfer(a: share Account, b: share Account) {
+    a.balance -= 1;
+    b.balance += 1;
+}
+
+test fn pair_access_checks_indices_before_lending() {
+    var accounts: List<Account> = [
+        Account { balance: 2, name: "a".concat("") },
+        Account { balance: 5, name: "b" },
+        Account { balance: 8, name: "c" },
+    ];
+    assert(!update_pair(accounts.share(), 1, 1, transfer));
+    assert(!update_pair(accounts.share(), 0, 3, transfer));
+    assert(update_pair(accounts.share(), 0, 2, transfer));
+    assert(accounts[0].balance == 1);
+    assert(accounts[2].balance == 9);
+    assert(update_pair(accounts.share(), 2, 1, transfer));
+    assert(update_pair(accounts.share(), 1, 0, transfer));
+    assert(accounts[0].balance == 2);
+    assert(accounts[1].balance == 5);
+    assert(accounts[2].balance == 8);
+    assert(accounts[0].name.starts_with("a"));
+}
