@@ -1,0 +1,155 @@
+//! Block-local reuse of total integer operations on stable parameters.
+use memobits_ir::{
+    Access, BinaryOp, Function, Instruction, InstructionKind as Inst, LocalId, Operand, Program,
+    Source, Type, UseMode, ValueId,
+};
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn parameters(f: &Function) -> HashSet<LocalId> {
+    f.parameter_locals
+        .iter()
+        .copied()
+        .zip(&f.signature.parameters)
+        .filter_map(|(id, param)| {
+            let local = f.locals.get(id.0 as usize)?;
+            let Type::Primitive(ty) = local.ty else {
+                return None;
+            };
+            (!local.mutable
+                && param.access == Access::Owned
+                && ty.integer_kind().is_some_and(|kind| kind.bits <= 32))
+            .then_some(id)
+        })
+        .collect()
+}
+
+// Lowering captures the left parameter before evaluating the right one.
+// Both reads must refer to the original incoming integers. In particular,
+// immutable lexical bindings can be initialized again on each iteration.
+pub(super) fn expression(
+    pair: &[Instruction],
+    stable: &HashSet<LocalId>,
+) -> Option<(BinaryOp, LocalId, LocalId)> {
+    let [capture, result] = pair else { return None };
+    let Inst::Capture(input) = capture.kind else {
+        return None;
+    };
+    let Inst::Binary { op, left, right } = result.kind else {
+        return None;
+    };
+    let (Source::Local(x), Source::Local(y)) = (input.source, right.source) else {
+        return None;
+    };
+    use BinaryOp::*;
+    if !matches!(
+        op,
+        Less | LessEqual | Greater | GreaterEqual | Equal | NotEqual | Saturating(_)
+    ) || left.source != Source::Value(capture.output?)
+        || [input, left, right]
+            .iter()
+            .any(|operand| operand.mode != UseMode::Read)
+        || !stable.contains(&x)
+        || !stable.contains(&y)
+    {
+        return None;
+    }
+    Some((op, x, y))
+}
+
+fn replacements(f: &Function, limit: usize) -> Vec<(usize, usize, ValueId)> {
+    let stable = parameters(f);
+    let mut sites = Vec::new();
+    if stable.is_empty() {
+        return sites;
+    }
+    for (b, block) in f.blocks.iter().enumerate() {
+        let mut available = HashMap::new();
+        for (i, pair) in block.instructions.windows(2).enumerate() {
+            let Some(key) = expression(pair, &stable) else {
+                continue;
+            };
+            let Some(output) = pair[1].output else {
+                continue;
+            };
+            let first = *available.entry(key).or_insert(output);
+            if first != output {
+                sites.push((b, i + 1, first));
+                if sites.len() == limit {
+                    return sites;
+                }
+            }
+        }
+    }
+    sites
+}
+
+pub(super) fn applicable(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| !replacements(f, 1).is_empty())
+}
+
+pub(super) fn apply(program: &mut Program) {
+    for f in &mut program.functions {
+        for (b, i, first) in replacements(f, usize::MAX) {
+            let inst = &mut f.blocks[b].instructions[i];
+            inst.kind = Inst::Capture(Operand {
+                source: Source::Value(first),
+                mode: UseMode::Read,
+                span: inst.span,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn lower(source: &str) -> Program {
+    let parsed = memobits_syntax::parse(memobits_diagnostics::SourceId(1), source);
+    memobits_analysis::lower_module(&parsed.module, "fixture", &["main".into()]).unwrap()
+}
+
+#[test]
+fn reuse_only_identical_total_operations() {
+    let mut p = lower("fn same(x: i32, y: i32) -> bool { (x < y) == (x < y) }");
+    assert!(applicable(&p));
+    apply(&mut p);
+    super::verify(&p).unwrap();
+    assert!(!applicable(&p));
+    assert_eq!(
+        p.functions[0]
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .filter(|i| matches!(
+                i.kind,
+                Inst::Binary {
+                    op: BinaryOp::Less,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    for source in [
+        "fn reversed(x: i32, y: i32) -> bool { (x < y) == (y < x) }",
+        "fn checked(x: i32, y: i32) -> bool { (x / y) == (x / y) }",
+        "fn changed(var x: i32, y: i32) -> bool { let a := x < y; x += 1; a == (x < y) }",
+        "fn split(x: i32, y: i32) -> bool { if x < y { x < y } else { false } }",
+    ] {
+        assert!(!applicable(&lower(source)), "{source}");
+    }
+}
+
+#[test]
+fn saturation_matches_only_narrow_owned_integers() {
+    for ty in ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"] {
+        let mut p = lower(&format!(
+            "fn products(x: {ty}, y: {ty}) -> bool {{ x.saturating_mul(y) == x.saturating_mul(y) }}"
+        ));
+        assert_eq!(applicable(&p), !ty.ends_with("64"), "{ty}");
+        apply(&mut p);
+        super::verify(&p).unwrap();
+        assert!(!applicable(&p));
+    }
+}

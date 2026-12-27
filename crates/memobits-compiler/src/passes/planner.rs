@@ -6,6 +6,7 @@ use std::borrow::Cow;
 enum Rule {
     Fold,
     Prune,
+    ReuseScalar,
     InlineComparison,
     FixedIndex,
     ReturnCopy,
@@ -16,7 +17,8 @@ impl Rule {
     fn next(self) -> Option<Self> {
         match self {
             Fold => Some(Prune),
-            Prune => Some(InlineComparison),
+            Prune => Some(ReuseScalar),
+            ReuseScalar => Some(InlineComparison),
             InlineComparison => Some(FixedIndex),
             FixedIndex => Some(ReturnCopy),
             ReturnCopy => None,
@@ -25,6 +27,7 @@ impl Rule {
 
     fn applicable(self, p: &Program) -> bool {
         match self {
+            ReuseScalar => repeated::applicable(p),
             Fold => !select_scalar(p, true, false).is_empty(),
             // Removing the only reachable call can change a module's import
             // requirements. Keep the automatic policy conservative.
@@ -40,6 +43,7 @@ impl Rule {
 
     fn transform(self) -> Pass {
         match self {
+            ReuseScalar => repeated::apply,
             Fold => constants,
             Prune => dead_code,
             InlineComparison => inline_comparisons,
