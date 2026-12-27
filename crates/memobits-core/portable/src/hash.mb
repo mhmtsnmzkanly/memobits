@@ -1,5 +1,6 @@
 // Fixed bucket count with separate chaining. Identity is the full unsigned key.
-pub type HashMap<V> { bins: List<List<(u32, V)>>, count: u32 } extend {
+type Entry<V> { key: u32, value: V }
+pub type HashMap<V> { bins: List<List<Entry<V>>>, count: u32 } extend {
     pub fn len(borrow self) -> u32 { self.count }
     fn bucket(borrow self, key: u32) -> u32 {
         (key ^ (key >> 16u32)) % self.bins.len()
@@ -7,7 +8,7 @@ pub type HashMap<V> { bins: List<List<(u32, V)>>, count: u32 } extend {
     fn position(borrow self, key: u32) -> u32? {
         let b := self.bucket(key);
         loop i in 0..self.bins[b].len() {
-            if self.bins[b][i].0 == key { return Some(i); }
+            if self.bins[b][i].key == key { return Some(i); }
         }
         None
     }
@@ -16,24 +17,24 @@ pub type HashMap<V> { bins: List<List<(u32, V)>>, count: u32 } extend {
         if self.contains(key) { return Some(value); }
         let b := self.bucket(key);
         if !self.bins[b].try_reserve(1) { return Some(value); }
-        self.bins[b].push((key, value));
+        self.bins[b].push(Entry<V> { key, value });
         self.count += 1;
         None
     }
     pub fn take(share self, key: u32) -> V? {
         let i := try self.position(key) else { return None; };
         let b := self.bucket(key);
-        let (_, value) := self.bins[b].remove(i);
+        let Entry { key: _, value } := self.bins[b].remove(i);
         self.count -= 1;
         Some(value)
     }
 }
 
 pub fn hash_map<V>(size: u32) -> HashMap<V>? {
-    var bins: List<List<(u32, V)>> = [];
+    var bins: List<List<Entry<V>>> = [];
     if size == 0 || !bins.try_reserve(size) { return None; }
     loop i in 0..size {
-        let bin: List<(u32, V)> = [];
+        let bin: List<Entry<V>> = [];
         bins.push(bin);
     }
     Some(HashMap<V> { bins, count: 0 })

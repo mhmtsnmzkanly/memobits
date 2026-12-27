@@ -679,3 +679,18 @@ test fn generic_interface_selection() {
     assert(HalfUnit::Convert<i32>::Zero == 0);
     assert(converted<HalfUnit, f32>(amount) == 42.5f32);
 }
+
+// Whole-owner patterns recover the concrete arguments from the initializer.
+type OwnedEnvelope<T> { payload: T, label: string }
+
+fn unpack_parcel<T>(parcel: OwnedEnvelope<T>) -> T {
+    let OwnedEnvelope { payload, label: _ } := parcel;
+    payload
+}
+
+test fn generic_patterns_transfer_owned_fields() {
+    let parcel := OwnedEnvelope<string> { payload: "ro".concat("pe"), label: "A".concat("1") };
+    let payload := unpack_parcel(parcel);
+    assert(payload.starts_with("rope"));
+    assert(payload.len() == 4);
+}

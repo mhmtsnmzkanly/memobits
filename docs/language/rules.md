@@ -482,7 +482,9 @@ and quoted strings to locals before interpolating them.
   The failure block cannot see the new bindings and must exit the
   current path (TE013), for example by returning or continuing a loop.
 - Whole-value destructuring: `let Type { field, field: alias } := value;`
-  names every accessible field. Tuples destructure positionally, including
+  names every accessible field. For a generic record, the owned initializer
+  supplies the concrete type and constant arguments. The declaration must
+  match, even for identical layouts. Tuples destructure positionally, including
   nested patterns and wildcards, from named locals, calls, `try`/`?` results
   and owned `if`, `match`, block or tuple-literal results.
 

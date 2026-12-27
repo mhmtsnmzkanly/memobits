@@ -811,3 +811,19 @@ fn imported_generic_types_resolve_arguments_in_the_using_module() {
         "imported generic types with local arguments",
     );
 }
+
+#[test]
+fn generic_patterns_require_the_same_owned_declaration() {
+    single(
+        "type A<T> { item:T, tag:string } fn main() -> i32 { let A { item, tag: _ } := A<string> { item: \"4\".concat(\"2\"), tag: \"a\".concat(\"b\") }; item.len() as i32 }",
+        0, 2, "owned generic pattern",
+    );
+    rejects(
+        "type A<T> { item:T } type B<T> { item:T } fn main() -> i32 { let A { item } := B<i32> { item: 42 }; 0 }",
+        "TE002", "expected an instance",
+    );
+    rejects(
+        "type A<T> { item:T } fn main() -> i32 { let a := A<i32> { item: 42 }; let A { item } := a.borrow(); 0 }",
+        "TE002", "cannot destructure a reference",
+    );
+}

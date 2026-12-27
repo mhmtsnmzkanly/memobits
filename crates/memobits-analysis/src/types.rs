@@ -2148,7 +2148,39 @@ impl Checker {
             path: path.to_vec(),
             arguments: Vec::new(),
         };
-        let target = self.type_path(&pattern_type);
+        self.allow_array_value(value);
+        // A whole-record pattern names the declaration. Its arguments come
+        // from the owned value, never from matching field names or layout.
+        let generic = self
+            .table
+            .generic_definition_key(&self.module, &pattern_type)
+            .filter(|_| path.len() != 1 || !self.generic_types.contains_key(&path[0]));
+        let (target, inferred) = if let Some(key) = generic {
+            let inferred = self.expr(value, None);
+            let target = match &inferred {
+                Ty::Struct(id, _) if self.table.generic_origin(*id).as_ref() == Some(&key) => {
+                    inferred.clone()
+                }
+                Ty::Error | Ty::Reference { .. } => Ty::Error,
+                other => {
+                    self.error(
+                        2,
+                        value.span,
+                        format!(
+                            "expected an instance of '{}' in pattern, found '{}'",
+                            path.join("::"),
+                            name(other)
+                        ),
+                    );
+                    Ty::Error
+                }
+            };
+            (target, inferred)
+        } else {
+            let target = self.type_path(&pattern_type);
+            let inferred = self.expr(value, Some(&target));
+            (target, inferred)
+        };
         let table = Rc::clone(&self.table);
         let info_storage = match &target {
             Ty::Struct(id, _) | Ty::Tuple(id, _, _) => Some(table.info(*id)),
@@ -2163,8 +2195,6 @@ impl Checker {
             }
         };
         let info = info_storage.as_ref();
-        self.allow_array_value(value);
-        let inferred = self.expr(value, Some(&target));
         self.reject_extraction(value, &inferred);
         if matches!(inferred, Ty::Reference { .. }) {
             self.error(
