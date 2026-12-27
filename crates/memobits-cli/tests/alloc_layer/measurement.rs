@@ -7,6 +7,17 @@ const WORKLOAD: &str = include_str!("../fixtures/alloc_layer/map_reuse.mb");
 const WARMUPS: usize = 3;
 const TRIALS: usize = 10;
 
+// Use one engine harness for alternating release binaries. Normal tests
+// always exercise Cargo's own mb, including when only a path is set.
+fn review_cli() -> std::path::PathBuf {
+    if env::var_os("MEMOBITS_REVIEW").is_some() {
+        if let Some(path) = env::var_os("MEMOBITS_REVIEW_CLI") {
+            return path.into();
+        }
+    }
+    env!("CARGO_BIN_EXE_mb").into()
+}
+
 fn build(project: &Fixture, cli: &Path, component: bool) -> Vec<u8> {
     build_with_flags(project, cli, component, &[])
 }
@@ -185,7 +196,8 @@ fn execute(bytes: &[u8], pages: u64, expected: i32) {
 #[test]
 fn repeated_map_replacements_survive_refusal_and_growth() {
     let baseline = env::var_os("MEMOBITS_BASELINE_CLI");
-    let candidate = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let binary = review_cli();
+    let candidate = binary.as_path();
     for (policy, grow) in [
         (
             "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
@@ -308,7 +320,7 @@ fn collection_scaling() {
                 "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
                 &source,
             );
-            let bytes = build(&project, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+            let bytes = build(&project, review_cli().as_path(), false);
             let layout = shape(&bytes);
             assert!(!layout.grows);
             let (initial, maximum) = layout.memory.unwrap();
@@ -348,7 +360,7 @@ fn collection_scaling() {
                     "allocator='fixed'\nfixed_heap_pages=8\nstack_size=10240",
                     &source,
                 );
-                let bytes = build(&project, Path::new(env!("CARGO_BIN_EXE_mb")), false);
+                let bytes = build(&project, review_cli().as_path(), false);
                 let layout = shape(&bytes);
                 assert!(!layout.grows);
                 let (initial, maximum) = layout.memory.unwrap();
@@ -529,7 +541,8 @@ fn scalar_pass_cost() {
         total
     }",
     );
-    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let binary = review_cli();
+    let cli = binary.as_path();
     for flags in [
         &[][..],
         &["--fold-constants"],
@@ -560,7 +573,8 @@ fn comparison_pass_cost() {
             n
         }",
     );
-    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let binary = review_cli();
+    let cli = binary.as_path();
     for flags in [&[][..], &["--inline-comparisons"]] {
         let bytes = build_with_flags(&project, cli, false, flags);
         let component = build_with_flags(&project, cli, true, flags);
@@ -587,7 +601,8 @@ fn fixed_index_pass_cost() {
         a[0]
     }",
     );
-    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let binary = review_cli();
+    let cli = binary.as_path();
     let mut baseline = None;
     for flags in [&[][..], &["--fixed-indices"]] {
         let bytes = build_with_flags(&project, cli, false, flags);
@@ -629,7 +644,8 @@ fn return_copy_pass_cost() {
             n
         }",
     );
-    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let binary = review_cli();
+    let cli = binary.as_path();
     let mut baseline = None;
     for flags in [&[][..], &["--return-copies"]] {
         let bytes = build_with_flags(&project, cli, false, flags);
@@ -724,7 +740,8 @@ fn map_index_cost() {
     } else {
         &[8, 128]
     };
-    let cli = Path::new(env!("CARGO_BIN_EXE_mb"));
+    let binary = review_cli();
+    let cli = binary.as_path();
     for (policy, grow) in [
         (
             "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
@@ -830,4 +847,93 @@ fn main() -> i32 {
     let (pages, maximum) = shape(&bytes).memory.unwrap();
     assert_eq!(Some(pages), maximum);
     fuel(&bytes, pages as usize * 65536, 42);
+}
+
+// Exercise production storage in both policies. Keep allocations live across
+// growth to force relocation, then verify all owners on both sides of it.
+#[test]
+fn storage_matrix() {
+    let review = env::var_os("MEMOBITS_REVIEW").is_some();
+    let rounds = if review { 2048 } else { 32 };
+    let mut cases = vec![
+        (
+            "owners",
+            format!(
+                r#"fn main() -> i32 {{
+            var q: Queue<string> = Queue::with_capacity(32);
+            loop i in 0u32..32u32 {{ q.enqueue("word".concat("!")); }}
+            loop i in 0u32..{rounds}u32 {{
+                let word := try q.dequeue() else {{ return -1; }};
+                if word.len() != 5 || !word.starts_with("word!") {{ return -2; }}
+                if !q.try_enqueue(word).is_none() {{ return -3; }}
+            }}
+            if q.len() != 32 {{ return -4; }}
+            42
+        }}"#
+            ),
+        ),
+        (
+            "fragment",
+            r#"fn main() -> i32 {
+            var first: List<u32> = List::with_capacity(18000);
+            first.push(41);
+            var neighbor: List<u32> = List::with_capacity(18000);
+            neighbor.push(1);
+            if !first.try_reserve(24000) { return -1; }
+            if first.try_reserve(4294967295) { return -2; }
+            (first[0] + neighbor[0]) as i32
+        }"#
+            .to_string(),
+        ),
+    ];
+    if review {
+        for n in [8, 512, 20000] {
+            cases.push(("fifo", collection_workload("fifo", n, rounds)));
+        }
+        for case in ["hit", "miss", "rotate"] {
+            cases.push((case, collection_workload(case, 8, rounds)));
+        }
+    }
+    for (grow, policy) in [
+        (
+            false,
+            "allocator='fixed'\nfixed_heap_pages=8\nstack_size=10240",
+        ),
+        (true, "allocator='growable'\nstack_size=10240"),
+    ] {
+        for (index, (name, source)) in cases.iter().enumerate() {
+            let project = make_fixture(policy, source);
+            let bytes = build(&project, review_cli().as_path(), false);
+            let layout = shape(&bytes);
+            let (initial, maximum) = layout.memory.unwrap();
+            assert_eq!(layout.grows, grow);
+            assert_eq!(maximum == Some(initial), !grow);
+            println!(
+                "storage {index} {name} grow={grow} bytes={} ops={} initial={initial}",
+                bytes.len(),
+                layout.instructions
+            );
+            execute(
+                &expose_memory(&bytes),
+                initial + if grow { 8 } else { 0 },
+                42,
+            );
+        }
+    }
+}
+
+#[test]
+fn literal_branch_pass_cost() {
+    let project = make_fixture("", "fn main() -> i32 { if true { 42 } else { 13 } }");
+    for flags in [&[][..], &["--dead-code"]] {
+        let bytes = build_with_flags(&project, review_cli().as_path(), false, flags);
+        let layout = shape(&bytes);
+        println!(
+            "{flags:?} bytes={} instructions={} functions={}",
+            bytes.len(),
+            layout.instructions,
+            layout.functions
+        );
+        measure_fuel(&bytes, 0, 42, env::var_os("MEMOBITS_REVIEW").is_some());
+    }
 }

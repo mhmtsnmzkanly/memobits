@@ -129,7 +129,10 @@ fn main() -> i32 {
     assert(queue.len() == 0);
     42
 }"#;
-    for build in ["allocator='fixed'\nfixed_heap_pages=1", "allocator='growable'"] {
+    for build in [
+        "allocator='fixed'\nfixed_heap_pages=1",
+        "allocator='growable'",
+    ] {
         let project = make_fixture(build, source);
         let run = project.run(&["run"]);
         succeeds(&run);
