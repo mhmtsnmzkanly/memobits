@@ -3,6 +3,7 @@ use crate::inst::{Instruction, Terminator};
 use crate::types::{Signature, Type, TypeDef};
 use memobits_diagnostics::Span;
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LocalKind {
     /// A source binding, parameter or ordinary compiler temporary.
@@ -22,6 +23,7 @@ pub enum LocalKind {
     ListCapacityLocal(LocalId),
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Local {
     pub name: String,
@@ -31,6 +33,7 @@ pub struct Local {
     pub span: Span,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
     pub parameters: Vec<ValueId>,
@@ -38,6 +41,7 @@ pub struct Block {
     pub terminator: Terminator,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Function {
     pub path: CanonicalFunction,

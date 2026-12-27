@@ -2,6 +2,7 @@ use crate::ids::{FunctionId, LocalId, ValueId};
 use memobits_core::CoreOperation;
 use memobits_diagnostics::Span;
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UseMode {
     Read,
@@ -10,6 +11,7 @@ pub enum UseMode {
     Share,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Local(LocalId),
@@ -17,6 +19,7 @@ pub enum Source {
     Function(FunctionId),
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Operand {
     pub source: Source,
@@ -25,6 +28,7 @@ pub struct Operand {
     pub span: Option<Span>,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Constant {
     String(String),
@@ -39,6 +43,7 @@ pub enum Constant {
     Function(FunctionId),
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnaryOp {
     Plus,
@@ -52,6 +57,7 @@ pub enum UnaryOp {
     Float(memobits_core::float::FloatOperation),
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinaryOp {
     Add,
@@ -81,6 +87,7 @@ pub enum BinaryOp {
 }
 
 /// One piece of an `InitInterpolatedString`.
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationPart {
     /// Static UTF-8 text.
@@ -92,6 +99,7 @@ pub enum InterpolationPart {
     FormattedValue(Operand, InterpolationFormat),
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationAlignment {
     Left,
@@ -99,6 +107,7 @@ pub enum InterpolationAlignment {
     Right,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InterpolationFormat {
     pub width: u16,
@@ -109,6 +118,7 @@ pub struct InterpolationFormat {
     pub precision: Option<u16>,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationRadix {
     Decimal,
@@ -120,6 +130,7 @@ pub enum InterpolationRadix {
 
 /// Initialisation of a freshly created array. Elements are never observably
 /// uninitialised.
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ArrayInit {
     /// One consumed operand per element, in element order.
@@ -128,6 +139,7 @@ pub enum ArrayInit {
     Zeroed,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StringSearchMode {
     Prefix,

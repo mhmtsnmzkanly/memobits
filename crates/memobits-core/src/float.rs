@@ -1,5 +1,6 @@
 //! Scalar floating-point operations with WebAssembly rounding semantics.
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FloatOperation {
     Abs,

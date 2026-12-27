@@ -24,7 +24,8 @@ memobits-resolve = { path = "../memobits-resolve" }
 memobits-analysis = { path = "../memobits-analysis" }
 memobits-ownership = { path = "../memobits-ownership" }
 memobits-wasm = { path = "../memobits-wasm" }
-memobits-ir = { path = "../memobits-ir" }
+memobits-ir = { path = "../memobits-ir", features = ["cache"] }
+postcard = {version = "1.2", default-features = false, features = ["use-std"]}
 memobits-runtime = { path = "../memobits-runtime" }
 memobits-entry-abi = { path = "../memobits-entry-abi" }
 memobits-package-abi = { path = "../memobits-package-abi" }

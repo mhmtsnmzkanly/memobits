@@ -44,6 +44,7 @@ impl InstructionEffects {
     }
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InstructionKind {
     Constant(Constant),
@@ -385,6 +386,7 @@ pub enum InstructionKind {
     },
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Instruction {
     pub span: Option<Span>,
@@ -393,12 +395,14 @@ pub struct Instruction {
     pub kind: InstructionKind,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Edge {
     pub target: BlockId,
     pub arguments: Vec<Operand>,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TerminatorKind {
     Goto(Edge),
@@ -421,6 +425,7 @@ pub enum TerminatorKind {
     Unreachable,
 }
 
+#[cfg_attr(feature = "cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Terminator {
     pub span: Option<Span>,

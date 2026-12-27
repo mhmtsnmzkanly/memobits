@@ -26,7 +26,10 @@ mod patterns;
 mod recovery;
 mod reuse;
 use operations::{binary_op, primitive_type, unary_op};
-pub use reuse::{relower_body_edits, relower_local_changes, BodyCache};
+pub use reuse::{
+    independent_registrations, relower_body_edits, relower_local_changes, relower_trusted_bodies,
+    BodyCache,
+};
 
 fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
     definition

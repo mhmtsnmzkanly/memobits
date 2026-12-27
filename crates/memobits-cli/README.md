@@ -107,13 +107,17 @@ For repeated builds, append `--cache-dir DIR` to reserve
 `DIR/memobits-v1.bodies` for one generation of compiled functions and
 their built artifact. An exact hit reuses a previously checked build after
 resolving sources and expanding resources. An edit still allows matching
-functions to reuse their Wasm bytes after fresh analysis. Use a
+functions to reuse checked IR and Wasm bytes across processes. The compiler
+validates the rebuilt program and checks ownership. Changed declarations,
+source locations or generated registrations may require broader analysis.
+Use a
 private trusted directory per project and configuration. Anyone who can
 write it can supply executable code. Never import it from untrusted
 checkouts or build archives. The checksum detects accidental damage only.
-Missing, corrupt, oversized (over 64 MiB) and incompatible snapshots cause
-a cold build. File access errors and non-regular entries are errors.
-Builds report exact hits, reused and total bodies on stderr. The option excludes
+A missing, oversized (over 64 MiB) or incompatible file causes a cold build.
+Corruption invalidates the affected section. Up to 8 MiB of the total can
+hold checked functions. File access errors and non-regular entries are errors.
+Builds report exact hits, checked body reuse and Wasm counts on stderr. The option excludes
 `--tests`. Other commands never consult it. See the [invalidation rules and
 measurements](../memobits-compiler/README.md#wasm-body-cache).
 

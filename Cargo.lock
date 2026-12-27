@@ -1048,6 +1048,7 @@ dependencies = [
  "memobits-runtime",
  "memobits-syntax",
  "memobits-wasm",
+ "postcard",
  "serde",
  "serde_json",
  "sha2",
@@ -1086,6 +1087,9 @@ dependencies = [
 [[package]]
 name = "memobits-diagnostics"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "memobits-entry-abi"
@@ -1109,6 +1113,7 @@ version = "0.1.0"
 dependencies = [
  "memobits-core",
  "memobits-diagnostics",
+ "serde",
 ]
 
 [[package]]

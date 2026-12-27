@@ -5,21 +5,49 @@ use sha2::{Digest, Sha256};
 use std::hash::{Hash, Hasher};
 
 pub(super) type Key = [u8; 32];
-struct Fingerprint(Sha256);
-impl Hasher for Fingerprint {
+/// A private-build key. Batch tiny derived Hash writes into SHA-256 blocks
+/// and distinguish consecutive fields without eight bytes per short field.
+#[derive(Default)]
+pub struct BuildFingerprint {
+    state: Sha256,
+    buffer: Vec<u8>,
+}
+impl BuildFingerprint {
+    pub fn key(mut self) -> [u8; 32] {
+        self.state.update(&self.buffer);
+        self.state.finalize().into()
+    }
+}
+impl Hasher for BuildFingerprint {
     fn write(&mut self, bytes: &[u8]) {
-        self.0.update((bytes.len() as u64).to_le_bytes());
-        self.0.update(bytes);
+        if self.buffer.len() >= 8192 {
+            self.state.update(&self.buffer);
+            self.buffer.clear();
+        }
+        if bytes.len() < 255 {
+            self.buffer.push(bytes.len() as u8);
+        } else {
+            self.buffer.push(255);
+            self.buffer
+                .extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        }
+        if bytes.len() >= 8192 {
+            self.state.update(&self.buffer);
+            self.buffer.clear();
+            self.state.update(bytes);
+        } else {
+            self.buffer.extend_from_slice(bytes);
+        }
     }
     fn finish(&self) -> u64 {
-        let digest = self.0.clone().finalize();
+        let digest = self.state.clone().chain_update(&self.buffer).finalize();
         u64::from_le_bytes(digest[..8].try_into().unwrap())
     }
 }
 pub(super) fn key(input: impl Hash) -> Key {
-    let mut h = Fingerprint(Sha256::new());
-    input.hash(&mut h);
-    h.0.finalize().into()
+    let mut hash = BuildFingerprint::default();
+    input.hash(&mut hash);
+    hash.key()
 }
 
 #[derive(Default)]
@@ -81,7 +109,7 @@ impl BodyCache {
     /// Snapshots are private to a trusted compiler installation. The caller
     /// supplies its executable identity. A checksum detects accidental damage.
     pub const MAX_BYTES: usize = 64 * 1024 * 1024;
-    const MAGIC: &'static [u8] = b"MB-body-1";
+    const MAGIC: &'static [u8] = b"MB-body-2";
 
     pub fn snapshot(&self, compiler: Key) -> Option<Vec<u8>> {
         let mut out = Self::MAGIC.to_vec();

@@ -88,3 +88,53 @@ fn exact_hits_require_resources_policy_and_output_mode_to_match() {
     std::fs::remove_file(f.0.join("item")).unwrap();
     assert!(!f.run(&["build", "--cache-dir", "local"]).status.success());
 }
+
+#[test]
+fn edited_builds_check_declarations_and_reuse_only_matching_ir() {
+    let f = Fixture::new("edited-builds");
+    f.write(
+        "project.toml",
+        "[package]\nname='edited'\n[host.cli]\nentry='main::main'\n",
+    );
+    let check = |signature: &str, expr: &str, valid: bool, reuse: bool| {
+        f.write("src/main.mb",format!("fn id<T>(n:T)->T {{ n }} fn value(x:{signature})->{signature} {{ id(x) }} fn caller(x:i32)->i32 {{ value(x) }} fn main()->i32 {{ {expr} }}"));
+        let cold = f.run(&["build", "--core", "--output", "cold.wasm"]);
+        let warm = f.run(&[
+            "build",
+            "--cache-dir",
+            "cache",
+            "--core",
+            "--output",
+            "warm.wasm",
+        ]);
+        assert_eq!(warm.status.success(), valid, "{warm:?}");
+        assert_eq!(warm.status.success(), cold.status.success());
+        if valid {
+            let read = |file: &str| std::fs::read(f.0.join(file)).unwrap();
+            assert_eq!(read("cold.wasm"), read("warm.wasm"));
+        } else {
+            assert_eq!(cold.stderr, warm.stderr);
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&warm.stderr).contains("Checked bodies reused: 1"),
+            reuse,
+            "{warm:?}"
+        );
+    };
+    check("i32", "caller(10)", true, false);
+    check("i32", "caller(42)", true, true);
+    check("u32", "caller(42)", false, false);
+    check("i32", "caller(true)", false, false);
+    check(
+        "i32",
+        r#"{ let a := "x".concat("y"); let b := a; caller(a.len() as i32) }"#,
+        false,
+        false,
+    );
+    check("i32", "caller(100)", true, true);
+    let path = f.0.join("cache/memobits-v1.bodies");
+    let mut data = std::fs::read(&path).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    std::fs::write(path, data).unwrap();
+    check("i32", "caller(101)", true, false);
+}

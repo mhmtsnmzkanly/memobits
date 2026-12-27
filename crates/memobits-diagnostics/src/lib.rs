@@ -120,11 +120,13 @@ impl fmt::Display for Severity {
 }
 
 /// Identity assigned by the caller's source store.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SourceId(pub u32);
 
 /// Half-open UTF-8 byte offsets. Empty spans indicate insertion points.
 /// Validation against the corresponding text happens at rendering time.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Span {
     pub source: SourceId,

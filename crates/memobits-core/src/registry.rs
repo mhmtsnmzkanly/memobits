@@ -12,6 +12,7 @@ pub enum Overflow {
 }
 
 /// Operations whose overflow can be reported or saturated.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Math {
     Add,
@@ -30,6 +31,7 @@ impl Math {
 }
 
 /// Checked negation lowers to subtraction from zero.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CheckedOp {
     Math(Math),

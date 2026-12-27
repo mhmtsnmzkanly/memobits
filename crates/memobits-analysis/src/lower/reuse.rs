@@ -367,25 +367,41 @@ pub fn relower_body_edits(
     // Recheck the producers of generated functions in declaration order.
     // Their ordinary callers need only the unchanged signature. If any
     // registration changes the tables, the final equality gate retries cold.
-    let generated: HashSet<_> = program
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| {
-            f.path.name.contains("$specialization$") || f.path.name.contains("$anonymous$")
-        })
-        .map(|(i, _)| FunctionId(i as u32))
-        .collect();
+    let generated = generated_ids(program);
+    let (next, count) = relower_trusted_bodies(project, current, |item, id| {
+        if !stable.contains(&item.span) {
+            return None;
+        }
+        let old = program.functions.get(id.0 as usize)?;
+        (!registers_functions(old, &generated)).then_some(old)
+    })?;
+    if next.types != program.types
+        || next.functions.len() != program.functions.len()
+        || !next
+            .functions
+            .iter()
+            .zip(&program.functions)
+            .all(|(a, b)| a.signature == b.signature && a.path == b.path)
+    {
+        return None;
+    }
+    Some((next, count))
+}
+
+/// Reuse only bodies from a trusted matching declaration environment.
+/// Callers must compare the rebuilt type and function tables before
+/// accepting the result and still run normal validation and ownership.
+pub fn relower_trusted_bodies<'a>(
+    project: &Project,
+    current: &Resolution,
+    mut find: impl FnMut(&Item, FunctionId) -> Option<&'a Function>,
+) -> Option<(Program, usize)> {
     let mut reused = HashMap::new();
     let mut lookup = |item: &Item, id: FunctionId, sig: &memobits_ir::Signature| {
-        if !stable.contains(&item.span) {
-            return false;
-        }
-        let Some(old) = program.functions.get(id.0 as usize) else {
+        let Some(old) = find(item, id) else {
             return false;
         };
         if old.span != item.span
-            || registers_functions(old, &generated)
             || old.signature != *sig
             || !matches!(&item.kind, ItemKind::Function{name,..} if *name==old.path.name)
         {
@@ -399,17 +415,23 @@ pub fn relower_body_edits(
         return None;
     }
     let next = lower_checked_project(project, current, typed, &Default::default(), &reused).ok()?;
-    if next.types != program.types
-        || next.functions.len() != program.functions.len()
-        || !next
-            .functions
-            .iter()
-            .zip(&program.functions)
-            .all(|(a, b)| a.signature == b.signature && a.path == b.path)
-    {
-        return None;
-    }
     Some((next, reused.len()))
+}
+
+/// Generated registrations must run in source order on the next revision.
+pub fn independent_registrations(
+    program: &Program,
+) -> impl Iterator<Item = (FunctionId, &Function)> {
+    let generated = generated_ids(program);
+    program
+        .functions
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, body)| {
+            let id = FunctionId(i as u32);
+            (!generated.contains(&id) && !registers_functions(body, &generated))
+                .then_some((id, body))
+        })
 }
 
 fn registers_functions(body: &Function, generated: &HashSet<FunctionId>) -> bool {
@@ -437,4 +459,16 @@ fn registers_functions(body: &Function, generated: &HashSet<FunctionId>) -> bool
         block.terminator.kind.for_each_operand(visit);
         found
     })
+}
+
+fn generated_ids(program: &Program) -> HashSet<FunctionId> {
+    program
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            f.path.name.contains("$specialization$") || f.path.name.contains("$anonymous$")
+        })
+        .map(|(i, _)| FunctionId(i as u32))
+        .collect()
 }

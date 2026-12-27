@@ -144,29 +144,57 @@ successful artifact alongside the body snapshot when both fit within the
 lockfile, toolchain, target and features. Resolution, resource expansion,
 warning reporting and dependency checks run every time. The revision key
 includes the project and host settings, output and optimization flags,
-module environments, source text, expanded syntax and binary dependencies.
+module environments, source text and binary dependencies. Modules with
+resource expansion or synthetic inputs also contribute resolved syntax.
 The output path is independent of this key.
 
 An exact hit republishes the previous artifact and regenerates its sidecars
 at the requested destination. This skips type checking, ownership analysis,
-lowering and code generation for identical inputs. An edit runs fresh CLI
-analysis and can still reuse matching Wasm bodies. Semantic facts for
-partial edits live only in an in-process session. The cache holds executable
-code and requires a private trusted directory. A checksum detects corruption.
+lowering and code generation for identical inputs. A partial hit can
+reuse ordinary typed function bodies across CLI processes. The semantic
+section has an 8 MiB budget within the 64 MiB file. Its declaration key
+includes the compiler, options, module environments and all declarations.
+Only the contents of ordinary non-constant, non-generic function bodies
+can change independently. Each candidate must match its resolved body,
+source span, function slot, name and signature. Ambiguous anchors and
+producers of generated functions are excluded. A second check compares
+the complete ordered type and function tables. Any mismatch triggers
+fresh analysis. Validation and ownership run on the rebuilt program.
 
-Local unoptimized CLI medians in ms over seven rotating triples after
-one warm-up triple. Each triple compared identical Wasm bytes. The prior
-CLI was built from `d39089a1` with the same profile. Run `mb build` with
-`--project benchmarks/NAME/project.toml`, using a separate trusted cache
-directory per version and configuration. Use `--core` for Core, no format
-flag for Component and `--lib --core --session` for the session.
+Each retained section has its own checksum. Only matching IR records are
+decoded. Accepted records can be copied into the next generation without
+serializing the function again. Small hash writes are batched for SHA-256.
+The IR serialization feature is private to the build cache. Never accept
+a cache from an untrusted source. Checksums detect accidental damage.
 
-| Project and mode | Cache off | Prior warm bodies | Warm exact hit |
-| --- | ---: | ---: | ---: |
-| task-flow Core | 527.08 | 607.36 | 24.18 |
-| task-flow Component | 360.44 | 377.85 | 25.42 |
-| async-session Core session | 41.51 | 43.34 | 11.27 |
+### Cross-process measurements
 
-These samples measure unchanged inputs. Timings depend on system load.
-A first build or edit pays for fingerprints and disk I/O. Measure before
-enabling persistence on workloads dominated by changes.
+Run `python3 benchmarks/build-cache/measure.py /path/to/previous/mb`
+from the workspace root with the current CLI in `target/debug/mb`.
+The [probe](../../benchmarks/build-cache/measure.py) compares unchanged
+builds, empty caches and alternating edits to one body. The calc256
+fixture has 256 independent functions and calls just one. The session
+fixture builds a Core session. Task flow uses the fixed-memory application.
+Each triple requires identical output bytes across all three modes.
+
+Local unoptimized medians in milliseconds over seven rotating triples
+after one warm-up triple. The earlier CLI was built from `52a1b9c0`.
+The small first-build timing for calc256 varied substantially between
+runs. These are descriptive measurements and include process startup.
+
+| Project | Scenario | Cache off | Earlier cache | Current cache |
+| --- | --- | ---: | ---: | ---: |
+| calc256 | first | 55.77 | 126.52 | 64.67 |
+| calc256 | warm | 51.61 | 22.65 | 18.1 |
+| calc256 | edit | 44.85 | 54.28 | 53.5 |
+| async-session | first | 41.13 | 46.44 | 44.81 |
+| async-session | warm | 43.62 | 12.42 | 11.48 |
+| async-session | edit | 42.1 | 48.64 | 46.34 |
+| task-flow | first | 515.31 | 546.43 | 514.13 |
+| task-flow | warm | 501.74 | 31.32 | 22.13 |
+| task-flow | edit | 506.62 | 547.53 | 515.64 |
+
+Edited builds reused 256, 3 and 9 checked functions respectively.
+On these workloads an edit still cost more with caching than with the
+cache disabled. Prefer a live session for continuous editing. Use disk
+caching for repeated builds with a significant share of unchanged inputs.

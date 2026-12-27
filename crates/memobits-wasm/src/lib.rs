@@ -34,7 +34,7 @@ mod emit;
 mod entry_adapter;
 mod module_encode;
 use abi_support::*;
-pub use cache::BodyCache;
+pub use cache::{BodyCache, BuildFingerprint};
 use emit::*;
 use module_encode::*;
 mod frame_layout;

@@ -6,3 +6,7 @@ edition = "2021"
 [dependencies]
 memobits-core = { path = "../memobits-core" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
+serde = { version = "1", features = ["derive","rc"], optional = true }
+
+[features]
+cache = ["dep:serde", "memobits-diagnostics/serde", "memobits-core/serde"]

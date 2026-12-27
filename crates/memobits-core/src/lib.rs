@@ -39,9 +39,11 @@ pub enum Scalar {
 
 /// All operations registered here read an integer by value, have no host
 /// dependencies, allocate no guest memory and produce one scalar.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CoreOperation(Action);
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Action {
     Count(Count),
@@ -50,6 +52,7 @@ enum Action {
     Rotate { left: bool },
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Bitwise {
     And,
