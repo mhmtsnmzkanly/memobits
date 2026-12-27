@@ -99,3 +99,14 @@ the sink can consume outputs immediately. Returning false stops projection.
 `map_into` reuses a caller-owned output List, reserving any shortfall before
 clearing it. The [projection test](src/algorithms.mb) checks early stop
 and unchanged capacity. Callback allocations have their own failure policy.
+
+## 6. Cooperative events
+
+An [Agenda](src/events.mb) holds bounded owned tasks under unique active
+u32 IDs. Supply absolute u64 deadlines in a single monotonic clock domain.
+Schedule returns the task on duplicate ID, quota or allocation failure.
+Cancel takes the task back. Poll consumes at most one due task, FIFO on
+ties. Dispatch after poll returns, then use next_deadline to arm a host
+timer. Schedule and cancel cost O(n), poll costs O(1). The cross-engine
+probe checks a pending and a ready task. This is cooperative dispatch.
+It does not suspend a stack, spawn threads or drive a host event loop.

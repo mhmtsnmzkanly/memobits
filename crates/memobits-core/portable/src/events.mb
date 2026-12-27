@@ -1,0 +1,64 @@
+// The host supplies monotonic time. Only the caller runs a ready task.
+type Pending<T> { id: u32, deadline: u64, work: T }
+pub type Agenda<T> { pending: List<Pending<T>>, limit: u32 } extend {
+    pub fn len(borrow self) -> u32 { self.pending.len() }
+
+    pub fn next_deadline(borrow self) -> u64? {
+        let n := self.pending.len();
+        if n == 0 { return None; }
+        Some(self.pending[n - 1].deadline)
+    }
+
+    pub fn schedule(share self, id: u32, deadline: u64, work: T) -> T? {
+        let n := self.pending.len();
+        if n == self.limit { return Some(work); }
+        loop i in 0..n {
+            if self.pending[i].id == id { return Some(work); }
+        }
+        if !self.pending.try_reserve(1) { return Some(work); }
+        self.pending.push(Pending<T> { id, deadline, work });
+        var pos := n;
+        loop if pos > 0 {
+            if self.pending[pos - 1].deadline > deadline { break; }
+            swap(self.pending[pos - 1], self.pending[pos]);
+            pos -= 1;
+        }
+        None
+    }
+
+    pub fn cancel(share self, id: u32) -> T? {
+        loop i in 0..self.pending.len() {
+            if self.pending[i].id == id {
+                let Pending { work, id: task_id, deadline } := self.pending.remove(i);
+                return Some(work);
+            }
+        }
+        None
+    }
+
+    pub fn poll(share self, now: u64) -> T? {
+        let n := self.pending.len();
+        if n == 0 || self.pending[n - 1].deadline > now { return None; }
+        let Pending { work, id: task_id, deadline } := self.pending.remove(n - 1);
+        Some(work)
+    }
+}
+
+pub fn agenda<T>(limit: u32) -> Agenda<T> { Agenda<T> { pending: [], limit } }
+
+test fn ordered_bounded_tasks_cancel_and_wake() {
+    var tasks: Agenda<string> = agenda(3);
+    assert(tasks.poll(0).is_none());
+    assert(tasks.schedule(1, 9, "a".concat("b")).is_none());
+    assert(tasks.schedule(1, 7, "duplicate").is_some());
+    assert(tasks.schedule(2, 5, "first").is_none());
+    assert(tasks.schedule(3, 5, "second").is_none());
+    assert(tasks.schedule(4, 1, "full").is_some());
+    assert((tasks.next_deadline() ?? 0) == 5);
+    assert(tasks.poll(4).is_none());
+    assert((tasks.cancel(1) ?? "").len() == 2);
+    assert(tasks.cancel(1).is_none());
+    assert((tasks.poll(5) ?? "").starts_with("first"));
+    assert((tasks.poll(6) ?? "").starts_with("second"));
+    assert(tasks.len() == 0);
+}
