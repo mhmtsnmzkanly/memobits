@@ -95,6 +95,49 @@ fn list_imports_work_in_every_form() {
 }
 
 #[test]
+fn queue_append_reuses_slots_and_relocates_owned_elements() {
+    let source = r#"
+fn main() -> i32 {
+    var queue: Queue<string> = Queue::with_capacity(3);
+    let slots := queue.capacity();
+    loop _ in 0u32..slots {
+        queue.enqueue("first".concat("!"));
+    }
+    assert(queue.capacity() == slots);
+    assert(queue.len() == slots);
+    queue.enqueue("last".concat("!"));
+    assert(queue.capacity() > slots);
+    let grown := queue.capacity();
+    assert(!queue.try_reserve(4294967295));
+    loop _ in 0u32..slots {
+        match queue.dequeue() {
+            Some(text) => assert(text.starts_with("first!")),
+            None => assert(false),
+        }
+    }
+    let rejected := queue.try_enqueue("again".concat("!"));
+    assert(rejected.is_none());
+    assert(queue.capacity() == grown);
+    match queue.dequeue() {
+        Some(text) => assert(text.starts_with("last!")),
+        None => assert(false),
+    }
+    match queue.dequeue() {
+        Some(text) => assert(text.starts_with("again!")),
+        None => assert(false),
+    }
+    assert(queue.len() == 0);
+    42
+}"#;
+    for build in ["allocator='fixed'\nfixed_heap_pages=1", "allocator='growable'"] {
+        let project = make_fixture(build, source);
+        let run = project.run(&["run"]);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn fixed_pool_works_in_source_standalone_tests_and_components() {
     let source = include_str!("../../../examples/topics/fixed-list/src/main.mb");
     let project = make_fixture("allocator='fixed'", source);

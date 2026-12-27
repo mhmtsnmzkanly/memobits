@@ -92,9 +92,17 @@ pub fn append(heap: Heap) -> Function {
     load_allocation(&mut body);
     body.instructions()
         .local_tee(OLD)
-        .local_tee(BLOCK)
         .i32_eqz()
         .if_(BlockType::Result(ValType::I32))
+        // A zero-width append publishes the same non-null slot address
+        // as an allocated List, even though the allocation stays zero.
+        .local_get(REQUIRED)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .local_get(OWNER)
+        .i32_const(heap.header_bytes)
+        .i32_store(field(DATA_OFFSET))
+        .end()
         .i32_const(0)
         .else_()
         .local_get(OLD);
@@ -102,14 +110,16 @@ pub fn append(heap: Heap) -> Function {
     body.instructions()
         .end()
         .local_get(REQUIRED)
-        .i32_lt_u()
-        .if_(BlockType::Empty);
+        .i32_ge_u()
+        .if_(BlockType::Result(ValType::I32))
+        // Spare capacity needs only a length update.
+        .local_get(OWNER)
+        .i32_load(field(DATA_OFFSET))
+        .else_();
 
     // Double the required size when it fits. Retry the exact request if
     // the larger reservation would exceed the current memory limit.
     body.instructions()
-        .i32_const(0)
-        .local_set(BLOCK)
         .local_get(WIDE)
         .i64_const(2)
         .i64_mul()
@@ -133,35 +143,24 @@ pub fn append(heap: Heap) -> Function {
         .i32_eqz();
     failure_if(&mut body);
     body.instructions()
-        .local_get(USED)
-        .if_(BlockType::Empty)
         .local_get(BLOCK)
         .i32_const(heap.header_bytes)
         .i32_add()
+        .local_set(DATA)
+        .local_get(USED)
+        .if_(BlockType::Empty)
+        .local_get(DATA)
         .local_get(OWNER)
         .i32_load(field(DATA_OFFSET))
         .local_get(USED)
         .memory_copy(0, 0)
         .end()
-        .end();
-
-    body.instructions()
-        .local_get(BLOCK)
-        .i32_const(heap.header_bytes)
-        .i32_add()
-        .local_set(DATA);
-    body.instructions()
         .local_get(OWNER)
         .local_get(DATA)
         .i32_store(field(DATA_OFFSET))
         .local_get(OWNER)
         .local_get(BLOCK)
         .i32_store(field(ALLOCATION_OFFSET))
-        .local_get(OWNER)
-        .local_get(LENGTH)
-        .i32_const(1)
-        .i32_add()
-        .i32_store(field(LENGTH_OFFSET))
         .local_get(OLD)
         .local_get(BLOCK)
         .i32_ne()
@@ -170,6 +169,12 @@ pub fn append(heap: Heap) -> Function {
         .call(heap.release)
         .end()
         .local_get(DATA)
+        .end()
+        .local_get(OWNER)
+        .local_get(LENGTH)
+        .i32_const(1)
+        .i32_add()
+        .i32_store(field(LENGTH_OFFSET))
         .local_get(USED)
         .i32_add()
         .end();

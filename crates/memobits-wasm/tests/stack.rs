@@ -2115,3 +2115,58 @@ fn binary_resources_check_static_memory_before_emission() {
         "{error:?}"
     );
 }
+
+#[test]
+fn zero_width_append_publishes_slot_without_allocating() {
+    use memobits_core::list_descriptor::{append, Heap};
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, MemorySection,
+        MemoryType, TypeSection, ValType::I32,
+    };
+
+    let mut types = TypeSection::new();
+    types.ty().function([I32], [I32]);
+    types.ty().function([I32], []);
+    types.ty().function([I32, I32], [I32]);
+    let mut functions = FunctionSection::new();
+    functions.function(0).function(1).function(2);
+    let mut memory = MemorySection::new();
+    memory.memory(MemoryType {
+        minimum: 1,
+        maximum: Some(1),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    let mut exports = ExportSection::new();
+    exports.export("append", ExportKind::Func, 2);
+    exports.export("memory", ExportKind::Memory, 0);
+    let mut code = CodeSection::new();
+    // Any allocator interaction for this slot is a bug.
+    let mut trap = Function::new([]);
+    trap.instructions().unreachable().end();
+    code.function(&trap).function(&trap).function(&append(Heap {
+        reserve: 0,
+        release: 1,
+        header_bytes: 8,
+        max_memory_bytes: 65536,
+        load_capacity: |body| {
+            body.instructions().unreachable();
+        },
+    }));
+    let mut module = wasm_encoder::Module::new();
+    module.section(&types).section(&functions).section(&memory);
+    module.section(&exports).section(&code);
+    let (mut store, instance) = instantiate(&module.finish());
+    let push = instance
+        .get_typed_func::<(i32, i32), i32>(&store, "append")
+        .unwrap();
+    let memory = instance.get_memory(&store, "memory").unwrap();
+    for length in [1, 2] {
+        assert_eq!(push.call(&mut store, (16, 0)).unwrap(), 8);
+        assert_eq!(
+            &memory.data(&store)[16..28],
+            &[8, 0, 0, 0, length, 0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+}

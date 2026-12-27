@@ -405,6 +405,18 @@ mod activation_tests {
                 var words: List<string> = [];
                 let word := "hello".concat("!");
                 words.push(word);
+                if mode == 3 {
+                    // Exercise spare capacity, relocation with live neighbors,
+                    // removal and early return with nested owners still live.
+                    loop i in 0u32..16u32 {
+                        let next := "next".concat("!");
+                        words.push(next);
+                    }
+                    let first := words.remove(0);
+                    words.push(first);
+                    if words.try_reserve(4294967295) { return 0; }
+                    return words.len() as i32;
+                }
                 if mode == 0 { return 7; }
                 var scratch: List<u32> = [];
                 scratch.push(42);
@@ -454,8 +466,12 @@ mod activation_tests {
             let initial = heap_counts(&store, instance, start);
             let mut warm = None;
             for round in 0..259 {
-                for (mode, expected) in [(0, 7), (1, 42), (2, if fixed.is_some() { 11 } else { 9 })]
-                {
+                for (mode, expected) in [
+                    (0, 7),
+                    (1, 42),
+                    (2, if fixed.is_some() { 11 } else { 9 }),
+                    (3, 17),
+                ] {
                     assert_eq!(main.call(&mut store, mode).unwrap(), expected);
                     let counts = heap_counts(&store, instance, start);
                     assert_eq!(counts.0, 0);
