@@ -36,6 +36,7 @@ use std::cell::{Cell, RefCell};
 struct Table {
     ids: Vec<u32>,
     base: u32,
+    first_head: u32,
 }
 
 thread_local! {
@@ -45,8 +46,18 @@ thread_local! {
     static KINDS: RefCell<Vec<(bool, Type)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Index of the first worklist head global (after the five fixed globals).
-const FIRST_HEAD_GLOBAL: u32 = 5;
+// Training counters follow the five fixed globals. Deferred kinds are
+// discovered during emission, so their worklists must follow all counters.
+fn worklist_head(index: usize) -> u32 {
+    TABLE.with(|table| {
+        table
+            .borrow()
+            .as_ref()
+            .expect("installed recursive table")
+            .first_head
+            + index as u32
+    })
+}
 
 /// Types that reach themselves and hold heap storage, in id order.
 pub(super) fn recursive_types(types: &[TypeDef]) -> Vec<u32> {
@@ -111,8 +122,14 @@ impl Drop for Installed {
     }
 }
 
-pub(super) fn install(ids: Vec<u32>, base: u32) -> Installed {
-    TABLE.with(|table| *table.borrow_mut() = Some(Table { ids, base }));
+pub(super) fn install(ids: Vec<u32>, base: u32, counters: u32) -> Installed {
+    TABLE.with(|table| {
+        *table.borrow_mut() = Some(Table {
+            ids,
+            base,
+            first_head: 5 + counters,
+        })
+    });
     WORK.with(|work| work.set(false));
     KINDS.with(|kinds| kinds.borrow_mut().clear());
     Installed
@@ -202,7 +219,7 @@ pub(super) fn head_global(boxed: bool, element: &Type) -> u32 {
             kinds.push((boxed, element.clone()));
             kinds.len() - 1
         });
-        FIRST_HEAD_GLOBAL + position as u32
+        worklist_head(position)
     })
 }
 
@@ -270,7 +287,7 @@ pub(super) fn drain(
             while let Some((boxed, element)) =
                 KINDS.with(|kinds| kinds.borrow().get(index).cloned())
             {
-                let head = FIRST_HEAD_GLOBAL + index as u32;
+                let head = worklist_head(index);
                 function.instruction(&WasmInstruction::GlobalGet(head));
                 function.instruction(&WasmInstruction::LocalTee(0));
                 function.instruction(&WasmInstruction::If(BlockType::Empty));

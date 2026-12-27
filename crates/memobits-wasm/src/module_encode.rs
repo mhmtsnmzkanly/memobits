@@ -704,7 +704,14 @@ pub(super) fn encode_frames_traced(
         functions.function(types.len());
         types.ty().function([], []);
     }
-    let _recursive_table = recursive::install(recursive_ids.clone(), recursive_base);
+    // Worklist kinds are not all known until after drain emission. Place
+    // the fixed set of training counters before their dynamic globals.
+    let counter_count = if training {
+        selected.iter().filter(|f| host_import(f).is_none()).count() as u32
+    } else {
+        0
+    };
+    let _recursive_table = recursive::install(recursive_ids.clone(), recursive_base, counter_count);
     // `memobits:console.write_str` imports `(ptr: i32, len: i32) -> ()` so the
     // host ABI does not expose Memobits's internal String descriptor layout.
     // Guest callers (direct and indirect) invoke a tiny wrapper that unpacks
@@ -884,14 +891,8 @@ pub(super) fn encode_frames_traced(
     };
     // Training always reserves the trap slot, even for trap-free bodies.
     // This fixes the first counter index before trap sites are discovered.
-    let mut counters = Vec::new();
-    let counter_base = traps.global
-        + 1
-        + if heap_copy_index.is_some() {
-            2 + recursive::head_count()
-        } else {
-            0
-        };
+    let mut counters = Vec::with_capacity(counter_count as usize);
+    let counter_base = traps.global + 1 + if heap_copy_index.is_some() { 2 } else { 0 };
     for id in &reachable {
         if host_import(&program.functions[*id as usize]).is_some() {
             continue;
@@ -1298,6 +1299,11 @@ pub(super) fn encode_frames_traced(
             &ConstExpr::i32_const(0),
         );
     }
+    let heap_global = GlobalType {
+        val_type: ValType::I32,
+        mutable: true,
+        shared: false,
+    };
     if heap_copy_index.is_some() {
         // Concat always has a String frame cell and an allocation trap site.
         debug_assert!(has_frames && has_traps);
@@ -1307,13 +1313,23 @@ pub(super) fn encode_frames_traced(
             align_up(static_layout.end(), string_heap::BLOCK_ALIGN)
                 .ok_or("heap start exceeds Wasm32 address space")?
         };
-        let heap_global = GlobalType {
-            val_type: ValType::I32,
-            mutable: true,
-            shared: false,
-        };
         globals.global(heap_global, &ConstExpr::i32_const(heap_start as i32));
         globals.global(heap_global, &ConstExpr::i32_const(0));
+    }
+    debug_assert_eq!(counters.len(), counter_count as usize);
+    for (id, index) in counters {
+        debug_assert_eq!(globals.len(), index);
+        export_section.export(&training_counter(FunctionId(id)), ExportKind::Global, index);
+        globals.global(
+            GlobalType {
+                val_type: ValType::I64,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i64_const(0),
+        );
+    }
+    if heap_copy_index.is_some() {
         // One worklist head per deferred kind of recursive release.
         for _ in 0..recursive::head_count() {
             globals.global(heap_global, &ConstExpr::i32_const(0));
@@ -1335,18 +1351,6 @@ pub(super) fn encode_frames_traced(
                 shared: false,
             },
             &ConstExpr::i32_const(heap_table as i32),
-        );
-    }
-    for (id, index) in counters {
-        debug_assert_eq!(globals.len(), index);
-        export_section.export(&training_counter(FunctionId(id)), ExportKind::Global, index);
-        globals.global(
-            GlobalType {
-                val_type: ValType::I64,
-                mutable: true,
-                shared: false,
-            },
-            &ConstExpr::i64_const(0),
         );
     }
     let mut module = Module::new();

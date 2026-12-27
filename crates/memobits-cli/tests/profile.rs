@@ -212,3 +212,28 @@ fn edited_callee_and_damaged_plan_match_clean_builds() {
     assert!(log.contains("Optimization cache: 0 hits"), "{log}");
     assert_eq!(a, c);
 }
+
+#[test]
+fn recursive_owner_cleanup_keeps_its_own_globals_during_training() {
+    let f = project(include_str!("../../../examples/apps/tree/src/main.mb"));
+    f.write(
+        "src/tree.mb",
+        include_str!("../../../examples/apps/tree/src/tree.mb"),
+    );
+    ok(&f, &["build", "--profile-generate", "tree.prof"]);
+    ok(
+        &f,
+        &[
+            "build",
+            "--core",
+            "--optimize",
+            "--profile-use",
+            "tree.prof",
+            "--output",
+            "tree.wasm",
+        ],
+    );
+    let run = f.run(&["run", "tree.wasm"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: i32(3235)\n");
+}
