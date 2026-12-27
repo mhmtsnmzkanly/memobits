@@ -10,6 +10,9 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+See [portable library and compiler verification](portable-phases.md) for
+collection, browser, editor and Component evidence and scope limits.
+
 For static resources, native grants and the browser adapter, run the
 [embedded host probes](embedded-hosts.md#reproduce) and
 `cargo test --locked -p memobits-cli --test embedded_resources --test process_inputs --test launch_boundaries`.
