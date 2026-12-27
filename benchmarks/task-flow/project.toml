@@ -1,0 +1,6 @@
+[package]
+name="task-flow"
+[host.cli]
+entry="main::main"
+allocator="fixed"
+fixed_heap_pages=1

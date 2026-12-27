@@ -688,3 +688,36 @@ test fn nested_requests_are_delivered_once() {
     }
     task.cancel();
 }
+
+// A host reschedules Yielded without submitting a request. Synchronous
+// helpers must return. See benchmarks/task-flow for cancellation and child
+// suspension inside loops.
+async fn batch_sum() -> u32 using(u32, u32) {
+    var total: u32 = 0;
+    loop i in 0..80 {
+        if i < 79 { continue; }
+        let value := await i;
+        total += value;
+    }
+    total
+}
+
+test fn resume_loop_without_replaying_work() {
+    var job := batch_sum();
+    var input: (u32, u32)? = None;
+    var yielded := false;
+    loop turn in 0..16u32 {
+        match job.poll(replace(input, None)) {
+            batch_sumStep::Yielded => { yielded = true; }
+            batch_sumStep::Pending(id, key) => {
+                assert(yielded);
+                assert(id == 1);
+                assert(key == 79);
+                input = Some((id, 42));
+            }
+            batch_sumStep::Ready(value) => { assert(value == 42); return; }
+            _ => assert(false),
+        }
+    }
+    assert(false);
+}

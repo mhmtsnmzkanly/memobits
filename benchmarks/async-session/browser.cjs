@@ -12,13 +12,20 @@ async function run({ sdk, bytes }) {
         try {
             app.start("start");
             const pages = app.stats().pages;
-            const delay = app.update("advance", 0, 0);
-            if (delay !== 4 || app.update("advance", 2, 99) !== delay) throw Error("pending");
+            let delay = app.update("advance", 0, 0);
+            let turns = 0;
+            while (delay === 1 && turns < 16) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+                turns++;
+                delay = app.update("advance", 0, 0);
+            }
+            if (!turns) throw Error("no cooperative yield");
+            if (delay !== 4 || app.update("advance", 2, 99) !== 2) throw Error("pending");
             await new Promise(resolve => setTimeout(resolve, delay));
             const result = app.update("advance", 1, 38);
             if (result !== 42 || app.update("advance", 1, 38) !== 0) throw Error("completion");
             if (pages !== app.stats().pages) throw Error("growth");
-            return {result, pages};
+            return {result, pages, turns};
         } finally { app.close(); }
     } finally { URL.revokeObjectURL(url); }
 }

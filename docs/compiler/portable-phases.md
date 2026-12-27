@@ -2,7 +2,7 @@
 
 The follow-up from `975eff9b` passed 2,840 workspace tests and the
 separate extended fixed-memory test. The [guide](../../examples/guide/README.md)
-passed 419 tests and returned Ok(42) from source, both Core engines and
+passed 420 tests and returned Ok(42) from source, both Core engines and
 the Component. The [timer session](../../benchmarks/async-session/README.md)
 returned 42 in Chromium on both the page and a Worker with 18 total pages
 and one fixed heap page. The [Unicode client](../../benchmarks/unicode-client/src/main.mb)
@@ -18,7 +18,8 @@ calls per page and Worker held 18 and 19 total pages respectively.
 
 | Core module | SHA-256 shared by native engines, page and Worker |
 | --- | --- |
-| Task tree | `5b6f3a963c1e1e13d7dd841173e318282123164ae16c3e9af87659bf78150c04` |
+| Task tree | `6a52f6ff0ea745c3b9fc3bc6b8b90306f66b62c0d184b36046d3a50b1f451b09` |
+| [Task loops](../../benchmarks/task-flow/src/main.mb) | `2be2b66bb36221a7895bc40a39cacb9378267d09f94935bb19d44bd3e06e7ea6` |
 | Sparse slots | `95d8d94ba126415ab069ff014f8b33234f91121c8a015e72a6f427a78f7af0d5` |
 
 | Area | Working behavior | Boundary |

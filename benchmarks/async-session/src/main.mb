@@ -1,5 +1,7 @@
 // The caller owns the timer and the session owns the suspended computation.
 async fn delayed(label: string) -> u32 {
+    var left: u32 = 128;
+    loop if left > 0 { left -= 1; }
     let count := await label.len();
     count + label.len()
 }
@@ -16,6 +18,8 @@ pub fn advance(ticket: u32, reply: u32, state: share Session) -> u32 {
     match state.task.poll(input) {
         delayedStep::Pending(id, delay) => if id == 1 { delay } else { 0 }
         delayedStep::Ready(n) => n,
+        delayedStep::Yielded => 1,
+        delayedStep::Waiting(id) => 2,
         delayedStep::Closed => 0,
     }
 }

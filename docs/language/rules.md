@@ -974,7 +974,7 @@ stores its owned arguments, completed replies and any pending child. No borrow
 or share parameter, external stack reference or outstanding loan crosses a
 suspension. Ordinary moves, exclusive access and cleanup apply.
 
-* The body has 1 to 32 sequential `let name := await expression;` statements
+* The linear form has 1 to 32 sequential `let name := await expression;` statements
   followed by one result expression of the declared type. By default requests and
   replies are u32. Use distinct binding names, at most 64 including parameters,
   and at most 128 bytes per identifier. The prefix `__task`, self and explicit
@@ -1003,10 +1003,37 @@ In this form, `let n: u32 = await task child(2);` delegates to a local
 child with a matching request and reply protocol. The explicit type names
 its result. The parent stores the child, forwards each request under a new
 parent ticket and delivers a matching reply under the child's own ticket.
-Child completion continues the parent in that poll. Ticket exhaustion
+Child completion makes the parent eligible to continue in that poll. Ticket exhaustion
 closes the task before reuse. Cancellation drops the whole suspended tree.
-Recursive inline task layouts, loans across turns and arbitrary suspension
-inside loops or conditional expressions are unsupported.
+Recursive inline task layouts and loans across turns remain invalid.
+
+### Cooperative control flow
+
+A task can suspend at a binding inside an `if` or `else` block, a `loop`,
+`loop if`, or an ascending u32 range loop (`..` or `..=`). Bounds are
+evaluated once. Use explicit named types for ordinary locals such as
+`var sum: u32 = 0;`. Await bindings infer the reply type. A delegated
+child needs its result type. Statements can update mutable locals.
+An early `return value;`, `break;` or `continue;` ends the current block.
+Each edge carries the bindings in the destination scope. Leaving a scope
+drops its remaining owners. Reusing a live name or moving a value needed
+by a later stage is rejected.
+
+Structured tasks and delegating parents add `Yielded` to the step enum.
+Their first request returns `Pending` once, even with the default u32
+protocol. Stale or absent answers give `Waiting`. After 64 state transitions
+without a result or request, `poll` saves the next stage and returns
+`Yielded`. Resume with `poll(None)` on a later turn. A child has its own
+budget and propagates a yield to its parent. Cancelling a yielded task
+releases its current state. A loop can revisit an await with a fresh ticket.
+
+The bound counts state transitions, not CPU instructions or wall time.
+Synchronous calls and expression evaluation must return. Use Worker
+isolation for untrusted code. The structured form allows 32 static awaits,
+128 stages and 24 nested blocks. Suspension inside arbitrary subexpressions,
+collection iteration and recursive task frames are outside this form.
+See the [control flow probe](../../benchmarks/task-flow/src/main.mb) and
+[browser turns](../../benchmarks/async-session/README.md).
 
 The [task tree](../../benchmarks/task-tree/src/main.mb) uses optional
 `Agenda.drive` to run a bounded number of ready steps per host turn.

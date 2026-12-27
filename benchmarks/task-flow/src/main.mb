@@ -1,0 +1,131 @@
+async fn tally(limit: u32) -> u32 using(u32, u32) {
+    var sum: u32 = 0;
+    var i: u32 = 0;
+    loop if i < limit {
+        i += 1;
+        if i < 100 { continue; }
+        if i == 100 {
+            let n := await i;
+            sum += n;
+        } else {
+            let m := await sum;
+            sum += m;
+            break;
+        }
+    }
+    sum
+}
+
+fn main() -> i32 ! Error {
+    range_prices();
+    check_cancel();
+    delegated();
+    var t := tally(110);
+    var yields := 0u32;
+    var reply: (u32, u32)? = None;
+    loop {
+        match t.poll(replace(reply, None)) {
+            tallyStep::Yielded => { yields += 1; }
+            tallyStep::Pending(id, n) => {
+                if id == 1 { assert(n == 100); } else { assert(n == 21); }
+                reply = Some((id, 21));
+            }
+            tallyStep::Ready(total) => { assert(total == 42); break; }
+            _ => assert(false),
+        }
+    }
+    assert(yields > 0);
+    Ok(42)
+}
+
+async fn prices() -> u32 using(u32, u32) {
+    var total: u32 = 0;
+    loop i in 0..3 {
+        let price := await i;
+        total += price;
+    }
+    loop i in 4294967295u32..=4294967295u32 {
+        let extra := await i;
+        total += extra;
+    }
+    total
+}
+
+fn range_prices() {
+    var task := prices();
+    var input: (u32, u32)? = None;
+    loop j in 0..4u32 {
+        match task.poll(replace(input, None)) {
+            pricesStep::Pending(id, n) => {
+                assert(id == j + 1);
+                if j == 3 { assert(n == 4294967295u32); } else { assert(n == j); }
+                input = Some((id, 10));
+            }
+            _ => assert(false),
+        }
+    }
+    match task.poll(input) {
+        pricesStep::Ready(total) => assert(total == 40),
+        _ => assert(false),
+    }
+}
+
+async fn nested() -> u32 using(u32, u32) {
+    let total: u32 = await task tally(110);
+    if total == 42 {
+        let final_count := await total;
+        return final_count;
+    }
+    0u32
+}
+
+async fn spin(text: string) -> u32 using(u32, string) {
+    var i: u32 = 0;
+    loop {
+        i += 1;
+        if i == 2 {
+            let answer := await text.len();
+            if answer.len() == 0 { break; }
+        }
+    }
+    i
+}
+
+fn check_cancel() {
+    loop i in 0..128u32 {
+        var task := spin("ab".concat("cd"));
+        match task.poll(None) {
+            spinStep::Pending(ticket, size) => { assert(ticket == 1); assert(size == 4); }
+            _ => assert(false),
+        }
+        let stale := "st".concat("ale");
+        match task.poll(Some((2, stale))) {
+            spinStep::Waiting(ticket) => assert(ticket == 1),
+            _ => assert(false),
+        }
+        let value := "y".concat("es");
+        match task.poll(Some((1, value))) { spinStep::Yielded => {}, _ => assert(false) }
+        match task.poll(None) { spinStep::Yielded => {}, _ => assert(false) }
+        task.cancel();
+    }
+}
+
+fn delegated() {
+    var task := nested();
+    var reply: (u32, u32)? = None;
+    var count := 0u32;
+    loop i in 0..32u32 {
+        match task.poll(replace(reply, None)) {
+            nestedStep::Yielded => {}
+            nestedStep::Pending(ticket, key) => {
+                count += 1;
+                assert(ticket == count);
+                let answer := if ticket == 3 { 42u32 } else { 21u32 };
+                reply = Some((ticket, answer));
+            }
+            nestedStep::Ready(n) => { assert(n == 42); assert(count == 3); return; }
+            _ => assert(false),
+        }
+    }
+    assert(false);
+}

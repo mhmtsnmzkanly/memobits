@@ -143,6 +143,7 @@ fn portable_package_tests_run_in_cli() {
 
 #[test]
 fn task_tree_drives_typed_children_on_one_page() {
+    check_fixed_probe("task-flow");
     check_fixed_probe("task-tree");
 }
 

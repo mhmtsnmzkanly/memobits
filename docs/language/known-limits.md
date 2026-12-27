@@ -162,7 +162,9 @@ work around a reported gap.
 
 ## Asynchronous tasks
 
-[Owned tasks](rules.md#owned-asynchronous-tasks) support private linear
+[Owned tasks](rules.md#owned-asynchronous-tasks) support private
 `async fn` bodies with default u32 pairs or [typed requests and children](rules.md#typed-requests-and-child-tasks) via `using(Query, Reply)` and `let n: u32 = await task child(2);`. Use `poll(None)`,
 `poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
-the next turn. See [fetch_count](../../examples/guide/src/functions.mb).
+the next turn. [Structured tasks](rules.md#cooperative-control-flow)
+can await inside conditions and loops. Resume `Yielded` with `poll(None)`.
+See [fetch_count and batch_sum](../../examples/guide/src/functions.mb).
