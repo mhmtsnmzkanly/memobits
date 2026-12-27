@@ -241,5 +241,5 @@ mod tests {
     }
 }
 
-#[cfg(test)]
 mod planner;
+pub use planner::{optimize, Optimization};

@@ -41,6 +41,8 @@ pub(super) fn project_command(
     let mut core_output = false;
     let mut session = false;
     let mut strip = false;
+    let mut optimize = false;
+    let mut explain = false;
     let mut return_copies = false;
     let mut fixed_indices = false;
     let mut inline = false;
@@ -78,6 +80,14 @@ pub(super) fn project_command(
         }
         if arg == "--locked" && (command == "build" || command == "check") {
             set_flag(&mut locked, "--locked")?;
+            continue;
+        }
+        if arg == "--optimize" && command == "build" {
+            set_flag(&mut optimize, "--optimize")?;
+            continue;
+        }
+        if arg == "--explain-optimizations" && command == "build" {
+            set_flag(&mut explain, "--explain-optimizations")?;
             continue;
         }
         if arg == "--return-copies" && command == "build" {
@@ -143,7 +153,18 @@ pub(super) fn project_command(
             "--cache-dir cannot be combined with --tests",
         ));
     }
-    if tests && (fold || prune || inline || fixed_indices || return_copies) {
+    let manual = fold || prune || inline || fixed_indices || return_copies;
+    if explain && !optimize {
+        return Err(CliError::usage(
+            "--explain-optimizations requires --optimize",
+        ));
+    }
+    if optimize && manual {
+        return Err(CliError::usage(
+            "--optimize cannot be combined with individual compiler passes",
+        ));
+    }
+    if tests && (optimize || manual) {
         return Err(CliError::usage(
             "compiler passes cannot be combined with --tests",
         ));
@@ -306,6 +327,7 @@ pub(super) fn project_command(
                     inline,
                     fixed_indices,
                     return_copies,
+                    optimize,
                 ];
                 let key = super::build_cache::revision_key(
                     project,
@@ -315,6 +337,9 @@ pub(super) fn project_command(
                 );
                 let store = super::build_cache::Store::open(dir, key)?;
                 if let Some((bytes, exports)) = store.artifact() {
+                    if explain {
+                        eprintln!("Optimization: exact artifact hit, no rules rerun");
+                    }
                     return publish(bytes, exports);
                 }
                 Some(store)
@@ -356,8 +381,24 @@ pub(super) fn project_command(
             } else {
                 memobits_compiler::Output::Application(exports["main"])
             };
+            // Persist only pre-pass semantic evidence. Wasm caching sees the
+            // verified revision after the last selected transformation.
+            let optimized = if optimize {
+                let result = memobits_compiler::passes::optimize(&program)
+                    .map_err(|diagnostics| source_error(diagnostics, &result))?;
+                if explain {
+                    for decision in &result.decisions {
+                        eprintln!("Optimization: {decision}");
+                    }
+                }
+                Some(result)
+            } else {
+                None
+            };
             let bytes = super::compiler::emit_with_locations(
-                &program,
+                optimized
+                    .as_ref()
+                    .map_or(&program, |plan| plan.program.as_ref()),
                 roots,
                 &options,
                 &result,

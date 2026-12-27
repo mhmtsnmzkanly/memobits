@@ -182,8 +182,8 @@ Short-circuit right operands remain in conditional control flow.
 
 ### Scalar passes
 
-The [optimization planner experiment](optimization-planner.md) selects
-existing passes from checked IR in tests. Production flags remain opt-in.
+The [optimization planner](optimization-planner.md) selects
+passes from checked IR with `mb build --optimize`. Production flags remain opt-in.
 
 The [scalar implementation](../../crates/memobits-compiler/src/passes/scalar.rs)
 runs only on request. Folding scans SSA definitions once in storage order.

@@ -1,8 +1,7 @@
 # A bounded optimization planner
 
-Design and [test-only prototype](../../crates/memobits-compiler/src/passes/planner.rs).
-The [CLI](../../crates/memobits-cli/README.md) still uses explicit experimental
-flags. Changing defaults requires the [compiler decision gates](../roadmap.md#compiler-decision-gates).
+Opt-in [compiler implementation](../../crates/memobits-compiler/src/passes/planner.rs).
+The [CLI](../../crates/memobits-cli/README.md) accepts `mb build --optimize --explain-optimizations`. Changing defaults requires the [compiler decision gates](../roadmap.md#compiler-decision-gates).
 
 ## What the machine sees
 
@@ -40,15 +39,21 @@ indices and signatures, source locations for surviving traps, order of effects,
 moves, exclusive loans, cleanup, and observable allocation failures. A valid
 IR graph alone cannot establish equivalence.
 
-The probe visits each rule at most once, in the existing CLI order. Its
-budget counts whole-program transformations, independent of the clock.
-Zero permits normal emission. On the first match the probe clones the
+The planner visits each rule at most once. The size gate skips automatic IR rewrites above 250,000 units (types,
+functions, values, locals, blocks and instructions). Verification still
+runs. This is a structural limit, not a time or allocation bound. A test
+budget also counts whole-program transformations independent of the clock.
+Zero permits normal emission. On the first match the planner clones the
 input, runs the actual pass and rechecks IR, dominance and ownership. A
 later detector sees that new revision. The tests replay the selected rules
 through the [pass driver](../../crates/memobits-compiler/src/passes.rs)
 for export checks and actual Core emission. Replay is test instrumentation.
-A production implementation would select and verify in the same driver
-and emit once, with no replay or clone for an empty selection.
+The production path emits the final checked revision once. It checks every
+function identity, signature and the entire type table after each rewrite.
+Empty selections borrow the original program. Automatic branch pruning
+declines programs with host imports. The cache separates the automatic flag
+and compiler build identity from manual selections, and stores semantic
+evidence before rewrites and Wasm bodies after rewrites.
 
 | Rule | Required evidence | Decline example |
 | --- | --- | --- |
@@ -64,7 +69,7 @@ the branch stays. For `let i := 2; a[i]` on a two-element array the original
 bounds trap must survive. Neither a loop nor an array type alone authorizes
 removing checks.
 
-## Production acceptance
+## Measurement and extension requirements
 
 1. Start with explicit opt-in. Keep existing flags and diagnostics reproducible.
    Record rule, matched function and source span, evidence, decision and
@@ -113,4 +118,4 @@ A separate CLI comparison used the same five source strings with flags
 disabled and with the corresponding [explicit flags](../../crates/memobits-cli/README.md).
 All five returned 42 from source, Core on Wasmi and Wasmtime, and Component
 on Wasmtime. The CLI comparison used the selections printed by the probe.
-The planner itself remains confined to compiler tests.
+These measurements predate integration into the CLI.

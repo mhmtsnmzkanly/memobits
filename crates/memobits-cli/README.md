@@ -79,6 +79,13 @@ report successful completion of their implemented subset, not a proof of safety
 for every possible language feature.
 The ownership commands check owned `String` transfers and internal loans.
 
+Use `mb build --optimize` to select transformations automatically on checked
+IR. Add `--explain-optimizations` for decisions on stderr. An exact disk hit
+reports that no rules ran. Automatic selection cannot be combined with
+individual passes or `--tests`. It leaves the unoptimized input available
+for semantic caching. See the [planner](../../docs/compiler/optimization-planner.md)
+for budgets and exclusions. The default remains unchanged.
+
 Experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
 `--fold-constants` evaluates safe operations on integer literals of the same type.
 `--dead-code` prunes constant branches and unused literals in scalar

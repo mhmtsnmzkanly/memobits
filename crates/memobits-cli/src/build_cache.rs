@@ -28,7 +28,7 @@ pub(super) fn revision_key(
     project: &Project,
     r: &Resolution,
     deps: &[BinaryPackageArtifact],
-    flags: [bool; 9],
+    flags: [bool; 10],
 ) -> Revision {
     let context = fingerprint((
         env!("MB_BACKEND_ID"),
