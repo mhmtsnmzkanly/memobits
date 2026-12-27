@@ -204,3 +204,49 @@ fn pruning_keeps_heap_capacity_diagnostics_in_unselected_arms() {
         f.run(&["build", "--core", "--optimize"]).stderr
     );
 }
+
+#[test]
+fn cost_decline_keeps_the_original_code_and_explains_the_tradeoff() {
+    let f = Fixture::new("optimizer-cost");
+    f.write(
+        "project.toml",
+        include_str!("../../../benchmarks/task-flow/project.toml"),
+    );
+    let source = format!(
+        "fn count(x:i32)->i32 {{ var n := x; {} n }}\nfn main()->i32 ! Error {{ assert(count(1) == 257); Ok(42) }}",
+        "n += 1;\n".repeat(256)
+    );
+    f.write("src/main.mb", &source);
+    let build = |flags: &[&str]| {
+        let mut args = vec!["build", "--core", "--output", "counts.wasm"];
+        args.extend_from_slice(flags);
+        let result = f.run(&args);
+        assert!(result.status.success(), "{result:?}");
+        let run = f.run(&["run", "counts.wasm"]);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"Result: Ok(i32(42))\n");
+        (
+            std::fs::read(f.0.join("counts.wasm")).unwrap(),
+            String::from_utf8(result.stderr).unwrap(),
+        )
+    };
+    let plain = build(&[]).0;
+    let flags = ["--optimize", "--explain-optimizations"];
+    let (auto, log) = build(&flags);
+    let line = log
+        .lines()
+        .find(|s| s.contains("ReturnCopy: skipped"))
+        .unwrap_or_else(|| panic!("{log}"));
+    for field in [
+        "sites=1,",
+        "estimated_ops_saved=",
+        "estimated_wasm_bytes_saved=",
+        "compile_work=",
+    ] {
+        assert!(line.contains(field), "{line}");
+    }
+    assert_eq!(build(&flags), (auto.clone(), log));
+    // This probe has no opportunities for the separate Wasm policy.
+    assert_eq!(auto, plain);
+    assert!(build(&["--return-copies"]).0.len() < plain.len());
+}

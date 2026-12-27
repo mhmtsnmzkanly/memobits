@@ -42,8 +42,13 @@ fn sites(f: &Function, limit: usize) -> Vec<(usize, usize)> {
     sites
 }
 
-pub(super) fn applicable(program: &Program) -> bool {
-    program.functions.iter().any(|f| !sites(f, 1).is_empty())
+pub(super) fn count(program: &Program) -> usize {
+    program.functions.iter().map(|f| sites(f, 32).len()).sum()
+}
+
+#[cfg(test)]
+fn applicable(program: &Program) -> bool {
+    count(program) > 0
 }
 
 pub(super) fn apply(program: &mut Program) {

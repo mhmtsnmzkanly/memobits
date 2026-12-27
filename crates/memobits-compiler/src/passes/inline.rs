@@ -149,8 +149,26 @@ pub fn inline_comparisons(program: &mut Program) {
     inline(program, false)
 }
 
-pub(super) fn automatic_candidate(program: &Program) -> bool {
-    !candidates(program, 1, true).is_empty()
+pub(super) fn counts(program: &Program) -> (usize, usize) {
+    let sites = candidates(program, 32, true);
+    let expanding = sites
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.replacement,
+                Inst::Binary {
+                    op: BinaryOp::Saturating(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    (sites.len(), expanding)
+}
+
+#[cfg(test)]
+fn automatic_candidate(program: &Program) -> bool {
+    counts(program).0 > 0
 }
 
 pub(super) fn automatic_inline(program: &mut Program) {

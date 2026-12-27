@@ -20,12 +20,17 @@ pub(super) fn owner(borrow: &Instruction, read: Operand) -> Option<Source> {
 
 type Rule = fn(&[Instruction]) -> Option<ValueId>;
 
-pub(super) fn matches_query(program: &Program, rule: Rule) -> bool {
+pub(super) fn queries(program: &Program, rule: Rule) -> impl Iterator<Item = &Instruction> {
     program
         .functions
         .iter()
         .flat_map(|f| &f.blocks)
-        .any(|b| (0..b.instructions.len()).any(|i| rule(&b.instructions[..=i]).is_some()))
+        .flat_map(move |b| {
+            b.instructions
+                .iter()
+                .enumerate()
+                .filter_map(move |(i, inst)| rule(&b.instructions[..=i]).map(|_| inst))
+        })
 }
 
 pub(super) fn reuse(program: &mut Program, rule: Rule) {
@@ -66,8 +71,8 @@ fn repeated(code: &[Instruction]) -> Option<ValueId> {
     (owner(a, x)? == owner(b, y)?).then_some(first.output?)
 }
 
-pub(super) fn applicable(program: &Program) -> bool {
-    matches_query(program, repeated)
+pub(super) fn count(program: &Program) -> usize {
+    queries(program, repeated).count()
 }
 pub(super) fn apply(program: &mut Program) {
     reuse(program, repeated)

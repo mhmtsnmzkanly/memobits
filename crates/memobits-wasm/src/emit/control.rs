@@ -6,7 +6,9 @@ use memobits_ir::Edge;
 /// perform argument assignments on individual outgoing edges.
 pub(super) fn dense_forward(current: u32, targets: &[(u32, Edge)], default: Option<&Edge>) -> bool {
     let direct = |edge: &Edge| edge.target.0 > current && edge.arguments.is_empty();
-    // Short compare chains are cheaper on the measured interpreter.
+    // A lookup costs an estimated 2.5 comparisons. For equally likely
+    // numbered arms both fallback forms cross that price at five arms,
+    // where the direct table is already smaller. See the cost tests.
     targets.len() >= 5
         && targets
             .iter()
@@ -299,4 +301,114 @@ fn dense_dispatch_rejects_gaps_backedges_and_edge_assignments() {
         span: None,
     });
     assert!(!dense_forward(2, &targets, None));
+}
+
+// Check the closed-form cutoff without doing a second pass over switch
+// edges or measuring a tag load on the production emission path.
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+    struct DispatchCost {
+        table_bytes: u64,
+        chain_bytes: u64,
+        comparisons: u64,
+        cases: u64,
+    }
+
+    impl DispatchCost {
+        fn prefers_table(&self) -> bool {
+            // Price one lookup at the four-case Wasmi crossover (2.5 tests
+            // with an explicit default). This is a heuristic, not a timing.
+            self.table_bytes < self.chain_bytes && 2 * self.comparisons > 5 * self.cases
+        }
+    }
+
+    fn unsigned_leb_bytes(value: u32) -> u64 {
+        u64::from((32 - value.leading_zeros()).div_ceil(7).max(1))
+    }
+
+    /// Count switch instructions only. Both strategies share the enclosing
+    /// dispatcher. Each numbered case contributes equally to dispatch work.
+    fn dispatch_cost(
+        current: u32,
+        tested: &[(u32, Edge)],
+        fallthrough: &Edge,
+        exhaustive: bool,
+        load_bytes: u64,
+    ) -> DispatchCost {
+        let depth = |edge: &Edge| edge.target.0 - current - 1;
+        let count = tested.len() as u32;
+        let fallback = depth(fallthrough);
+        // br_table opcode, vector length and default. The compare chain
+        // omits the final br when the next block is the fallback.
+        let mut table_bytes =
+            load_bytes + 1 + unsigned_leb_bytes(count) + unsigned_leb_bytes(fallback);
+        let mut chain_bytes = if fallback == 0 {
+            0
+        } else {
+            1 + unsigned_leb_bytes(fallback)
+        };
+        for (tag, edge) in tested {
+            let label = depth(edge);
+            table_bytes += unsigned_leb_bytes(label);
+            // i32.const uses signed LEB, including a sign bit. eq, if empty,
+            // br (one extra label inside if) and end complete the test.
+            let signed = tag.leading_zeros().max(tag.leading_ones());
+            let immediate = u64::from((33 - signed).div_ceil(7));
+            chain_bytes += load_bytes + 6 + immediate + unsigned_leb_bytes(label + 1);
+        }
+        let tests = u64::from(count);
+        let last = u64::from(exhaustive);
+        DispatchCost {
+            table_bytes,
+            chain_bytes,
+            comparisons: tests * (tests + 1) / 2 + last * tests,
+            cases: tests + last,
+        }
+    }
+
+    #[test]
+    fn dense_dispatch_prices_short_chains_and_label_widths() {
+        let edge = |depth: u32| Edge {
+            target: BlockId(depth + 1),
+            arguments: Vec::new(),
+        };
+        let targets: Vec<_> = (0..128).map(|tag| (tag, edge(127))).collect();
+        let short = dispatch_cost(0, &targets[..4], &edge(0), false, 2);
+        assert_eq!((short.table_bytes, short.chain_bytes), (9, 44));
+        assert!(!short.prefers_table());
+        let five = dispatch_cost(0, &targets[..4], &edge(0), true, 2);
+        assert_eq!((five.comparisons, five.cases), (14, 5));
+        assert!(five.prefers_table());
+        assert!(dispatch_cost(0, &targets[..5], &edge(0), false, 2).prefers_table());
+
+        // Two-byte vector length and fallback, two-byte nested br labels,
+        // two-byte signed constants from 64 onward and a wide local.get.
+        let wide = dispatch_cost(0, &targets, &edge(128), false, 3);
+        assert_eq!(wide.table_bytes, 3 + 1 + 2 + 128 + 2);
+        assert_eq!(wide.chain_bytes, 128 * 12 + 64 + 3);
+    }
+
+    #[test]
+    fn threshold_matches_size_and_work_model() {
+        for depth in [0, 127, 128, 254] {
+            let edge = Edge {
+                target: BlockId(depth + 1),
+                arguments: vec![],
+            };
+            let targets: Vec<_> = (0..256).map(|tag| (tag, edge.clone())).collect();
+            for n in 1..=targets.len() {
+                for exhaustive in [true, false] {
+                    let default = (!exhaustive).then_some(&edge);
+                    let tested = &targets[..n - usize::from(exhaustive)];
+                    for load in [2, 6] {
+                        assert_eq!(
+                            dense_forward(0, &targets[..n], default),
+                            dispatch_cost(0, tested, &edge, exhaustive, load).prefers_table()
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

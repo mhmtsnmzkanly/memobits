@@ -31,19 +31,56 @@ impl Rule {
         }
     }
 
-    fn applicable(self, p: &Program) -> bool {
-        match self {
-            ReuseScalar => repeated::applicable(p),
-            HoistInvariant => loops::applicable(p),
-            Collections => collections::applicable(p),
-            Buffers => buffers::applicable(p),
-            Fold => !select_scalar(p, true, false).is_empty(),
-            // Removing the only reachable call can change a module's import
-            // requirements. Keep the automatic policy conservative.
-            Prune => scalar::can_prune_automatically(p),
-            InlineOperation => inline::automatic_candidate(p),
-            FixedIndex => has_fixed_index(p),
-            ReturnCopy => has_return_copy(p),
+    // Static proxies per witness. One saved guest operation and one saved
+    // encoded byte each earn one point. Assume short local indices, credit
+    // no constant-size reduction (LEB widths vary), and charge one extra
+    // execution of a hoisted pair on a zero-trip path. Cyclic sites get
+    // credit for sixteen visits (a short loop). No profile or machine timings are used.
+    fn estimate(self, p: &Program, units: usize) -> Estimate {
+        let mut growth = 0;
+        let mut scan_work = 0;
+        let (sites, ops, bytes, extra) = match self {
+            Fold => (scalar::folds(p), 2, 0, 0),
+            // Credit only one removal per eligible call-free scalar function.
+            Prune => (scalar::pruning_functions(p), 1, 2, 0),
+            ReuseScalar => (repeated::count(p), 2, 3, 0),
+            HoistInvariant => (loops::count(p), 32, 0, 2),
+            Collections => (collections::count(p), 1, 2, 0),
+            Buffers => {
+                let (sites, scans) = buffers::counts(p);
+                // A scan can touch many bytes. Credit four byte comparisons
+                // (two loads, compare, branch each), none for descriptor len.
+                scan_work = scans * 16;
+                (sites, 1, 2, 0)
+            }
+            // Replace a loop call with one operation. Keep the callee.
+            InlineOperation => {
+                let (sites, expanding) = inline::counts(p);
+                // A comparison saves one call immediate. Saturation may
+                // instead need widening and clamps. Budget twelve bytes
+                // of net growth (roughly six short Wasm instructions).
+                growth = expanding * 13;
+                (sites, 16, 1, 0)
+            }
+            FixedIndex => (bounds::indices(p).count(), 3, 5, 0),
+            ReturnCopy => (scalar::returns(p), 1, 3, 0),
+        };
+        // At most MAX_UNITS witnesses. Charge a point per started
+        // 128 IR units for the whole-revision rewrite and verification.
+        Estimate {
+            sites,
+            ops: sites * ops + scan_work,
+            bytes: (sites * bytes) as isize - growth as isize,
+            extra: sites * extra,
+            // Cap compile weight for repeated work so unrelated code
+            // cannot outweigh a short loop or scan on its own.
+            work: units.div_ceil(128).min(
+                if scan_work > 0 || matches!(self, HoistInvariant | InlineOperation) {
+                    12
+                } else {
+                    usize::MAX
+                },
+            ),
         }
     }
 
@@ -62,11 +99,33 @@ impl Rule {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Estimate {
+    sites: usize,
+    ops: usize,
+    bytes: isize,
+    extra: usize,
+    work: usize,
+}
+
+impl Estimate {
+    fn profitable(self) -> bool {
+        self.ops as isize + self.bytes > (self.extra + self.work) as isize
+    }
+
+    fn decision(self, rule: Rule, outcome: &str) -> String {
+        format!(
+            "{rule:?}: {outcome} (sites={}, estimated_ops_saved={}, estimated_wasm_bytes_saved={}, extra_ops={}, compile_work={})",
+            self.sites, self.ops, self.bytes, self.extra, self.work
+        )
+    }
+}
+
 #[derive(Debug)]
 enum State {
     Inspect(Rule),
-    Apply(Rule),
-    Verify(Rule),
+    Apply(Rule, Estimate),
+    Verify(Rule, Estimate),
     Done,
 }
 
@@ -110,7 +169,7 @@ pub fn emit_optimized(
     Ok((compiled, result.decisions))
 }
 
-fn within_budget(p: &Program) -> bool {
+fn ir_units(p: &Program) -> usize {
     let mut units = p.types.len().saturating_add(p.functions.len());
     for f in &p.functions {
         units = units
@@ -121,11 +180,11 @@ fn within_budget(p: &Program) -> bool {
                 .saturating_add(1)
                 .saturating_add(block.instructions.len());
             if units > MAX_UNITS {
-                return false;
+                return units;
             }
         }
     }
-    units <= MAX_UNITS
+    units
 }
 
 fn run(
@@ -142,7 +201,8 @@ fn run(
         program: Cow::Borrowed(input),
         decisions: vec![],
     };
-    if !within_budget(input) {
+    let mut units = ir_units(input);
+    if units > MAX_UNITS {
         result
             .decisions
             .push("Skipped optimization: IR size limit".into());
@@ -153,23 +213,29 @@ fn run(
         state = match state {
             State::Inspect(_) if remaining == 0 => State::Done,
             State::Inspect(rule) => {
-                if rule.applicable(&result.program) {
-                    State::Apply(rule)
+                let estimate = rule.estimate(&result.program, units);
+                if estimate.profitable() {
+                    State::Apply(rule, estimate)
                 } else {
-                    result
-                        .decisions
-                        .push(format!("{rule:?}: no eligible pattern"));
+                    result.decisions.push(estimate.decision(
+                        rule,
+                        if estimate.sites == 0 {
+                            "no eligible pattern"
+                        } else {
+                            "skipped: estimated savings do not exceed cost"
+                        },
+                    ));
                     rule.next().map_or(State::Done, State::Inspect)
                 }
             }
-            State::Apply(rule) => {
+            State::Apply(rule, estimate) => {
                 if selected.is_empty() {
                     verify(input)?;
                 }
                 rule.transform()(result.program.to_mut());
-                State::Verify(rule)
+                State::Verify(rule, estimate)
             }
-            State::Verify(rule) => {
+            State::Verify(rule, estimate) => {
                 let p = &result.program;
                 verify(p)?;
                 if input.types != p.types
@@ -186,7 +252,11 @@ fn run(
                         "invalid IR: optimization changed the declaration layout",
                     )]);
                 }
-                result.decisions.push(format!("{rule:?}: applied"));
+                result.decisions.push(estimate.decision(rule, "applied"));
+                // Only pruning changes the unit count before a later rule.
+                if rule == Prune {
+                    units = ir_units(p);
+                }
                 selected.push(rule);
                 remaining -= 1;
                 rule.next().map_or(State::Done, State::Inspect)
@@ -211,8 +281,75 @@ mod tests {
             MAX_UNITS,
             memobits_ir::Type::Primitive(memobits_ir::Primitive::I32),
         );
-        assert!(!within_budget(&p));
+        assert!(ir_units(&p) > MAX_UNITS);
     }
+    #[test]
+    fn sparse_rewrite_declined_before_clone() {
+        let source = format!(
+            "fn main()->i32 {{ var x := 0; {} x }}",
+            "x += 1;".repeat(250)
+        );
+        let p = lower(&source);
+        let result = optimize(&p).unwrap();
+        assert!(matches!(result.program, Cow::Borrowed(_)));
+        let decision = result.decisions.last().unwrap();
+        assert!(decision.contains("ReturnCopy: skipped"), "{decision}");
+        assert!(decision.contains("sites=1"), "{decision}");
+        assert!(
+            decision.contains("estimated_wasm_bytes_saved=3"),
+            "{decision}"
+        );
+    }
+
+    #[test]
+    fn loop_body_cost_distinguishes_one_call_at_the_same_budget() {
+        let comparison = lower("fn main() -> i32 { var n := 0; loop i in 0..100 { if below(i,42) { n += 1; } } n } fn below(x:i32,y:i32) -> bool { x < y }");
+        let saturating = lower("fn main() -> u32 { var n := 0u32; loop i in 0..4u32 { n = calc(n,i); } n } fn calc(x:u32,y:u32) -> u32 { x.saturating_mul(y) }");
+        let small = InlineOperation.estimate(&comparison, 4096);
+        let large = InlineOperation.estimate(&saturating, 4096);
+        assert_eq!((small.sites, large.sites), (1, 1));
+        assert!(small.profitable());
+        assert!(!large.profitable());
+        assert!(large.bytes < 0);
+    }
+
+    #[test]
+    fn scan_credit_requires_a_repeated_search() {
+        for (query, expected) in [
+            ("data.len() == data.len()", false),
+            ("data.starts_with(key) == data.starts_with(key)", true),
+        ] {
+            let p = lower(&format!(
+                r#"fn main() -> i32 ! Error {{
+                let key := "key";
+                let data := key.concat("suffix");
+                assert({query});
+                Ok(42)
+            }}"#
+            ));
+            let estimate = Buffers.estimate(&p, 4096);
+            assert_eq!(estimate.sites, 1);
+            assert_eq!(estimate.profitable(), expected);
+        }
+    }
+
+    #[test]
+    fn proven_bounds_do_not_earn_savings_twice() {
+        let mut p = lower("fn main() -> i32 { let a := [20,22]; a[0] + a[1] }");
+        assert_eq!(FixedIndex.estimate(&p, ir_units(&p)).sites, 2);
+        fixed_indices(&mut p);
+        verify(&p).unwrap();
+        assert_eq!(FixedIndex.estimate(&p, ir_units(&p)).sites, 0);
+        assert!(!plan(&p, usize::MAX).unwrap().contains(&FixedIndex));
+    }
+
+    #[test]
+    fn tie_keeps_current_revision() {
+        let p = lower("fn main()->i32 { var answer := 6; answer *= 7; answer }");
+        assert!(ReturnCopy.estimate(&p, 384).profitable());
+        assert!(!ReturnCopy.estimate(&p, 385).profitable());
+    }
+
     fn lower(text: &str) -> Program {
         let parsed = memobits_syntax::parse(memobits_diagnostics::SourceId(0), text);
         assert!(parsed.diagnostics.is_empty());

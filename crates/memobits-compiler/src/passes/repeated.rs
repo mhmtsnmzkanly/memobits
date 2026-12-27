@@ -100,11 +100,17 @@ fn replacements(f: &Function, limit: usize) -> Vec<(usize, usize, ValueId)> {
     sites
 }
 
-pub(super) fn applicable(program: &Program) -> bool {
+pub(super) fn count(program: &Program) -> usize {
     program
         .functions
         .iter()
-        .any(|f| !replacements(f, 1).is_empty())
+        .map(|f| replacements(f, usize::MAX).len())
+        .sum()
+}
+
+#[cfg(test)]
+fn applicable(program: &Program) -> bool {
+    count(program) > 0
 }
 
 pub(super) fn apply(program: &mut Program) {

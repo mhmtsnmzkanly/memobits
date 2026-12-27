@@ -2,10 +2,22 @@ use memobits_ir::{InstructionKind, Program};
 
 /// Check applicability without cloning a program that has no literal indices.
 pub fn has_fixed_index(program: &Program) -> bool {
-    program.functions.iter().any(|f| {
-        f.blocks
-            .iter()
-            .any(|block| (1..block.instructions.len()).any(|i| f.fixed_index_in_bounds(block, i)))
+    indices(program).next().is_some()
+}
+
+pub(super) fn indices(program: &Program) -> impl Iterator<Item = usize> + '_ {
+    program.functions.iter().flat_map(|f| {
+        f.blocks.iter().flat_map(move |block| {
+            (1..block.instructions.len()).filter(move |&i| {
+                matches!(
+                    block.instructions[i].kind,
+                    InstructionKind::ElementAddr {
+                        bounds_proven: false,
+                        ..
+                    }
+                ) && f.fixed_index_in_bounds(block, i)
+            })
+        })
     })
 }
 

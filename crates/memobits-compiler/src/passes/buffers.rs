@@ -1,5 +1,5 @@
 //! Reuse UTF-8 byte lengths and boolean prefix/suffix scans.
-use super::collections::{matches_query, owner, reuse};
+use super::collections::{owner, queries, reuse};
 use memobits_ir::{Instruction, InstructionKind as I, Program, StringSearchMode, ValueId};
 
 fn repeated(code: &[Instruction]) -> Option<ValueId> {
@@ -47,8 +47,13 @@ fn repeated(code: &[Instruction]) -> Option<ValueId> {
     .then_some(first.output?)
 }
 
-pub(super) fn applicable(program: &Program) -> bool {
-    matches_query(program, repeated)
+pub(super) fn counts(program: &Program) -> (usize, usize) {
+    queries(program, repeated).fold((0, 0), |(sites, scans), inst| {
+        (
+            sites + 1,
+            scans + usize::from(matches!(inst.kind, I::StringSearch { .. })),
+        )
+    })
 }
 pub(super) fn apply(program: &mut Program) {
     reuse(program, repeated)

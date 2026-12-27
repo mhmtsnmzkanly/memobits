@@ -191,11 +191,29 @@ fn automatic(f: &Function) -> bool {
             .any(|i| matches!(i.kind, Inst::Call { .. }))
 }
 
-pub(super) fn can_prune_automatically(program: &Program) -> bool {
+pub(super) fn folds(program: &Program) -> usize {
     program
         .functions
         .iter()
-        .any(|f| automatic(f) && pruning_candidate(f, &scan(f, false)))
+        .map(|f| scan(f, true).replacements.len())
+        .sum()
+}
+
+pub(super) fn returns(program: &Program) -> usize {
+    program
+        .functions
+        .iter()
+        .filter(|f| return_copy(f).is_some())
+        .count()
+}
+
+// Each eligible function proves at least one branch or dead definition.
+pub(super) fn pruning_functions(program: &Program) -> usize {
+    program
+        .functions
+        .iter()
+        .filter(|f| automatic(f) && pruning_candidate(f, &scan(f, false)))
+        .count()
 }
 
 pub(super) fn prune_automatically(program: &mut Program) {
