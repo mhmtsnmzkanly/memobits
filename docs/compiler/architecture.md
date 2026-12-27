@@ -342,8 +342,12 @@ describe the stages around it.
 
 An explicit program-counter dispatcher loop can encode arbitrary IR control
 flow, including graphs that are not reducible to nested source constructs.
-Short-circuit expressions retain their existing branches. Edge arguments are
-parallel transfers: evaluate into scratch locals before updating target block
+For 8 through 256 blocks, nested Wasm labels let a forward edge exit
+directly to its destination. Entry and backward edges select a label via
+`br_table`. An invalid program counter traps. Other multi-block functions
+use comparisons, keeping nesting bounded even for large generated graphs.
+Short-circuit expressions retain their existing branches. Scalar edge
+arguments are staged on the operand stack before updating target block
 parameters. Sequential copies would corrupt swaps and some loop backedges.
 
 Primitive representations use Wasm integer or floating-point types. Supported

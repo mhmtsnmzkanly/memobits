@@ -15,7 +15,8 @@ allocator replies and pre-entry rollback. [Phase 6](phase-6.md) covers
 browser payload allocation and Worker transfer. [Phase 7](phase-7.md) covers
 editor revisions, validated IR and conditional function erasure. [Phase 8](phase-8.md)
 covers List append, Queue and map measurements, Wasm encoding and optional
-passes.
+passes. The [RGB Studio follow-up](rgb-performance.md) measures bounded
+dispatch, checked arithmetic, List operations and browser transfers.
 
 ## Evidence
 
