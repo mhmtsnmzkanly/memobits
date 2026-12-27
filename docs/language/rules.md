@@ -648,9 +648,14 @@ Function values cannot be exported or returned by the entry function.
 - On a named local of a user type, a user method named like a built-in
   (`get`, `push`, `len`, ...) wins over the built-in.
 
-**Limits.** Generic projected or indexed compound targets are gated. Interface
-methods cannot declare `Self` in their signatures (SE002). An interface
-constant may use `Self` as its entire annotation.
+- Interface method parameters and results may name `Self`, including
+  inside an option or a composite type. During conformance checking it
+  denotes the implementing type in its declaration scope. No extra type
+  arguments are accepted. Associated types remain independent. For
+  constants only the entire annotation may be `Self`.
+- Generic compound assignments can use a mutable field or checked index
+  when the concrete target has the required operator evidence. The index
+  is evaluated once. Ordinary access, right operand type and loan checks apply.
 
 ## 10. Collections and Box
 

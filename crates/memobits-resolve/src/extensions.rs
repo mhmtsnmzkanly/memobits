@@ -351,7 +351,14 @@ fn canonical_interface_type(
             .cloned()
             .unwrap_or_else(|| canonical_type(project, resolution, module, imports, ty))
     } else {
-        canonical_type(project, resolution, module, imports, ty)
+        // Resolve Self in the implementor's scope, even below a list, tuple,
+        // option or function type. Other names belong to the interface.
+        let mut scope = imports.clone();
+        scope.insert(
+            "Self".into(),
+            canonical_type(project, resolution, target_module, target_imports, target),
+        );
+        canonical_type(project, resolution, module, &scope, ty)
     }
 }
 

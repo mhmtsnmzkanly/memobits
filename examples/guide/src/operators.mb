@@ -649,3 +649,29 @@ test fn self_in_interface_extensions() {
     let negated := -sum;
     assert(negated.value == -42);
 }
+
+type MaskWord { bits: u32 }
+
+extend MaskWord of BitAndAssign {
+    type Rhs = u32;
+    fn bitand_assign(share self, rhs: u32) { self.bits &= rhs; }
+}
+
+type MaskHolder<T> { word: T }
+
+fn mask_items<T>(items: share List<T>, index: u32, rhs: T::Rhs) where T: BitAndAssign {
+    items[index] &= rhs;
+}
+
+fn mask_field<T>(holder: share MaskHolder<T>, rhs: T::Rhs) where T: BitAndAssign {
+    holder.word &= rhs;
+}
+
+test fn projected_generic_compound_places() {
+    var items: List<MaskWord> = [MaskWord { bits: 31 }];
+    var holder := MaskHolder<MaskWord> { word: MaskWord { bits: 63 } };
+    mask_items(items.share(), 0, 19u32);
+    mask_field(holder.share(), 23u32);
+    assert(items[0].bits == 19);
+    assert(holder.word.bits == 23);
+}

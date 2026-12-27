@@ -3,7 +3,8 @@
 //! Inside an `extend` block (inherent, trailing or `extend T of Interface`)
 //! `Self` names the extended type, including its generic arguments. It is
 //! replaced by the target type right after parsing. An interface constant
-//! may keep a bare Self annotation until the conformance check.
+//! may keep a bare Self annotation. Interface signatures defer Self to
+//! conformance checking, including inside nested type arguments.
 use crate::{
     Block, Expr, ExprKind, InterfaceMethod, ItemKind, Module, Parameter, Pattern, PatternKind,
     StatementKind, Type, TypeArgument, TypeDefinition,
@@ -11,9 +12,10 @@ use crate::{
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 
 const OUTSIDE: &str = "`Self` is only available inside an `extend` block, where it names the extended type; write the type's name here";
-const INTERFACE: &str = "`Self` in an interface is only allowed as the entire type of a constant";
+const INTERFACE: &str = "`Self` in an interface is allowed only in method parameter and result types or as the entire type of a constant";
 
 enum Mode {
+    Signature,
     Extend(Type),
     Outside(&'static str),
 }
@@ -131,6 +133,7 @@ fn error(span: Span, message: impl Into<String>) -> Diagnostic {
 impl Resolver {
     fn fail(&mut self, span: Span, detail: &str) {
         let message = match &self.mode {
+            Mode::Signature => INTERFACE.to_owned(),
             Mode::Outside(message) => (*message).to_owned(),
             Mode::Extend(_) => detail.to_owned(),
         };
@@ -139,7 +142,20 @@ impl Resolver {
 
     fn methods(&mut self, methods: &mut [InterfaceMethod]) {
         for method in methods {
-            self.parameters(&mut method.parameters);
+            let interface = matches!(self.mode, Mode::Outside(_)) && !method.constant;
+            if interface {
+                for parameter in &mut method.parameters {
+                    self.mode = Mode::Signature;
+                    self.ty(&mut parameter.ty);
+                    self.mode = Mode::Outside(INTERFACE);
+                    if let Some(default) = &mut parameter.default {
+                        self.expr(default);
+                    }
+                }
+                self.mode = Mode::Signature;
+            } else {
+                self.parameters(&mut method.parameters);
+            }
             if !(method.constant
                 && matches!(self.mode, Mode::Outside(_))
                 && method
@@ -148,6 +164,9 @@ impl Resolver {
                     .is_some_and(|ty| ty.path == ["Self"] && ty.arguments.is_empty()))
             {
                 self.optional_type(&mut method.result);
+            }
+            if interface {
+                self.mode = Mode::Outside(INTERFACE);
             }
             if let Some(default) = &mut method.default_result {
                 self.expr(default);
@@ -186,6 +205,9 @@ impl Resolver {
             ty.path = vec!["alloc".into(), "Box".into()];
         }
         if ty.path.first().map(String::as_str) != Some("Self") {
+            return;
+        }
+        if matches!(self.mode, Mode::Signature) && ty.path.len() == 1 && ty.arguments.is_empty() {
             return;
         }
         let Mode::Extend(target) = &self.mode else {

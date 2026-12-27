@@ -541,25 +541,43 @@ fn self_outside_extend_blocks_is_an_error() {
 }
 
 #[test]
-fn self_in_interface_method_signatures_is_rejected() {
-    let source = "\
-type Cell { v: i32 }
-interface Dup { fn dup(borrow self) -> Self; }
-extend Cell of Dup { fn dup(borrow self) -> Cell { Cell { v: self.v } } }
-fn main() -> i32 { 0 }
-";
-    let stderr = rejects(source, "SE002");
-    assert!(
-        stderr.contains("`Self` in an interface is only allowed as the entire type of a constant"),
-        "{stderr}"
+fn interface_self_is_bound_to_the_implementing_type() {
+    verify(
+        &make_fixture(
+            r#"interface JoinValue {
+    fn join(self, other: Self) -> Self;
+    fn snapshot(borrow self) -> Self?;
+}
+type Amount { n: i32 }
+extend Amount of JoinValue {
+    fn join(self, other: Self) -> Self { Self { n: self.n + other.n } }
+    fn snapshot(borrow self) -> Self? { Some(Self { n: self.n }) }
+}
+fn joined<T>(a: T, b: T) -> T where T: JoinValue { a.join(b) of JoinValue }
+fn answer() -> i32 {
+    let sum := joined(Amount { n: 40 }, Amount { n: 2 });
+    let copy := try sum.snapshot() of JoinValue else { return 0; };
+    copy.n
+}
+test fn checks() { assert(answer() == 42); }
+fn main() -> i32 ! Error { Ok(answer()) }
+"#,
+        ),
+        1,
+        "interface Self",
     );
-    let parameter =
-        "interface Eq2 { fn same(borrow self, other: Self) -> bool; }\nfn main() -> i32 { 0 }\n";
-    let stderr = rejects(parameter, "SE002");
-    assert!(
-        stderr.contains("only allowed as the entire type of a constant"),
-        "{stderr}"
+    for source in [
+        "type A {} type B {} interface Dup { fn dup(borrow self) -> Self; } extend A of Dup { fn dup(borrow self) -> B { B {} } } fn main() {}",
+        "type A {} type B {} interface Test { fn put(share self, other: Self); } extend A of Test { fn put(share self, other: B) {} } fn main() {}",
+        "type A {} type B {} interface Dup { fn dup(borrow self) -> Self?; } extend A of Dup { fn dup(borrow self) -> B? { None } } fn main() {}",
+    ] {
+        rejects(source, "ME005");
+    }
+    rejects(
+        "interface Dup { fn dup(borrow self) -> Self<i32>; } fn main() {}",
+        "SE002",
     );
+    rejects("interface Dup { const Key: Self?; } fn main() {}", "SE002");
 }
 
 #[test]

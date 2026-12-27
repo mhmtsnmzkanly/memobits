@@ -88,6 +88,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | IFACE-05 | Shipped | Generic callers select and forward interface implementations and associated types. | [generic_interface_forwarding](../../examples/guide/src/generics.mb), [nested_associated_projections](../../examples/guide/src/generics.mb) |
 | IFACE-06 | Shipped | Nominal operators select Core interfaces. Primitive operators retain built-in behavior. | [user_defined_add](../../examples/guide/src/operators.mb) |
 | IFACE-07 | Shipped | Type and constant parameters, method generics, explicit arguments, multiple bounds and projections. | [generic_interface_methods](../../examples/guide/src/generics.mb), [bounds_can_name_projected_associated_types](../../examples/guide/src/generics.mb) |
+| IFACE-09 | Shipped | Interface method signatures resolve Self to the concrete owner alongside associated results. | [interface_self_and_associated_results](../../examples/guide/src/generics.mb) |
 | IFACE-08 | Shipped | Arithmetic, bitwise, shift, comparison, negation and compound assignment interfaces. | [generic_compound_assignments](../../examples/guide/src/operators.mb), [tests](../../crates/memobits-cli/tests/cli_cases/operators.rs) |
 
 ## Ownership, references and heap storage
