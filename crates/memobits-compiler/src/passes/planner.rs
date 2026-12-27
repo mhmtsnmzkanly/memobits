@@ -1,5 +1,8 @@
 //! Ordered opt-in rewrites. Only a verified revision can reach the next rule.
 use super::*;
+mod incremental;
+pub use incremental::OptimizationCache;
+use incremental::Planning;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,35 +38,48 @@ impl Rule {
     // encoded byte each earn one point. Assume short local indices, credit
     // no constant-size reduction (LEB widths vary), and charge one extra
     // execution of a hoisted pair on a zero-trip path. Cyclic sites get
-    // credit for sixteen visits (a short loop). No profile or machine timings are used.
+    // credit for sixteen visits (a short loop). Profiles scale dynamic costs separately.
     fn estimate(self, p: &Program, units: usize) -> Estimate {
-        let mut growth = 0;
-        let mut scan_work = 0;
-        let (sites, ops, bytes, extra) = match self {
-            Fold => (scalar::folds(p), 2, 0, 0),
-            // Credit only one removal per eligible call-free scalar function.
-            Prune => (scalar::pruning_functions(p), 1, 2, 0),
-            ReuseScalar => (repeated::count(p), 2, 3, 0),
-            HoistInvariant => (loops::count(p), 32, 0, 2),
-            Collections => (collections::count(p), 1, 2, 0),
-            Buffers => {
-                let (sites, scans) = buffers::counts(p);
-                // A scan can touch many bytes. Credit four byte comparisons
-                // (two loads, compare, branch each), none for descriptor len.
-                scan_work = scans * 16;
-                (sites, 1, 2, 0)
-            }
-            // Replace a loop call with one operation. Keep the callee.
-            InlineOperation => {
-                let (sites, expanding) = inline::counts(p);
-                // A comparison saves one call immediate. Saturation may
-                // instead need widening and clamps. Budget twelve bytes
-                // of net growth (roughly six short Wasm instructions).
-                growth = expanding * 13;
-                (sites, 16, 1, 0)
-            }
-            FixedIndex => (bounds::indices(p).count(), 3, 5, 0),
-            ReturnCopy => (scalar::returns(p), 1, 3, 0),
+        self.measure(&p.functions, Some(p), units)
+    }
+
+    fn measure(self, functions: &[Function], whole: Option<&Program>, units: usize) -> Estimate {
+        let (sites, secondary) = match self {
+            Fold => (scalar::folds(functions), 0),
+            Prune => (scalar::pruning_functions(functions), 0),
+            ReuseScalar => (repeated::count(functions), 0),
+            HoistInvariant => (loops::count(functions), 0),
+            Collections => (collections::count(functions), 0),
+            Buffers => buffers::counts(functions),
+            InlineOperation => inline::counts(whole.expect("inlining requires all functions")),
+            FixedIndex => (bounds::indices(functions).count(), 0),
+            ReturnCopy => (scalar::returns(functions), 0),
+        };
+        self.cost(
+            sites,
+            if self == Buffers { secondary } else { 0 },
+            if self == InlineOperation {
+                secondary
+            } else {
+                0
+            },
+            units,
+        )
+    }
+
+    fn cost(self, sites: usize, scans: usize, expanding: usize, units: usize) -> Estimate {
+        // Four comparisons at four operations each per repeated byte scan.
+        let scan_work = scans * 16;
+        // Saturation can require widening and clamps, for twelve net bytes.
+        let growth = expanding * 13;
+        let (ops, bytes, extra) = match self {
+            Fold => (2, 0, 0),
+            Prune | Collections | Buffers => (1, 2, 0),
+            ReuseScalar => (2, 3, 0),
+            HoistInvariant => (32, 0, 2),
+            InlineOperation => (16, 1, 0),
+            FixedIndex => (3, 5, 0),
+            ReturnCopy => (1, 3, 0),
         };
         // At most MAX_UNITS witnesses. Charge a point per started
         // 128 IR units for the whole-revision rewrite and verification.
@@ -155,7 +171,20 @@ pub fn emit_optimized(
     component: bool,
     cache: Option<&mut memobits_wasm::BodyCache>,
 ) -> Result<(memobits_wasm::Compiled, Vec<String>), Vec<Diagnostic>> {
-    let (result, _) = run(input, usize::MAX)?;
+    emit_planned(input, output, options, component, cache, None, None)
+}
+
+/// Profile counts follow FunctionId order. Cache entries never supply executable IR.
+pub fn emit_planned(
+    input: &Program,
+    output: crate::Output<'_>,
+    options: &memobits_wasm::CompileOptions,
+    component: bool,
+    cache: Option<&mut memobits_wasm::BodyCache>,
+    profile: Option<&[u64]>,
+    incremental: Option<&mut OptimizationCache>,
+) -> Result<(memobits_wasm::Compiled, Vec<String>), Vec<Diagnostic>> {
+    let (result, _) = run_planned(input, usize::MAX, profile, incremental)?;
     if matches!(result.program, Cow::Borrowed(_)) {
         verify_dominance(input)?;
     }
@@ -189,8 +218,17 @@ fn ir_units(p: &Program) -> usize {
 
 fn run(
     input: &Program,
-    mut remaining: usize,
+    remaining: usize,
 ) -> Result<(Optimization<'_>, Vec<Rule>), Vec<Diagnostic>> {
+    run_planned(input, remaining, None, None)
+}
+
+fn run_planned<'a>(
+    input: &'a Program,
+    mut remaining: usize,
+    profile: Option<&[u64]>,
+    incremental: Option<&mut OptimizationCache>,
+) -> Result<(Optimization<'a>, Vec<Rule>), Vec<Diagnostic>> {
     // Detectors inspect only structurally valid instructions. Preserve the
     // backend's diagnostic format on malformed input.
     if input.validate().is_err() {
@@ -208,12 +246,13 @@ fn run(
             .push("Skipped optimization: IR size limit".into());
         return Ok((result, selected));
     }
+    let mut planning = Planning::new(input, profile, incremental, &mut result.decisions);
     let mut state = State::Inspect(Fold);
     loop {
         state = match state {
             State::Inspect(_) if remaining == 0 => State::Done,
             State::Inspect(rule) => {
-                let estimate = rule.estimate(&result.program, units);
+                let estimate = planning.inspect(rule, &result.program, units);
                 if estimate.profitable() {
                     State::Apply(rule, estimate)
                 } else {
@@ -232,7 +271,7 @@ fn run(
                 if selected.is_empty() {
                     verify(input)?;
                 }
-                rule.transform()(result.program.to_mut());
+                planning.apply(rule, result.program.to_mut());
                 State::Verify(rule, estimate)
             }
             State::Verify(rule, estimate) => {
@@ -261,7 +300,10 @@ fn run(
                 remaining -= 1;
                 rule.next().map_or(State::Done, State::Inspect)
             }
-            State::Done => return Ok((result, selected)),
+            State::Done => {
+                planning.report(&mut result.decisions);
+                return Ok((result, selected));
+            }
         };
     }
 }
@@ -273,6 +315,68 @@ mod tests {
     fn plan(input: &Program, remaining: usize) -> Result<Vec<Rule>, Vec<Diagnostic>> {
         run(input, remaining).map(|(_, rules)| rules)
     }
+    #[test]
+    fn edited_program_reuses_only_matching_evidence() {
+        let mut cache = OptimizationCache::default();
+        let mut previous_size = None;
+        for value in [1, 2] {
+            let p = lower(&format!(
+                "fn same(x:i32,y:i32)->bool {{ (x < y) == (x < y) }}
+                 fn main()->i32 {{ if same(1,2) {{ {value} + 40 }} else {{ 0 }} }}"
+            ));
+            let expected = optimize(&p).unwrap();
+            let (actual, _) = run_planned(&p, usize::MAX, None, Some(&mut cache)).unwrap();
+            assert_eq!(actual.program, expected.program);
+            assert_eq!(
+                &actual.decisions[..expected.decisions.len()],
+                expected.decisions.as_slice()
+            );
+            if value == 2 {
+                let stats = actual.decisions.last().unwrap();
+                assert!(!stats.contains(": 0 hits"));
+                assert!(!stats.contains(", 0 misses"));
+            }
+            let mut bytes = cache.encode();
+            // Replacing a same-shape function retires the previous generation.
+            if let Some(size) = previous_size {
+                assert_eq!(bytes.len(), size);
+            }
+            previous_size = Some(bytes.len());
+            cache = OptimizationCache::decode(&bytes).unwrap();
+            bytes[10] ^= 1;
+            assert!(OptimizationCache::decode(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn replay_query_positions_matches_static_plan() {
+        let p = lower(
+            r#"fn main() -> i32 ! Error {
+            let key := "key";
+            let data := key.concat("suffix");
+            assert(data.starts_with(key) == data.starts_with(key));
+            Ok(42)
+        }"#,
+        );
+        let expected = optimize(&p).unwrap();
+        let mut cache = OptimizationCache::default();
+        run_planned(&p, usize::MAX, None, Some(&mut cache)).unwrap();
+        let mut restored = OptimizationCache::decode(&cache.encode()).unwrap();
+        let (actual, rules) = run_planned(&p, usize::MAX, None, Some(&mut restored)).unwrap();
+        assert!(rules.contains(&Buffers));
+        assert_eq!(actual.program, expected.program);
+    }
+
+    #[test]
+    fn profile_changes_cost_without_invalidating_cached_evidence() {
+        let p = lower("fn main()->i32 { 40 + 2 }");
+        let mut cache = OptimizationCache::default();
+        for (calls, selected) in [(0, false), (u64::MAX, true)] {
+            let (_, rules) = run_planned(&p, 1, Some(&[calls]), Some(&mut cache)).unwrap();
+            assert_eq!(rules.contains(&Fold), selected);
+        }
+    }
+
     #[test]
     fn automatic_selection_does_not_clone_misses_or_exceed_the_size_gate() {
         let mut p = lower("fn main()->i32 { 42 }");

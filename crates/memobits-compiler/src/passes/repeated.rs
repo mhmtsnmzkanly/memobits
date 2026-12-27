@@ -100,9 +100,8 @@ fn replacements(f: &Function, limit: usize) -> Vec<(usize, usize, ValueId)> {
     sites
 }
 
-pub(super) fn count(program: &Program) -> usize {
+pub(super) fn count(program: &[memobits_ir::Function]) -> usize {
     program
-        .functions
         .iter()
         .map(|f| replacements(f, usize::MAX).len())
         .sum()
@@ -110,19 +109,21 @@ pub(super) fn count(program: &Program) -> usize {
 
 #[cfg(test)]
 fn applicable(program: &Program) -> bool {
-    count(program) > 0
+    count(&program.functions) > 0
 }
 
 pub(super) fn apply(program: &mut Program) {
-    for f in &mut program.functions {
-        for (b, i, first) in replacements(f, usize::MAX) {
-            let inst = &mut f.blocks[b].instructions[i];
-            inst.kind = Inst::Capture(Operand {
-                source: Source::Value(first),
-                mode: UseMode::Read,
-                span: inst.span,
-            });
-        }
+    program.functions.iter_mut().for_each(reuse);
+}
+
+pub(super) fn reuse(f: &mut memobits_ir::Function) {
+    for (b, i, first) in replacements(f, usize::MAX) {
+        let inst = &mut f.blocks[b].instructions[i];
+        inst.kind = Inst::Capture(Operand {
+            source: Source::Value(first),
+            mode: UseMode::Read,
+            span: inst.span,
+        });
     }
 }
 

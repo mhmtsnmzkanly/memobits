@@ -2,7 +2,7 @@
 use super::collections::{owner, queries, reuse};
 use memobits_ir::{Instruction, InstructionKind as I, Program, StringSearchMode, ValueId};
 
-fn repeated(code: &[Instruction]) -> Option<ValueId> {
+pub(super) fn repeated(code: &[Instruction]) -> Option<ValueId> {
     if let [.., first, second] = code {
         if let (I::StringLen { source: x }, I::StringLen { source: y }) =
             (&first.kind, &second.kind)
@@ -47,7 +47,7 @@ fn repeated(code: &[Instruction]) -> Option<ValueId> {
     .then_some(first.output?)
 }
 
-pub(super) fn counts(program: &Program) -> (usize, usize) {
+pub(super) fn counts(program: &[memobits_ir::Function]) -> (usize, usize) {
     queries(program, repeated).fold((0, 0), |(sites, scans), inst| {
         (
             sites + 1,

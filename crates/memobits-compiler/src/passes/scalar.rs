@@ -166,10 +166,12 @@ pub fn select_scalar(program: &Program, folding: bool, pruning: bool) -> Vec<sup
 /// Fold only proven, non-trapping integer operations on SSA literals.
 /// Requires verified IR. Select this pass through [super::emit].
 pub fn constants(program: &mut Program) {
-    for function in &mut program.functions {
-        for (block, i, value) in scan(function, true).replacements {
-            function.blocks[block].instructions[i].kind = Inst::Constant(value);
-        }
+    program.functions.iter_mut().for_each(fold_constants);
+}
+
+pub(super) fn fold_constants(function: &mut memobits_ir::Function) {
+    for (block, i, value) in scan(function, true).replacements {
+        function.blocks[block].instructions[i].kind = Inst::Constant(value);
     }
 }
 
@@ -191,26 +193,20 @@ fn automatic(f: &Function) -> bool {
             .any(|i| matches!(i.kind, Inst::Call { .. }))
 }
 
-pub(super) fn folds(program: &Program) -> usize {
+pub(super) fn folds(program: &[memobits_ir::Function]) -> usize {
     program
-        .functions
         .iter()
         .map(|f| scan(f, true).replacements.len())
         .sum()
 }
 
-pub(super) fn returns(program: &Program) -> usize {
-    program
-        .functions
-        .iter()
-        .filter(|f| return_copy(f).is_some())
-        .count()
+pub(super) fn returns(program: &[memobits_ir::Function]) -> usize {
+    program.iter().filter(|f| return_copy(f).is_some()).count()
 }
 
 // Each eligible function proves at least one branch or dead definition.
-pub(super) fn pruning_functions(program: &Program) -> usize {
+pub(super) fn pruning_functions(program: &[memobits_ir::Function]) -> usize {
     program
-        .functions
         .iter()
         .filter(|f| automatic(f) && pruning_candidate(f, &scan(f, false)))
         .count()
@@ -387,11 +383,13 @@ pub fn has_return_copy(program: &Program) -> bool {
 
 /// Forward a single-use scalar read into the return on verified input.
 pub fn return_copies(program: &mut Program) {
-    for f in &mut program.functions {
-        if let Some((b, source)) = return_copy(f) {
-            f.blocks[b].instructions.pop();
-            f.values.pop();
-            f.blocks[b].terminator.kind = Term::Return(Some(source));
-        }
+    program.functions.iter_mut().for_each(forward_return);
+}
+
+pub(super) fn forward_return(f: &mut memobits_ir::Function) {
+    if let Some((b, source)) = return_copy(f) {
+        f.blocks[b].instructions.pop();
+        f.values.pop();
+        f.blocks[b].terminator.kind = Term::Return(Some(source));
     }
 }

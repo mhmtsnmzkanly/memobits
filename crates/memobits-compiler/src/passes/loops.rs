@@ -42,27 +42,29 @@ fn sites(f: &Function, limit: usize) -> Vec<(usize, usize)> {
     sites
 }
 
-pub(super) fn count(program: &Program) -> usize {
-    program.functions.iter().map(|f| sites(f, 32).len()).sum()
+pub(super) fn count(program: &[memobits_ir::Function]) -> usize {
+    program.iter().map(|f| sites(f, 32).len()).sum()
 }
 
 #[cfg(test)]
 fn applicable(program: &Program) -> bool {
-    count(program) > 0
+    count(&program.functions) > 0
 }
 
 pub(super) fn apply(program: &mut Program) {
-    for f in &mut program.functions {
-        // Pairs never overlap. Drain backwards so the stored indices stay valid.
-        let mut moved = Vec::new();
-        for (b, i) in sites(f, 32).into_iter().rev() {
-            moved.extend(f.blocks[b].instructions.drain(i..i + 2).rev());
-        }
-        if !moved.is_empty() {
-            f.blocks[f.entry.0 as usize]
-                .instructions
-                .extend(moved.into_iter().rev());
-        }
+    program.functions.iter_mut().for_each(hoist);
+}
+
+pub(super) fn hoist(f: &mut memobits_ir::Function) {
+    // Pairs never overlap. Drain backwards so the stored indices stay valid.
+    let mut moved = Vec::new();
+    for (b, i) in sites(f, 32).into_iter().rev() {
+        moved.extend(f.blocks[b].instructions.drain(i..i + 2).rev());
+    }
+    if !moved.is_empty() {
+        f.blocks[f.entry.0 as usize]
+            .instructions
+            .extend(moved.into_iter().rev());
     }
 }
 

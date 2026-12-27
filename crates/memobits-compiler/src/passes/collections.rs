@@ -20,38 +20,41 @@ pub(super) fn owner(borrow: &Instruction, read: Operand) -> Option<Source> {
 
 type Rule = fn(&[Instruction]) -> Option<ValueId>;
 
-pub(super) fn queries(program: &Program, rule: Rule) -> impl Iterator<Item = &Instruction> {
-    program
-        .functions
-        .iter()
-        .flat_map(|f| &f.blocks)
-        .flat_map(move |b| {
-            b.instructions
-                .iter()
-                .enumerate()
-                .filter_map(move |(i, inst)| rule(&b.instructions[..=i]).map(|_| inst))
-        })
+pub(super) fn queries(
+    program: &[memobits_ir::Function],
+    rule: Rule,
+) -> impl Iterator<Item = &Instruction> {
+    program.iter().flat_map(|f| &f.blocks).flat_map(move |b| {
+        b.instructions
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, inst)| rule(&b.instructions[..=i]).map(|_| inst))
+    })
 }
 
 pub(super) fn reuse(program: &mut Program, rule: Rule) {
     for block in program.functions.iter_mut().flat_map(|f| &mut f.blocks) {
         // Work backwards so a run of three queries becomes a chain of copies.
         for i in (0..block.instructions.len()).rev() {
-            if let Some(id) = rule(&block.instructions[..=i]) {
-                let inst = &mut block.instructions[i];
-                inst.kind = I::Copy {
-                    source: Operand {
-                        source: Source::Value(id),
-                        mode: UseMode::Read,
-                        span: inst.span,
-                    },
-                };
-            }
+            rewrite(&mut block.instructions, i, rule);
         }
     }
 }
 
-fn repeated(code: &[Instruction]) -> Option<ValueId> {
+pub(super) fn rewrite(code: &mut [Instruction], i: usize, rule: Rule) {
+    if let Some(id) = code.get(..=i).and_then(rule) {
+        let inst = &mut code[i];
+        inst.kind = I::Copy {
+            source: Operand {
+                source: Source::Value(id),
+                mode: UseMode::Read,
+                span: inst.span,
+            },
+        };
+    }
+}
+
+pub(super) fn repeated(code: &[Instruction]) -> Option<ValueId> {
     if let [.., first, second] = code {
         if let (I::ListLen { source: x }, I::ListLen { source: y }) = (&first.kind, &second.kind) {
             return (x.mode == memobits_ir::UseMode::Read
@@ -71,7 +74,7 @@ fn repeated(code: &[Instruction]) -> Option<ValueId> {
     (owner(a, x)? == owner(b, y)?).then_some(first.output?)
 }
 
-pub(super) fn count(program: &Program) -> usize {
+pub(super) fn count(program: &[memobits_ir::Function]) -> usize {
     queries(program, repeated).count()
 }
 pub(super) fn apply(program: &mut Program) {
