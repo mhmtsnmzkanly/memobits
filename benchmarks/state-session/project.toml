@@ -1,0 +1,16 @@
+[package]
+name = "state"
+version = "1.0.0"
+
+[host.cli]
+allocator = "growable"
+
+[exports]
+start = "main::start"
+step = "main::step"
+peek = "main::peek"
+preview = "main::preview"
+resize = "main::resize"
+fail = "main::fail"
+bytes = "main::bytes"
+doubles = "main::doubles"

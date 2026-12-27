@@ -1,0 +1,84 @@
+// Standalone library for measuring state transfers without game logic.
+pub fn start(n: u32) -> List<u32> {
+    var result: List<u32> = List::with_capacity(n);
+    loop i in 0u32..n { result.push(i); }
+    result
+}
+
+pub fn step(delta: u32, state: List<u32>) -> List<u32> {
+    var result := state;
+    loop i in 0u32..result.len() { result[i] = result[i].wrapping_add(delta); }
+    result
+}
+
+pub fn peek(i: u32, state: borrow List<u32>) -> u32 { state[i] }
+
+pub fn preview(n: u32, state: borrow List<u32>) -> List<u32> {
+    let count := if n < state.len() { n } else { state.len() };
+    var result: List<u32> = List::with_capacity(count);
+    loop i in 0u32..count { result.push(state[i]); }
+    result
+}
+
+pub fn resize(n: u32, state: List<u32>) -> List<u32> {
+    var result := start(n);
+    loop i in 0u32..n {
+        if i >= state.len() { break; }
+        result[i] = state[i];
+    }
+    result
+}
+
+// Deliberately allow a runtime bounds trap after ownership transfer.
+pub fn fail(i: u32, state: List<u32>) -> List<u32> {
+    var result := state;
+    result[i] = 0;
+    result
+}
+
+pub fn bytes(n: u32) -> List<u8> {
+    var result: List<u8> = List::with_capacity(n);
+    loop i in 0u32..n { result.push(i as u8); }
+    result
+}
+
+pub fn doubles(n: u32) -> List<f64> {
+    var result: List<f64> = List::with_capacity(n);
+    loop i in 0u32..n { result.push(i as f64); }
+    result
+}
+
+test fn borrow_and_advance() {
+    let initial := start(3);
+    let prefix := preview(2, initial.borrow());
+    assert(prefix.len() == 2);
+    assert(prefix[1] == 1);
+    assert(peek(2, initial.borrow()) == 2);
+    let changed := step(0xffffffff, initial);
+    assert(changed[0] == 0xffffffff);
+    assert(changed[1] == 0);
+    assert(changed[2] == 1);
+    assert(prefix[1] == 1);
+}
+
+test fn replace_and_clear() {
+    let small := step(3, start(2));
+    let large := resize(4, small);
+    assert(large[1] == 4);
+    assert(large[3] == 3);
+    let partial := resize(1, large);
+    assert(partial.len() == 1);
+    assert(partial[0] == 3);
+    let empty := step(1, resize(0, partial));
+    assert(empty.len() == 0);
+    let clipped := preview(5, empty.borrow());
+    assert(clipped.len() == 0);
+}
+
+test fn numeric_widths() {
+    let narrow := bytes(257);
+    assert(narrow[255] == 255);
+    assert(narrow[256] == 0);
+    let wide := doubles(3);
+    assert(wide[2] == 2.0);
+}

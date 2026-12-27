@@ -1,5 +1,7 @@
 # Browser host
 
+[Retained numeric list sessions](list-session.md) let a trusted Core library keep state in Wasm and return selected ranges or borrowed-query results.
+
 The [generated platform](platform/README.md) exposes scoped browser services
 to Memobits programs. See [event applications](../platform/README.md)
 for native interoperability, local HTTP and WebSocket examples, a private
