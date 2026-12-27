@@ -1,54 +1,31 @@
-// Fixed bucket count with separate chaining. Identity is the full unsigned key.
-type Entry<V> { key: u32, value: V }
+use keyed;
+use keyed::{Table, table, U32Policy};
 
-pub type HashMap<V> { bins: List<List<Entry<V>>>, count: u32 } extend {
-    pub fn len(borrow self) -> u32 { self.count }
-    fn bucket(borrow self, key: u32) -> u32 {
-        (key ^ (key >> 16u32)) % self.bins.len()
-    }
-    fn position(borrow self, key: u32) -> u32? {
-        let b := self.bucket(key);
-        loop i in 0..self.bins[b].len() {
-            if self.bins[b][i].key == key { return Some(i); }
-        }
-        None
-    }
-    pub fn contains(borrow self, key: u32) -> bool { !self.position(key).is_none() }
+// Compatibility facade for the unsigned-key API.
+pub type HashMap<V> { entries: Table<u32, V, U32Policy> } extend {
+    pub fn len(borrow self) -> u32 { self.entries.len() }
+    pub fn buckets(borrow self) -> u32 { self.entries.buckets() }
+    pub fn contains(borrow self, key: u32) -> bool { self.entries.contains(key.borrow()) }
     pub fn read<R>(borrow self, key: u32, reader: borrow fn(borrow V) -> R) -> R? {
-        let i := try self.position(key) else { return None; };
-        let b := self.bucket(key);
-        Some(reader(self.bins[b][i].value.borrow()))
+        self.entries.read(key.borrow(), reader)
     }
     pub fn update<R>(share self, key: u32, writer: borrow fn(share V) -> R) -> R? {
-        let i := try self.position(key) else { return None; };
-        let b := self.bucket(key);
-        Some(writer(self.bins[b][i].value.share()))
+        self.entries.update(key.borrow(), writer)
     }
     pub fn try_insert(share self, key: u32, value: V) -> V? {
-        if self.contains(key) { return Some(value); }
-        let b := self.bucket(key);
-        if !self.bins[b].try_reserve(1) { return Some(value); }
-        self.bins[b].push(Entry<V> { key, value });
-        self.count += 1;
-        None
+        let (_, refused) := try self.entries.try_insert(key, value) else { return None; };
+        Some(refused)
     }
     pub fn take(share self, key: u32) -> V? {
-        let i := try self.position(key) else { return None; };
-        let b := self.bucket(key);
-        let Entry { key: _, value } := self.bins[b].remove(i);
-        self.count -= 1;
+        let (_, value) := try self.entries.take(key.borrow()) else { return None; };
         Some(value)
     }
 }
 
 pub fn hash_map<V>(size: u32) -> HashMap<V>? {
-    var bins: List<List<Entry<V>>> = [];
-    if size == 0 || !bins.try_reserve(size) { return None; }
-    loop i in 0..size {
-        let bin: List<Entry<V>> = [];
-        bins.push(bin);
-    }
-    Some(HashMap<V> { bins, count: 0 })
+    let made: Table<u32, V, U32Policy>? = table(size, U32Policy {});
+    let entries := try made else { return None; };
+    Some(HashMap<V> { entries })
 }
 
 pub type HashSet { map: HashMap<bool> } extend {

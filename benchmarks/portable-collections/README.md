@@ -26,6 +26,6 @@ The page and Worker instantiate the same compiled module separately.
 Each runs 4,096 calls on one instance and checks the result and unchanged
 linear memory size. The host reads the specific entry result layout for
 this trusted probe only. On Chromium 161.0.8219.4 both held 18 total pages
-including one heap page. The tested 36,980-byte Core artifact had SHA-256
-`973d1067221feb60241ca7803d459f84e6b2c45fc309335c1c0d39315038278e`.
-The Component was 37,345 bytes. Rebuilds can change these values.
+including one heap page. The tested 46,370-byte Core artifact had SHA-256
+`ff06e94dbde7d354b436a1f52e722fdeee90644a793a1f3a5e9421095f09b93d`.
+The Component was 46,735 bytes. Rebuilds can change these values.

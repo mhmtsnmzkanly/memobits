@@ -150,7 +150,7 @@ fn portable_package_tests_run_in_cli() {
         "{output:?}"
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains("25 passed; 0 failed"),
+        String::from_utf8_lossy(&output.stdout).contains("27 passed; 0 failed"),
         "{output:?}"
     );
 }
@@ -185,9 +185,17 @@ fn owned_algorithms_release_allocations_in_a_fixed_instance() {
 
 #[test]
 fn portable_collection_imports_survive_fixed_heap_refusal() {
+    for name in ["portable-collections", "dense-slots", "hash-growth"] {
+        check_fixed_probe(name);
+    }
+}
+
+fn check_fixed_probe(name: &str) {
     let f = Fixture::new("portable-collections");
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../benchmarks/portable-collections/project.toml");
+        .join("../../benchmarks")
+        .join(name)
+        .join("project.toml");
     let project = manifest.to_str().unwrap();
     let check = |args: &[&str]| {
         let run = f.run(args);

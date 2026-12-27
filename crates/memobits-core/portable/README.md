@@ -77,9 +77,9 @@ Run `mb run --project benchmarks/portable-collections/project.toml` for 42.
   range only after successful allocation. Growth takes linear time. A two-slot test cycles 20,000 times with owned strings. The
   [existing Queue](../collections.md) retains its dense memory budget.
 * `hash_map<V>` and `hash_set` take a nonzero bucket count. Keys are u32.
-  Fixed bucket count means linear worst case and no automatic rehash.
+  Tables grow automatically. A single collision chain can still be linear.
   Duplicate keys and failed reservation both refuse insertion. Map
-  refusal returns the input. Use read and update for scoped access without removal. Tests force collisions in a single bucket.
+  refusal returns the input. Use read and update for scoped access without removal. Custom policies can force collisions in a single bucket.
 * `priority_queue<T>` is a binary min-heap using `Ranked.rank` from the
   [scheduler pattern](../../../examples/apps/generic-scheduler/src/heap.mb).
   try_push returns the owner on reservation failure. Push and pop take logarithmic comparisons. Equal ranks have no FIFO guarantee.
@@ -151,3 +151,23 @@ Run `mb run --project benchmarks/dense-slots/project.toml`. The [probe](../../..
 fills and drains 20,000 u32 slots on two fixed heap pages, where the
 tagged reservation fails. Source, Wasmi, Wasmtime and Component return
 Ok(42). Dense removal is unordered and does not replace the FIFO.
+
+## Hash policies
+
+Use `Table<K, V, P>` and `KeyedSet<K, P>` with a policy implementing
+`HashPolicy<K>`. The hash must remain stable during membership. Equal
+keys must hash identically and same must define an equivalence relation.
+TextPolicy compares exact UTF-8 bytes. U32Policy preserves full integer
+identity. Both are deterministic and provide no collision attack resistance.
+HashMap and HashSet keep their u32 signatures.
+
+Before exceeding one item per bucket on average, the table doubles the
+bucket count. It counts destination sizes from cached hashes and reserves
+all chains before moving owners. This temporarily holds both directories
+and a u32 histogram. A duplicate or allocation refusal returns the original
+key and value. Take also returns both owners. No iteration order is promised.
+
+Run `mb run --project benchmarks/hash-growth/project.toml` to exercise
+[owned record keys](../../../benchmarks/hash-growth/src/main.mb), forced
+collisions and a refused resize with 1,024 live pairs on a one-page heap.
+Every original pair remains retrievable. The expected result is Ok(42).

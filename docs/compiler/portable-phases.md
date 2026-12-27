@@ -8,7 +8,7 @@ and returned Ok(42) from source, both Core engines and the Component.
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
 | 1. Storage | [Checked optional slots](../../crates/memobits-core/portable/src/storage.mb) initialize after successful reserve and move owners out once. | Uses existing fallible List allocation. [DenseSlots](../../crates/memobits-core/portable/README.md#untagged-storage) uses an untagged live prefix. Sparse slots retain tags. |
-| 2. Collections | [Bounded ring, hash buckets and heap](../../crates/memobits-core/portable/README.md#2-opt-in-collections) support owner-preserving refusal. | Explicit ring growth is linear. Hash keys are u32 with fixed bucket count. The embedded Queue still shifts. |
+| 2. Collections | [Bounded ring, hash buckets and heap](../../crates/memobits-core/portable/README.md#2-opt-in-collections) support owner-preserving refusal. | Explicit ring growth is linear. [Policy-based hash tables](../../crates/memobits-core/portable/README.md#hash-policies) double before exceeding load one. The embedded Queue still shifts. |
 | 3. Loans | [Pair updates](../../crates/memobits-core/portable/README.md#3-checked-pair-access) and [List conflict paths](../../crates/memobits-cli/tests/loan_diagnostics_cli.rs) preserve exclusive access. | No arbitrary dynamic disjointness inference or escaping loans. |
 | 4. Generics | [Owned generic record patterns](../../examples/guide/src/generics.mb) match declaration identity. Ranked dispatch works from a source dependency. | Interface method signatures still restrict Self. Generic indexed compound targets remain gated. |
 | 5. Traversal | [Streaming and reusable output](../../crates/memobits-core/portable/src/algorithms.mb) support early termination and reuse. | No general lazy iterator protocol. |
@@ -37,6 +37,6 @@ cargo test --locked --workspace --no-fail-fast
 cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
 ```
 
-The portable package has 25 tests. The cross-engine probe also runs as
+The portable package has 27 tests. The cross-engine probe also runs as
 `portable_collection_imports_survive_fixed_heap_refusal` in the CLI suite.
 Browser verification needs the separate Playwright command in the probe.

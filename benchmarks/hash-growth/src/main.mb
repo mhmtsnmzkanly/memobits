@@ -1,0 +1,47 @@
+use portable;
+use portable::{Table, HashPolicy, U32Policy};
+
+type Station { name: string, id: u32 }
+type Policy {}
+
+extend Policy of HashPolicy<Station> {
+    fn hash(borrow self, key: borrow Station) -> u32 { key.id % 3 }
+    fn same(borrow self, a: borrow Station, b: borrow Station) -> bool { a.id == b.id }
+}
+
+fn station(id: u32) -> Station {
+    Station { name: "Pier".concat(" A"), id }
+}
+
+fn custom() {
+    let made: Table<Station, string, Policy>? = portable::table(1, Policy {});
+    var t := try made else { assert(false); return; };
+    loop i in 0..32u32 {
+        assert(t.try_insert(station(i), "ship".concat("ment")).is_none());
+    }
+    assert(t.buckets() == 32);
+    loop i in 0..32u32 {
+        let key := station(i);
+        let (stored, value) := try t.take(key.borrow()) else { assert(false); return; };
+        assert(stored.id == i);
+        assert(value.len() == 8);
+    }
+}
+
+fn main() -> i32 ! Error {
+    custom();
+    let made: Table<u32, u32, U32Policy>? = portable::table(1024, U32Policy {});
+    var t := try made else { return Err(Error { code: 1 }); };
+    loop i in 0..1024u32 {
+        if t.try_insert(i, i).is_some() { return Err(Error { code: 2 }); }
+    }
+    let (key, value) := try t.try_insert(1024, 42) else { return Err(Error { code: 3 }); };
+    assert(key == 1024);
+    assert(t.len() == 1024);
+    assert(t.buckets() == 1024);
+    loop i in 0..1024u32 {
+        let pair := try t.take(i.borrow()) else { return Err(Error { code: 4 }); };
+        assert(pair.1 == i);
+    }
+    Ok(value as i32)
+}
