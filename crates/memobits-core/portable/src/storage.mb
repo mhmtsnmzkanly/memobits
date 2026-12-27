@@ -36,3 +36,52 @@ test fn slots_preserve_owners_on_refusal_and_partial_cleanup() {
     assert(equal((take_slot(slots.share(), 1) ?? "").borrow(), ""));
     put_slot(slots.share(), 2, "g".concat("h"));
 }
+
+// Only the prefix below len owns values. Reserved storage has no T? tags.
+pub type DenseSlots<T> { live: List<T> } extend {
+    pub fn len(borrow self) -> u32 { self.live.len() }
+    pub fn capacity(borrow self) -> u32 { self.live.capacity() }
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.live.try_reserve(additional)
+    }
+    pub fn try_push(share self, value: T) -> T? { self.live.try_push(value) }
+    pub fn take(share self, index: u32) -> T? {
+        if index >= self.live.len() { return None; }
+        let last := self.live.len() - 1;
+        if index != last { swap(self.live[index], self.live[last]); }
+        self.live.pop()
+    }
+    pub fn read<R>(borrow self, index: u32, reader: borrow fn(borrow T) -> R) -> R? {
+        if index >= self.live.len() { return None; }
+        Some(reader(self.live[index].borrow()))
+    }
+    pub fn update<R>(share self, index: u32, writer: borrow fn(share T) -> R) -> R? {
+        if index >= self.live.len() { return None; }
+        Some(writer(self.live[index].share()))
+    }
+    pub fn clear(share self) { self.live.clear(); }
+}
+
+pub fn dense_slots<T>(capacity: u32) -> DenseSlots<T>? {
+    var live: List<T> = [];
+    if !live.try_reserve(capacity) { return None; }
+    Some(DenseSlots<T> { live })
+}
+
+test fn spare_storage_has_no_readable_owner() {
+    let created: DenseSlots<string>? = dense_slots(8);
+    var pool := try created else { assert(false); return; };
+    assert(pool.len() == 0);
+    assert(pool.capacity() >= 8);
+    assert(pool.take(0).is_none());
+    assert(pool.read(0, fn(x: borrow string) => x.len()).is_none());
+    assert(pool.try_push("a".concat("b")).is_none());
+    assert(pool.try_push("c".concat("de")).is_none());
+    assert(!pool.try_reserve(4294967295u32));
+    assert((pool.take(0) ?? "").starts_with("ab"));
+    assert((pool.read(0, fn(x: borrow string) => x.len()) ?? 0) == 3);
+    assert(pool.take(1).is_none());
+    pool.clear();
+    assert(pool.len() == 0);
+    assert(pool.try_push("x".concat("y")).is_none());
+}

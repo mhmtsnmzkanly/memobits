@@ -137,3 +137,17 @@ the reverse conversion. Both walk the string once without an intermediate
 buffer. End is valid. Mid-surrogate, mid-UTF-8 and out-of-range offsets
 return None. [Tests](src/text.mb) include combining marks and an emoji.
 Offsets count code units, with no normalization or grapheme segmentation.
+
+## Untagged storage
+
+`dense_slots<T>(capacity)` reserves uninitialized backing space using
+the existing typed List allocator. Only indices below len can be read,
+updated or taken. Insertion initializes the next slot. Taking an item
+moves the last live owner into its place, so indices are transient.
+Clear and normal exit drop only live values. No per-element tags or
+vacancy map are needed. Use grow_slots for stable, sparse indices instead.
+
+Run `mb run --project benchmarks/dense-slots/project.toml`. The [probe](../../../benchmarks/dense-slots/src/main.mb)
+fills and drains 20,000 u32 slots on two fixed heap pages, where the
+tagged reservation fails. Source, Wasmi, Wasmtime and Component return
+Ok(42). Dense removal is unordered and does not replace the FIFO.

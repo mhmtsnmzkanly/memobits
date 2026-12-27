@@ -1,0 +1,16 @@
+use portable;
+use portable::DenseSlots;
+
+fn main() -> i32 ! Error {
+    var tagged: List<u32?> = [];
+    assert(!portable::grow_slots(tagged.share(), 20000));
+    let created: DenseSlots<u32>? = portable::dense_slots(20000);
+    var slots := try created else { return Err(Error { code: 1 }); };
+    assert(slots.len() == 0);
+    loop i in 0..20000u32 { assert(slots.try_push(i).is_none()); }
+    assert((slots.take(42) ?? 0) == 42);
+    assert((slots.take(42) ?? 0) == 19999);
+    loop if slots.len() > 0 { assert(slots.take(0).is_some()); }
+    assert(slots.take(0).is_none());
+    Ok(42)
+}
