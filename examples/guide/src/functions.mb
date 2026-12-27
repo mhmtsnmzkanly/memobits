@@ -832,3 +832,31 @@ test fn suspend_with_local_list() {
     }
     job.cancel();
 }
+
+fn next_key(n: share u32) -> u32 {
+    n += 1;
+    n
+}
+
+async fn ordered_reads() -> u32 {
+    var n: u32 = 1;
+    let first: u32 = n + (await next_key(n.share()));
+    first + ((next_key(n.share()) as u32) + (await n))
+}
+
+test fn save_operands_before_request() {
+    var job := ordered_reads();
+    match job.poll(None) {
+        ordered_readsStep::Pending(id, key) => assert(key == 2),
+        _ => assert(false),
+    }
+    match job.poll(Some((1, 18))) {
+        ordered_readsStep::Pending(id, key) => assert(key == 3),
+        _ => assert(false),
+    }
+    match job.poll(Some((2, 20))) {
+        ordered_readsStep::Ready(n) => assert(n == 42),
+        _ => assert(false),
+    }
+    job.cancel();
+}

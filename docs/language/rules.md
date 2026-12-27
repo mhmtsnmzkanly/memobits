@@ -978,7 +978,8 @@ suspension. Ordinary moves, exclusive access and cleanup apply.
   followed by one result expression of the declared type. By default requests and
   replies are u32. Use distinct binding names, at most 64 including parameters,
   and at most 128 bytes per identifier. The prefix `__task`, self and explicit
-  return are unavailable inside task expressions.
+  return are unavailable inside task expressions. The reserved names also
+  apply inside string interpolation placeholders.
 * `task.poll(None)` starts a task or repeats its outstanding
   `readStep::Pending(ticket, request)` without recomputing the request.
   A first poll ignores any supplied reply. Each later exclusive poll with
@@ -1044,11 +1045,16 @@ of an eager expression. For example, `(await a) + (await b)` issues the
 second request after accepting the first reply. The first reply belongs to
 the suspended task until the expression completes or the task is dropped.
 Calls, casts, arithmetic, indexing and simple assignment values use this
-rule. Earlier paths, numeric, boolean and character literals and received
-replies can be carried forward. Bind earlier calculations or calls explicitly
-before a later await to preserve effects and trap order. Put conditional
+rule. Immutable paths, numeric, boolean and character literals and received
+replies can be carried forward. The task saves earlier mutable primitive
+reads and explicit primitive cast results before issuing a later request.
+For example, in `(next_key(n.share()) as u32) + (await n)` the call updates
+`n` before the request reads it. Bind other earlier calculations or calls
+explicitly. A mutable method receiver cannot span an argument suspension. Put conditional
 requests in separate branches. Short-circuit right operands, match arms
 and nested function bodies do not implicitly create suspension states.
+Write `return`, `break` and `continue` as task statements. An expression
+containing one of these jumps cannot be moved into the poll loop.
 
 `loop item in values` can visit an immutable owned List parameter or
 explicitly typed local List of primitive numbers, bool or char. The task

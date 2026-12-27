@@ -225,5 +225,6 @@ the next turn. [Structured tasks](rules.md#cooperative-control-flow)
 can await inside conditions and loops. Resume `Yielded` with `poll(None)`.
 Use `(await key)` in eager operands, `loop x in values` over an immutable
 owned primitive List, and `return await task countdown(n - 1);` for a
-self tail call. Bind earlier calls and calculations separately before
-awaiting another operand. See [survey, local_walk and countdown](../../examples/guide/src/functions.mb).
+self tail call. Before a later await, bind an earlier call separately
+or give its result an explicit numeric cast. Mutable primitive reads retain
+their original value. See [ordered_reads, survey, local_walk and countdown](../../examples/guide/src/functions.mb).

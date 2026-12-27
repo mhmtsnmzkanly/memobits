@@ -191,6 +191,24 @@ impl Parser {
         Ok(ctor)
     }
 
+    // Transplanted statements run inside poll's private dispatch loop.
+    // Only flow_block can translate a task jump into a state transition.
+    fn check_task_jumps(&mut self, start: usize) -> PResult<()> {
+        if self.tokens[start..self.pos].iter().any(|token| {
+            matches!(&token.kind, TokenKind::Word(word) if matches!(word.as_str(), "return" | "break" | "continue"))
+        }) {
+            return self.fail("use task jumps as separate statements");
+        }
+        Ok(())
+    }
+
+    fn task_before_block(&mut self) -> PResult<Expr> {
+        let start = self.pos;
+        let expr = self.before_block()?;
+        self.check_task_jumps(start)?;
+        Ok(expr)
+    }
+
     // Keep the reply in a transient stage. Neither branch (nor a loop
     // back edge) carries it past the consuming test or return.
     fn flow_operand(
@@ -202,7 +220,7 @@ impl Parser {
     ) -> PResult<usize> {
         let waiting = self.eat("await");
         let mut expr = if guard {
-            self.before_block()?
+            self.task_before_block()?
         } else {
             self.task_expression()?
         };
@@ -279,7 +297,7 @@ impl Parser {
                     let names = scope.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
                     let index = self.task_binding(&names)?;
                     self.expect("in")?;
-                    let range = self.before_block()?;
+                    let range = self.task_before_block()?;
                     if let ExprKind::Path(path) = &range.kind {
                         let Some((list, element)) = scope.iter().find_map(|slot| {
                             if slot.mutable || path.len() != 1 || path[0] != slot.name {
@@ -525,7 +543,10 @@ impl Parser {
                     self.expect(";")?;
                     (None, Some(e))
                 } else {
-                    self.statement(&mut extra)?
+                    let start = self.pos;
+                    let statement = self.statement(&mut extra)?;
+                    self.check_task_jumps(start)?;
+                    statement
                 };
                 if !extra.is_empty() {
                     return self.fail("expected a single task statement");
@@ -758,22 +779,24 @@ fn list_element(ty: &Type) -> Option<&str> {
     let [element] = t.path.as_slice() else {
         return None;
     };
-    (ty.path == ["List"]
-        && t.arguments.is_empty()
-        && matches!(
-            element.as_str(),
-            "bool"
-                | "char"
-                | "u8"
-                | "u16"
-                | "u32"
-                | "u64"
-                | "i8"
-                | "i16"
-                | "i32"
-                | "i64"
-                | "f32"
-                | "f64"
-        ))
-    .then_some(element.as_str())
+    (ty.path == ["List"] && t.arguments.is_empty() && primitive(element))
+        .then_some(element.as_str())
+}
+
+fn primitive(element: &str) -> bool {
+    matches!(
+        element,
+        "bool"
+            | "char"
+            | "u8"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "f32"
+            | "f64"
+    )
 }

@@ -8,6 +8,13 @@ use std::fmt::Write;
 
 impl Parser {
     pub(crate) fn task_item(&mut self, start: usize) -> PResult<Item> {
+        self.in_task = true;
+        let parsed = self.parse_task(start);
+        self.in_task = false;
+        parsed
+    }
+
+    fn parse_task(&mut self, start: usize) -> PResult<Item> {
         self.expect("async")?;
         self.expect("fn")?;
         let name = self.name()?;
@@ -113,8 +120,8 @@ impl Parser {
     fn task_expression(&mut self) -> PResult<Expr> {
         let start = self.pos;
         let expr = self.expr(0)?;
-        if self.tokens[start..self.pos].iter().any(|t| matches!(&t.kind, TokenKind::Word(s) if s == "self" || s.starts_with("__task") || s == "return")) {
-            return self.fail("async expressions cannot use self, return or reserved task bindings");
+        if self.tokens[start..self.pos].iter().any(|t| matches!(&t.kind, TokenKind::Word(s) if s == "self" || s.starts_with("__task") || matches!(s.as_str(), "return" | "break" | "continue"))) {
+            return self.fail("async expressions cannot use self, jumps or reserved task bindings");
         }
         Ok(expr)
     }

@@ -73,6 +73,7 @@ fn parse_tokens(
         tokens: lexed.tokens,
         pos: 0,
         no_struct: false,
+        in_task: false,
         loop_labels: Vec::new(),
         counter_used: false,
         next_counter: 0,
@@ -162,6 +163,7 @@ pub(crate) struct Parser {
     pub(crate) pos: usize,
     /// A following brace starts a control-flow block. Struct literals need parentheses.
     pub(crate) no_struct: bool,
+    in_task: bool,
     loop_labels: Vec<Option<(String, Span)>>,
     counter_used: bool,
     next_counter: usize,
@@ -218,6 +220,16 @@ impl Parser {
         }
         for token in &mut lexed.tokens {
             shift(&mut token.span);
+            // Interpolation tokens are temporary and invisible to the task
+            // body's outer scan. Never expose the generated poll receiver.
+            if self.in_task
+                && matches!(&token.kind, TokenKind::Word(name)
+                if name == "self" || name.starts_with("__task"))
+            {
+                self.diagnostics
+                    .push(diagnostic(2, token.span, "reserved task binding"));
+                return Err(());
+            }
             if matches!(token.kind, TokenKind::RawStringLiteral(_)) {
                 self.diagnostics.push(diagnostic(
                     2,
@@ -432,6 +444,7 @@ mod warning_channel_tests {
             tokens: lexed.tokens,
             pos: 0,
             no_struct: false,
+            in_task: false,
             loop_labels: Vec::new(),
             counter_used: false,
             next_counter: 0,

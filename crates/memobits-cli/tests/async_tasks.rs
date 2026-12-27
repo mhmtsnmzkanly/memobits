@@ -36,7 +36,13 @@ fn poll_cancel_and_stale_replies_on_one_page() {
 fn invalid_tasks_do_not_escape_ownership_checks() {
     let f = fixture();
     for (source, code) in [
+        (r#"async fn bad() -> string { let n := await 1u32; "{self}" } fn main() {}"#, "SE002"),
+        (r#"async fn bad() -> string { if true { return await 1u32; } "{__taskHidden}" } fn main() {}"#, "SE002"),
         ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { var xs: List<u32> = []; xs.push((await 1u32)); 0u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { let x := await 1u32; { return badStep::Pending(2u32, x); 0u32 } } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { let x := await 1u32; if ({ return badStep::Closed; true }) { return x; } 0u32 } fn main() {}", "SE002"),
+        ("async fn bad(n:u32) -> u32 { let n := await 1u32; return n; } fn main() {}", "SE002"),
         ("async fn bad() -> bool using(u32,bool) { false && (await 1u32) } fn main() {}", "SE002"),
         ("async fn bad(a:List<string>) -> u32 { loop v in a { return await 1u32; } 0u32 } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { return await task other(); } fn main() {}", "SE002"),

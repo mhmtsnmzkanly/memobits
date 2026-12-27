@@ -40,8 +40,25 @@ impl Parser {
         expr: &mut Expr,
     ) -> PResult<usize> {
         let mut requests = vec![];
-        collect(expr, &mut requests, &mut true);
-        for (request, name) in requests {
+        if collect(expr, &mut requests, scope, false).is_err() {
+            return self.fail("bind earlier work in separate task statements");
+        }
+        if requests.len() > 128 {
+            return self.fail("task control flow exceeds 128 stages");
+        }
+        for (request, name, snapshot) in requests.into_iter().rev() {
+            if let Some(ty) = snapshot {
+                let mut live = f.stages[at].scope.clone();
+                live.push(Slot {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    mutable: false,
+                });
+                let next = f.stage(&live);
+                f.init(at, request, &name, &ty, next);
+                at = next;
+                continue;
+            }
             f.waits += 1;
             f.lifted += 1;
             if f.waits > 32 {
@@ -64,10 +81,27 @@ impl Parser {
     }
 }
 
-fn collect(expr: &mut Expr, out: &mut Vec<(Expr, String)>, inert: &mut bool) {
-    if !*inert {
-        return;
-    }
+// Walk siblings backwards to discover whether their value must survive a
+// later request. Emit in reverse order too, including nested requests.
+type Operand = (Expr, String, Option<String>);
+
+fn collect(expr: &mut Expr, out: &mut Vec<Operand>, scope: &[Slot], later: bool) -> Result<(), ()> {
+    let before = out.len();
+    let snapshot = match &expr.kind {
+        ExprKind::Path(p) if p.len() == 1 => {
+            let Some(slot) = scope.iter().find(|s| s.mutable && s.name == p[0]) else {
+                return Ok(());
+            };
+            Some(slot.ty.clone())
+        }
+        ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::CharLiteral(_) => {
+            return Ok(())
+        }
+        ExprKind::Cast { target, .. } if target.path.len() == 1 && target.arguments.is_empty() => {
+            Some(target.path[0].clone())
+        }
+        _ => None,
+    };
     match &mut expr.kind {
         ExprKind::Call {
             callee,
@@ -76,50 +110,67 @@ fn collect(expr: &mut Expr, out: &mut Vec<(Expr, String)>, inert: &mut bool) {
             ..
         } if matches!(&callee.kind,ExprKind::Path(p) if p==&[MARKER]) => {
             if arguments.len() != 1 || argument_names.iter().any(Option::is_some) {
-                *inert = false;
-                return;
+                return Err(());
             }
             let mut request = arguments.pop().unwrap();
-            collect(&mut request, out, inert);
-            let name = format!("__taskReplySlot{}", out.len());
+            collect(&mut request, out, scope, false)?;
+            let name = format!("__taskReplySlot{}", expr.span.start);
             expr.kind = ExprKind::Path(vec![format!("\0{name}")]);
-            out.push((request, name));
-            *inert = true;
-            return;
+            out.insert(before, (request, name, None));
+            return Ok(());
         }
         ExprKind::Binary {
             operator,
             left,
             right,
         } => {
-            collect(left, out, inert);
             if !matches!(operator.as_str(), "&&" | "||" | "??" | "and" | "or") {
-                collect(right, out, inert);
+                collect(right, out, scope, false)?;
             }
+            collect(left, out, scope, out.len() > before)?;
         }
         ExprKind::Call {
             callee, arguments, ..
         } => {
-            if let ExprKind::Field { base, .. } = &mut callee.kind {
-                collect(base, out, inert);
-            } else {
-                collect(callee, out, inert);
+            for arg in arguments.iter_mut().rev() {
+                collect(arg, out, scope, out.len() > before)?;
             }
-            for arg in arguments {
-                collect(arg, out, inert);
+            if let ExprKind::Field { base, .. } = &mut callee.kind {
+                if out.len() > before
+                    && matches!(&base.kind,ExprKind::Path(p) if p.len()==1 && scope.iter().any(|s|s.mutable && s.name==p[0]))
+                {
+                    // Copying a receiver could redirect a share update.
+                    return Err(());
+                }
+                collect(base, out, scope, out.len() > before)?;
+            } else {
+                collect(callee, out, scope, out.len() > before)?;
             }
         }
         ExprKind::Unary { operand, .. }
         | ExprKind::Cast { value: operand, .. }
-        | ExprKind::Field { base: operand, .. } => collect(operand, out, inert),
+        | ExprKind::Field { base: operand, .. } => collect(operand, out, scope, false)?,
         ExprKind::Index { base, index } => {
-            collect(base, out, inert);
-            collect(index, out, inert);
-        }
-        ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::CharLiteral(_) => {
-            return
+            collect(index, out, scope, false)?;
+            collect(base, out, scope, out.len() > before)?;
         }
         _ => {}
     }
-    *inert = false;
+    if later {
+        let ty = snapshot.filter(|ty| primitive(ty)).ok_or(())?;
+        let name = format!("__taskSaved{}_{}", expr.span.start, expr.span.end);
+        let kind = std::mem::replace(&mut expr.kind, ExprKind::Path(vec![format!("\0{name}")]));
+        out.insert(
+            before,
+            (
+                Expr {
+                    kind,
+                    span: expr.span,
+                },
+                name,
+                Some(ty),
+            ),
+        );
+    }
+    Ok(())
 }
