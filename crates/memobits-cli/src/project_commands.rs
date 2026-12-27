@@ -3,9 +3,7 @@ use super::artifacts::{
     default_build_output, default_test_output, include_external_dependency_closures,
     validate_fixed_dependencies, write_build_artifact_set_atomically,
 };
-use super::compiler::{
-    backend_options, build_exports, compile_tests, compile_with_locations, package_interface,
-};
+use super::compiler::{backend_options, build_exports, compile_tests, package_interface};
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
 use super::external_sources::ExternalSourceBuilds;
@@ -35,6 +33,7 @@ pub(super) fn project_command(
             command.to_string_lossy()
         )));
     }
+    let mut cache_dir = None;
     let mut selected = None;
     let mut host = None;
     let mut library = false;
@@ -113,6 +112,18 @@ pub(super) fn project_command(
             set_flag(&mut core_output, "--core")?;
             continue;
         }
+        if arg == "--cache-dir" && command == "build" {
+            ensure_unique(cache_dir.is_some(), "--cache-dir")?;
+            let dir = PathBuf::from(take_value(
+                &mut args,
+                "--cache-dir requires a trusted directory",
+            )?);
+            if dir.as_os_str().is_empty() {
+                return Err(CliError::usage("empty cache directory"));
+            }
+            cache_dir = Some(dir);
+            continue;
+        }
         if arg == "--output" && command == "build" {
             ensure_unique(output.is_some(), "--output")?;
             let value = take_value(&mut args, "--output requires a file path")?;
@@ -126,6 +137,11 @@ pub(super) fn project_command(
             )));
         }
         take_project(&mut selected, &mut args)?;
+    }
+    if tests && cache_dir.is_some() {
+        return Err(CliError::usage(
+            "--cache-dir cannot be combined with --tests",
+        ));
     }
     if tests && (fold || prune || inline || fixed_indices || return_copies) {
         return Err(CliError::usage(
@@ -274,29 +290,36 @@ pub(super) fn project_command(
             {
                 passes.push(memobits_compiler::passes::return_copies);
             }
-            let bytes = if session {
+            let roots = if session {
                 if !compilation.binary_artifacts.is_empty() {
                     return Err(CliError::export("sessions cannot import binary packages"));
                 }
-                let bytes = super::compiler::emit_with_locations(
-                    &program,
-                    memobits_compiler::Output::Session(&exports),
-                    &options,
-                    &result,
-                    false,
-                    &passes,
-                )?;
+                memobits_compiler::Output::Session(&exports)
+            } else if library {
+                memobits_compiler::Output::Library(&exports)
+            } else {
+                memobits_compiler::Output::Application(exports["main"])
+            };
+            let mut cache = cache_dir
+                .as_deref()
+                .map(super::build_cache::Store::open)
+                .transpose()?;
+            let bytes = super::compiler::emit_with_locations(
+                &program,
+                roots,
+                &options,
+                &result,
+                component_output,
+                &passes,
+                cache.as_mut().map(|c| &mut c.bodies),
+            )?;
+            if let Some(store) = cache {
+                store.commit()?;
+            }
+            let bytes = if session {
                 super::session::attach(bytes, &program, &exports)?
             } else {
-                compile_with_locations(
-                    &program,
-                    &exports,
-                    &options,
-                    &result,
-                    library,
-                    component_output,
-                    &passes,
-                )?
+                bytes
             };
             // `--strip` drops the trap location table; traps then report
             // without a source location.

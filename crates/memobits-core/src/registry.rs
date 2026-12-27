@@ -12,7 +12,7 @@ pub enum Overflow {
 }
 
 /// Operations whose overflow can be reported or saturated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Math {
     Add,
     Sub,
@@ -30,7 +30,7 @@ impl Math {
 }
 
 /// Checked negation lowers to subtraction from zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CheckedOp {
     Math(Math),
     Div,

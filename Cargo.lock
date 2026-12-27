@@ -1212,6 +1212,7 @@ dependencies = [
  "memobits-ir",
  "memobits-ownership",
  "memobits-syntax",
+ "sha2",
  "wasm-encoder 0.263.0",
  "wasmi",
  "wasmparser 0.263.0",

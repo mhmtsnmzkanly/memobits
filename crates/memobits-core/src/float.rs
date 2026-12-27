@@ -1,6 +1,6 @@
 //! Scalar floating-point operations with WebAssembly rounding semantics.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FloatOperation {
     Abs,
     Sqrt,

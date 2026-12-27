@@ -90,7 +90,7 @@ regardless of flag order. All default to off and are unavailable with
 `--tests`. Dependency builds omit the flags. Optimized code can consume
 a different amount of fuel.
 
-`mb build [--project PATH] [--lib] [--core] [--output PATH]` emits a
+`mb build [--project PATH] [--lib] [--core] [--output PATH] [--cache-dir DIR]` emits a
 Component by default, plus [WIT and JSON](../../docs/language/artifact-header.md#generated-wit).
 Default outputs live under `target/<host>/`. The application uses
 `<name>.component.wasm` and the library uses `<name>.lib.component.wasm`.
@@ -102,6 +102,18 @@ For an import-free library with private collection owners, use
 This emits an [instance-local session](../memobits-runner/web/state-session.md#private-collection-owners)
 instead of a linkable package. Choose a separate output path when keeping
 both forms. The flag only applies to Core library builds.
+
+For repeated builds, append `--cache-dir DIR` to reserve
+`DIR/memobits-v1.bodies` for one generation of compiled functions. Use a
+private trusted directory per project and configuration. Anyone who can
+write it can supply executable code. Never import it from untrusted
+checkouts or build archives. The checksum detects accidental damage only.
+Missing, corrupt, oversized (over 64 MiB) and incompatible snapshots cause
+a cold build. File access errors and non-regular entries are errors.
+Builds report reused and total bodies on stderr. The option excludes
+`--tests`. Other commands never consult it. See the [invalidation rules and
+measurements](../memobits-compiler/README.md#wasm-body-cache).
+
 
 Test builds always emit Core. The `--tests` flag takes no format option.
 

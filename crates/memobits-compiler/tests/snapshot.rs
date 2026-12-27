@@ -461,3 +461,108 @@ fn isolated_edit_preserves_aggregate_callers_and_rejects_new_errors() {
         assert_eq!(session.reuse.local_edit, hit);
     }
 }
+
+#[test]
+fn body_edits_preserve_checked_callers_and_wasm_locations() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    let prefix = "fn bump(x:i32)->i32 { x+1 } fn run(x:i32)->i32 { bump(x) }";
+    for (i, body) in ["run(21)", "run(41)", "run(401)", "run(true)", "run(42)"]
+        .iter()
+        .enumerate()
+    {
+        sources.insert(
+            path.clone(),
+            format!("{prefix} fn main()->i32 {{ {body} }}"),
+        );
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let revision = session.check(request());
+        assert_eq!(
+            revision.program(),
+            cold.program.as_ref().map_err(Vec::as_slice)
+        );
+        assert_eq!(revision.editor_diagnostics(), cold.editor_diagnostics());
+        if i == 1 || i == 2 {
+            assert_eq!(session.reuse.checked_bodies, 2);
+        }
+        let Ok(program) = cold.program else {
+            assert_eq!(i, 3);
+            continue;
+        };
+        let output = || Output::Application(FunctionId(2));
+        let options = memobits_wasm::CompileOptions::default();
+        assert_eq!(
+            session
+                .compile(request(), output(), options, false)
+                .unwrap(),
+            &emit(&program, output(), &options, false).unwrap()
+        );
+        if i == 1 || i == 2 {
+            assert_eq!(session.reuse.wasm_functions, 2);
+        }
+    }
+}
+
+#[test]
+fn restored_bodies_track_static_data_traps_and_heap_policy() {
+    use memobits_wasm::{compile_core, compile_core_cached, BodyCache, CompileOptions, ExportAbi};
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut cache = BodyCache::default();
+    for (literal, op, fixed_heap_pages) in [
+        ("x", "+ ", None),
+        ("z", "+ ", None),
+        ("z", "/ ", None),
+        ("z", "/ ", Some(2)),
+    ] {
+        sources.insert(path.clone(),format!(r#"fn value(n:i32)->i32 {{ 42 {op} n }} fn main()->i32 {{ let s := "{literal}".concat("end"); value(s.len() as i32) }}"#));
+        let program = Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        }
+        .check()
+        .program
+        .unwrap();
+        let options = CompileOptions {
+            fixed_heap_pages,
+            ..Default::default()
+        };
+        let output = || Output::Application(FunctionId(1));
+        let cold = compile_core(&program, output(), &options, ExportAbi::Package).unwrap();
+        for restored in [false, true] {
+            let warm = compile_core_cached(
+                &program,
+                output(),
+                &options,
+                ExportAbi::Package,
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cold.bytes, warm.bytes);
+            assert_eq!(cold.trap_sites, warm.trap_sites);
+            if restored {
+                assert_eq!(cache.hits(), 2);
+            } else if fixed_heap_pages.is_some() {
+                assert_eq!(cache.hits(), 0);
+            }
+            let mut bytes = cache.snapshot([1; 32]).unwrap();
+            assert!(BodyCache::from_trusted_snapshot(&bytes, [2; 32]).is_none());
+            cache = BodyCache::from_trusted_snapshot(&bytes, [1; 32]).unwrap();
+            bytes[42] ^= 1;
+            assert!(BodyCache::from_trusted_snapshot(&bytes, [1; 32]).is_none());
+        }
+    }
+}

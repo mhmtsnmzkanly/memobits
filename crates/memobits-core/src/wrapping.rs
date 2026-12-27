@@ -1,6 +1,6 @@
 use crate::{integer, IntKind, Scalar};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Wrapping {
     Add,
     Sub,

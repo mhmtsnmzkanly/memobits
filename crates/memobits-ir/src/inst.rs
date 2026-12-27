@@ -7,7 +7,7 @@ use memobits_diagnostics::Span;
 
 /// Selected runtime effects of an instruction. Operand modes, changes to
 /// local state, loans, cleanup and control flow require separate checks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InstructionEffects {
     pub may_trap: bool,
     pub allocates: bool,
@@ -44,7 +44,7 @@ impl InstructionEffects {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InstructionKind {
     Constant(Constant),
     /// Initialize an immutable lexical String owner by concatenating two borrows.
@@ -385,7 +385,7 @@ pub enum InstructionKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Instruction {
     pub span: Option<Span>,
     /// Required for value-producing operations; absent for assignment.
@@ -393,13 +393,13 @@ pub struct Instruction {
     pub kind: InstructionKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Edge {
     pub target: BlockId,
     pub arguments: Vec<Operand>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TerminatorKind {
     Goto(Edge),
     Branch {
@@ -421,7 +421,7 @@ pub enum TerminatorKind {
     Unreachable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Terminator {
     pub span: Option<Span>,
     pub kind: TerminatorKind,

@@ -20,8 +20,25 @@ pub fn emit(
     component: bool,
     passes: &[Pass],
 ) -> Result<memobits_wasm::Compiled, Vec<Diagnostic>> {
+    emit_cached(program, output, options, component, passes, None)
+}
+
+/// The optional cache sees the verified program after all passes.
+pub fn emit_cached(
+    program: &Program,
+    output: super::Output<'_>,
+    options: &memobits_wasm::CompileOptions,
+    component: bool,
+    passes: &[Pass],
+    cache: Option<&mut memobits_wasm::BodyCache>,
+) -> Result<memobits_wasm::Compiled, Vec<Diagnostic>> {
+    let abi = if component {
+        memobits_wasm::ExportAbi::Component
+    } else {
+        memobits_wasm::ExportAbi::Package
+    };
     if passes.is_empty() {
-        return super::emit(program, output, options, component);
+        return memobits_wasm::compile_core_cached(program, output, options, abi, cache);
     }
     verify(program)?;
     let mut candidate = program.clone();
@@ -50,7 +67,7 @@ pub fn emit(
             )]);
         }
     }
-    super::emit(&candidate, output, options, component)
+    memobits_wasm::compile_core_cached(&candidate, output, options, abi, cache)
 }
 
 /// A zero effect mask alone does not permit deletion. Local writes, capture,

@@ -294,3 +294,116 @@ pub fn relower_local_changes(
     next.validate().ok()?;
     Some((next, reused))
 }
+
+/// A changed ordinary body cannot change another body's meaning when
+/// declarations and all resolved name environments remain identical.
+/// Rebuild the type table and check IDs after omitting unchanged bodies.
+/// Registrations (closures, helpers, specializations) may change ordering,
+/// so any discrepancy must retry the regular path with fresh node facts.
+pub fn relower_body_edits(
+    project: &Project,
+    previous: &Resolution,
+    current: &Resolution,
+    program: &Program,
+) -> Option<(Program, usize)> {
+    if previous.package != current.package
+        || previous.module_packages != current.module_packages
+        || previous.module_namespaces != current.module_namespaces
+        || previous.module_preludes != current.module_preludes
+        || previous.binary_imports != current.binary_imports
+        || previous.module_imports != current.module_imports
+        || previous.modules.len() != current.modules.len()
+        || !current.diagnostics.is_empty()
+    {
+        return None;
+    }
+    let mut stable = HashSet::new();
+    let mut edited = false;
+    for (module, old) in &previous.modules {
+        let new = current.modules.get(module)?;
+        if old.id != new.id
+            || old.path != new.path
+            || old.qualified_overrides != new.qualified_overrides
+            || old.syntax.items.len() != new.syntax.items.len()
+        {
+            return None;
+        }
+        for (a, b) in old.syntax.items.iter().zip(&new.syntax.items) {
+            if a == b {
+                if matches!(&b.kind,ItemKind::Function{external:false,constant:false,generic_parameters,..} if generic_parameters.is_empty())
+                {
+                    stable.insert(b.span);
+                }
+                continue;
+            }
+            let ItemKind::Function {
+                body: before,
+                constant: false,
+                external: false,
+                generic_parameters,
+                ..
+            } = &a.kind
+            else {
+                return None;
+            };
+            if !generic_parameters.is_empty() {
+                return None;
+            }
+            let mut header = b.clone();
+            let ItemKind::Function { body, .. } = &mut header.kind else {
+                return None;
+            };
+            body.clone_from(before);
+            header.span.end = a.span.end;
+            if header != *a {
+                return None;
+            }
+            edited = true;
+        }
+    }
+    if !edited || stable.is_empty() {
+        return None;
+    }
+    // Anonymous and specialized registrations must be regenerated with
+    // their producer, even if their signatures would happen to match.
+    if program
+        .functions
+        .iter()
+        .any(|f| f.path.name.contains("$specialization$") || f.path.name.contains("$anonymous$"))
+    {
+        return None;
+    }
+    let mut reused = HashMap::new();
+    let mut lookup = |item: &Item, id: FunctionId, sig: &memobits_ir::Signature| {
+        if !stable.contains(&item.span) {
+            return false;
+        }
+        let Some(old) = program.functions.get(id.0 as usize) else {
+            return false;
+        };
+        if old.span != item.span
+            || old.signature != *sig
+            || !matches!(&item.kind, ItemKind::Function{name,..} if *name==old.path.name)
+        {
+            return false;
+        }
+        reused.insert(id, old);
+        true
+    };
+    let typed = crate::types::check_reusing(project, current, &mut lookup).ok()?;
+    if reused.is_empty() {
+        return None;
+    }
+    let next = lower_checked_project(project, current, typed, &Default::default(), &reused).ok()?;
+    if next.types != program.types
+        || next.functions.len() != program.functions.len()
+        || !next
+            .functions
+            .iter()
+            .zip(&program.functions)
+            .all(|(a, b)| a.signature == b.signature && a.path == b.path)
+    {
+        return None;
+    }
+    Some((next, reused.len()))
+}

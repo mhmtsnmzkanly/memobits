@@ -9,14 +9,17 @@ pub struct Reuse {
     pub modules: usize,
     pub semantic: bool,
     pub local_edit: bool,
+    pub body_edit: bool,
     pub checked_bodies: usize,
     pub ownership_functions: usize,
     pub artifact: bool,
+    pub wasm_functions: usize,
 }
 
 #[derive(Default)]
 pub struct Session {
     bodies: memobits_analysis::BodyCache,
+    code: memobits_wasm::BodyCache,
     parses: memobits_resolve::ParseCache,
     last: Option<Revision>,
     artifact: Option<(Emission, Compiled)>,
@@ -85,20 +88,31 @@ impl Session {
             self.artifact = None;
             let old = self.last.as_ref().and_then(|r| r.checked.as_ref().ok());
             let checked = if resolution.diagnostics.is_empty() {
-                let local = self
+                let previous = self
                     .last
                     .as_ref()
-                    .filter(|r| r.target == target && r.project == *project)
-                    .and_then(|r| {
-                        memobits_analysis::relower_local_changes(
-                            &r.resolution,
-                            &resolution,
-                            r.program().ok()?,
-                        )
-                    });
+                    .filter(|r| r.target == target && r.project == *project);
+                let local = previous.and_then(|r| {
+                    memobits_analysis::relower_local_changes(
+                        &r.resolution,
+                        &resolution,
+                        r.program().ok()?,
+                    )
+                });
                 let program = if let Some((program, count)) = local {
                     self.reuse.checked_bodies = count;
                     self.reuse.local_edit = true;
+                    Ok(program)
+                } else if let Some((program, count)) = previous.and_then(|r| {
+                    memobits_analysis::relower_body_edits(
+                        project,
+                        &r.resolution,
+                        &resolution,
+                        r.program().ok()?,
+                    )
+                }) {
+                    self.reuse.body_edit = true;
+                    self.reuse.checked_bodies = count;
                     Ok(program)
                 } else {
                     let program = self.bodies.lower(project, &resolution, check_ownership);
@@ -154,7 +168,20 @@ impl Session {
                 .expect("checked revision")
                 .program()
                 .map_err(|errs| errs.to_vec())?;
-            self.artifact = Some((key, emit(program, output, &options, component)?));
+            let abi = if component {
+                memobits_wasm::ExportAbi::Component
+            } else {
+                memobits_wasm::ExportAbi::Package
+            };
+            let compiled = memobits_wasm::compile_core_cached(
+                program,
+                output,
+                &options,
+                abi,
+                Some(&mut self.code),
+            )?;
+            self.reuse.wasm_functions = self.code.hits();
+            self.artifact = Some((key, compiled));
         }
         Ok(&self.artifact.as_ref().expect("compiled revision").1)
     }

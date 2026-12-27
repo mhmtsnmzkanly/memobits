@@ -12,6 +12,7 @@ pub(super) fn encode(
     component_abi: bool,
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
+    cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let structs = struct_layouts(&program.types)?;
     let sizes = program
@@ -36,6 +37,7 @@ pub(super) fn encode(
         heap_strings,
         package_abi,
         fixed_heap_pages,
+        cache,
     )
 }
 
@@ -71,6 +73,7 @@ pub(super) fn encode_frames(
         &[],
         &program.heap_strings(),
         false,
+        None,
         None,
     )
     .map(|(bytes, _)| bytes)
@@ -147,6 +150,7 @@ pub(super) fn encode_frames_traced(
     heap_strings: &[memobits_ir::HeapStrings],
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
+    cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let mut reachable = BTreeSet::new();
     let mut pending = exports.values().copied().collect::<Vec<_>>();
@@ -828,6 +832,44 @@ pub(super) fn encode_frames_traced(
             }
         }
     }
+    let mut cache = cache.map(|cache| {
+        cache.begin(&reachable, program);
+        // Only immutable context read by compile_function is shared. Changing
+        // any layout, import index, helper index or static offset invalidates
+        // the generation. Body-specific data is checked below.
+        let declarations = program
+            .functions
+            .iter()
+            .map(|f| (&f.path, &f.signature))
+            .collect::<Vec<_>>();
+        let shared = cache::key((
+            (
+                &program.types,
+                declarations,
+                &indices,
+                &slots,
+                &strings.offsets,
+            ),
+            (
+                stack_size,
+                observe,
+                component_abi,
+                package_abi,
+                fixed_heap_pages,
+                has_frames,
+            ),
+            (
+                heap_copy_index,
+                has_string_append,
+                has_list_push,
+                has_list_reserve,
+                has_list_shrink,
+                utf8.map(|(index, _)| index),
+                fmt,
+            ),
+        ));
+        (cache, shared)
+    });
     let mut code = CodeSection::new();
     let mut traps = Traps {
         global: if has_frames { TRAP_GLOBAL } else { 0 },
@@ -840,7 +882,35 @@ pub(super) fn encode_frames_traced(
         let function = &program.functions[*id as usize];
         let indirect_calls = calls.get(*id as usize).cloned().unwrap_or_default();
         let borrowed_result_calls = borrowed_result_calls(program, function, &indirect_calls);
-        code.function(&compile_function(
+        let first_site = traps.spans.len();
+        let fingerprint = cache.as_ref().map(|(_, shared)| {
+            let ordered_calls = call_types[*id as usize].iter().collect::<BTreeMap<_, _>>();
+            let mut borrowed = borrowed_result_calls.iter().copied().collect::<Vec<_>>();
+            borrowed.sort_unstable();
+            let mut heap = heap_strings[*id as usize]
+                .locals
+                .iter()
+                .map(|v| v.0)
+                .collect::<Vec<_>>();
+            heap.sort_unstable();
+            cache::key((
+                shared,
+                *id,
+                function,
+                ordered_calls,
+                borrowed,
+                heap,
+                sizes[*id as usize],
+                first_site,
+                traps.global,
+            ))
+        });
+        if let (Some((store, _)), Some(key)) = (&mut cache, fingerprint) {
+            if store.replay(*id, key, &mut code, &mut traps) {
+                continue;
+            }
+        }
+        let body = compile_function(
             program,
             function,
             &indices,
@@ -871,7 +941,14 @@ pub(super) fn encode_frames_traced(
             utf8,
             fmt,
             &mut traps,
-        )?);
+        )?;
+        if let (Some((store, _)), Some(key)) = (&mut cache, fingerprint) {
+            let bytes = body.into_raw_body();
+            code.raw(&bytes);
+            store.record(*id, key, bytes, &traps.spans[first_site..]);
+        } else {
+            code.function(&body);
+        }
     }
     if let Some(adapter) = &entry {
         let mut wrapper = WasmFunction::new([]);

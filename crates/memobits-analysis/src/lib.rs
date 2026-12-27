@@ -215,5 +215,6 @@ pub use types::{
 
 mod lower;
 pub use lower::{
-    lower_module, lower_resolved, lower_resolved_for_check, relower_local_changes, BodyCache,
+    lower_module, lower_resolved, lower_resolved_for_check, relower_body_edits,
+    relower_local_changes, BodyCache,
 };

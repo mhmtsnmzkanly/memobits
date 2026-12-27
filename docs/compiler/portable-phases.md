@@ -1,6 +1,6 @@
 # Portable library and compiler verification
 
-The follow-up from `975eff9b` passed 2,840 workspace tests and the
+The async and incremental work from `481f17f6` passed 2,843 workspace tests and the
 separate extended fixed-memory test. The [guide](../../examples/guide/README.md)
 passed 420 tests and returned Ok(42) from source, both Core engines and
 the Component. The [timer session](../../benchmarks/async-session/README.md)
@@ -32,7 +32,7 @@ calls per page and Worker held 18 and 19 total pages respectively.
 | 6. Tasks | [Agenda](../../crates/memobits-core/portable/src/events.mb) orders, cancels and drives [nested tasks](../../benchmarks/task-tree/src/main.mb) within a callback budget. | A host must provide time and wakeups. [Async functions](../language/rules.md#owned-asynchronous-tasks) use explicit polls without stack suspension or parallel execution. |
 | 7. Errors | Bounded append checks before transfer. Fallible fold propagates errors. | Infallible allocation can still trap. There is no recovery from arbitrary traps. |
 | 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | [Optional Unicode 17](../../crates/memobits-core/unicode/README.md) covers grapheme boundaries and four normalization forms. |
-| 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | [Incremental sessions](../../crates/memobits-compiler/README.md#incremental-sessions) reuse parses, identical checked revisions, [independent bodies](../../crates/memobits-compiler/README.md#function-body-reuse), unchanged ownership analyses and a single emission. No persistent cache. |
+| 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | [Incremental sessions](../../crates/memobits-compiler/README.md#incremental-sessions) reuse parses, identical checked revisions, [checked bodies](../../crates/memobits-compiler/README.md#function-body-reuse), unchanged ownership analyses and emitted functions. CLI builds can opt into a [trusted disk cache](../../crates/memobits-compiler/README.md#wasm-body-cache). |
 | 10. ABI | [Dense row transport](../language/component-model-contract.md#dense-row-transport) copies compatible layouts in bulk. | No new wire version, stable ABI promise, zero-copy ownership transfer or relaxed depth limits. |
 
 The [application probe](../../benchmarks/portable-collections/README.md)

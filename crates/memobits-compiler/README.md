@@ -84,8 +84,8 @@ emission. Inspect `session.reuse` after releasing the borrow.
   program and emitted bytes. Callers cannot change them in place.
 - Retaining raw syntax and checked IR costs memory proportional to project
   size. Graph discovery, syntax copies and equality checks still cost time.
-  A separate CLI process starts cold. No persistent cache, independent
-  function code emission or stable binary interface is promised.
+  A separate CLI process starts with cold semantic analysis. Build commands
+  can opt into the [Wasm body cache](#wasm-body-cache).
 
 [Snapshot regressions](tests/snapshot.rs) compare cold and warm results
 for valid and broken edits, embedded data changes and removal, mode switches,
@@ -95,18 +95,24 @@ heap settings and target changes.
 
 A [local computation](../memobits-analysis/src/lower/reuse.rs) has owned
 primitive parameters and results, local arithmetic, conditions or loops.
-The session takes two paths when the resolved revision changes.
+The session tries three paths when the resolved revision changes.
 
 1. If only such bodies changed in place, the session checks the exact
    declaration headers, locations and resolution metadata. It lowers the
    edited bodies independently, keeping unchanged callers and generated
    functions. `reuse.local_edit` records this path.
-2. On broader edits the session checks declarations again. It skips typing
+2. With unchanged module environments and declaration headers, ordinary
+   body edits can retain unchanged callers and aggregate operations.
+   Item locations must match for reuse. The new type table, function paths
+   and signatures must match in order. Anonymous functions and generic
+   specializations require registration and disable this broader shortcut.
+   `reuse.body_edit` records this path.
+3. On broader edits the session checks declarations again. It skips typing
    and lowering unchanged local computations only when the entire item,
    spans and current signature match. Cached IR is independent of syntax
    addresses. The current declaration supplies the canonical path.
 
-`reuse.checked_bodies` counts reused functions. Both paths validate the
+`reuse.checked_bodies` counts reused functions. All paths validate the
 assembled program. Unsupported edits and failed attempts fall back to the
 regular checks and error recovery. Calls, closures, generic instantiations,
 aggregates and external data require the ordinary checker when edited.
@@ -116,6 +122,33 @@ that shift locations can invalidate otherwise identical bodies.
 Run `cargo test --locked -p memobits-compiler --test snapshot measure_repeated_edits -- --nocapture`.
 With 256 unchanged numeric functions and 21 edits to the caller, a local
 unoptimized test run measured median cold and incremental checks of
-71.87 ms and 41.63 ms. Each pair checks IR equality. Timings exclude Wasm
+72.18 ms and 36.63 ms. Each pair checks IR equality. Timings exclude Wasm
 emission and are descriptive. Other tests compare emitted bytes and trap
 spans and verify diagnostic recovery after invalid changes.
+
+### Wasm body cache
+
+Sessions keep the last reachable function bodies. On a full artifact miss,
+`reuse.wasm_functions` counts replayed bodies. The backend fingerprints IR
+including source locations, types, signatures, indices, static offsets,
+helpers, frame and heap settings, call and loan facts and the starting
+trap index. A hit restores both bytes and trap spans. Validation, module
+planning, adapters and packaging still run. Changed layouts or shifted
+locations can invalidate many bodies at once.
+
+[CLI builds](../memobits-cli/README.md) optionally persist this stage only.
+The build script fingerprints backend sources, manifests, lockfile, Rust
+toolchain and target settings. Snapshots are private build products.
+Their format carries no compatibility guarantee.
+
+Local unoptimized CLI medians in ms over five alternating pairs after
+one warm-up pair, with identical output bytes in every pair:
+
+| Project and mode | Default | Warm disk cache | Bodies reused |
+| --- | ---: | ---: | ---: |
+| task-flow Core | 405.56 | 390.52 | 13/13 |
+| task-flow Component | 383.94 | 398.23 | 13/13 |
+| async-session Core session | 43.99 | 49.07 | 6/6 |
+
+Fingerprinting and file I/O can outweigh emission savings. Measure on
+the intended workload before enabling persistence.

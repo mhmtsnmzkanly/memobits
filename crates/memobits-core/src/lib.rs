@@ -39,10 +39,10 @@ pub enum Scalar {
 
 /// All operations registered here read an integer by value, have no host
 /// dependencies, allocate no guest memory and produce one scalar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CoreOperation(Action);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Action {
     Count(Count),
     Wrapping(Wrapping),
@@ -50,7 +50,7 @@ enum Action {
     Rotate { left: bool },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Bitwise {
     And,
     Or,

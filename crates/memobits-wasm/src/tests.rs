@@ -453,6 +453,7 @@ mod activation_tests {
                 &program.heap_strings(),
                 false,
                 fixed,
+                None,
             )
             .unwrap();
             let (mut store, instance) = instance(&wasm);

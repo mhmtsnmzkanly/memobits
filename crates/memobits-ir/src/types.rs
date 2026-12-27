@@ -2,7 +2,7 @@ use crate::ids::{CanonicalType, TypeId};
 use memobits_diagnostics::Span;
 
 /// One declared struct field. Fields are laid out in declaration order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FieldDef {
     pub name: String,
     pub public: bool,
@@ -11,13 +11,13 @@ pub struct FieldDef {
 
 /// One enum variant: a name and its payload types, in declaration order. A
 /// unit variant has an empty payload.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VariantDef {
     pub name: String,
     pub payload: Vec<Type>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TypeDefKind {
     /// Fields are non-Unit primitives, structs, enums or arrays of those.
     /// By-value recursion is rejected by validation.
@@ -29,14 +29,14 @@ pub enum TypeDefKind {
 }
 
 /// Nominal links for the compiler-known Error hierarchy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorAncestry {
     Root,
     Derived(TypeId),
 }
 
 /// Compiler-known enum templates that may be used at an application entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EntryOutcome {
     Result,
     Option,
@@ -57,7 +57,7 @@ impl EntryOutcome {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TypeDef {
     pub path: CanonicalType,
     pub span: Span,
@@ -149,7 +149,7 @@ pub enum Primitive {
     F64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     Primitive(Primitive),
     /// Owned UTF-8 text. Its storage representation is private to the backend.
@@ -202,13 +202,13 @@ pub enum Access {
     Share,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ParameterType {
     pub access: Access,
     pub ty: Type,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Signature {
     pub parameters: Vec<ParameterType>,
     pub result: Box<Type>,

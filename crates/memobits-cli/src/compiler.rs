@@ -761,7 +761,9 @@ pub(super) fn compile_with_locations(
     } else {
         memobits_compiler::Output::Application(exports["main"])
     };
-    emit_with_locations(program, output, options, resolution, component, passes)
+    emit_with_locations(
+        program, output, options, resolution, component, passes, None,
+    )
 }
 
 pub(super) fn emit_with_locations(
@@ -771,9 +773,11 @@ pub(super) fn emit_with_locations(
     resolution: &memobits_resolve::Resolution,
     component: bool,
     passes: &[memobits_compiler::passes::Pass],
+    cache: Option<&mut memobits_wasm::BodyCache>,
 ) -> CliResult<Vec<u8>> {
-    let compiled = memobits_compiler::passes::emit(program, output, options, component, passes)
-        .map_err(|diagnostics| source_error(diagnostics, resolution))?;
+    let compiled =
+        memobits_compiler::passes::emit_cached(program, output, options, component, passes, cache)
+            .map_err(|diagnostics| source_error(diagnostics, resolution))?;
     if compiled.trap_sites.is_empty() {
         return Ok(compiled.bytes);
     }

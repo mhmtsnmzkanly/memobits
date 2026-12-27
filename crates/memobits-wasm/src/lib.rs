@@ -29,10 +29,12 @@ pub mod abi;
 mod abi_support;
 mod arrays;
 mod box_cell;
+mod cache;
 mod emit;
 mod entry_adapter;
 mod module_encode;
 use abi_support::*;
+pub use cache::BodyCache;
 use emit::*;
 use module_encode::*;
 mod frame_layout;
@@ -418,6 +420,17 @@ pub fn compile_core(
     output: Output<'_>,
     options: &CompileOptions,
     abi: ExportAbi,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_core_cached(program, output, options, abi, None)
+}
+
+/// Reuse matching function encodings after the ordinary validation gates.
+pub fn compile_core_cached(
+    program: &Program,
+    output: Output<'_>,
+    options: &CompileOptions,
+    abi: ExportAbi,
+    cache: Option<&mut BodyCache>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let session = matches!(output, Output::Session(_));
     if session && abi != ExportAbi::Package {
@@ -1134,6 +1147,7 @@ pub fn compile_core(
         component_abi,
         package_abi,
         options.fixed_heap_pages,
+        cache,
     )
     .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })
     .map_err(|message| vec![diagnostic(message, None)])

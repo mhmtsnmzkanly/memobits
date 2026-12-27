@@ -3,7 +3,7 @@ use crate::inst::{Instruction, Terminator};
 use crate::types::{Signature, Type, TypeDef};
 use memobits_diagnostics::Span;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LocalKind {
     /// A source binding, parameter or ordinary compiler temporary.
     #[default]
@@ -22,7 +22,7 @@ pub enum LocalKind {
     ListCapacityLocal(LocalId),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Local {
     pub name: String,
     pub ty: Type,
@@ -31,14 +31,14 @@ pub struct Local {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
     pub parameters: Vec<ValueId>,
     pub instructions: Vec<Instruction>,
     pub terminator: Terminator,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Function {
     pub path: CanonicalFunction,
     pub span: Span,
@@ -52,14 +52,14 @@ pub struct Function {
     pub entry: BlockId,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Program {
     pub functions: Vec<Function>,
     /// User-defined types, indexed by `TypeId`.
     pub types: Vec<TypeDef>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ValidationError {
     pub function: Option<FunctionId>,
     pub block: Option<BlockId>,

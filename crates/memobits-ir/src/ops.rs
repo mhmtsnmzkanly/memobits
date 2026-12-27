@@ -2,7 +2,7 @@ use crate::ids::{FunctionId, LocalId, ValueId};
 use memobits_core::CoreOperation;
 use memobits_diagnostics::Span;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UseMode {
     Read,
     Consume,
@@ -10,14 +10,14 @@ pub enum UseMode {
     Share,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Local(LocalId),
     Value(ValueId),
     Function(FunctionId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Operand {
     pub source: Source,
     pub mode: UseMode,
@@ -25,7 +25,7 @@ pub struct Operand {
     pub span: Option<Span>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Constant {
     String(String),
     /// Immutable static project resource.
@@ -39,7 +39,7 @@ pub enum Constant {
     Function(FunctionId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnaryOp {
     Plus,
     Negate,
@@ -52,7 +52,7 @@ pub enum UnaryOp {
     Float(memobits_core::float::FloatOperation),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinaryOp {
     Add,
     Subtract,
@@ -81,7 +81,7 @@ pub enum BinaryOp {
 }
 
 /// One piece of an `InitInterpolatedString`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationPart {
     /// Static UTF-8 text.
     Text(String),
@@ -92,14 +92,14 @@ pub enum InterpolationPart {
     FormattedValue(Operand, InterpolationFormat),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationAlignment {
     Left,
     Center,
     Right,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InterpolationFormat {
     pub width: u16,
     pub fill: u8,
@@ -109,7 +109,7 @@ pub struct InterpolationFormat {
     pub precision: Option<u16>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationRadix {
     Decimal,
     Binary,
@@ -120,7 +120,7 @@ pub enum InterpolationRadix {
 
 /// Initialisation of a freshly created array. Elements are never observably
 /// uninitialised.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ArrayInit {
     /// One consumed operand per element, in element order.
     Elements(Vec<Operand>),
@@ -128,7 +128,7 @@ pub enum ArrayInit {
     Zeroed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StringSearchMode {
     Prefix,
     Suffix,
