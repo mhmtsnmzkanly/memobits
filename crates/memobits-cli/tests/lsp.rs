@@ -365,6 +365,14 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
         }),
         "{diagnostics:#?}"
     );
+    assert!(
+        diagnostics.iter().any(|packet| {
+            packet["params"]["uri"] == lib_uri
+                && packet["params"]["version"] == 2
+                && packet["params"]["diagnostics"] == json!([])
+        }),
+        "{diagnostics:#?}"
+    );
     assert!(diagnostics.iter().any(|packet| {
         packet["params"]["uri"] == lib_uri
             && packet["params"]["diagnostics"]
@@ -1428,6 +1436,15 @@ fn dependency_edits_invalidate_exports_and_stale_versions_do_not_restore_them() 
             edit(4, good),
             definition(3),
         ],
+    );
+    // The unsaved export repair must also restore the unopened sibling
+    // to the workspace inventory, even though the disk graph is invalid.
+    let sibling = format!("{root}/dep/src/foo.mb");
+    assert!(
+        messages.iter().any(|message| {
+            message["params"]["uri"] == sibling && message["params"]["diagnostics"] == json!([])
+        }),
+        "{messages:#?}"
     );
     let codes = |uri: &str| {
         messages

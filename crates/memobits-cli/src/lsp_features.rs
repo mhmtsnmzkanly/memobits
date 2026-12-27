@@ -1,4 +1,4 @@
-//! Request-local indexes over the editor snapshot. Always emit client URIs
+//! Revision-local indexes over the editor snapshot. Always emit client URIs
 //! and UTF-16 coordinates, including edits to unsaved documents.
 use super::*;
 pub(super) const LEGEND: &[&str] = &[
@@ -19,6 +19,16 @@ pub(super) struct LocalIndex {
     pub(super) uses: Vec<(String, Span)>,
 }
 impl LocalIndex {
+    pub(super) fn normalize_uses(&mut self, text: &str) {
+        for (name, span) in &mut self.uses {
+            if name.starts_with('\0') {
+                continue;
+            }
+            if let Some(exact) = word_span(text, *span, name) {
+                *span = exact;
+            }
+        }
+    }
     pub(super) fn push(&mut self, symbol: LocalSymbol) {
         self.declarations.push(symbol);
     }
@@ -315,15 +325,7 @@ impl Server {
         rename: bool,
         canceled: &AtomicBool,
     ) -> Option<Vec<Occurrence>> {
-        let mut index = self.local_index(doc);
-        for (name, span) in &mut index.uses {
-            if name.starts_with('\0') {
-                continue;
-            }
-            if let Some(exact) = word_span(&doc.text, *span, name) {
-                *span = exact;
-            }
-        }
+        let index = self.local_index(doc);
         let located = index
             .uses
             .iter()

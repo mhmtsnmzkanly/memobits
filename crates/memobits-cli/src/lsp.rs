@@ -20,15 +20,45 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc, Mutex, OnceLock,
     },
     thread,
 };
 
-#[derive(Clone)]
+// A request retains its exact revision even when a later edit arrives.
+// Only standalone syntax depends solely on these bytes. Rebuild project
+// analysis for each publication so disk, dependency, resource, feature and
+// target changes never reuse semantic facts from a previous check.
 struct Document {
     text: String,
     version: Option<i64>,
+    diagnostics: OnceLock<Vec<Value>>,
+    locals: OnceLock<LocalIndex>,
+    syntax: OnceLock<memobits_syntax::ParseResult>,
+    tokens: OnceLock<Vec<memobits_syntax::Token>>,
+}
+
+impl Document {
+    fn new(text: String, version: Option<i64>) -> Arc<Self> {
+        Arc::new(Self {
+            text,
+            version,
+            diagnostics: OnceLock::new(),
+            locals: OnceLock::new(),
+            syntax: OnceLock::new(),
+            tokens: OnceLock::new(),
+        })
+    }
+
+    fn parsed(&self) -> &memobits_syntax::ParseResult {
+        self.syntax
+            .get_or_init(|| memobits_syntax::parse(SourceId(0), &self.text))
+    }
+
+    fn tokens(&self) -> &[memobits_syntax::Token] {
+        self.tokens
+            .get_or_init(|| memobits_syntax::lex(SourceId(0), &self.text).tokens)
+    }
 }
 
 #[derive(Clone)]
@@ -52,12 +82,14 @@ struct LocalSymbol {
 #[derive(Clone)]
 struct Server {
     roots: BTreeMap<String, PathBuf>,
-    documents: BTreeMap<String, Document>,
+    documents: BTreeMap<String, Arc<Document>>,
     // Key by file identity, reply with the spelling from didOpen.
     open_documents: BTreeMap<String, String>,
     published: BTreeMap<String, String>,
     shutdown: bool,
 }
+
+type LoadedProjects = Vec<(PathBuf, Result<Project, memobits_project::Error>)>;
 
 struct Incoming {
     value: Value,
@@ -311,15 +343,6 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         .open_documents
                         .remove(uri)
                         .unwrap_or_else(|| uri.to_owned());
-                    if let Some(path) = uri_to_path(uri) {
-                        if server
-                            .roots
-                            .values()
-                            .any(|root| server.inventory(root).contains_key(&canonical_path(&path)))
-                        {
-                            server.load_path(&path);
-                        }
-                    }
                     write_message(
                         &mut output,
                         &json!({
@@ -455,38 +478,64 @@ impl Server {
                 }
             }
         }
-        self.set_workspace_roots(roots);
+        self.roots = roots;
+        self.refresh_inventory();
     }
 
-    fn set_workspace_roots(&mut self, roots: BTreeMap<String, PathBuf>) {
-        self.roots = roots;
-        let roots = self.roots.values().cloned().collect::<Vec<_>>();
-        // Rebuild the disk inventory. A removed nested project is still
-        // below its parent directory but no longer belongs to its graph.
-        self.documents
-            .retain(|uri, _| self.open_documents.contains_key(uri));
+    // Only open buffers override disk. Re-read closed files even if their
+    // metadata is identical, retaining the analysis only for identical bytes.
+    fn refresh_inventory(&mut self) -> (Vec<String>, LoadedProjects) {
+        let mut previous = std::mem::take(&mut self.documents);
+        for uri in self.open_documents.keys() {
+            if let Some(doc) = previous.remove(uri) {
+                self.documents.insert(uri.clone(), doc);
+            }
+        }
         let mut paths = Vec::new();
-        for root in &roots {
-            if let Ok(project) = Project::load(root, None) {
-                if let Ok(graph) = PackageGraph::declared(project) {
-                    paths.extend(
-                        graph
-                            .compilation()
-                            .project
-                            .modules
-                            .into_iter()
-                            .map(|module| module.path),
-                    );
-                } else if let Ok(project) = Project::load(root, None) {
-                    paths.extend(project.modules.into_iter().map(|module| module.path));
+        let mut projects = Vec::new();
+        for root in self.roots.values() {
+            let loaded = Project::load(root, None);
+            if let Ok(project) = &loaded {
+                // The root inventory already contains every local module.
+                // Only a source dependency can contribute other files.
+                let graph = if project.manifest.dependencies.is_empty() {
+                    None
+                } else {
+                    let overlays = self.source_overrides();
+                    if overlays.is_empty() {
+                        PackageGraph::declared(project.clone()).ok()
+                    } else {
+                        PackageGraph::declared_with_overrides(project.clone(), overlays)
+                            .or_else(|_| PackageGraph::declared(project.clone()))
+                            .ok()
+                    }
+                };
+                if let Some(graph) = graph {
+                    paths.extend(graph.source_modules().into_iter().map(|module| module.path));
+                } else {
+                    paths.extend(project.modules.iter().map(|module| module.path.clone()));
                 }
             } else if let Ok(modules) = discover_modules(root) {
                 paths.extend(modules.into_iter().map(|module| module.path));
             }
+            projects.push((root.clone(), loaded));
         }
         for path in paths {
-            self.load_path(&path);
+            let Ok(uri) = path_to_uri(&path) else {
+                continue;
+            };
+            if self.documents.contains_key(&uri) {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(path) {
+                let doc = previous
+                    .remove(&uri)
+                    .filter(|doc| doc.text == text)
+                    .unwrap_or_else(|| Document::new(text, None));
+                self.documents.insert(uri, doc);
+            }
         }
+        (previous.into_keys().collect(), projects)
     }
 
     fn workspace_root_for(&self, path: &Path) -> Option<&Path> {
@@ -503,7 +552,6 @@ impl Server {
         params: &Value,
         output: &mut impl Write,
     ) -> io::Result<()> {
-        let old_uris = self.documents.keys().cloned().collect::<BTreeSet<_>>();
         if let Some(removed) = params.pointer("/event/removed").and_then(Value::as_array) {
             for folder in removed {
                 if let Some(uri) = folder.get("uri").and_then(Value::as_str) {
@@ -520,35 +568,7 @@ impl Server {
                 }
             }
         }
-        self.set_workspace_roots(self.roots.clone());
-        let current_uris = self.documents.keys().cloned().collect::<BTreeSet<_>>();
-        for uri in old_uris.difference(&current_uris) {
-            self.published.remove(uri);
-            write_message(
-                output,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "method": "textDocument/publishDiagnostics",
-                    "params": { "uri": uri, "diagnostics": [] }
-                }),
-            )?;
-        }
         self.publish_all(output)
-    }
-
-    fn load_path(&mut self, path: &Path) {
-        if let (Ok(uri), Ok(text)) = (path_to_uri(path), fs::read_to_string(path)) {
-            if self.open_documents.contains_key(&uri) {
-                return;
-            }
-            self.documents.insert(
-                uri,
-                Document {
-                    text,
-                    version: None,
-                },
-            );
-        }
     }
 
     fn did_open(&mut self, params: &Value) {
@@ -565,10 +585,10 @@ impl Server {
         self.open_documents.insert(key.clone(), uri.to_owned());
         self.documents.insert(
             key,
-            Document {
-                text: text.to_owned(),
-                version: document.get("version").and_then(Value::as_i64),
-            },
+            Document::new(
+                text.to_owned(),
+                document.get("version").and_then(Value::as_i64),
+            ),
         );
     }
 
@@ -589,36 +609,37 @@ impl Server {
             {
                 return false;
             }
+            let mut updated = std::borrow::Cow::Borrowed(document.text.as_str());
             for change in changes {
                 let Some(text) = change.get("text").and_then(Value::as_str) else {
                     continue;
                 };
                 let Some(range) = change.get("range") else {
-                    document.text = text.to_owned();
+                    updated = std::borrow::Cow::Borrowed(text);
                     continue;
                 };
                 let Some(start) = range
                     .get("start")
-                    .and_then(|position| position_offset(&document.text, position))
+                    .and_then(|position| position_offset(&updated, position))
                 else {
                     continue;
                 };
                 let Some(end) = range
                     .get("end")
-                    .and_then(|position| position_offset(&document.text, position))
+                    .and_then(|position| position_offset(&updated, position))
                 else {
                     continue;
                 };
-                if start <= end
-                    && document.text.is_char_boundary(start)
-                    && document.text.is_char_boundary(end)
+                if start <= end && updated.is_char_boundary(start) && updated.is_char_boundary(end)
                 {
-                    document.text.replace_range(start..end, text);
+                    updated.to_mut().replace_range(start..end, text);
                 }
             }
-            document.version = params
-                .pointer("/textDocument/version")
-                .and_then(Value::as_i64);
+            *document = Document::new(updated.into_owned(), version);
+            // Clients may edit an inventoried file without a preceding didOpen.
+            self.open_documents
+                .entry(uri.to_owned())
+                .or_insert_with(|| uri.to_owned());
             return true;
         }
         false
@@ -628,20 +649,11 @@ impl Server {
         let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
             return;
         };
-        let Some(path) = uri_to_path(uri) else {
-            return;
-        };
         if self.open_documents.contains_key(uri) {
             if let Some(text) = params.get("text").and_then(Value::as_str) {
                 if let Some(document) = self.documents.get_mut(uri) {
-                    document.text = text.to_owned();
+                    *document = Document::new(text.to_owned(), document.version);
                 }
-            }
-            return;
-        }
-        if let Ok(text) = fs::read_to_string(path) {
-            if let Some(document) = self.documents.get_mut(uri) {
-                document.text = text;
             }
         }
     }
@@ -654,31 +666,51 @@ impl Server {
             memobits_syntax::take_parse_timings();
             std::time::Instant::now()
         };
-        let mut semantic = panic::catch_unwind(AssertUnwindSafe(|| self.semantic_diagnostics()))
-            .unwrap_or_else(|payload| {
-                eprintln!(
-                    "mb lsp: {}",
-                    internal_error("semantic diagnostics", payload.as_ref())
-                );
-                BTreeMap::new()
-            });
+        let (removed, projects) = self.refresh_inventory();
+        for uri in removed {
+            let client = self.published.remove(&uri).unwrap_or(uri);
+            write_message(
+                output,
+                &json!({
+                    "jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+                    "params":{"uri":client,"diagnostics":[]}
+                }),
+            )?;
+        }
+        let mut semantic =
+            panic::catch_unwind(AssertUnwindSafe(|| self.semantic_diagnostics(projects)))
+                .unwrap_or_else(|payload| {
+                    eprintln!(
+                        "mb lsp: {}",
+                        internal_error("semantic diagnostics", payload.as_ref())
+                    );
+                    BTreeMap::new()
+                });
         #[cfg(feature = "editor-timings")]
         let semantic_elapsed = started.elapsed();
         #[cfg(feature = "editor-timings")]
         let (checks, nested) = memobits_syntax::take_parse_timings();
         for (uri, document) in &self.documents {
-            let parsed = memobits_syntax::parse(SourceId(0), &document.text);
-            let mut diagnostics = parsed
+            // Workspace inventories can contain thousands of closed files.
+            // Keep their diagnostics but drop the tree after parsing.
+            let mut diagnostics = document
                 .diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic_json(diagnostic, &document.text))
-                .collect::<Vec<_>>();
-            diagnostics.extend(
-                parsed
-                    .warnings
-                    .iter()
-                    .map(|diagnostic| diagnostic_json(diagnostic, &document.text)),
-            );
+                .get_or_init(|| {
+                    let transient;
+                    let parsed = if self.open_documents.contains_key(uri) {
+                        document.parsed()
+                    } else {
+                        transient = memobits_syntax::parse(SourceId(0), &document.text);
+                        &transient
+                    };
+                    parsed
+                        .diagnostics
+                        .iter()
+                        .chain(&parsed.warnings)
+                        .map(|d| diagnostic_json(d, &document.text))
+                        .collect()
+                })
+                .clone();
             diagnostics.extend(semantic.remove(uri).unwrap_or_default());
             let client = self.client_uri(uri).to_owned();
             let mut seen = BTreeSet::new();
@@ -742,18 +774,22 @@ impl Server {
         Ok(())
     }
 
-    fn semantic_diagnostics(&self) -> BTreeMap<String, Vec<Value>> {
+    fn semantic_diagnostics(&self, projects: LoadedProjects) -> BTreeMap<String, Vec<Value>> {
         let mut all = BTreeMap::<String, Vec<Value>>::new();
-        for root in self.roots.values() {
-            for (uri, diagnostics) in self.semantic_diagnostics_for_root(root) {
+        for (root, loaded) in projects {
+            for (uri, diagnostics) in self.semantic_diagnostics_for_root(&root, loaded) {
                 all.entry(uri).or_default().extend(diagnostics);
             }
         }
         all
     }
 
-    fn semantic_diagnostics_for_root(&self, root: &Path) -> BTreeMap<String, Vec<Value>> {
-        let mut project = match Project::load(root, None) {
+    fn semantic_diagnostics_for_root(
+        &self,
+        root: &Path,
+        loaded: Result<Project, memobits_project::Error>,
+    ) -> BTreeMap<String, Vec<Value>> {
+        let mut project = match loaded {
             Ok(project) => project,
             Err(error) if root.join("project.toml").is_file() => {
                 return project_diagnostic(root, CliError::project(error));
@@ -904,8 +940,16 @@ impl Server {
             else {
                 continue;
             };
-            let parsed = memobits_syntax::parse(SourceId(0), &document.text);
-            let tokens = memobits_syntax::lex(SourceId(0), &document.text).tokens;
+            let transient;
+            let (parsed, tokens) = if self.open_documents.contains_key(uri) {
+                (document.parsed(), document.tokens())
+            } else {
+                transient = (
+                    memobits_syntax::parse(SourceId(0), &document.text),
+                    memobits_syntax::lex(SourceId(0), &document.text),
+                );
+                (&transient.0, transient.1.tokens.as_slice())
+            };
             for item in &parsed.module.items {
                 if canceled.is_some_and(|canceled| canceled.load(Ordering::Relaxed)) {
                     return None;
@@ -1023,7 +1067,7 @@ impl Server {
         let Some(offset) = position_offset(&document.text, position) else {
             return Value::Null;
         };
-        let parsed = memobits_syntax::parse(SourceId(0), &document.text);
+        let parsed = document.parsed();
         if let Some((_, declaration)) = parsed
             .loop_labels
             .iter()
@@ -1034,10 +1078,11 @@ impl Server {
                 |span| json!({ "uri": self.client_uri(uri), "range": range_json(&document.text, span) }),
             );
         }
-        let token = memobits_syntax::lex(SourceId(0), &document.text)
-            .tokens
-            .into_iter()
-            .find(|token| token.span.start <= offset && offset <= token.span.end);
+        let token = document
+            .tokens()
+            .iter()
+            .find(|token| token.span.start <= offset && offset <= token.span.end)
+            .cloned();
         let Some(token) = token else {
             return Value::Null;
         };
@@ -1046,7 +1091,7 @@ impl Server {
         };
         if let Some(local) = self
             .local_symbols(document)
-            .into_iter()
+            .iter()
             .filter(|local| {
                 local.name == name
                     && ((local.scope_start <= offset
@@ -1082,12 +1127,9 @@ impl Server {
                 )
         });
         let imports = ImportScope::new(self, workspace_root, module.as_deref());
-        let qualified_target = qualified_path_at(
-            &memobits_syntax::lex(SourceId(0), &document.text).tokens,
-            token.span,
-        )
-        .filter(|path| path.len() > 1 && path.last() == Some(&name))
-        .and_then(|path| imports.qualified_import_target(&parsed.module, &path));
+        let qualified_target = qualified_path_at(document.tokens(), token.span)
+            .filter(|path| path.len() > 1 && path.last() == Some(&name))
+            .and_then(|path| imports.qualified_import_target(&parsed.module, &path));
         let target_module = if declaration {
             module.clone()
         } else {
@@ -1163,7 +1205,7 @@ impl Server {
         let imported = uri
             .and_then(|uri| self.documents.get(uri).map(|document| (uri, document)))
             .map(|(uri, document)| {
-                let parsed = memobits_syntax::parse(SourceId(0), &document.text);
+                let parsed = document.parsed();
                 let workspace_root =
                     uri_to_path(uri).and_then(|path| self.workspace_for_file(&path));
                 let current = uri_to_path(uri).and_then(|path| self.module_name(&path));
@@ -1172,13 +1214,13 @@ impl Server {
                     .into_iter()
                     .collect::<std::collections::BTreeSet<_>>();
                 let mut aliases = BTreeMap::<(String, String), BTreeSet<String>>::new();
-                for item in parsed.module.items {
+                for item in &parsed.module.items {
                     if canceled.load(Ordering::Relaxed) {
                         return (names, aliases);
                     }
                     let ItemKind::Use {
                         path, alias, group, ..
-                    } = item.kind
+                    } = &item.kind
                     else {
                         continue;
                     };
@@ -1187,21 +1229,21 @@ impl Server {
                             let mut target = path.clone();
                             target.push(member.name.clone());
                             if let Some(key) = imports.import_target(&target) {
-                                aliases
-                                    .entry(key)
-                                    .or_default()
-                                    .insert(member.alias.unwrap_or(member.name));
+                                aliases.entry(key).or_default().insert(
+                                    member.alias.clone().unwrap_or_else(|| member.name.clone()),
+                                );
                             }
                         }
                     } else if path.len() > 1 {
-                        if let Some(key) = imports.import_target(&path) {
-                            aliases
-                                .entry(key)
-                                .or_default()
-                                .insert(alias.unwrap_or_else(|| path.last().unwrap().clone()));
+                        if let Some(key) = imports.import_target(path) {
+                            aliases.entry(key).or_default().insert(
+                                alias
+                                    .clone()
+                                    .unwrap_or_else(|| path.last().unwrap().clone()),
+                            );
                         }
                     } else if !path.is_empty() {
-                        let namespace = imports.qualify(&path);
+                        let namespace = imports.qualify(path);
                         if let Some(packages) = imports
                             .compilation
                             .as_ref()
@@ -1325,36 +1367,39 @@ impl Server {
         items
     }
 
-    fn local_symbols(&self, document: &Document) -> Vec<LocalSymbol> {
-        self.local_index(document).declarations
+    fn local_symbols<'a>(&self, document: &'a Document) -> &'a [LocalSymbol] {
+        &self.local_index(document).declarations
     }
 
-    fn local_index(&self, document: &Document) -> LocalIndex {
-        let parsed = memobits_syntax::parse(SourceId(0), &document.text);
-        let tokens = memobits_syntax::lex(SourceId(0), &document.text).tokens;
-        let mut locals = LocalIndex::default();
-        for item in &parsed.module.items {
-            let ItemKind::Function {
-                parameters, body, ..
-            } = &item.kind
-            else {
-                continue;
-            };
-            for parameter in parameters {
-                if let Some(span) = declaration_span(&tokens, &parameter.name, parameter.span) {
-                    locals.restricted.insert(span.start);
-                    locals.push(LocalSymbol {
-                        name: parameter.name.clone(),
-                        span,
-                        visible_from: body.span.start,
-                        scope_start: body.span.start,
-                        scope_end: body.span.end,
-                    });
+    fn local_index<'a>(&self, document: &'a Document) -> &'a LocalIndex {
+        document.locals.get_or_init(|| {
+            let parsed = document.parsed();
+            let tokens = document.tokens();
+            let mut locals = LocalIndex::default();
+            for item in &parsed.module.items {
+                let ItemKind::Function {
+                    parameters, body, ..
+                } = &item.kind
+                else {
+                    continue;
+                };
+                for parameter in parameters {
+                    if let Some(span) = declaration_span(tokens, &parameter.name, parameter.span) {
+                        locals.restricted.insert(span.start);
+                        locals.push(LocalSymbol {
+                            name: parameter.name.clone(),
+                            span,
+                            visible_from: body.span.start,
+                            scope_start: body.span.start,
+                            scope_end: body.span.end,
+                        });
+                    }
                 }
+                collect_block_locals(body, tokens, &mut locals);
             }
-            collect_block_locals(body, &tokens, &mut locals);
-        }
-        locals
+            locals.normalize_uses(&document.text);
+            locals
+        })
     }
 
     fn inventory(&self, root: &Path) -> BTreeMap<PathBuf, Vec<String>> {
@@ -2064,6 +2109,134 @@ fn identifier(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_open_revisions_match_fresh_checks_after_external_changes() {
+        let dir = std::env::temp_dir().join(format!("mb-lsp-revisions-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mut folders = vec![];
+        let mut overlays = vec![];
+        for (name, source) in [
+            (
+                "one",
+                r#"fn main() -> i32 { let data := embed_text("data.txt"); data.len() as i32 }"#,
+            ),
+            ("two", "use helper::answer; fn main() -> i32 { answer() }"),
+        ] {
+            let root = dir.join(name);
+            fs::create_dir_all(root.join("src")).unwrap();
+            fs::write(
+                root.join("project.toml"),
+                format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\n"),
+            )
+            .unwrap();
+            let main = root.join("src/main.mb");
+            fs::write(&main, source).unwrap();
+            folders.push(json!({"uri":path_to_uri(&root).unwrap()}));
+            overlays.push(json!({"textDocument":{"uri":path_to_uri(&main).unwrap(),"text":source,"version":1}}));
+        }
+        let data = dir.join("one/data.txt");
+        let helper = dir.join("two/src/helper.mb");
+        let helper_uri = path_to_uri(&helper).unwrap();
+        let good = "pub fn answer() -> i32 { 42 }";
+        fs::write(&data, "hello").unwrap();
+        fs::write(&helper, good).unwrap();
+        let fresh = || {
+            let mut server = Server {
+                roots: BTreeMap::new(),
+                documents: BTreeMap::new(),
+                open_documents: BTreeMap::new(),
+                published: BTreeMap::new(),
+                shutdown: false,
+            };
+            server.initialize(&json!({"workspaceFolders":folders}));
+            for overlay in &overlays {
+                server.did_open(overlay);
+            }
+            server
+        };
+        let mut server = fresh();
+        let publish = |server: &mut Server| {
+            let mut out = vec![];
+            server.publish_all(&mut out).unwrap();
+            out
+        };
+        let baseline = publish(&mut server);
+        assert!(server.documents[&helper_uri].syntax.get().is_none());
+        let original = server.documents[&helper_uri].clone();
+        fs::remove_file(&data).unwrap();
+        let missing = publish(&mut server);
+        assert!(Arc::ptr_eq(&original, &server.documents[&helper_uri]));
+        assert_ne!(missing, baseline);
+        assert_eq!(missing, publish(&mut fresh()));
+        fs::write(&helper, "pub fn answer() -> bool { false }").unwrap();
+        let changed = publish(&mut server);
+        assert_ne!(changed, missing);
+        assert_eq!(changed, publish(&mut fresh()));
+        fs::write(&data, "hello").unwrap();
+        fs::write(&helper, good).unwrap();
+        assert_eq!(baseline, publish(&mut server));
+        fs::write(&helper, "(").unwrap();
+        publish(&mut server);
+        assert!(server.published.contains_key(&helper_uri));
+        fs::remove_file(&helper).unwrap();
+        let removed = publish(&mut server);
+        assert!(!server.documents.contains_key(&helper_uri));
+        assert!(!server.published.contains_key(&helper_uri));
+        let clear = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+            "params":{"uri":helper_uri,"diagnostics":[]}})
+        .to_string();
+        assert!(String::from_utf8(removed).unwrap().contains(&clear));
+        assert_eq!(publish(&mut server), publish(&mut fresh()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn requests_keep_their_revision_through_edits_and_save() {
+        let uri = "file:///revision.mb";
+        let mut server = Server {
+            roots: BTreeMap::new(),
+            documents: BTreeMap::new(),
+            open_documents: BTreeMap::new(),
+            published: BTreeMap::new(),
+            shutdown: false,
+        };
+        server.did_open(&json!({"textDocument":{"uri":uri,"version":1,"text":"("}}));
+        let request = server.clone();
+        let old = &request.documents[uri];
+        assert!(!old.parsed().diagnostics.is_empty());
+        assert!(std::ptr::eq(old.parsed(), server.documents[uri].parsed()));
+        assert!(std::ptr::eq(old.tokens(), server.documents[uri].tokens()));
+        let change = json!({
+            "textDocument":{"uri":uri,"version":2},
+            "contentChanges":[{"text":"abc"},{"text":"","range":{
+                "start":{"line":0,"character":0},"end":{"line":0,"character":3}
+            }}]
+        });
+        assert!(server.did_change(&change));
+        let recovered = server.documents[uri].clone();
+        assert_eq!(recovered.text, "");
+        assert!(std::ptr::eq(
+            server.local_index(&recovered),
+            server.local_index(&recovered)
+        ));
+        assert!(recovered.parsed().diagnostics.is_empty());
+        assert_eq!(
+            recovered.tokens(),
+            memobits_syntax::lex(SourceId(0), "").tokens
+        );
+        assert!(!server.did_change(&change));
+        assert!(Arc::ptr_eq(&recovered, &server.documents[uri]));
+        server.did_save(&json!({"textDocument":{"uri":uri},"text":"("}));
+        let saved = &server.documents[uri];
+        assert_eq!(saved.version, Some(2));
+        assert!(!saved.parsed().diagnostics.is_empty());
+        assert_eq!(saved.tokens(), old.tokens());
+        assert_eq!(old.text, "(");
+        assert_eq!(old.version, Some(1));
+        assert!(recovered.parsed().diagnostics.is_empty());
+    }
 
     #[test]
     fn oversized_content_length_is_a_read_error() {

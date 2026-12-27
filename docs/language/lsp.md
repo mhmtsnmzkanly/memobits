@@ -24,6 +24,22 @@ Definition, completion, formatting, references, rename and semantic tokens run
 asynchronously and respond with JSON-RPC error `-32800` when canceled.
 `shutdown` and `exit` follow the LSP lifecycle.
 
+## Revision lifetime
+
+An in-flight request keeps the document revisions captured at dispatch.
+Each accepted change or save with replacement text creates a fresh revision,
+even if a save keeps the same client version. Requests can share an immutable
+parse, tokens and local symbol index within that revision. An edit to a
+tracked file without a preceding open also establishes an in-memory overlay
+until close.
+
+Before publishing diagnostics the server refreshes the workspace inventory,
+checks closed files by content and clears removed files. Open buffers take
+precedence. The server rebuilds project analysis for each publication,
+including dependency and resource checks. A disk change alone does not
+trigger a publication. There is no background file watcher or atomic
+filesystem snapshot across roots.
+
 ## Features
 
 - Syntax errors and parser warnings are published for every tracked document.
