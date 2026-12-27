@@ -91,3 +91,11 @@ moves to a separate local. The other stays in the list. The function
 restores both positions on normal return without growing the list.
 The [account test](src/algorithms.mb) covers either argument at the tail.
 Ordinary unchecked dynamic loans still conflict under BE005.
+
+## 5. Traversal and reuse
+
+Replace `filter_map` followed by a consuming loop with `stream` when
+the sink can consume outputs immediately. Returning false stops projection.
+`map_into` reuses a caller-owned output List, reserving any shortfall before
+clearing it. The [projection test](src/algorithms.mb) checks early stop
+and unchanged capacity. Callback allocations have their own failure policy.

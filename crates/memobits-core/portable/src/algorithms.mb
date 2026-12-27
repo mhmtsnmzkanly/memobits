@@ -263,3 +263,54 @@ test fn pair_access_checks_indices_before_lending() {
     assert(accounts[2].balance == 8);
     assert(accounts[0].name.starts_with("a"));
 }
+
+// Fuse projection, filtering and early termination. Each output is moved
+// directly to the receiver. No output List is materialized.
+pub fn stream<T, U>(
+    items: borrow List<T>,
+    project: borrow fn(borrow T) -> U?,
+    receive: share fn(U) -> bool,
+) -> bool {
+    loop i in 0..items.len() {
+        match project(items[i].borrow()) {
+            Some(value) => { if !receive(value) { return false; } }
+            None => {}
+        }
+    }
+    true
+}
+
+// Preserve the previous projection if storage for the new one is unavailable.
+pub fn map_into<T, U>(
+    items: borrow List<T>,
+    output: share List<U>,
+    project: borrow fn(borrow T) -> U,
+) -> bool {
+    if items.len() > output.len() && !output.try_reserve(items.len() - output.len()) {
+        return false;
+    }
+    output.clear();
+    loop i in 0..items.len() { output.push(project(items[i].borrow())); }
+    true
+}
+
+fn positive(x: borrow i32) -> i32? {
+    if x.copy() > 0 { Some(x.copy()) } else { None }
+}
+
+test fn stream_stops_and_projection_reuses_storage() {
+    let items: List<i32> = [0, 1, 2, 3];
+    var total := 0i32;
+    let done := stream(items.borrow(), positive, fn(x: i32) -> bool {
+        total += x;
+        x < 2
+    });
+    assert(!done);
+    assert(total == 3);
+    var output: List<i32> = [8, 7, 6, 5, 4];
+    let capacity := output.capacity();
+    assert(map_into(items.borrow(), output.share(), fn(x: borrow i32) => x.copy() + 1));
+    assert(output.len() == 4);
+    assert(output[3] == 4);
+    assert(output.capacity() == capacity);
+}
