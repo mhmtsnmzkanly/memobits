@@ -10,7 +10,7 @@ enum Rule {
     HoistInvariant,
     Collections,
     Buffers,
-    InlineComparison,
+    InlineOperation,
     FixedIndex,
     ReturnCopy,
 }
@@ -24,8 +24,8 @@ impl Rule {
             ReuseScalar => Some(HoistInvariant),
             HoistInvariant => Some(Collections),
             Collections => Some(Buffers),
-            Buffers => Some(InlineComparison),
-            InlineComparison => Some(FixedIndex),
+            Buffers => Some(InlineOperation),
+            InlineOperation => Some(FixedIndex),
             FixedIndex => Some(ReturnCopy),
             ReturnCopy => None,
         }
@@ -44,7 +44,7 @@ impl Rule {
                 !p.functions.iter().any(memobits_ir::is_host_import)
                     && !select_scalar(p, false, true).is_empty()
             }
-            InlineComparison => has_inline_candidate(p),
+            InlineOperation => inline::automatic_candidate(p),
             FixedIndex => has_fixed_index(p),
             ReturnCopy => has_return_copy(p),
         }
@@ -58,7 +58,7 @@ impl Rule {
             Buffers => buffers::apply,
             Fold => constants,
             Prune => dead_code,
-            InlineComparison => inline_comparisons,
+            InlineOperation => inline::automatic_inline,
             FixedIndex => fixed_indices,
             ReturnCopy => return_copies,
         }
@@ -195,7 +195,7 @@ mod tests {
         ("fn main() -> i32 { if true { 42 } else { 0 } }", Prune),
         ("fn main() -> i32 { let a := [20,22]; a[0] + a[1] }", FixedIndex),
         ("fn main() -> i32 { var answer := 6; answer *= 7; answer }", ReturnCopy),
-        ("fn main() -> i32 { var n := 0; loop i in 0..100 { if below(i,42) { n += 1; } } n } fn below(x:i32,y:i32) -> bool { x < y }", InlineComparison),
+        ("fn main() -> i32 { var n := 0; loop i in 0..100 { if below(i,42) { n += 1; } } n } fn below(x:i32,y:i32) -> bool { x < y }", InlineOperation),
     ] {
         let p = lower(source);
         let chosen = plan(&p, usize::MAX).unwrap();

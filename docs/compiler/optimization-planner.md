@@ -63,7 +63,7 @@ evidence before rewrites and Wasm bodies after rewrites.
 | HoistInvariant | Same input proof in a bounded cycle search | Mutable parameter |
 | Collections | Adjacent length or capacity queries on the same List | Intervening update |
 | Buffers | [Repeated byte length or scan](optimizer-data.md) on the same owners | Different needle |
-| Inline comparison | Direct call in a loop to a single supported comparison on two owned i32 parameters | Host import, indirect call or extra side effect |
+| InlineOperation | Direct loop call to one comparison or saturating operation on two owned i32 or u32 parameters of the same type, up to 32 sites per program | Host import, indirect call or extra side effect |
 | Fixed index | Locally proven in-range constant on a fixed array, with independent verifier check | Dynamic index or mutable List length |
 | Return copy | Last scalar local copy used exactly once by the adjacent return | An owner, another use or intervening cleanup |
 

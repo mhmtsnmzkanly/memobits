@@ -5,7 +5,7 @@ use memobits_ir::{
     TerminatorKind, Type, UseMode,
 };
 
-fn comparison(f: &Function) -> Option<BinaryOp> {
+fn operation(f: &Function, automatic: bool) -> Option<BinaryOp> {
     if memobits_ir::is_host_import(f) {
         return None;
     }
@@ -15,12 +15,14 @@ fn comparison(f: &Function) -> Option<BinaryOp> {
     let [x, y] = f.parameter_locals.as_slice() else {
         return None;
     };
-    if f.signature.parameters.len() != 2
+    let ty = &f.signature.parameters.first()?.ty;
+    if !(matches!(ty, Type::Primitive(Primitive::I32))
+        || automatic && matches!(ty, Type::Primitive(Primitive::U32)))
+        || f.signature.parameters.len() != 2
         || f.signature
             .parameters
             .iter()
-            .any(|p| p.access != Access::Owned || p.ty != Type::Primitive(Primitive::I32))
-        || *f.signature.result != Type::Primitive(Primitive::Bool)
+            .any(|p| p.access != Access::Owned || &p.ty != ty)
     {
         return None;
     }
@@ -44,11 +46,15 @@ fn comparison(f: &Function) -> Option<BinaryOp> {
         return None;
     }
     use BinaryOp::*;
-    matches!(
-        op,
+    match op {
         Less | LessEqual | Greater | GreaterEqual | Equal | NotEqual
-    )
-    .then_some(op)
+            if *f.signature.result == Type::Primitive(Primitive::Bool) =>
+        {
+            Some(op)
+        }
+        Saturating(_) if automatic && f.signature.result.as_ref() == ty => Some(op),
+        _ => None,
+    }
 }
 
 // A return path to this block is a static hint of repeated execution.
@@ -86,7 +92,7 @@ struct Site {
     replacement: Inst,
 }
 
-fn candidates(program: &Program, limit: usize) -> Vec<Site> {
+fn candidates(program: &Program, limit: usize, automatic: bool) -> Vec<Site> {
     let mut sites = Vec::new();
     for (function, f) in program.functions.iter().enumerate() {
         for (block, b) in f.blocks.iter().enumerate() {
@@ -101,7 +107,11 @@ fn candidates(program: &Program, limit: usize) -> Vec<Site> {
                 let [left, right] = arguments.as_slice() else {
                     continue;
                 };
-                let Some(op) = program.functions.get(id.0 as usize).and_then(comparison) else {
+                let Some(op) = program
+                    .functions
+                    .get(id.0 as usize)
+                    .and_then(|f| operation(f, automatic))
+                else {
                     continue;
                 };
                 if !repeated && !in_loop(f, block) {
@@ -130,14 +140,42 @@ fn candidates(program: &Program, limit: usize) -> Vec<Site> {
 
 /// Test applicability without cloning or mutating the input.
 pub fn has_inline_candidate(program: &Program) -> bool {
-    !candidates(program, 1).is_empty()
+    !candidates(program, 1, false).is_empty()
 }
 
 /// Replace at most 32 calls with one comparison each. Requires verified IR.
 /// No new locals, stack frame, source spans or transitive calls are introduced.
 pub fn inline_comparisons(program: &mut Program) {
-    for site in candidates(program, 32) {
+    inline(program, false)
+}
+
+pub(super) fn automatic_candidate(program: &Program) -> bool {
+    !candidates(program, 1, true).is_empty()
+}
+
+pub(super) fn automatic_inline(program: &mut Program) {
+    inline(program, true)
+}
+
+fn inline(program: &mut Program, automatic: bool) {
+    for site in candidates(program, 32, automatic) {
         program.functions[site.function].blocks[site.block].instructions[site.instruction].kind =
             site.replacement;
+    }
+}
+
+#[test]
+fn automatic_inlining_preserves_the_manual_subset() {
+    for (op, accepted) in [
+        ("x.saturating_mul(y)", true),
+        ("x / y", false),
+        ("x + y", false),
+    ] {
+        let mut program = super::repeated::lower(&format!("fn main() -> u32 {{ var n := 0u32; loop i in 0..4u32 {{ n = calc(n,i); }} n }} fn calc(x:u32,y:u32) -> u32 {{ {op} }}"));
+        assert!(!has_inline_candidate(&program));
+        assert_eq!(automatic_candidate(&program), accepted);
+        automatic_inline(&mut program);
+        super::verify(&program).unwrap();
+        assert!(!automatic_candidate(&program));
     }
 }
