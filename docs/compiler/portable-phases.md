@@ -2,7 +2,7 @@
 
 The async and incremental work from `481f17f6` passed 2,843 workspace tests and the
 separate extended fixed-memory test. The [guide](../../examples/guide/README.md)
-passed 420 tests and returned Ok(42) from source, both Core engines and
+passed 421 tests and returned Ok(42) from source, both Core engines and
 the Component. The [timer session](../../benchmarks/async-session/README.md)
 returned 42 in Chromium on both the page and a Worker with 18 total pages
 and one fixed heap page. The [Unicode client](../../benchmarks/unicode-client/src/main.mb)

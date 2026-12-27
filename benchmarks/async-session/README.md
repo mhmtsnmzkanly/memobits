@@ -17,3 +17,8 @@ is host policy. The adapter reports 1 on yield and 2 while waiting. This adapter
 
 The [standalone case](../async-task/src/main.mb) exercises two requests,
 cancellation and owned results on one fixed heap page.
+
+Run `node benchmarks/async-session/deadline.cjs target/async.wasm mb`
+with Playwright Chromium installed. The [worker client](../../crates/memobits-runner/web/state-session.md#deadline-for-synchronous-guest-calls)
+finishes the regular session. A temporary variant loops synchronously in
+advance. Separate instances exercise deadline, signal and termination.

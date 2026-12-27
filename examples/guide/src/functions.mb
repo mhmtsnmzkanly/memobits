@@ -721,3 +721,40 @@ test fn resume_loop_without_replaying_work() {
     }
     assert(false);
 }
+
+// A guard consumes one boolean reply per visit. The final request returns
+// its owned reply directly. Stale tickets never select a branch.
+async fn confirm() -> bool using(u32, bool) {
+    loop if await 1u32 { continue; }
+    if await 2u32 { return await 3u32; }
+    false
+}
+
+test fn await_guard_and_return() {
+    var job := confirm();
+    match job.poll(None) {
+        confirmStep::Pending(id, key) => { assert(id == 1); assert(key == 1); }
+        _ => assert(false),
+    }
+    match job.poll(Some((1, true))) {
+        confirmStep::Pending(id, key) => { assert(id == 2); assert(key == 1); }
+        _ => assert(false),
+    }
+    match job.poll(Some((1, false))) {
+        confirmStep::Waiting(id) => assert(id == 2),
+        _ => assert(false),
+    }
+    match job.poll(Some((2, false))) {
+        confirmStep::Pending(id, key) => { assert(id == 3); assert(key == 2); }
+        _ => assert(false),
+    }
+    match job.poll(Some((3, true))) {
+        confirmStep::Pending(id, key) => { assert(id == 4); assert(key == 3); }
+        _ => assert(false),
+    }
+    match job.poll(Some((4, true))) {
+        confirmStep::Ready(value) => assert(value),
+        _ => assert(false),
+    }
+    job.cancel();
+}

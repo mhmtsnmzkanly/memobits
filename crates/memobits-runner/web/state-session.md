@@ -247,3 +247,17 @@ the same counters. Across 7,168 fixed-array calls per context the adapter
 reserved the projection buffer once. The variable preview constructs a
 temporary list per call. Timing ranges overlap and these measurements do
 not imply a guaranteed frame rate or a reduction in peak memory.
+
+## Deadline for synchronous guest calls
+
+Use [openWorkerSession](worker-session.mjs) with trusted bytes and
+`{dispose: "dispose", timeoutMs: 5000, signal}`. Serve
+[state-worker.mjs](state-worker.mjs) and [list-session.mjs](list-session.mjs)
+beside the client module. Await each start, scalar query, update, stats or
+close before issuing another call. Concurrent requests reject as busy.
+The deadline covers startup and each call separately. Graceful close invokes
+the disposer. An AbortSignal, synchronous terminate(), timeout or guest
+failure destroys the instance, including pending state, without running
+guest cleanup. Start a fresh session to recover. Timer delivery depends
+on the calling event loop. A deadline cannot suspend a synchronous frame
+for later resumption. Keep the isolated entry runner for untrusted bytes.

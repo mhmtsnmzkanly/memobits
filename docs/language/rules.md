@@ -1009,6 +1009,12 @@ Recursive inline task layouts and loans across turns remain invalid.
 
 ### Cooperative control flow
 
+A direct host request can also suspend in `if await request { ... }`,
+`loop if await request { ... }` and `return await request;`. Guards require
+a bool reply. Return transfers the reply to the declared result. Each loop
+visit issues a fresh ticket. A missing or stale reply leaves the same guard
+or return pending. These forms use the structured step protocol below.
+
 A task can suspend at a binding inside an `if` or `else` block, a `loop`,
 `loop if`, or an ascending u32 range loop (`..` or `..=`). Bounds are
 evaluated once. Use explicit named types for ordinary locals such as

@@ -15,7 +15,10 @@ pub(super) fn needed(tokens: &[Token]) -> bool {
                 depth -= 1;
             }
             TokenKind::Word(w)
-                if w == "loop" || (depth == 0 && matches!(w.as_str(), "var" | "return")) =>
+                if w == "if"
+                    && matches!(tokens.get(i+1).map(|t| &t.kind),Some(TokenKind::Word(w)) if w=="await")
+                    || w == "loop"
+                    || (depth == 0 && matches!(w.as_str(), "var" | "return")) =>
             {
                 return true
             }
@@ -159,6 +162,40 @@ impl Parser {
         Ok(ctor)
     }
 
+    // Keep the reply in a transient stage. Neither branch (nor a loop
+    // back edge) carries it past the consuming test or return.
+    fn flow_operand(
+        &mut self,
+        f: &mut Flow,
+        scope: &[Slot],
+        issue: usize,
+        guard: bool,
+    ) -> PResult<usize> {
+        let waiting = self.eat("await");
+        let expr = if guard {
+            self.before_block()?
+        } else {
+            self.task_expression()?
+        };
+        f.value(issue, expr);
+        if !waiting {
+            return Ok(issue);
+        }
+        f.waits += 1;
+        if f.waits > 32 {
+            return self.fail("at most 32 await points per async function");
+        }
+        let resume = f.stage(scope);
+        let consume = f.stage(scope);
+        f.stages[consume].scope.push(Slot {
+            name: "__taskValue".into(),
+            ty: f.reply.clone(),
+            mutable: false,
+        });
+        f.wait(issue, resume, consume, "__taskValue", None);
+        Ok(consume)
+    }
+
     // A block ends with an open edge unless its last statement terminated.
     fn flow_block(
         &mut self,
@@ -176,8 +213,7 @@ impl Parser {
                 return self.fail("task control flow exceeds 128 stages");
             }
             if self.eat("if") {
-                let expr = self.before_block()?;
-                f.value(at, expr);
+                let test = self.flow_operand(f, &scope, at, true)?;
                 let yes = f.stage(&scope);
                 let join = f.stage(&scope);
                 self.expect("{")?;
@@ -198,7 +234,7 @@ impl Parser {
                 } else {
                     join
                 };
-                f.stages[at].code = format!(
+                f.stages[test].code = format!(
                     "if __taskValue {{ {} }} else {{ {} }}",
                     f.jump(yes),
                     f.jump(no)
@@ -273,16 +309,15 @@ impl Parser {
                     continue;
                 }
                 let guard = if self.eat("if") {
-                    Some(self.before_block()?)
+                    Some(self.flow_operand(f, &scope, at, true)?)
                 } else {
                     None
                 };
                 self.expect("{")?;
                 let body = f.stage(&scope);
                 let exit = f.stage(&scope);
-                if let Some(expr) = guard {
-                    f.value(at, expr);
-                    f.stages[at].code = format!(
+                if let Some(test) = guard {
+                    f.stages[test].code = format!(
                         "if __taskValue {{ {} }} else {{ {} }}",
                         f.jump(body),
                         f.jump(exit)
@@ -363,6 +398,14 @@ impl Parser {
                     at = next;
                 }
             } else {
+                if self.at("return") && self.next_at("await") {
+                    self.advance();
+                    let result = self.flow_operand(f, &scope, at, false)?;
+                    self.expect(";")?;
+                    self.expect("}")?;
+                    f.stages[result].code = format!("return {}::Ready(__taskValue);", f.step);
+                    return Ok(None);
+                }
                 let early = self.eat("return");
                 let mut extra = vec![];
                 let (stmt, tail) = if early {

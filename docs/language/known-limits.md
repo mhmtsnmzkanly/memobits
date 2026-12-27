@@ -166,5 +166,5 @@ work around a reported gap.
 `async fn` bodies with default u32 pairs or [typed requests and children](rules.md#typed-requests-and-child-tasks) via `using(Query, Reply)` and `let n: u32 = await task child(2);`. Use `poll(None)`,
 `poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
 the next turn. [Structured tasks](rules.md#cooperative-control-flow)
-can await inside conditions and loops. Resume `Yielded` with `poll(None)`.
+support `if await request`, `loop if await request` (boolean replies) and `return await request;`. Resume `Yielded` with `poll(None)`.
 See [fetch_count and batch_sum](../../examples/guide/src/functions.mb).
