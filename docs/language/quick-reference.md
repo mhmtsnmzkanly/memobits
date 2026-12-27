@@ -186,3 +186,10 @@ skips type checking test bodies and excludes them from the artifact. Supply
 Components require a Wasmtime-enabled CLI. See the [CLI reference](../../crates/memobits-cli/README.md)
 for options and the [guide commands](../../examples/guide/README.md) for a
 source/core/Component example.
+
+## Asynchronous tasks
+
+[Owned tasks](rules.md#owned-asynchronous-tasks) support private linear
+`async fn` bodies with u32 request/reply pairs. Use `poll(None)`,
+`poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
+the next turn. See [fetch_count](../../examples/guide/src/functions.mb).

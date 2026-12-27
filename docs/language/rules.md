@@ -964,3 +964,33 @@ constructs, how ownership, evaluation order and cleanup work, whether it
 allocates in the guest or host, and what ABI, diagnostic, test and
 performance cost it adds. An idea may be rejected, postponed, written as a
 library function or reduced to syntax sugar. See the [state and effect decisions](../compiler/research.md#state-visibility-and-effects).
+
+## Owned asynchronous tasks
+
+A private top-level `async fn read(id: u32) -> u32 { let n := await id; n }`
+creates a synchronous constructor `read(id)` returning an owned `readTask`.
+It also defines `readStep`. These names must be free in the module. A task
+stores its owned arguments, completed replies and current request. No borrow
+or share parameter, external stack reference or outstanding loan crosses a
+suspension. Ordinary moves, exclusive access and cleanup apply.
+
+* The body has 1 to 32 sequential `let name := await expression;` statements
+  followed by one result expression of the declared type. Requests and
+  replies are u32. Use distinct binding names, at most 64 including parameters,
+  and at most 128 bytes per identifier. The prefix `__task`, self and explicit
+  return are unavailable inside task expressions.
+* `task.poll(None)` starts a task or repeats its outstanding
+  `readStep::Pending(ticket, request)` without recomputing the request.
+  A first poll ignores any supplied reply. Each later exclusive poll with
+  `Some((ticket, reply))` advances one stage only on a matching ticket.
+  Tickets start at one and identify a stage within a single task.
+* Completion transfers `Ready(value)` once. Further polls give `Closed`.
+  Consuming `task.cancel()` or dropping the owner releases the live stage.
+  The caller must track task identity, submit each request once, discard
+  late completions and cancel external work separately when necessary.
+* The host supplies wakeups, permissions and the request protocol. Each
+  poll runs synchronously until suspension or completion. No event loop,
+  thread, automatic timeout, nested await or Promise import is implied.
+
+See the [guide](../../examples/guide/src/functions.mb) and the
+[fixed-memory regression](../../benchmarks/async-task/src/main.mb).

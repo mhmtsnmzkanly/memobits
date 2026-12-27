@@ -1,0 +1,23 @@
+// The caller owns the timer and the session owns the suspended computation.
+async fn delayed(label: string) -> u32 {
+    let count := await label.len();
+    count + label.len()
+}
+
+pub type Session { task: delayedTask }
+
+pub fn start() -> Session {
+    Session { task: delayed("ti".concat("me")) }
+}
+
+// This adapter has one request. Zero starts the task, one delivers its reply.
+pub fn advance(ticket: u32, reply: u32, state: share Session) -> u32 {
+    let input: (u32, u32)? = if ticket == 0 { None } else { Some((ticket, reply)) };
+    match state.task.poll(input) {
+        delayedStep::Pending(id, delay) => if id == 1 { delay } else { 0 }
+        delayedStep::Ready(n) => n,
+        delayedStep::Closed => 0,
+    }
+}
+
+pub fn dispose(state: Session) { let Session { task } := state; task.cancel(); }

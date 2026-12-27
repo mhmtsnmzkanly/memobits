@@ -1,0 +1,49 @@
+//! A poll returns to the host with no retained stack or external loans.
+mod common;
+use common::Fixture;
+
+fn fixture() -> Fixture {
+    let f = Fixture::new("async-task");
+    f.write("project.toml", "[package]\nname='task'\n[host.cli]\nentry='main::main'\nallocator='fixed'\nfixed_heap_pages=1\n");
+    f
+}
+
+#[test]
+fn poll_cancel_and_stale_replies_on_one_page() {
+    let f = fixture();
+    f.write(
+        "src/main.mb",
+        include_str!("../../../benchmarks/async-task/src/main.mb"),
+    );
+    let check = |args: &[&str]| {
+        let run = f.run(args);
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(run.stdout, b"Result: Ok(i32(42))\n");
+    };
+    check(&["run"]);
+    let build = f.run(&["build", "--core", "--output", "task.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    check(&["run", "task.wasm"]);
+    if cfg!(feature = "wasmtime") {
+        check(&["run", "--engine", "wasmtime", "task.wasm"]);
+        let build = f.run(&["build", "--output", "component.wasm"]);
+        assert!(build.status.success(), "{build:?}");
+        check(&["run", "component.wasm"]);
+    }
+}
+
+#[test]
+fn invalid_tasks_do_not_escape_ownership_checks() {
+    let f = fixture();
+    for (source, code) in [
+        ("async fn load(a: borrow string) -> u32 { let x := await 1u32; x } fn main() {}", "SE002"),
+        ("async fn load(a: share List<i32>) -> u32 { let x := await 1u32; x } fn main() {}", "SE002"),
+        ("async fn load() -> u32 { let x := await true; x } fn main() { var t := load(); t.poll(None); }", "TE"),
+        ("async fn load() -> u32 { let x := await 1u32; x } fn main() { var t := load(); t.cancel(); t.poll(None); }","BE001"),
+        ("async fn load() -> u32 { let x := await 1u32; x } fn main() { var t := load(); let b := t.borrow(); t.poll(None); use_task(b); } fn use_task(t: borrow loadTask) {}", "BE005"),
+    ] {
+        f.write("src/main.mb",source);
+        let out=f.run(&["check"]);
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(code),"{source} {out:?}");
+    }
+}

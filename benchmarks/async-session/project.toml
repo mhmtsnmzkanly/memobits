@@ -1,0 +1,12 @@
+[package]
+name = "async-session"
+version = "1.0.0"
+
+[host.cli]
+allocator = "fixed"
+fixed_heap_pages = 1
+
+[exports]
+start = "main::start"
+advance = "main::advance"
+dispose = "main::dispose"

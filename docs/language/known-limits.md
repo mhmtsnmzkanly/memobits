@@ -159,3 +159,10 @@ work around a reported gap.
   records the tested allocation and ownership boundaries. `KeyIdentity` uses
   a `u32` projection. Use `KeyEquality` for pairwise comparison. Neither API
   provides general hashing.
+
+## Asynchronous tasks
+
+[Owned tasks](rules.md#owned-asynchronous-tasks) support private linear
+`async fn` bodies with u32 request/reply pairs. Use `poll(None)`,
+`poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
+the next turn. See [fetch_count](../../examples/guide/src/functions.mb).

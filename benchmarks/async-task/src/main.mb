@@ -1,0 +1,46 @@
+// Only owned arguments can survive a suspension.
+async fn load_price(label: string, id: u32) -> u32 {
+    let base := await id + label.len();
+    let tax := await base + id;
+    base + tax
+}
+
+fn answer() -> u32 {
+    var task := load_price("pi".concat("er"), 2);
+    match task.poll(None) {
+        load_priceStep::Pending(ticket, request) => { assert(ticket == 1); assert(request == 6); }
+        _ => assert(false),
+    }
+    match task.poll(Some((1, 40))) {
+        load_priceStep::Pending(ticket, request) => { assert(ticket == 2); assert(request == 42); }
+        _ => assert(false),
+    }
+    match task.poll(Some((1, 99))) {
+        load_priceStep::Pending(ticket, request) => { assert(ticket == 2); assert(request == 42); }
+        _ => assert(false),
+    }
+    let value := match task.poll(Some((2, 2))) { load_priceStep::Ready(n) => n, _ => 0 };
+    match task.poll(None) { load_priceStep::Closed => {}, _ => assert(false) }
+    value
+}
+
+async fn load_text() -> string {
+    let response := await 1u32;
+    "ok".concat("!")
+}
+
+fn main() -> i32 ! Error {
+    loop i in 0..1024u32 {
+        var task := load_price("pi".concat("er"), i);
+        task.poll(None);
+        task.cancel();
+        assert(answer() == 42);
+    }
+    var text := load_text();
+    text.poll(None);
+    match text.poll(Some((1, 42))) {
+        load_textStep::Ready(s) => assert(s.len() == 3),
+        _ => assert(false),
+    }
+    Ok(42)
+}

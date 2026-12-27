@@ -1,0 +1,18 @@
+# Resuming a task across browser turns
+
+Run from the repository root with Playwright and Chromium available.
+
+```sh
+mb build --lib --core --session --project benchmarks/async-session/project.toml --output target/async.wasm
+node benchmarks/async-session/browser.cjs target/async.wasm
+```
+
+The trusted session keeps an owned label alive between calls. Its single
+request uses ticket one. The test starts the task, tries a stale reply,
+waits on a real timer and delivers 38. The guest adds the label length and
+returns 42, then reports closure. The page and Worker instantiate identical
+bytes, check for growth and close their sessions independently. The timer
+is host policy. This adapter's numeric convention is specific to the example.
+
+The [standalone case](../async-task/src/main.mb) exercises two requests,
+cancellation and owned results on one fixed heap page.

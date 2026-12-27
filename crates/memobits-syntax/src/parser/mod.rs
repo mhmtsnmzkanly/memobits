@@ -5,6 +5,7 @@ mod patterns;
 #[cfg(test)]
 mod snapshots;
 mod stmts;
+mod tasks;
 mod types;
 
 use crate::ast::{Block, Expr, Item, ItemKind, Module, Node, ParseResult, Token, TokenKind};

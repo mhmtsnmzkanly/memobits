@@ -627,3 +627,25 @@ test fn imported_enum_associated_function() {
     let stage := ErrorStage::initial();
     assert(stage == ErrorStage::Queued);
 }
+
+// The caller delivers a reply on a later turn. No host service is implicit.
+async fn fetch_count(id: u32) -> u32 {
+    let count := await id;
+    count + 1
+}
+
+test fn poll_owned_task() {
+    var task := fetch_count(7);
+    match task.poll(None) {
+        fetch_countStep::Pending(ticket, request) => {
+            assert(ticket == 1);
+            assert(request == 7);
+        }
+        _ => assert(false),
+    }
+    match task.poll(Some((1, 41))) {
+        fetch_countStep::Ready(n) => assert(n == 42),
+        _ => assert(false),
+    }
+    task.cancel();
+}

@@ -14,6 +14,9 @@ struct Members {
 impl Parser {
     pub(super) fn item(&mut self) -> PResult<Item> {
         let start = self.current().span.start;
+        if self.at("async") && self.next_at("fn") {
+            return self.task_item(start);
+        }
         let public = self.eat("pub");
         let mut item_span = None;
         let test_start = self.current().span;

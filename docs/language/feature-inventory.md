@@ -215,3 +215,10 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | USE-05 | Shipped | Example output and test summaries are compared with actual CLI results. | [every_example_project_documents_and_matches_its_output](../../crates/memobits-cli/tests/examples_documented.rs) |
 
 See the [Core capability review](core-capability-review.md) for the current data-processing surface and reference comparisons.
+
+## Asynchronous tasks
+
+[Owned tasks](rules.md#owned-asynchronous-tasks) support private linear
+`async fn` bodies with u32 request/reply pairs. Use `poll(None)`,
+`poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
+the next turn. See [fetch_count](../../examples/guide/src/functions.mb).
