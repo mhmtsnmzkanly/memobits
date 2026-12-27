@@ -94,9 +94,9 @@ use separate memories and their existing copy rules.
   primitive or string leaves up to sixteen list levels. Inline enum fields,
   boxes, arbitrary generic collections and borrowed results are outside
   this adapter. The compiler also limits which library signatures may be
-  exported. A single list of flat public rows with primitive and string
-  fields can be the root or a record field. Queue and IntMap remain
-  private implementation types.
+  exported. Public rows can own further records and lists, including
+  labels and nested shipment lots. A list of these rows can be a root
+  or a field. Use the private session build below for Queue and IntMap.
 - The JS boundary accepts i32, u32, f32 and f64 scalars. Numeric lists for
   save, load and projections use u8, u32 or f64. The same private buffer
   rules as [list sessions](list-session.md) apply. There is no raw state
@@ -105,6 +105,35 @@ use separate memories and their existing copy rules.
   allocations inside the guest. `stats()` exposes current Wasm pages,
   calls and copied list bytes read and written. This excludes scalar
   arguments, descriptors, internal storage, UI work and Worker messages.
+
+## Private collection owners
+
+Use `--session` when a trusted library needs a private, persistent data
+structure with no binary package consumers. The [port](../../../benchmarks/port-session/src/main.mb)
+keeps a Queue of owned cargo labels and an IntMap of totals in one
+`Port` record. Each call operates on the same guest allocations.
+
+```js
+const port = await openStateSession(bytes, {dispose: "dispose"});
+try {
+    port.start("start");
+    port.update("enqueue", 3, 42);
+    port.update("unload");
+    if (port.query("total", 3) !== 42) throw Error("Lost cargo");
+    port.step("reset");
+} finally {
+    port.close();
+}
+```
+
+The [session section](../../../docs/language/artifact-header.md#instance-local-owners)
+contains no portable field schema. The SDK validates owner ID, size,
+alignment and access for each call. The guest remains responsible for
+moving and dropping the entire owner. No JS method can read a Queue or
+IntMap backing store. Closing or terminating the instance discards this
+state. For persistence across reloads, provide explicit save/load methods.
+Session owners use the same trusted execution and transfer limits as
+package records. A malformed or hostile module is outside this contract.
 
 ## Row ownership and reusable projections
 
@@ -168,6 +197,32 @@ sed -i 's/allocator = "growable"/allocator = "fixed"\nfixed_heap_pages = 2/' "$t
 target/release/mb build --project "$tmp/fixture/project.toml" --lib --core --strip --output "$tmp/fixed.wasm"
 node benchmarks/record-session.mjs "$tmp/fixed.wasm"
 ```
+
+## Verify private and nested owners
+
+Run after building `target/record.wasm` above. Use separate files for the
+session, package and Component builds.
+
+```sh
+mb=target/release/mb
+port=benchmarks/port-session/project.toml
+rows=benchmarks/row-transfer/project.toml
+"$mb" test --project "$port"
+"$mb" test --project "$rows"
+"$mb" build --lib --core --session --strip --project "$port" --output target/port.wasm
+"$mb" build --lib --core --project "$rows" --output target/rows.wasm
+"$mb" build --lib --project "$rows" --output target/rows-component.wasm
+node crates/memobits-runner/web/port-session-test.mjs target/port.wasm
+node benchmarks/record-session.mjs target/record.wasm target/port.wasm target/rows.wasm
+```
+
+The extended run checks FIFO, accumulated totals, reset with a live queued
+item, a second instance and repeated moves of a nested shipment batch.
+On Chromium 161.0.8219.4 both page and Worker completed 4,096 rounds,
+49,153 port calls and 4,096 nested moves. Each fixed instance stayed at
+19 pages including its two-page heap. The Node check also exhausts the
+heap and verifies that a trapped session cannot be reused. These checks
+are outside the timed counter batches.
 
 ## Reference measurement
 

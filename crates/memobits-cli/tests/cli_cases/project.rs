@@ -1784,16 +1784,17 @@ fn project_inventory_lists_requested_capabilities() {
 #[test]
 fn core_record_with_list_of_owned_rows_crosses_isolated_memories() {
     let f = Fixture::new("memobits-cli");
-    f.write("codec/project.toml", "[package]\nname='codec'\nversion='1'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages=2\n[exports]\nforward='api::forward'\nupdate='api::update'\nRow='api::Row'\nBatch='api::Batch'\n");
+    f.write("codec/project.toml", "[package]\nname='codec'\nversion='1'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages=2\n[exports]\nforward='api::forward'\nupdate='api::update'\nLot='api::Lot'\nRow='api::Row'\nBatch='api::Batch'\n");
     f.write(
         "codec/src/api.mb",
         r#"
-pub type Row { pub count: i32, pub label: string }
+pub type Lot { pub text: string }
+pub type Row { pub count: i32, pub label: string, pub lots: List<Lot> }
 pub type Batch { pub rows: List<Row> }
 pub fn forward(rows: List<Row>) -> List<Row> { rows }
 pub fn update(input: Batch) -> Batch {
     var b := input;
-    b.rows.push(Row { count: 2, label: "port".concat(" B") });
+    b.rows.push(Row { count: 2, label: "port".concat(" B"), lots: [] });
     b
 }
 "#,
@@ -1808,15 +1809,16 @@ pub fn update(input: Batch) -> Batch {
         "codec.wasm",
     ]);
     assert!(build.status.success(), "{build:?}");
-    f.write("project.toml", "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\nfixed_heap_pages=2\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::forward','api::update','api::Batch','api::Row']\n");
+    f.write("project.toml", "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\nfixed_heap_pages=2\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::forward','api::update','api::Batch','api::Row','api::Lot']\n");
     f.write("src/main.mb", r#"
-use codec::{Row, Batch, update, forward};
+use codec::{Lot, Row, Batch, update, forward};
 fn run() -> i32 {
     loop i in 0u32..4096 {
-        let row := Row { count: 40, label: "港".concat(" A") };
+        let row := Row { count: 40, label: "港".concat(" A"), lots: [Lot { text: "cargo".concat(" C") }] };
         let rows: List<Row> = [row];
         let b := update(Batch { rows: forward(rows) });
         if b.rows.len() != 2 || !b.rows[0].label.starts_with("港 A") || !b.rows[1].label.starts_with("port B") { return 0; }
+        if !b.rows[0].lots[0].text.starts_with("cargo C") || b.rows[1].lots.len() != 0 { return 2; }
         if b.rows[0].count + b.rows[1].count != 42 { return 1; }
     }
     42

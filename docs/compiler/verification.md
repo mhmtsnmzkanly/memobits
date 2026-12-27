@@ -43,7 +43,10 @@ Compare fixed-array projections with equal-length list queries under both
 allocator policies. Check one projection allocation for repeated calls.
 For owned row lists run `cargo test --locked -p memobits-cli --test cli core_record_with_list`
 and `cargo test --locked -p memobits-cli --test structs_cli core_row_lists`.
-Keep the Component list restrictions independent of Core package support.
+Run `cargo test --locked -p memobits-cli --test cli nested_owned_row_lists`
+for Wasmtime post-return cleanup and independent WIT parsing. Check private
+owners with `cargo test --locked -p memobits-cli --test structs_cli opaque_session`
+and the [extended browser fixture](../../crates/memobits-runner/web/state-session.md#verify-private-and-nested-owners).
 
 For the generated Web platform, run the [Chromium verification](../../crates/memobits-runner/web/platform/README.md#chromium-verification) including the notebook, integration probe, stream, GPU and hardware guests. Record which devices and adapters were simulated. Use the [hardware checklist](../../crates/memobits-runner/web/platform/hardware/README.md) for physical validation. For earlier persistent browser applications, run the [loopback checks](browser-applications.md#reproduce-on-loopback) in addition to the isolated Worker checks.
 

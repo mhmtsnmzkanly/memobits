@@ -312,7 +312,7 @@ test fn queue_refill_visits_fifo_order() {
     assert(queue.len() == 2);
 }
 
-// A Core package record can own a list of flat public rows with scalar
+// A Core package record can own a list of public rows with scalar
 // and String fields. See benchmarks/record-session/project.toml for a
 // --lib --core example. Keep Queue and IntMap private to the guest.
 pub type CargoRow { pub label: string, pub units: u32 }
@@ -324,4 +324,17 @@ test fn owned_manifest_rows() {
     assert(manifest.rows.len() == 1);
     assert(manifest.rows[0].label.starts_with("Port A"));
     assert(manifest.rows[0].units == 42);
+}
+
+// See benchmarks/port-session (--lib --core --session) for private
+// collection owners and benchmarks/row-transfer (--lib or --lib --core)
+// for portable public record lists with nested storage.
+pub type CargoBatch { pub manifests: List<Manifest> }
+
+test fn nested_manifest_ownership() {
+    let row := CargoRow { label: "Dock".concat(" B"), units: 42 };
+    let m := Manifest { rows: [row] };
+    let batch := CargoBatch { manifests: [m] };
+    assert(batch.manifests[0].rows[0].units == 42);
+    assert(batch.manifests[0].rows[0].label.starts_with("Dock B"));
 }

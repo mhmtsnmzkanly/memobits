@@ -125,7 +125,23 @@ stubs only when the root requested that service. Older libraries without headers
 remain usable for host-independent code. See the
 [runner tests](../../crates/memobits-runner/tests/standalone.rs).
 
+## Instance-local owners
+
+`mb build --lib --core --session` emits a trusted Core library with
+`memobits.session.interface` v1 in place of `memobits.package.interface`.
+It requires an import-free module. The UTF-8 JSON section lists aliases
+and signatures. A record owner carries a module-local numeric type ID,
+its inline byte size and alignment. No field paths or collection storage
+are published. Owner IDs are meaningful only in the compiled module.
+The adapter may never reuse an owner in another instance, even if the
+module bytes match. The [session contract](../../crates/memobits-runner/web/state-session.md)
+describes access modes, disposal and transfer limits.
+
 ## Generated WIT
+
+For lists of public records, the generated WIT shares record declarations
+in `row-types`. Each exported type interface and the world use those
+declarations so nested field names resolve when the file is parsed alone.
 
 Building a Component writes a sibling `.wit` containing the decoded world
 and the interface packages it references. The runner reads the executable.

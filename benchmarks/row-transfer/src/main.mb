@@ -1,0 +1,19 @@
+pub type Lot { pub label: string, pub units: u32 }
+pub type Cargo { pub dock: u8, pub price: f64, pub lots: List<Lot>, pub tags: List<string> }
+pub type Batch { pub rows: List<Cargo> }
+
+pub fn forward(rows: List<Cargo>) -> List<Cargo> { rows }
+pub fn batch(b: Batch) -> Batch { b }
+pub fn sample() -> Batch {
+    let lot := Lot { label: "湾".concat(" A"), units: 42 };
+    let cargo := Cargo { dock: 7, price: 2.5, lots: [lot], tags: ["one", "two"] };
+    Batch { rows: [cargo] }
+}
+pub fn count(b: Batch) -> u32 { b.rows[0].lots[0].units }
+pub fn dispose(b: Batch) {}
+
+test fn nested_cargo() {
+    let b := batch(sample());
+    assert(b.rows[0].tags[1].starts_with("two"));
+    assert(count(b) == 42);
+}

@@ -97,6 +97,12 @@ Default outputs live under `target/<host>/`. The application uses
 Use `--core` for `<name>.wasm` or `--lib --core` for a binary package
 dependency at `<name>.lib.wasm`. Both Core modes include JSON.
 `--host core` selects the freestanding profile independently of the format.
+For an import-free library with private collection owners, use
+`mb build --lib --core --session --project benchmarks/port-session/project.toml --output target/port.wasm`.
+This emits an [instance-local session](../memobits-runner/web/state-session.md#private-collection-owners)
+instead of a linkable package. Choose a separate output path when keeping
+both forms. The flag only applies to Core library builds.
+
 Test builds always emit Core. The `--tests` flag takes no format option.
 
 The implemented subset includes primitives, fixed arrays, structs, enums, internal calls, and internal

@@ -10,6 +10,7 @@ mod package_bridge;
 mod package_values;
 mod packages;
 mod record_adapter;
+mod rows;
 mod string_adapter;
 mod variant_adapter;
 use memobits_diagnostics::Span;
@@ -229,7 +230,7 @@ fn component_value_type(
         return Ok(ComponentValType::Type(component_type));
     }
     if let Type::List(element) = ty {
-        let element = if matches!(element.as_ref(), Type::List(_)) {
+        let element = if matches!(element.as_ref(), Type::List(_) | Type::Struct(_)) {
             component_value_type(element, component, program, resolution, records)?
         } else {
             ComponentValType::Primitive(
@@ -396,9 +397,13 @@ pub fn encode(
                     spans: vec![span, local.span],
                 });
             }
-            if matches!(param.ty, Type::List(_)) && !list_adapter::supports_list(&param.ty) {
+            if matches!(param.ty, Type::List(_))
+                && !list_adapter::supports_list(&param.ty)
+                && !memobits_wasm::abi::row_list(program, &param.ty)
+            {
                 return Err(at(
-                    "Component lists currently support primitive or String elements only".into(),
+                    "Component lists require supported primitive, String or public record elements"
+                        .into(),
                     local.span,
                 ));
             }
@@ -513,9 +518,11 @@ pub fn encode(
             }
             if matches!(function.signature.result.as_ref(), Type::List(_))
                 && !list_adapter::supports_list(&function.signature.result)
+                && !memobits_wasm::abi::row_list(program, &function.signature.result)
             {
                 return Err(at(
-                    "Component lists currently support primitive or String elements only".into(),
+                    "Component lists require supported primitive, String or public record elements"
+                        .into(),
                     function.span,
                 ));
             }
@@ -683,7 +690,8 @@ pub fn encode(
         let source_function = &program.functions[exports[alias].0 as usize];
         let plan = ExportPlan::new(&source_function.signature);
         let has_string_boundary = plan.string;
-        let has_record_boundary = plan.record_or_array;
+        let rows = rows::required(source_function, program);
+        let has_record_boundary = plan.record_or_array || rows;
         let has_list_boundary = plan.list;
         let has_variant_boundary =
             plan.has_variant(|ty| variant_adapter::is_nominal_enum(ty, program, resolution));
@@ -803,9 +811,12 @@ pub fn encode(
                 shared: false,
                 page_size_log2: None,
             };
-            let adapter =
+            let adapter = if rows {
+                rows::encode(source_function, program, resolution)
+            } else {
                 record_adapter::encode(source_function, program, resolution, adapter_memory)
-                    .map_err(|message| at(message, source_function.span))?;
+            }
+            .map_err(|message| at(message, source_function.span))?;
             let shim = component.core_module_raw(None, &adapter.bytes);
             let shim_instance =
                 component.core_instantiate(None, shim, [("inner", ModuleArg::Instance(imports))]);
@@ -832,7 +843,7 @@ pub fn encode(
                 );
                 options.push(wasm_encoder::CanonicalOption::PostReturn(post_return));
             }
-            let result = if matches!(result, Type::Struct(_) | Type::Array { .. }) {
+            let result = if matches!(result, Type::Struct(_) | Type::Array { .. } | Type::List(_)) {
                 Some(
                     component_value_type(
                         result,

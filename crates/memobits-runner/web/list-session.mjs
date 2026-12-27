@@ -16,9 +16,11 @@ function accepts(type, value) {
 function signatures(module, dispose) {
     if (WebAssembly.Module.imports(module).length) throw Error("Expected a standalone library");
     const sections = WebAssembly.Module.customSections(module, "memobits.package.interface");
-    if (sections.length !== 1) throw Error("Missing or ambiguous package interface");
-    const iface = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(sections[0]));
-    if (iface.format_version !== 12 || !Array.isArray(iface.exports)) {
+    const sessions = WebAssembly.Module.customSections(module, "memobits.session.interface");
+    if (sessions.length && !dispose) throw TypeError("Session requires a state disposer");
+    if (sections.length + sessions.length !== 1) throw Error("Missing or ambiguous package interface");
+    const iface = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(sections[0] ?? sessions[0]));
+    if (iface.format_version !== (sessions.length ? 1 : 12) || !Array.isArray(iface.exports)) {
         throw Error("Unsupported package interface");
     }
     const result = new Map();
@@ -28,12 +30,12 @@ function signatures(module, dispose) {
         }
         result.set(alias, signature);
     }
-    return {types:result, root:dispose && stateContract(iface, result, dispose)};
+    return {types:result, root:dispose && stateContract(iface, result, dispose, sessions.length === 1)};
 }
 
 // Use the consuming destructor to identify one nominal root. Only inline
 // storage is measured here. Nested allocations never cross into JS.
-function stateContract(iface, types, dispose) {
+function stateContract(iface, types, dispose, opaque) {
     const drop = types.get(dispose);
     const param = drop?.parameters?.[0];
     if (drop?.parameters?.length !== 1 || param.access !== "owned" ||
@@ -41,6 +43,15 @@ function stateContract(iface, types, dispose) {
         throw TypeError("Expected a consuming state disposer");
     }
     const root = param.ty;
+    if (opaque) {
+        const {owner, size, align} = root ?? {};
+        if (!Number.isSafeInteger(owner) || owner < 0 || ![1, 2, 4, 8].includes(align) ||
+            !Number.isSafeInteger(size) || size < 1 || size > maxPayload || size % align) {
+            throw TypeError("Invalid session owner");
+        }
+        const same = ty => ty?.owner === owner && ty.size === size && ty.align === align;
+        return {dispose, same, size, align};
+    }
     if (!root?.list && !root?.record) throw TypeError("Expected a record or list owner");
 
     const records = new Map();
@@ -85,9 +96,9 @@ function stateContract(iface, types, dispose) {
                 if (++depth > 16) throw TypeError("Unsupported list depth");
                 leaf = leaf.list;
             }
-            if (depth === 1 && leaf?.record) {
+            if (leaf?.record) {
                 const row = records.get(nominal(leaf.record));
-                if (!row?.fields?.every(f => f.public === true && (widths.has(f.ty) || f.ty === "string"))) {
+                if (!row?.fields?.every(f => f.public === true)) {
                     throw TypeError("Unsupported row layout");
                 }
                 layout(leaf);

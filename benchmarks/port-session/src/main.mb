@@ -1,0 +1,40 @@
+// Keep private collection storage and owned cargo labels across host calls.
+type Cargo { dock: u32, units: i32, label: string }
+pub type Port { pending: Queue<Cargo>, counts: IntMap<i32> }
+
+pub fn start() -> Port {
+    Port { pending: Queue::new(), counts: IntMap::new() }
+}
+
+pub fn enqueue(dock: u32, units: i32, port: share Port) -> u32 {
+    let item := Cargo { dock, units, label: "Cargo for {dock}" };
+    port.pending.enqueue(item);
+    port.pending.len()
+}
+
+pub fn unload(port: share Port) -> i32 {
+    match port.pending.dequeue() {
+        Some(item) => {
+            let old := port.counts.get_or(item.dock, 0);
+            port.counts.put(item.dock, old.wrapping_add(item.units));
+            item.units
+        },
+        None => 0,
+    }
+}
+
+pub fn total(dock: u32, port: borrow Port) -> i32 { port.counts.get_or(dock, 0) }
+pub fn waiting(port: borrow Port) -> u32 { port.pending.len() }
+pub fn reset(port: Port) -> Port { start() }
+pub fn dispose(port: Port) {}
+
+test fn persistent_totals() {
+    var p := start();
+    assert(enqueue(3, 4, p.share()) == 1);
+    assert(enqueue(2, 8, p.share()) == 2);
+    assert(unload(p.share()) == 4);
+    assert(waiting(p.borrow()) == 1);
+    assert(total(3, p.borrow()) == 4);
+    assert(total(2, p.borrow()) == 0);
+    dispose(p);
+}

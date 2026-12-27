@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
-async function exercise() {
+async function exercise(extended) {
   const { openStateSession } = await import('/list-session.mjs');
   const bytes = new Uint8Array(await (await fetch('/record.wasm')).arrayBuffer());
   const open = () => openStateSession(bytes, { dispose: 'dispose' });
@@ -12,6 +12,40 @@ async function exercise() {
   const modes = ['step', 'update', 'full', 'bounded', 'reuse', 'fixed'];
   const samples = Object.fromEntries(modes.map(mode => [mode, []]));
   const check = (ok, label) => { if (!ok) throw Error(label); };
+  let collections;
+  if (extended) {
+    const load = async path => new Uint8Array(await (await fetch(path)).arrayBuffer());
+    const portImage = await load('/port.wasm');
+    const port = await openStateSession(portImage, {dispose: 'dispose'});
+    const other = await openStateSession(portImage, {dispose: 'dispose'});
+    const nested = await openStateSession(await load('/rows.wasm'), {dispose: 'dispose'});
+    try {
+      port.start('start');
+      other.start('start');
+      nested.start('sample');
+      const pages = port.stats().pages;
+      const nestedPages = nested.stats().pages;
+      const iterations = 4096;
+      for (let i = 0; i < iterations; i++) {
+        check(port.update('enqueue', 2, 3) === 1 && port.update('enqueue', 1, 5) === 2, 'Bad queue');
+        check(port.update('unload') === 3 && port.query('waiting') === 1, 'Bad FIFO');
+        check(port.update('unload') === 5 && port.update('unload') === 0, 'Bad empty queue');
+        check(port.query('total', 2) === 3 && port.query('total', 1) === 5, 'Lost totals');
+        port.update('enqueue', 3, 7);
+        port.step('reset');
+        check(port.query('waiting') === 0 && port.query('total', 2) === 0, 'Bad reset');
+        nested.step('batch');
+      }
+      check(other.query('waiting') === 0 && other.query('total', 1) === 0, 'Owners aliased');
+      check(port.stats().pages === pages && nested.stats().pages === nestedPages, 'Unexpected growth');
+      collections = {iterations, pages, nestedPages, calls:port.stats().calls};
+    } finally {
+      port.close();
+      port.close();
+      nested.close();
+      other.close();
+    }
+  }
   const inventory = await openStateSession(bytes, {dispose: 'close_inventory'});
   try {
     inventory.start('inventory', 2.5);
@@ -87,11 +121,12 @@ async function exercise() {
     }
     const {projectionAllocations} = stats();
     check(projectionAllocations === 1, 'Unexpected fixed buffer allocations');
-    return { rows, steps, tick, pages, projectionAllocations, saveBytes: words.byteLength, medianMs, samples };
+    return { rows, steps, tick, pages, collections, projectionAllocations, saveBytes: words.byteLength, medianMs, samples };
   } finally { session.close(); }
 }
 
-if (process.argv.length !== 3) throw Error('Expected the record fixture');
+if (![3, 5].includes(process.argv.length)) throw Error('Expected record.wasm [port.wasm rows.wasm]');
+const extended = process.argv.length === 5;
 const { chromium } = createRequire(import.meta.url)('playwright');
 const wasm = readFileSync(process.argv[2]);
 const sdk = readFileSync(new URL('../crates/memobits-runner/web/list-session.mjs', import.meta.url));
@@ -99,8 +134,16 @@ const files = new Map([
   ['/', ['text/html', '<!doctype html><title>Record session</title>']],
   ['/list-session.mjs', ['text/javascript', sdk]],
   ['/record.wasm', ['application/wasm', wasm]],
-  ['/worker.mjs', ['text/javascript', '(' + exercise + ')().then(result => postMessage(result), e => postMessage({error: String(e)}));']],
+  ['/worker.mjs', ['text/javascript', '(' + exercise + ')(' + extended + ').then(result => postMessage(result), e => postMessage({error: String(e)}));']],
 ]);
+const digests = {};
+if (extended) {
+  for (const [name, path] of [['port', process.argv[3]], ['rows', process.argv[4]]]) {
+    const image = readFileSync(path);
+    files.set('/' + name + '.wasm', ['application/wasm', image]);
+    digests[name] = createHash('sha256').update(image).digest('hex');
+  }
+}
 const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
 try {
   const page = await browser.newPage({ serviceWorkers: 'block' });
@@ -114,7 +157,7 @@ try {
     } });
   });
   await page.goto(origin);
-  const main = await page.evaluate(exercise);
+  const main = await page.evaluate(exercise, extended);
   const worker = await page.evaluate(() => new Promise((resolve, reject) => {
     const task = new Worker('/worker.mjs', { type: 'module' });
     const timer = setTimeout(() => finish(Error('Worker timed out')), 30000);
@@ -127,6 +170,6 @@ try {
     task.onmessage = ({ data }) => finish(data.error ? Error(data.error) : null, data);
     task.onerror = event => finish(Error(event.message));
   }));
-  console.log(JSON.stringify({ chromium: browser.version(),
+  console.log(JSON.stringify({ chromium: browser.version(), collectionsSHA256:extended ? digests : undefined,
     sha256: createHash('sha256').update(wasm).digest('hex'), main, worker }, null, 2));
 } finally { await browser.close(); }

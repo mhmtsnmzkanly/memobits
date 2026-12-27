@@ -3,6 +3,9 @@
 [Retained numeric list sessions](list-session.md) let a trusted Core library keep state in Wasm and return selected ranges or borrowed-query results.
 [Typed state sessions](state-session.md) retain records, row lists and nested numeric lists in Wasm. They support exclusive updates, reusable fixed-array projections and restoring application-defined saves in a fresh instance.
 
+For a persistent Queue and IntMap in one trusted instance, see the
+[private port example](state-session.md#private-collection-owners).
+
 The [generated platform](platform/README.md) exposes scoped browser services
 to Memobits programs. See [event applications](../platform/README.md)
 for native interoperability, local HTTP and WebSocket examples, a private

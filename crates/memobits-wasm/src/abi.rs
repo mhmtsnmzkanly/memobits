@@ -150,6 +150,44 @@ pub fn outcome_enum_cases(types: &[TypeDef], ty: &Type) -> Option<String> {
     Some(cases.join("|"))
 }
 
+/// Finite public data trees only. A list breaks an inline layout cycle
+/// but does not break recursion in a by-value transport schema.
+pub fn row_list(program: &memobits_ir::Program, ty: &Type) -> bool {
+    fn data(
+        program: &memobits_ir::Program,
+        ty: &Type,
+        active: &mut HashSet<u32>,
+        depth: usize,
+    ) -> bool {
+        match ty {
+            Type::Primitive(p) => *p != Primitive::Unit,
+            Type::String => true,
+            Type::List(element) if depth < 16 => data(program, element, active, depth + 1),
+            Type::Struct(id) if active.len() < 32 => {
+                let Some(definition) = program.types.get(id.0 as usize) else {
+                    return false;
+                };
+                let TypeDefKind::Struct { fields } = &definition.kind else {
+                    return false;
+                };
+                if !super::abi_support::package_path_supported(definition) || !active.insert(id.0) {
+                    return false;
+                }
+                let ok = !fields.is_empty()
+                    && fields
+                        .iter()
+                        .all(|field| field.public && data(program, &field.ty, active, 0));
+                active.remove(&id.0);
+                ok
+            }
+            _ => false,
+        }
+    }
+    matches!(ty, Type::List(_))
+        && matches!(super::abi_support::component_list_leaf(ty), Type::Struct(_))
+        && data(program, ty, &mut HashSet::new(), 0)
+}
+
 /// Logical export shape. Physical field offsets stay with each encoder.
 pub struct ExportPlan<'a> {
     pub signature: &'a memobits_ir::Signature,
@@ -208,7 +246,7 @@ impl<'a> ExportPlan<'a> {
             || self.types().any(|ty| {
                 *ty == Type::String
                     || package_list_supported(program, ty)
-                    || package_record_supported(program, ty)
+                    || matches!(ty, Type::Struct(_)) && !is_empty_struct(program, ty)
                     || package_enum_supported(program, ty)
                     || package_array_supported(program, ty)
             })
@@ -219,7 +257,7 @@ impl<'a> ExportPlan<'a> {
         use super::abi_support::*;
         self.types().any(|ty| match ty {
             Type::String | Type::Struct(_) => true,
-            Type::List(_) => component_list_supported(ty),
+            Type::List(_) => component_list_supported(ty) || row_list(program, ty),
             Type::Array { .. } => component_array_supported(program, ty),
             Type::Enum(_) => component_enum_supported(program, ty),
             _ => false,

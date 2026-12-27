@@ -109,11 +109,78 @@ pub(super) fn check_destination(path: &Path) -> CliResult<()> {
     Ok(())
 }
 /// Print the encoded world, including all referenced interface packages.
+// Decoded anonymous type exports cannot be referenced by name in WIT.
+// Give their records a shared definition and re-export the same names
+// from the original interfaces. Only the printable view is changed.
+fn name_row_types(resolve: &mut wit_parser::Resolve, world: wit_parser::WorldId) -> CliResult<()> {
+    use wit_parser::{Type, TypeDefKind, TypeOwner, WorldItem, WorldKey};
+    let has_rows = resolve.types.iter().any(|(_, ty)| {
+        matches!(
+            ty.kind, TypeDefKind::List(Type::Id(id))
+            if matches!(resolve.types[id].kind, TypeDefKind::Record(_))
+        )
+    });
+    if !has_rows {
+        return Ok(());
+    }
+    let mut exports = Vec::new();
+    for item in resolve.worlds[world].exports.values() {
+        let WorldItem::Interface { id, .. } = item else {
+            continue;
+        };
+        let iface = &resolve.interfaces[*id];
+        if iface.name.is_none() && iface.functions.is_empty() {
+            for (name, ty) in &iface.types {
+                if matches!(resolve.types[*ty].kind, TypeDefKind::Record(_)) {
+                    exports.push((*id, name.clone(), *ty));
+                }
+            }
+        }
+    }
+    let Some((first, _, _)) = exports.first() else {
+        return Ok(());
+    };
+    let package = resolve.worlds[world]
+        .package
+        .ok_or_else(|| CliError::export("missing row package"))?;
+    let mut shared = resolve.interfaces[*first].clone();
+    shared.name = Some("row-types".into());
+    shared.package = Some(package);
+    shared.types.clear();
+    let owner = resolve.interfaces.alloc(shared);
+    resolve.packages[package]
+        .interfaces
+        .insert("row-types".into(), owner);
+    for (id, name, ty) in exports {
+        if resolve.interfaces[owner]
+            .types
+            .insert(name.clone(), ty)
+            .is_some()
+        {
+            return Err(CliError::export(format!(
+                "conflicting WIT row name '{name}'"
+            )));
+        }
+        resolve.types[ty].owner = TypeOwner::Interface(owner);
+        let mut alias = resolve.types[ty].clone();
+        alias.kind = TypeDefKind::Type(Type::Id(ty));
+        alias.owner = TypeOwner::Interface(id);
+        let export = resolve.types.alloc(alias.clone());
+        resolve.interfaces[id].types.insert(name.clone(), export);
+        alias.owner = TypeOwner::World(world);
+        let import = resolve.types.alloc(alias);
+        resolve.worlds[world]
+            .imports
+            .insert(WorldKey::Name(name), WorldItem::Type(import));
+    }
+    Ok(())
+}
+
 pub(super) fn wit_document(wasm: &[u8]) -> CliResult<Option<Vec<u8>>> {
     if !wasmparser::Parser::is_component(wasm) {
         return Ok(None);
     }
-    let wit_component::DecodedWasm::Component(resolve, world) = wit_component::decode(wasm)
+    let wit_component::DecodedWasm::Component(mut resolve, world) = wit_component::decode(wasm)
         .map_err(|e| CliError::export(format!("cannot decode Component world: {e:#}")))?
     else {
         return Err(CliError::export("expected executable Component"));
@@ -121,6 +188,7 @@ pub(super) fn wit_document(wasm: &[u8]) -> CliResult<Option<Vec<u8>>> {
     let root = resolve.worlds[world]
         .package
         .ok_or_else(|| CliError::export("missing world package"))?;
+    name_row_types(&mut resolve, world)?;
     let nested = resolve
         .topological_packages()
         .into_iter()

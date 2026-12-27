@@ -38,7 +38,9 @@ pub fn emit(
         };
         let preserved = match output {
             super::Output::Application(entry) => unchanged(entry),
-            super::Output::Library(exports) => exports.values().copied().all(unchanged),
+            super::Output::Library(exports) | super::Output::Session(exports) => {
+                exports.values().copied().all(unchanged)
+            }
         };
         if !preserved {
             return Err(vec![Diagnostic::new(

@@ -4990,3 +4990,76 @@ fn aggregate_application_results_agree_across_engines() {
         }
     }
 }
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn nested_owned_row_lists_round_trip_and_release_in_fixed_memory() {
+    use wasmtime::component::{Component, Linker, Val};
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        include_str!("../../../../benchmarks/row-transfer/project.toml"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../../../../benchmarks/row-transfer/src/main.mb"),
+    );
+    let build = f.run(&["build", "--lib", "--output", "cargo.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let engine = wasmtime::Engine::default();
+    let component = Component::from_file(&engine, f.0.join("cargo.wasm")).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let sample = instance.get_func(&mut store, "sample").unwrap();
+    let forward = instance.get_func(&mut store, "forward").unwrap();
+    let batch = instance.get_func(&mut store, "batch").unwrap();
+    let count = instance.get_func(&mut store, "count").unwrap();
+    let lot = Val::Record(vec![
+        ("label".into(), Val::String("湾 A".into())),
+        ("units".into(), Val::U32(42)),
+    ]);
+    let row = Val::Record(vec![
+        ("dock".into(), Val::U8(7)),
+        ("price".into(), Val::Float64(2.5)),
+        ("lots".into(), Val::List(vec![lot])),
+        (
+            "tags".into(),
+            Val::List(vec![Val::String("one".into()), Val::String("two".into())]),
+        ),
+    ]);
+    let rows = Val::List(vec![row.clone()]);
+    let value = Val::Record(vec![("rows".into(), rows.clone())]);
+    let many = Val::List(vec![row; 3]);
+    let mut result = [Val::U32(0)];
+    for i in 0..1024 {
+        sample.call(&mut store, &[], &mut result).unwrap();
+        assert_eq!(result[0], value);
+        sample.post_return(&mut store).unwrap();
+        let input = if i % 2 == 0 {
+            &many
+        } else {
+            &Val::List(vec![])
+        };
+        forward
+            .call(&mut store, std::slice::from_ref(input), &mut result)
+            .unwrap();
+        assert_eq!(&result[0], input);
+        forward.post_return(&mut store).unwrap();
+        batch
+            .call(&mut store, std::slice::from_ref(&value), &mut result)
+            .unwrap();
+        assert_eq!(result[0], value);
+        batch.post_return(&mut store).unwrap();
+        count
+            .call(&mut store, std::slice::from_ref(&value), &mut result)
+            .unwrap();
+        assert_eq!(result[0], Val::U32(42));
+        count.post_return(&mut store).unwrap();
+    }
+    let wit = fs::read_to_string(f.0.join("cargo.wit")).unwrap();
+    wit_parser::Resolve::default()
+        .push_str("cargo.wit", &wit)
+        .unwrap();
+}

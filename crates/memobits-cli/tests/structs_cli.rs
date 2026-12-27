@@ -244,7 +244,7 @@ fn scalar_field_of_a_temporary_struct_runs_in_both_engines() {
 }
 
 #[test]
-fn core_row_lists_reject_private_or_nested_rows_and_component_exports() {
+fn core_row_lists_reject_private_fields_and_private_collections() {
     let f = make_fixture();
     f.write(
         "project.toml",
@@ -252,8 +252,8 @@ fn core_row_lists_reject_private_or_nested_rows_and_component_exports() {
     );
     for (field, component) in [
         ("value: i32", false),
-        ("pub values: List<u32>", false),
-        ("pub value: i32", true),
+        ("pub values: Queue<u32>", false),
+        ("value: i32", true),
     ] {
         f.write(
             "src/app.mb",
@@ -274,4 +274,51 @@ fn core_row_lists_reject_private_or_nested_rows_and_component_exports() {
             "{field}: {message}"
         );
     }
+}
+
+#[test]
+fn opaque_session_owners_cannot_enter_package_graphs() {
+    let f = make_fixture();
+    f.write(
+        "project.toml",
+        include_str!("../../../benchmarks/port-session/project.toml"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../../../benchmarks/port-session/src/main.mb"),
+    );
+    for args in [
+        &["build", "--session"][..],
+        &["build", "--lib", "--session"],
+        &["build", "--core", "--session"],
+        &["build", "--lib", "--core"],
+    ] {
+        let out = f.run(args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+    }
+    let out = f.run(&[
+        "build",
+        "--lib",
+        "--core",
+        "--session",
+        "--strip",
+        "--output",
+        "port.wasm",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let bytes = std::fs::read(f.0.join("port.wasm")).unwrap();
+    assert!(memobits_package_abi::PackageInterface::from_wasm(&bytes).is_err());
+    let mut found = false;
+    for part in wasmparser::Parser::new(0).parse_all(&bytes) {
+        if let wasmparser::Payload::CustomSection(section) = part.unwrap() {
+            if section.name() == "memobits.session.interface" {
+                let metadata = std::str::from_utf8(section.data()).unwrap();
+                assert!(!metadata.contains("$core_collections"));
+                assert!(!metadata.contains("fields"));
+                assert!(metadata.contains("owner"));
+                found = true;
+            }
+        }
+    }
+    assert!(found);
 }

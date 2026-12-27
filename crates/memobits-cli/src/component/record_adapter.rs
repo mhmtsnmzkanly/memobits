@@ -266,7 +266,10 @@ fn record_inner(
                 return Err("Component records cannot contain Unit fields".into())
             }
             Type::String => (12, 4, 8, 4, 2, Vec::new()),
-            Type::List(element) if is_supported_element(element) && list_depth(&field.ty) <= 16 => {
+            Type::List(element)
+                if (is_supported_element(element) && list_depth(&field.ty) <= 16)
+                    || (!allow_error_enums && memobits_wasm::abi::row_list(program, &field.ty)) =>
+            {
                 (12, 4, 8, 4, 2, Vec::new())
             }
             Type::Enum(_) if program.borrowed_string_option_depth(&field.ty).is_some() => {

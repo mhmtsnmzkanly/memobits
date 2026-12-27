@@ -93,14 +93,18 @@ levels. Arguments move into the callee and results move into the caller.
 Successful calls release temporary storage. See the
 [fixed-memory tests](../../crates/memobits-cli/tests/fixed_memory_packages.rs).
 
-Core libraries also accept a single `List<Row>` as an argument, result
-or record field when the nominal row has at least one field and all
-fields are public primitive values (except Unit) or owned strings.
-The existing package interface supplies the row stride and string
-ownership information. Nested lists of rows, private collection internals
-and Component exports of row lists remain unsupported. See the
-[shipment example](../../benchmarks/record-session/src/main.mb) and
-[browser ownership checks](../../crates/memobits-runner/web/state-session.md#row-ownership-and-reusable-projections).
+Core package functions can take or return lists of nonempty nominal rows
+directly or within a record. Row fields must be public. They can hold
+non-Unit primitives, owned strings, nested records and further lists.
+Each list chain is limited to sixteen levels. Row trees must be acyclic
+and have at most 32 active record levels. The package metadata supplies
+row strides and field offsets for recursive copying and cleanup.
+See the [nested shipment fixture](../../benchmarks/row-transfer/src/main.mb)
+and the [Component rules](component-model-contract.md#aggregate-adapters).
+
+Private collections such as Queue and IntMap can stay in an
+[instance-local owner](../../crates/memobits-runner/web/state-session.md#private-collection-owners).
+The session format cannot be imported as a binary dependency.
 
 When preparing a Core package call, the runtime checks each reserved
 block against memory after the allocator returns. If preparation fails,

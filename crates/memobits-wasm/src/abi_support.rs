@@ -220,7 +220,7 @@ pub(super) fn component_record_supported(program: &Program, ty: &Type) -> bool {
 // The package metadata codec requires source identifiers for every path
 // component. Reject synthetic Core paths and monomorphized names at the
 // export site, before they can appear in a package encoding diagnostic.
-fn package_path_supported(definition: &TypeDef) -> bool {
+pub(super) fn package_path_supported(definition: &TypeDef) -> bool {
     fn identifier(value: &str) -> bool {
         let mut chars = value.chars();
         matches!(chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
@@ -232,31 +232,7 @@ fn package_path_supported(definition: &TypeDef) -> bool {
 // The Core package bridge knows the stride and destructor of a nominal
 // row. Keep this separate from canonical Component list lowering.
 pub(super) fn package_list_supported(program: &Program, ty: &Type) -> bool {
-    if component_list_supported(ty) {
-        return true;
-    }
-    let Type::List(element) = ty else {
-        return false;
-    };
-    let Type::Struct(id) = element.as_ref() else {
-        return false;
-    };
-    let Some(definition) = program.types.get(id.0 as usize) else {
-        return false;
-    };
-    let TypeDefKind::Struct { fields } = &definition.kind else {
-        return false;
-    };
-    package_path_supported(definition)
-        && !fields.is_empty()
-        && fields.iter().all(|field| {
-            field.public
-                && match &field.ty {
-                    Type::Primitive(p) => *p != Primitive::Unit,
-                    Type::String => true,
-                    _ => false,
-                }
-        })
+    component_list_supported(ty) || abi::row_list(program, ty)
 }
 
 pub(super) fn package_record_error<'a>(

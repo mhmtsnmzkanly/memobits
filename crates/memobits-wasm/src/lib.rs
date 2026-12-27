@@ -369,6 +369,8 @@ pub fn compile_application_traced(
 pub enum Output<'a> {
     Application(FunctionId),
     Library(&'a BTreeMap<String, FunctionId>),
+    /// Standalone owners stay in one trusted instance, never in a package graph.
+    Session(&'a BTreeMap<String, FunctionId>),
 }
 
 /// Decide which hooks the core module must expose before encoding it.
@@ -377,6 +379,15 @@ pub enum ExportAbi {
     Bare,
     Package,
     Component,
+}
+
+/// Inline storage requirements for instance-local owners, indexed by IR type ID.
+pub fn session_extents(program: &Program) -> Result<Vec<(u32, u32)>, String> {
+    let erased = function_values::erase(program);
+    Ok(struct_layouts(&erased.program.types)?
+        .iter()
+        .map(|s| (s.size, s.align))
+        .collect())
 }
 
 /// Apply the same structural and ownership gates before and after IR passes.
@@ -408,13 +419,20 @@ pub fn compile_core(
     options: &CompileOptions,
     abi: ExportAbi,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    let session = matches!(output, Output::Session(_));
+    if session && abi != ExportAbi::Package {
+        return Err(vec![diagnostic(
+            "session exports require standalone Core output",
+            None,
+        )]);
+    }
     let entry_exports;
     let (exports, application) = match output {
         Output::Application(entry) => {
             entry_exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
             (&entry_exports, true)
         }
-        Output::Library(exports) => (exports, false),
+        Output::Library(exports) | Output::Session(exports) => (exports, false),
     };
     let component_abi = abi == ExportAbi::Component;
     let package_abi = abi == ExportAbi::Package;
@@ -481,6 +499,34 @@ pub fn compile_core(
     let mut library_adapters = Vec::new();
     for (alias, id) in exports {
         if let Some(function) = program.functions.get(id.0 as usize) {
+            if session {
+                let valid = |ty: &Type| match ty {
+                    Type::Struct(id) => {
+                        program.borrowed_string_option_count(ty) == 0
+                            && structs.get(id.0 as usize).is_some_and(|s| s.size != 0)
+                    }
+                    Type::Primitive(
+                        Primitive::I32 | Primitive::U32 | Primitive::F32 | Primitive::F64,
+                    ) => true,
+                    Type::List(element) | Type::Array { element, .. } => matches!(
+                        element.as_ref(),
+                        Type::Primitive(Primitive::U8 | Primitive::U32 | Primitive::F64)
+                    ),
+                    _ => false,
+                };
+                let sig = &function.signature;
+                if sig.borrowed_result_source.is_some()
+                    || sig.parameters.iter().any(|p| !valid(&p.ty))
+                    || !matches!(sig.result.as_ref(), Type::Primitive(Primitive::Unit))
+                        && !valid(&sig.result)
+                {
+                    errors.push(diagnostic(
+                        "unsupported session signature or borrowed result",
+                        Some(function.span),
+                    ));
+                }
+                continue;
+            }
             if application
                 && !component_abi
                 && function.signature.parameters.is_empty()
@@ -538,7 +584,8 @@ pub fn compile_core(
             }
             let unsupported_list = |ty: &Type| {
                 matches!(ty, Type::List(_))
-                    && !(component_abi && component_list_supported(ty)
+                    && !(component_abi
+                        && (component_list_supported(ty) || abi::row_list(program, ty))
                         || package_abi && !application && package_list_supported(program, ty))
             };
             if function
@@ -550,7 +597,7 @@ pub fn compile_core(
             {
                 errors.push(diagnostic(
                     if component_abi {
-                        "Component list exports currently support only primitive or String elements"
+                        "Component list exports require supported primitive, String or public record elements"
                     } else {
                         "Wasm exported signatures cannot use List; the external List ABI is not defined"
                     },
@@ -731,6 +778,7 @@ pub fn compile_core(
                             || component_abi
                                 && (p.ty == Type::String
                                     || component_list_supported(&p.ty)
+                                    || abi::row_list(program, &p.ty)
                                     || component_array_supported(program, &p.ty)
                                     || matches!(p.ty, Type::Struct(_))
                                     || matches!(p.ty, Type::Enum(_))
@@ -756,6 +804,7 @@ pub fn compile_core(
                     && !(component_abi
                         && (*function.signature.result == Type::String
                             || component_list_supported(&function.signature.result)
+                            || abi::row_list(program, &function.signature.result)
                             || component_array_supported(program, &function.signature.result)
                             || matches!(function.signature.result.as_ref(), Type::Struct(_))
                             || matches!(function.signature.result.as_ref(), Type::Enum(_))

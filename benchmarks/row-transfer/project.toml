@@ -1,0 +1,12 @@
+[package]
+name = "cargo"
+version = "1.0.0"
+[host.cli]
+allocator = "fixed"
+fixed_heap_pages = 2
+[exports]
+forward = "main::forward"
+batch = "main::batch"
+sample = "main::sample"
+count = "main::count"
+dispose = "main::dispose"

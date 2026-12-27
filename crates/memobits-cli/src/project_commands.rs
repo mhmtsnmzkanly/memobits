@@ -40,6 +40,7 @@ pub(super) fn project_command(
     let mut library = false;
     let mut tests = false;
     let mut core_output = false;
+    let mut session = false;
     let mut strip = false;
     let mut return_copies = false;
     let mut fixed_indices = false;
@@ -104,6 +105,10 @@ pub(super) fn project_command(
             set_flag(&mut strip, "--strip")?;
             continue;
         }
+        if arg == "--session" && command == "build" {
+            set_flag(&mut session, "--session")?;
+            continue;
+        }
         if arg == "--core" && command == "build" {
             set_flag(&mut core_output, "--core")?;
             continue;
@@ -132,6 +137,9 @@ pub(super) fn project_command(
     }
     if core_output && tests {
         return Err(CliError::usage("--core cannot be combined with --tests"));
+    }
+    if session && !(library && core_output) {
+        return Err(CliError::usage("--session requires --lib --core"));
     }
     let component_output = command == "build" && !core_output && !tests;
     let root_project =
@@ -266,15 +274,30 @@ pub(super) fn project_command(
             {
                 passes.push(memobits_compiler::passes::return_copies);
             }
-            let bytes = compile_with_locations(
-                &program,
-                &exports,
-                &options,
-                &result,
-                library,
-                component_output,
-                &passes,
-            )?;
+            let bytes = if session {
+                if !compilation.binary_artifacts.is_empty() {
+                    return Err(CliError::export("sessions cannot import binary packages"));
+                }
+                let bytes = super::compiler::emit_with_locations(
+                    &program,
+                    memobits_compiler::Output::Session(&exports),
+                    &options,
+                    &result,
+                    false,
+                    &passes,
+                )?;
+                super::session::attach(bytes, &program, &exports)?
+            } else {
+                compile_with_locations(
+                    &program,
+                    &exports,
+                    &options,
+                    &result,
+                    library,
+                    component_output,
+                    &passes,
+                )?
+            };
             // `--strip` drops the trap location table; traps then report
             // without a source location.
             let bytes = if strip {
@@ -328,7 +351,7 @@ pub(super) fn project_command(
                     .map_err(|error| CliError::export(error.to_string()))?;
                 }
             }
-            if library && !component_output {
+            if library && !component_output && !session {
                 if let Some(interface) = package_interface(project, &program, &exports)? {
                     bytes = interface
                         .append_to_wasm(&bytes)

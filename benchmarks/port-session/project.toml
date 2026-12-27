@@ -1,0 +1,16 @@
+[package]
+name = "port"
+version = "1.0.0"
+
+[host.cli]
+allocator = "fixed"
+fixed_heap_pages = 2
+
+[exports]
+start = "main::start"
+enqueue = "main::enqueue"
+unload = "main::unload"
+total = "main::total"
+waiting = "main::waiting"
+reset = "main::reset"
+dispose = "main::dispose"
