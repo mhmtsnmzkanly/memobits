@@ -1,0 +1,40 @@
+# Unicode text operations
+
+Use the [source dependency](../../../benchmarks/unicode-client/project.toml)
+and [client](../../../benchmarks/unicode-client/src/main.mb) to opt into
+Unicode 17.0.0 data. No locale, host service or network is required to build
+or run a client from this checkout.
+
+- `next_grapheme(text, start)` returns the exclusive UTF-8 byte end of the
+  next [default extended cluster](https://www.unicode.org/reports/tr29/).
+  Begin at zero and pass back each returned offset. An invalid scalar
+  position or end gives None. A scalar position inside a cluster restarts
+  context there. Use `grapheme_count(text)` to scan the entire string.
+- `nfc`, `nfd`, `nfkc`, `nfkd` return owned strings following
+  [Unicode normalization](https://www.unicode.org/reports/tr15/).
+  Compatibility forms may erase distinctions. Equality and hashing of
+  existing keys still use exact bytes. No case folding or collation.
+- Cluster traversal uses bounded scalar state. Normalization buffers the
+  decomposed scalars, reorders long combining runs with extra linear scratch,
+  then builds the output. Expansion can exhaust a fixed heap and trap.
+  The four static tables cost about 216 KiB together.
+
+## Reproduce the tables and conformance tests
+
+From this directory use Python 3, Node and a built mb. The files come from
+[Unicode 17.0.0](https://www.unicode.org/Public/17.0.0/ucd/) under the
+[Unicode license](data/LICENSE). Keep the input directory outside the package.
+
+```sh
+ucd=$(mktemp -d)
+for f in UnicodeData.txt DerivedNormalizationProps.txt DerivedCoreProperties.txt NormalizationTest.txt auxiliary/GraphemeBreakProperty.txt auxiliary/GraphemeBreakTest.txt emoji/emoji-data.txt; do
+    curl -fsSL "https://www.unicode.org/Public/17.0.0/ucd/$f" -o "$ucd/${f##*/}"
+done
+python3 generate.py "$ucd"
+python3 verify.py "$ucd" mb
+mb test --project project.toml
+```
+
+Both scripts verify the input digests. The conformance guest checks 1,391
+cluster spans and 400,680 normalization results in a temporary Core Wasm
+module. Routine workspace tests use the checked-in tables offline.

@@ -14,7 +14,7 @@ and returned Ok(42) from source, both Core engines and the Component.
 | 5. Traversal | [Streaming and reusable output](../../crates/memobits-core/portable/src/algorithms.mb) support early termination and reuse. | No general lazy iterator protocol. |
 | 6. Tasks | [Agenda](../../crates/memobits-core/portable/src/events.mb) orders, cancels and polls owned tasks. | A host must provide time and wakeups. [Async functions](../language/rules.md#owned-asynchronous-tasks) use explicit polls without stack suspension or parallel execution. |
 | 7. Errors | Bounded append checks before transfer. Fallible fold propagates errors. | Infallible allocation can still trap. There is no recovery from arbitrary traps. |
-| 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | No grapheme breaking or normalization. |
+| 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | [Optional Unicode 17](../../crates/memobits-core/unicode/README.md) covers grapheme boundaries and four normalization forms. |
 | 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | No persistent build cache or incremental semantic graph. |
 | 10. ABI | [Dense row transport](../language/component-model-contract.md#dense-row-transport) copies compatible layouts in bulk. | No new wire version, stable ABI promise, zero-copy ownership transfer or relaxed depth limits. |
 

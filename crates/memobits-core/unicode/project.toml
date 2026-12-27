@@ -1,0 +1,11 @@
+[package]
+name = "memobits-unicode"
+version = "0.1.0"
+
+[exports]
+next_grapheme = "unicode::next_grapheme"
+grapheme_count = "unicode::grapheme_count"
+nfc = "unicode::nfc"
+nfd = "unicode::nfd"
+nfkc = "unicode::nfkc"
+nfkd = "unicode::nfkd"

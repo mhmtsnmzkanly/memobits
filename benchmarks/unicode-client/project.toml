@@ -1,0 +1,10 @@
+[package]
+name = "unicode-client"
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+fixed_heap_pages = 2
+[dependencies.uc]
+type = "source"
+path = "../../crates/memobits-core/unicode"
+import = []

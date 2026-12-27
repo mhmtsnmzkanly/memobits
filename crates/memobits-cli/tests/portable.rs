@@ -138,8 +138,18 @@ fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
 
 #[test]
 fn portable_package_tests_run_in_cli() {
+    check_package("portable", 27);
+}
+
+#[test]
+fn unicode_package_and_fixed_client() {
+    check_package("unicode", 2);
+    check_fixed_probe("unicode-client");
+}
+
+fn check_package(name: &str, expected: usize) {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../memobits-core/portable/project.toml");
+        .join(format!("../memobits-core/{name}/project.toml"));
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mb"))
         .args(["test", "--project"])
         .arg(manifest)
@@ -150,7 +160,7 @@ fn portable_package_tests_run_in_cli() {
         "{output:?}"
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains("27 passed; 0 failed"),
+        String::from_utf8_lossy(&output.stdout).contains(&format!("{expected} passed; 0 failed")),
         "{output:?}"
     );
 }

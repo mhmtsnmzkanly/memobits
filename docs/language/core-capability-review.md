@@ -49,7 +49,7 @@ is a reference for `nearest`. The [JSON specification](https://www.rfc-editor.or
 defines whitespace and escapes. The package supplies token primitives only.
 
 Traversal is scoped to calls. Stateful borrowing iterators, full Unicode case
-mapping and normalization, a general JSON document model and a binary schema
+mapping, a general JSON document model and a binary schema
 framework remain open. Dynamic lists and returned strings use the existing
 allocator and can trap on exhaustion. Fixed array transfers need no heap.
 See the [fixed heap workload](../../crates/memobits-cli/tests/fixtures/portable/owned_stress.mb)
@@ -82,3 +82,10 @@ The [sorting and iteration inventory](../compiler/core.md) records the
 remaining ordering, lifetime and allocation decisions. The packet example
 needs a bounded byte range. It requires neither a stateful iterator nor
 a new serialization framework.
+
+### Unicode source package
+
+[Unicode 17](../../crates/memobits-core/unicode/README.md) supplies
+`next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc` and `nfkd` as an
+opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
+uses byte offsets and explicit normalization. Built-in comparisons are unchanged.

@@ -622,3 +622,10 @@ Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
 | `PE` | Project | Manifest, CLI, and formatter errors (`PE001` I/O, `PE002` TOML, `PE003` validation, `PE004` CLI usage, `PE006` target/export, `PE007` `[host.<name>]` setting, `PE008` `mb fmt` self-check). |
 | `RE` | Runtime | Wasm runtime failures (`RE001` invalid Wasm, `RE002` unsupported host import, `RE003` instantiation, `RE004` missing export, `RE005` signature, `RE006` fuel exhausted, `RE007` guest trap such as overflow/bounds/`assert`, `RE008` stack overflow, `RE009` invalid outcome entry adapter). |
 | `MW` | Migration | Reserved non-failing warning channel (no warnings currently emitted; removed spellings fail with `TE001`). |
+
+### Unicode source package
+
+[Unicode 17](../../crates/memobits-core/unicode/README.md) supplies
+`next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc` and `nfkd` as an
+opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
+uses byte offsets and explicit normalization. Built-in comparisons are unchanged.

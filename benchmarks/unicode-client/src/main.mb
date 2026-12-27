@@ -1,0 +1,11 @@
+fn main() -> i32 ! Error {
+    let title := "İstanbul 👩‍🚀🇹🇷";
+    let display := uc::nfc(title.borrow());
+    assert(display.starts_with("İstanbul"));
+    assert(uc::grapheme_count(display.borrow()) == 11);
+    assert(uc::nfkc("ﬁ").starts_with("fi"));
+    assert(uc::nfd("é").len() == 3);
+    assert(uc::nfkd("①").starts_with("1"));
+    assert((uc::next_grapheme("🇹🇷", 0) ?? 0) == 8);
+    Ok(42)
+}

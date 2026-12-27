@@ -137,6 +137,7 @@ the reverse conversion. Both walk the string once without an intermediate
 buffer. End is valid. Mid-surrogate, mid-UTF-8 and out-of-range offsets
 return None. [Tests](src/text.mb) include combining marks and an emoji.
 Offsets count code units, with no normalization or grapheme segmentation.
+For extended clusters and normalization, import the [Unicode package](../unicode/README.md).
 
 ## Untagged storage
 

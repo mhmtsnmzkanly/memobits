@@ -1,0 +1,242 @@
+// All table positions are in u32 words. No host imports or locale state.
+fn word(data: EmbeddedBytes, i: u32) -> u32 {
+    let p := i * 4;
+    let a := (data.byte_at(p) ?? 0u8) as u32;
+    let b := (data.byte_at(p + 1) ?? 0u8) as u32;
+    let c := (data.byte_at(p + 2) ?? 0u8) as u32;
+    let d := (data.byte_at(p + 3) ?? 0u8) as u32;
+    a | (b << 8u32) | (c << 16u32) | (d << 24u32)
+}
+
+fn properties(code: u32) -> u32 {
+    let data := embed_bytes("data/properties.bin");
+    var lo := 0u32;
+    var hi := data.len() / 12;
+    loop if lo < hi {
+        let mid := (lo + hi) / 2;
+        if code < word(data, mid * 3) {
+            hi = mid;
+        } else if code >= word(data, mid * 3 + 1) {
+            lo = mid + 1;
+        } else {
+            return word(data, mid * 3 + 2);
+        }
+    }
+    0
+}
+
+// UAX #29 default extended clusters. Start at zero or the previous end.
+pub fn next_grapheme(text: borrow string, start: u32) -> u32? {
+    let first := try text.next_scalar(start) else { return None; };
+    var end := first.1;
+    var prev := properties(first.0);
+    var regional := 0u32;
+    var pict := false;
+    var joined := false;
+    var consonant := false;
+    var linker := false;
+    loop if end < text.len() {
+        let a := prev & 15u32;
+        let incb := (prev >> 4u32) & 3u32;
+        if incb == 1 {
+            consonant = true;
+            linker = false;
+        } else if incb == 3 {
+            linker = true;
+        } else if incb == 0 {
+            consonant = false;
+            linker = false;
+        }
+        joined = pict && a == 5;
+        if a != 4 { pict = (prev & 64u32) != 0; }
+        if a == 6 { regional += 1; } else { regional = 0; }
+        let step := try text.next_scalar(end) else { return None; };
+        let next := properties(step.0);
+        let b := next & 15u32;
+        let controls := (a >= 1 && a <= 3) || (b >= 1 && b <= 3);
+        let hangul := (a == 9 && (b == 9 || b == 10 || b == 12 || b == 13))
+            || ((a == 12 || a == 10) && (b == 10 || b == 11))
+            || ((a == 13 || a == 11) && b == 11);
+        let indic := consonant && linker && ((next >> 4u32) & 3u32) == 1;
+        let emoji := joined && (next & 64u32) != 0;
+        let flag := b == 6 && regional % 2 == 1;
+        if !(a == 1 && b == 2)
+            && (
+            controls || !(hangul || b == 4 || b == 5 || b == 8 || a == 7 || indic || emoji || flag)
+        ) {
+            break;
+        }
+        prev = next;
+        end = step.1;
+    }
+    Some(end)
+}
+
+pub fn grapheme_count(text: borrow string) -> u32 {
+    var i := 0u32;
+    var count := 0u32;
+    loop if i < text.len() {
+        i = next_grapheme(text, i) ?? text.len();
+        count += 1;
+    }
+    count
+}
+
+fn decompose(out: share List<u32>, code: u32, compatibility: bool) {
+    if code >= 0xAC00 && code < 0xD7A4 {
+        let syllable := code - 0xAC00;
+        out.push(0x1100 + syllable / 588);
+        out.push(0x1161 + (syllable % 588) / 28);
+        if syllable % 28 != 0 { out.push(0x11A7 + syllable % 28); }
+        return;
+    }
+    let index := embed_bytes("data/index.bin");
+    let pool := embed_bytes("data/pool.bin");
+    var lo := 0u32;
+    var hi := index.len() / 12;
+    loop if lo < hi {
+        let mid := (lo + hi) / 2;
+        let candidate := word(index, mid * 3);
+        if code < candidate { hi = mid; } else if code > candidate { lo = mid + 1; } else {
+            let offset := if compatibility { 2u32 } else { 1u32 };
+            let base := word(index, mid * 3 + offset);
+            loop i in 0..word(pool, base) { out.push(word(pool, base + 1 + i)); }
+            return;
+        }
+    }
+    out.push(code);
+}
+
+fn composite(a: u32, b: u32) -> u32? {
+    if a >= 0x1100 && a < 0x1113 && b >= 0x1161 && b < 0x1176 {
+        return Some(0xAC00 + ((a - 0x1100) * 21 + (b - 0x1161)) * 28);
+    }
+    if a >= 0xAC00 && a < 0xD7A4 && (a - 0xAC00) % 28 == 0 && b > 0x11A7 && b < 0x11C3 {
+        return Some(a + (b - 0x11A7));
+    }
+    let data := embed_bytes("data/pairs.bin");
+    var lo := 0u32;
+    var hi := data.len() / 12;
+    loop if lo < hi {
+        let mid := (lo + hi) / 2;
+        let left := word(data, mid * 3);
+        let right := word(data, mid * 3 + 1);
+        if a == left && b == right { return Some(word(data, mid * 3 + 2)); }
+        if a < left || (a == left && b < right) { hi = mid; } else { lo = mid + 1; }
+    }
+    None
+}
+
+// Stable canonical ordering, with counting sort for long combining runs.
+fn reorder_run(codes: share List<u32>, start: u32, end: u32) {
+    if end - start <= 32 {
+        loop i in start..end {
+            let cls := properties(codes[i]) >> 8u32;
+            var j := i;
+            loop if j > start && (properties(codes[j - 1]) >> 8u32) > cls {
+                swap(codes[j], codes[j - 1]);
+                j -= 1;
+            }
+        }
+        return;
+    }
+    var counts: array<u32, 256> = [0; 256];
+    var sorted: List<u32> = [];
+    sorted.reserve(end - start);
+    loop i in start..end {
+        let cls := properties(codes[i]) >> 8u32;
+        counts[cls] += 1;
+        sorted.push(0);
+    }
+    var offset := 0u32;
+    loop i in 0..256u32 {
+        let count := counts[i];
+        counts[i] = offset;
+        offset += count;
+    }
+    loop i in start..end {
+        let cls := properties(codes[i]) >> 8u32;
+        sorted[counts[cls]] = codes[i];
+        counts[cls] += 1;
+    }
+    loop i in start..end { codes[i] = sorted[i - start]; }
+}
+
+fn reorder(codes: share List<u32>) {
+    var start := 0u32;
+    var last := 0u32;
+    var ordered := true;
+    loop i in 0..codes.len() {
+        let cls := properties(codes[i]) >> 8u32;
+        if cls == 0 {
+            if !ordered { reorder_run(codes.share(), start, i); }
+            start = i + 1;
+            ordered = true;
+        } else if cls < last { ordered = false; }
+        last = cls;
+    }
+    if !ordered {
+        let n := codes.len();
+        reorder_run(codes.share(), start, n);
+    }
+}
+
+fn normalize(text: borrow string, compatibility: bool, compose: bool) -> string {
+    var codes: List<u32> = [];
+    var pos := 0u32;
+    loop if pos < text.len() {
+        let step := try text.next_scalar(pos) else { break; };
+        decompose(codes.share(), step.0, compatibility);
+        pos = step.1;
+    }
+    reorder(codes.share());
+    var used := 0u32;
+    var starter := 0u32;
+    var last := 0u32;
+    loop i in 0..codes.len() {
+        let code := codes[i];
+        let cls := properties(code) >> 8u32;
+        if compose && used > 0 && (last == 0 || last < cls) {
+            match composite(codes[starter], code) {
+                Some(c) => { codes[starter] = c; continue; }
+                None => {}
+            }
+        }
+        if cls == 0 { starter = used; }
+        last = cls;
+        codes[used] = code;
+        used += 1;
+    }
+    var result := "";
+    loop i in 0..used {
+        let scalar := char::from_u32(codes[i]) ?? '?';
+        let encoded := "{scalar}";
+        result.push_str(encoded.borrow());
+    }
+    result
+}
+
+pub fn nfc(text: borrow string) -> string { normalize(text, false, true) }
+pub fn nfd(text: borrow string) -> string { normalize(text, false, false) }
+pub fn nfkc(text: borrow string) -> string { normalize(text, true, true) }
+pub fn nfkd(text: borrow string) -> string { normalize(text, true, false) }
+
+test fn clusters_and_forms() {
+    assert(grapheme_count("é👩‍🚀🇹🇷") == 3);
+    assert(grapheme_count("") == 0);
+    assert(next_grapheme("é", 1).is_none());
+    assert(nfc("é").starts_with("é"));
+    assert(nfd("é").starts_with("é"));
+    assert(nfkc("ﬁ").starts_with("fi"));
+    assert(nfkd("①").starts_with("1"));
+    assert(nfc("각").starts_with("각"));
+}
+
+test fn long_ordering_run_is_stable() {
+    var input := "q";
+    loop i in 0..64u32 { input.push_str("̣́"); }
+    let result := nfd(input.borrow());
+    assert(result.len() == input.len());
+    assert(result.starts_with("q̣̣̣"));
+    assert(result.ends_with("́́́"));
+}
