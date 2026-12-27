@@ -1189,3 +1189,43 @@ fn owner_operand_snapshots_preserve_source_evaluation_order() {
         );
     }
 }
+
+#[test]
+fn dispatch_boundaries_preserve_forward_edges_and_nonzero_entry() {
+    for count in [7, 8, 256, 257] {
+        let mut program = lower("fn main() -> i32 { 42 }");
+        let function = &mut program.functions[0];
+        let exit = function.blocks.pop().unwrap();
+        // Enter at the last block, jump back to zero and traverse every
+        // forward label before returning through the penultimate block.
+        function.entry = BlockId(count - 1);
+        for i in 0..count {
+            if i == count - 2 {
+                function.blocks.push(exit.clone());
+            } else {
+                function.blocks.push(Block {
+                    parameters: vec![],
+                    instructions: vec![],
+                    terminator: Terminator {
+                        span: None,
+                        kind: TerminatorKind::Goto(Edge {
+                            target: BlockId((i + 1) % count),
+                            arguments: vec![],
+                        }),
+                    },
+                });
+            }
+        }
+        let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+        wasmparser::validate(&wasm).unwrap();
+        let has_table = first_body(&wasm)
+            .get_operators_reader()
+            .unwrap()
+            .into_iter()
+            .any(|op| matches!(op.unwrap(), wasmparser::Operator::BrTable { .. }));
+        assert_eq!(has_table, (8..=256).contains(&count));
+        let (_, mut store, instance) = instantiate(&wasm);
+        let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+        assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+    }
+}

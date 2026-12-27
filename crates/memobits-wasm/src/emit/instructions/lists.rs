@@ -1,6 +1,14 @@
 //! Instruction emission for lists.
 use super::*;
 
+/// Convert an element index or count on the stack to bytes. A byte
+/// collection needs no conversion, even for a dynamic index.
+pub(super) fn scale_index(body: &mut wasm_encoder::Function, width: u32) {
+    if width != 1 {
+        body.instructions().i32_const(width as i32).i32_mul();
+    }
+}
+
 #[allow(unused_variables)]
 pub(super) fn compile(
     ctx: &mut EmitCtx<'_>,
@@ -331,11 +339,9 @@ pub(super) fn compile(
             emit_address(body, frame, payload);
             emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
             list_descriptor::load_address(body);
-            body.instructions()
-                .local_get(scratch)
-                .i32_const(width as i32)
-                .i32_mul()
-                .i32_add();
+            body.instructions().local_get(scratch);
+            scale_index(body, width);
+            body.instructions().i32_add();
             match element.as_ref() {
                 Type::Primitive(kind) => {
                     emit_load(body, *kind);
@@ -387,11 +393,9 @@ pub(super) fn compile(
                 Type::Primitive(kind) => {
                     emit_operand(body, function, param_count, &receiver, layout, frame)?;
                     list_descriptor::load_address(body);
-                    body.instructions()
-                        .local_get(power_count)
-                        .i32_const(width as i32)
-                        .i32_mul()
-                        .i32_add();
+                    body.instructions().local_get(power_count);
+                    scale_index(body, width);
+                    body.instructions().i32_add();
                     emit_load(body, *kind);
                     body.instructions()
                         .local_set(output.ok_or("List remove lacks an output")?);
@@ -403,10 +407,9 @@ pub(super) fn compile(
                     emit_address(body, frame, cell.offset);
                     emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
                     list_descriptor::load_address(body);
+                    body.instructions().local_get(power_count);
+                    scale_index(body, width);
                     body.instructions()
-                        .local_get(power_count)
-                        .i32_const(width as i32)
-                        .i32_mul()
                         .i32_add()
                         .i32_const(width as i32)
                         .memory_copy(0, 0);
@@ -423,27 +426,23 @@ pub(super) fn compile(
                 .if_(BlockType::Empty);
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
             list_descriptor::load_address(body);
-            body.instructions()
-                .local_get(power_count)
-                .i32_const(width as i32)
-                .i32_mul()
-                .i32_add();
+            body.instructions().local_get(power_count);
+            scale_index(body, width);
+            body.instructions().i32_add();
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
             list_descriptor::load_address(body);
             body.instructions()
                 .local_get(power_count)
                 .i32_const(1)
-                .i32_add()
-                .i32_const(width as i32)
-                .i32_mul()
+                .i32_add();
+            scale_index(body, width);
+            body.instructions()
                 .i32_add()
                 .local_get(cleanup_base)
                 .local_get(power_count)
-                .i32_sub()
-                .i32_const(width as i32)
-                .i32_mul()
-                .memory_copy(0, 0)
-                .end();
+                .i32_sub();
+            scale_index(body, width);
+            body.instructions().memory_copy(0, 0).end();
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
             body.instructions().local_get(cleanup_base);
             list_descriptor::store_length(body);
@@ -499,32 +498,26 @@ pub(super) fn compile(
             body.instructions()
                 .local_get(power_count)
                 .i32_const(1)
-                .i32_add()
-                .i32_const(width as i32)
-                .i32_mul()
                 .i32_add();
+            scale_index(body, width);
+            body.instructions().i32_add();
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
             list_descriptor::load_address(body);
+            body.instructions().local_get(power_count);
+            scale_index(body, width);
             body.instructions()
-                .local_get(power_count)
-                .i32_const(width as i32)
-                .i32_mul()
                 .i32_add()
                 .local_get(cleanup_base)
                 .local_get(power_count)
-                .i32_sub()
-                .i32_const(width as i32)
-                .i32_mul()
-                .memory_copy(0, 0)
-                .end();
+                .i32_sub();
+            scale_index(body, width);
+            body.instructions().memory_copy(0, 0).end();
             // Store the inserted element at data + index * width.
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
             list_descriptor::load_address(body);
-            body.instructions()
-                .local_get(power_count)
-                .i32_const(width as i32)
-                .i32_mul()
-                .i32_add();
+            body.instructions().local_get(power_count);
+            scale_index(body, width);
+            body.instructions().i32_add();
             emit_operand(body, function, param_count, value, layout, frame)?;
             match element.as_ref() {
                 Type::Primitive(kind) => emit_store(body, *kind),
@@ -594,10 +587,8 @@ pub(super) fn compile(
             emit_operand(body, function, param_count, source, layout, frame)?;
             list_descriptor::load_address(body);
             emit_operand(body, function, param_count, index, layout, frame)?;
-            body.instructions()
-                .i32_const(width as i32)
-                .i32_mul()
-                .i32_add();
+            scale_index(body, width);
+            body.instructions().i32_add();
             emit_load(body, element);
             if option_slots.is_some() {
                 emit_store(body, element);
@@ -669,11 +660,9 @@ pub(super) fn compile(
             if length.is_none() {
                 list_descriptor::load_address(body);
             }
-            body.instructions()
-                .local_get(output)
-                .i32_const(width as i32)
-                .i32_mul()
-                .i32_add();
+            body.instructions().local_get(output);
+            scale_index(body, width);
+            body.instructions().i32_add();
             emit_load(body, element);
             emit_operand(body, function, param_count, value, layout, frame)?;
             body.instruction(&primitive_eq(element));

@@ -366,7 +366,7 @@ pub(crate) fn emit_narrow_integer(
         _ => return Err("unsupported narrow integer operation".into()),
     };
     let kind = kind.integer_kind().ok_or("expected an integer operand")?;
-    memobits_core::arithmetic::emit_narrow(
+    memobits_core::arithmetic::emit_narrow_into(
         memobits_core::EmitContext {
             body,
             kind,
@@ -374,11 +374,10 @@ pub(crate) fn emit_narrow_integer(
             argument: Some(right),
         },
         arithmetic,
+        output,
         scratch,
         |body| trap_if(body, site, arithmetic_reason(op)),
-    )?;
-    body.instruction(&WasmInstruction::LocalSet(output));
-    Ok(())
+    )
 }
 
 pub(crate) fn emit_wide_integer(
@@ -497,4 +496,116 @@ pub(crate) fn emit_wide_integer(
         _ => return Err("unsupported wide integer operation".into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked_module(primitive: Primitive, op: BinaryOp, output: u32) -> Vec<u8> {
+        let mut module = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([ValType::I32; 2], [ValType::I32]);
+        module.section(&types);
+        module.section(FunctionSection::new().function(0));
+        module.section(GlobalSection::new().global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(0),
+        ));
+        module.section(
+            ExportSection::new()
+                .export("run", ExportKind::Func, 0)
+                .export("trap", ExportKind::Global, 0),
+        );
+        // Validation must succeed without an i64 scratch on the native path.
+        let native = primitive == Primitive::U32 && op != BinaryOp::Multiply && output != 0;
+        let mut body = WasmFunction::new([(1, ValType::I32), (u32::from(!native), ValType::I64)]);
+        emit_narrow_integer(
+            &mut body,
+            op,
+            0,
+            1,
+            primitive,
+            output,
+            3,
+            Site {
+                global: 0,
+                location: 13,
+            },
+        )
+        .unwrap();
+        body.instruction(&WasmInstruction::LocalGet(output));
+        body.instruction(&WasmInstruction::End);
+        module.section(CodeSection::new().function(&body));
+        module.finish()
+    }
+
+    #[test]
+    fn checked_arithmetic_preserves_boundaries_and_trap_sites() {
+        let engine = wasmi::Engine::default();
+        for primitive in [
+            Primitive::U8,
+            Primitive::I8,
+            Primitive::U16,
+            Primitive::I16,
+            Primitive::U32,
+            Primitive::I32,
+        ] {
+            let kind = primitive.integer_kind().unwrap();
+            let (min, max) = (kind.min(), kind.max());
+            let inputs = [
+                min,
+                min + 1,
+                -1,
+                0,
+                1,
+                2,
+                max / 2,
+                max / 2 + 1,
+                max - 1,
+                max,
+            ];
+            for op in [BinaryOp::Add, BinaryOp::Subtract, BinaryOp::Multiply] {
+                for output in [0, 1, 2] {
+                    let bytes = checked_module(primitive, op, output);
+                    let module = wasmi::Module::new(&engine, &bytes[..]).unwrap();
+                    let mut store = wasmi::Store::new(&engine, ());
+                    let instance = wasmi::Linker::new(&engine)
+                        .instantiate_and_start(&mut store, &module)
+                        .unwrap();
+                    let run = instance
+                        .get_typed_func::<(i32, i32), i32>(&store, "run")
+                        .unwrap();
+                    let trap = instance.get_global(&store, "trap").unwrap();
+                    for left in inputs.into_iter().filter(|v| kind.contains(*v)) {
+                        for right in inputs.into_iter().filter(|v| kind.contains(*v)) {
+                            let expected = match op {
+                                BinaryOp::Add => left + right,
+                                BinaryOp::Subtract => left - right,
+                                BinaryOp::Multiply => left * right,
+                                _ => unreachable!(),
+                            };
+                            trap.set(&mut store, wasmi::Val::I32(0)).unwrap();
+                            let actual = run.call(&mut store, (left as i32, right as i32));
+                            let recorded = trap.get(&store).i32().unwrap();
+                            if kind.contains(expected) {
+                                assert_eq!(actual.unwrap(), expected as i32);
+                                assert_eq!(recorded, 0);
+                            } else {
+                                assert!(actual.is_err());
+                                assert_eq!(
+                                    recorded,
+                                    (13 << 8) | i32::from(arithmetic_reason(op).code())
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

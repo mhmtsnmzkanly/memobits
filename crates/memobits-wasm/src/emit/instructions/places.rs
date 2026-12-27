@@ -507,8 +507,7 @@ pub(super) fn compile(
             if wide {
                 body.instruction(&WasmInstruction::I32WrapI64);
             }
-            body.instruction(&WasmInstruction::I32Const(size as i32));
-            body.instruction(&WasmInstruction::I32Mul);
+            lists::scale_index(body, size);
             body.instruction(&WasmInstruction::I32Add);
             body.instruction(&WasmInstruction::LocalSet(output));
         }

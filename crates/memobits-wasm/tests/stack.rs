@@ -2116,9 +2116,10 @@ fn binary_resources_check_static_memory_before_emission() {
     );
 }
 
-#[test]
-fn zero_width_append_publishes_slot_without_allocating() {
-    use memobits_core::list_descriptor::{append, Heap};
+fn append_without_allocator(
+    load_capacity: fn(&mut wasm_encoder::Function),
+) -> (Store<()>, wasmi::Instance) {
+    use memobits_core::list_descriptor::{append, reserve, Heap};
     use wasm_encoder::{
         CodeSection, ExportKind, ExportSection, Function, FunctionSection, MemorySection,
         MemoryType, TypeSection, ValType::I32,
@@ -2128,8 +2129,9 @@ fn zero_width_append_publishes_slot_without_allocating() {
     types.ty().function([I32], [I32]);
     types.ty().function([I32], []);
     types.ty().function([I32, I32], [I32]);
+    types.ty().function([I32, I32, I32], [I32]);
     let mut functions = FunctionSection::new();
-    functions.function(0).function(1).function(2);
+    functions.function(0).function(1).function(2).function(3);
     let mut memory = MemorySection::new();
     memory.memory(MemoryType {
         minimum: 1,
@@ -2140,24 +2142,34 @@ fn zero_width_append_publishes_slot_without_allocating() {
     });
     let mut exports = ExportSection::new();
     exports.export("append", ExportKind::Func, 2);
+    exports.export("reserve", ExportKind::Func, 3);
     exports.export("memory", ExportKind::Memory, 0);
     let mut code = CodeSection::new();
     // Any allocator interaction for this slot is a bug.
     let mut trap = Function::new([]);
     trap.instructions().unreachable().end();
-    code.function(&trap).function(&trap).function(&append(Heap {
+    let heap = Heap {
         reserve: 0,
         release: 1,
         header_bytes: 8,
         max_memory_bytes: 65536,
-        load_capacity: |body| {
-            body.instructions().unreachable();
-        },
-    }));
+        load_capacity,
+    };
+    code.function(&trap)
+        .function(&trap)
+        .function(&append(heap))
+        .function(&reserve(heap));
     let mut module = wasm_encoder::Module::new();
     module.section(&types).section(&functions).section(&memory);
     module.section(&exports).section(&code);
-    let (mut store, instance) = instantiate(&module.finish());
+    instantiate(&module.finish())
+}
+
+#[test]
+fn zero_width_append_publishes_slot_without_allocating() {
+    let (mut store, instance) = append_without_allocator(|body| {
+        body.instructions().unreachable();
+    });
     let push = instance
         .get_typed_func::<(i32, i32), i32>(&store, "append")
         .unwrap();
@@ -2169,4 +2181,53 @@ fn zero_width_append_publishes_slot_without_allocating() {
             &[8, 0, 0, 0, length, 0, 0, 0, 0, 0, 0, 0]
         );
     }
+}
+
+#[test]
+fn preallocated_append_checks_the_wide_extent_before_narrowing() {
+    let (mut store, instance) = append_without_allocator(|body| {
+        body.instructions().drop().i32_const(12);
+    });
+    let push = instance
+        .get_typed_func::<(i32, i32), i32>(&store, "append")
+        .unwrap();
+    let memory = instance.get_memory(&store, "memory").unwrap();
+    // Descriptor at 16, header at 32, payload at 40. Fill to exactly 12 bytes.
+    memory.data_mut(&mut store)[16..28].copy_from_slice(&[40, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0]);
+    for offset in [0, 3, 6, 9] {
+        assert_eq!(push.call(&mut store, (16, 3)).unwrap(), 40 + offset);
+    }
+    assert_eq!(
+        &memory.data(&store)[16..28],
+        &[40, 0, 0, 0, 4, 0, 0, 0, 32, 0, 0, 0]
+    );
+
+    // A truncated extent would be zero or four and appear to fit the block.
+    for length in [u32::MAX, 1 << 30] {
+        memory.data_mut(&mut store)[20..24].copy_from_slice(&length.to_le_bytes());
+        let before = memory.data(&store)[16..28].to_vec();
+        assert_eq!(push.call(&mut store, (16, 4)).unwrap(), 0);
+        assert_eq!(&memory.data(&store)[16..28], before.as_slice());
+    }
+}
+
+#[test]
+fn zero_width_count_overflow_preserves_owner() {
+    let (mut store, instance) = append_without_allocator(|body| {
+        body.instructions().unreachable();
+    });
+    let push = instance
+        .get_typed_func::<(i32, i32), i32>(&store, "append")
+        .unwrap();
+    let reserve = instance
+        .get_typed_func::<(i32, i32, i32), i32>(&store, "reserve")
+        .unwrap();
+    let memory = instance.get_memory(&store, "memory").unwrap();
+    assert_eq!(push.call(&mut store, (16, 0)).unwrap(), 8);
+    assert_eq!(reserve.call(&mut store, (16, 0, -2)).unwrap(), 1);
+    assert_eq!(reserve.call(&mut store, (16, 0, -1)).unwrap(), 0);
+    memory.data_mut(&mut store)[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+    let before = memory.data(&store)[16..28].to_vec();
+    assert_eq!(push.call(&mut store, (16, 0)).unwrap(), 0);
+    assert_eq!(&memory.data(&store)[16..28], before.as_slice());
 }

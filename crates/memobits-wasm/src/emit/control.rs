@@ -6,24 +6,43 @@ pub(crate) fn compile_terminator(
     terminator: &TerminatorKind,
     function: &Function,
     pc: u32,
+    table_block: Option<u32>,
     param_count: u32,
     frame: Option<FrameState>,
     layout: &FrameLayout,
     types: &[TypeDef],
 ) -> Result<(), String> {
+    let jump = |body: &mut wasm_encoder::Function,
+                target: BlockId,
+                arguments: &[Operand],
+                nested: u32|
+     -> Result<(), String> {
+        emit_edge_arguments(
+            body,
+            function,
+            target,
+            arguments,
+            param_count,
+            layout,
+            frame,
+        )?;
+        // Forward table edges exit directly to the target. Backedges cross
+        // the remaining labels plus the invalid-PC guard to reach the loop.
+        // A conditional arm contributes one additional label in either mode.
+        let depth = match table_block {
+            Some(i) if target.0 > i => target.0 - i - 1,
+            current => {
+                body.instruction(&WasmInstruction::I32Const(target.0 as i32));
+                body.instruction(&WasmInstruction::LocalSet(pc));
+                current.map_or(1, |i| function.blocks.len() as u32 - i)
+            }
+        };
+        body.instruction(&WasmInstruction::Br(depth + nested));
+        Ok(())
+    };
     match terminator {
         TerminatorKind::Goto(edge) => {
-            emit_edge(
-                body,
-                function,
-                edge.target,
-                &edge.arguments,
-                pc,
-                param_count,
-                layout,
-                frame,
-            )?;
-            body.instruction(&WasmInstruction::Br(1));
+            jump(body, edge.target, &edge.arguments, 0)?;
         }
         TerminatorKind::Branch {
             condition,
@@ -32,29 +51,9 @@ pub(crate) fn compile_terminator(
         } => {
             emit_operand(body, function, param_count, condition, layout, frame)?;
             body.instruction(&WasmInstruction::If(BlockType::Empty));
-            emit_edge(
-                body,
-                function,
-                then_edge.target,
-                &then_edge.arguments,
-                pc,
-                param_count,
-                layout,
-                frame,
-            )?;
-            body.instruction(&WasmInstruction::Br(2));
+            jump(body, then_edge.target, &then_edge.arguments, 1)?;
             body.instruction(&WasmInstruction::Else);
-            emit_edge(
-                body,
-                function,
-                else_edge.target,
-                &else_edge.arguments,
-                pc,
-                param_count,
-                layout,
-                frame,
-            )?;
-            body.instruction(&WasmInstruction::Br(2));
+            jump(body, else_edge.target, &else_edge.arguments, 1)?;
             body.instruction(&WasmInstruction::End);
         }
         TerminatorKind::Switch {
@@ -80,30 +79,10 @@ pub(crate) fn compile_terminator(
                 body.instruction(&WasmInstruction::I32Const(*variant as i32));
                 body.instruction(&WasmInstruction::I32Eq);
                 body.instruction(&WasmInstruction::If(BlockType::Empty));
-                emit_edge(
-                    body,
-                    function,
-                    edge.target,
-                    &edge.arguments,
-                    pc,
-                    param_count,
-                    layout,
-                    frame,
-                )?;
-                body.instruction(&WasmInstruction::Br(2));
+                jump(body, edge.target, &edge.arguments, 1)?;
                 body.instruction(&WasmInstruction::End);
             }
-            emit_edge(
-                body,
-                function,
-                fallthrough.target,
-                &fallthrough.arguments,
-                pc,
-                param_count,
-                layout,
-                frame,
-            )?;
-            body.instruction(&WasmInstruction::Br(1));
+            jump(body, fallthrough.target, &fallthrough.arguments, 0)?;
         }
         TerminatorKind::Return(value) => {
             if let Some(value) = value {
@@ -223,12 +202,11 @@ pub(crate) fn compile_terminator(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_edge(
+fn emit_edge_arguments(
     body: &mut wasm_encoder::Function,
     function: &Function,
     target: BlockId,
     arguments: &[Operand],
-    pc: u32,
     param_count: u32,
     layout: &FrameLayout,
     frame: Option<FrameState>,
@@ -261,7 +239,5 @@ pub(crate) fn emit_edge(
             )));
         }
     }
-    body.instruction(&WasmInstruction::I32Const(target.0 as i32));
-    body.instruction(&WasmInstruction::LocalSet(pc));
     Ok(())
 }

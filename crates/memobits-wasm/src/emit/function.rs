@@ -188,13 +188,30 @@ pub(crate) fn compile_function(
     // a single terminal block can safely omit both enclosing control labels.
     let direct = matches!(function.blocks.as_slice(), [block] if function.entry.0 == 0
         && matches!(block.terminator.kind, TerminatorKind::Return(_) | TerminatorKind::Unreachable));
+    // Bound structured nesting for large generated functions. In the table
+    // path, exiting label i enters block i. The extra outer label traps
+    // invalid PCs instead of selecting a valid block.
+    let table = (8..=256).contains(&function.blocks.len());
     if !direct {
         body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
         body.instruction(&WasmInstruction::LocalSet(pc));
         body.instruction(&WasmInstruction::Loop(BlockType::Empty));
     }
+    if table {
+        let count = function.blocks.len() as u32;
+        for _ in 0..=count {
+            body.instruction(&WasmInstruction::Block(BlockType::Empty));
+        }
+        body.instruction(&WasmInstruction::LocalGet(pc));
+        body.instruction(&WasmInstruction::BrTable(
+            std::borrow::Cow::Owned((0..count).collect()),
+            count,
+        ));
+    }
     for (block_id, block) in function.blocks.iter().enumerate() {
-        if !direct {
+        if table {
+            body.instruction(&WasmInstruction::End);
+        } else if !direct {
             body.instruction(&WasmInstruction::LocalGet(pc));
             body.instruction(&WasmInstruction::I32Const(block_id as i32));
             body.instruction(&WasmInstruction::I32Eq);
@@ -231,14 +248,18 @@ pub(crate) fn compile_function(
             &block.terminator.kind,
             function,
             pc,
+            table.then_some(block_id as u32),
             param_count,
             frame,
             &layout,
             &program.types,
         )?;
-        if !direct {
+        if !direct && !table {
             body.instruction(&WasmInstruction::End);
         }
+    }
+    if table {
+        body.instruction(&WasmInstruction::End);
     }
     if !direct {
         body.instruction(&WasmInstruction::Unreachable);

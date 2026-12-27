@@ -30,10 +30,16 @@ pub fn capacity(body: &mut Function, width: u32, scratch: u32, load_capacity: fn
         .else_()
         .local_get(scratch);
     load_capacity(body);
-    body.instructions()
-        .i32_const(width as i32)
-        .i32_div_u()
-        .end();
+    if width.is_power_of_two() {
+        if width != 1 {
+            body.instructions()
+                .i32_const(width.trailing_zeros() as i32)
+                .i32_shr_u();
+        }
+    } else {
+        body.instructions().i32_const(width as i32).i32_div_u();
+    }
+    body.instructions().end();
 }
 
 pub fn initialize_empty(body: &mut Function) {
@@ -78,6 +84,39 @@ pub fn append(heap: Heap) -> Function {
         .i64_extend_i32_u()
         .i64_mul()
         .local_tee(WIDE)
+        .local_get(OWNER);
+    load_allocation(&mut body);
+    // Compare in u64 before narrowing. A live block's payload capacity
+    // already fits max_bytes, so only growth needs a separate limit check.
+    body.instructions()
+        .local_tee(OLD)
+        .if_(BlockType::Result(ValType::I64))
+        .local_get(OLD);
+    (heap.load_capacity)(&mut body);
+    body.instructions()
+        .i64_extend_i32_u()
+        .else_()
+        // Zero-width elements need a non-null address but no allocation.
+        .local_get(WIDTH)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .local_get(LENGTH)
+        .i32_const(-1)
+        .i32_eq();
+    failure_if(&mut body);
+    body.instructions()
+        .local_get(OWNER)
+        .i32_const(heap.header_bytes)
+        .i32_store(field(DATA_OFFSET))
+        .end()
+        .i64_const(0)
+        .end()
+        .i64_le_u()
+        .if_(BlockType::Result(ValType::I32))
+        .local_get(OWNER)
+        .i32_load(field(DATA_OFFSET))
+        .else_()
+        .local_get(WIDE)
         .i64_const(max_bytes)
         .i64_gt_u();
     failure_if(&mut body);
@@ -87,35 +126,7 @@ pub fn append(heap: Heap) -> Function {
         .local_tee(REQUIRED)
         .local_get(WIDTH)
         .i32_sub()
-        .local_set(USED)
-        .local_get(OWNER);
-    load_allocation(&mut body);
-    body.instructions()
-        .local_tee(OLD)
-        .i32_eqz()
-        .if_(BlockType::Result(ValType::I32))
-        // A zero-width append publishes the same non-null slot address
-        // as an allocated List, even though the allocation stays zero.
-        .local_get(REQUIRED)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .local_get(OWNER)
-        .i32_const(heap.header_bytes)
-        .i32_store(field(DATA_OFFSET))
-        .end()
-        .i32_const(0)
-        .else_()
-        .local_get(OLD);
-    (heap.load_capacity)(&mut body);
-    body.instructions()
-        .end()
-        .local_get(REQUIRED)
-        .i32_ge_u()
-        .if_(BlockType::Result(ValType::I32))
-        // Spare capacity needs only a length update.
-        .local_get(OWNER)
-        .i32_load(field(DATA_OFFSET))
-        .else_();
+        .local_set(USED);
 
     // Double the required size when it fits. Retry the exact request if
     // the larger reservation would exceed the current memory limit.
@@ -175,7 +186,10 @@ pub fn append(heap: Heap) -> Function {
         .i32_const(1)
         .i32_add()
         .i32_store(field(LENGTH_OFFSET))
-        .local_get(USED)
+        // Both paths proved the new extent fits a Wasm32 block.
+        .local_get(LENGTH)
+        .local_get(WIDTH)
+        .i32_mul()
         .i32_add()
         .end();
     body
@@ -218,6 +232,13 @@ pub fn reserve_with_tail_growth(
         .local_get(ADDITIONAL)
         .i64_extend_i32_u()
         .i64_add()
+        // A zero-width element still consumes one descriptor count.
+        .local_tee(WIDE)
+        .i64_const(i64::from(u32::MAX))
+        .i64_gt_u();
+    failure_if(&mut body);
+    body.instructions()
+        .local_get(WIDE)
         .local_get(WIDTH)
         .i64_extend_i32_u()
         .i64_mul()
