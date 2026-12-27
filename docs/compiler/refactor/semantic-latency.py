@@ -13,7 +13,7 @@ import time
 
 def summary(samples):
     ordered = sorted(samples)
-    return dict(n=len(samples), p50_ms=statistics.median(samples),
+    return dict(n=len(samples), raw_ms=samples, p50_ms=statistics.median(samples),
                 p95_ms=ordered[math.ceil(len(ordered) * .95) - 1])
 
 
@@ -28,7 +28,7 @@ def source(count, revision, shape):
     return f"fn main() -> i32 {{\n{statements}{revision}\n}}\n"
 
 
-def session(binary, root, texts, *, diagnostics=None):
+def session(binary, root, texts, *, diagnostics=None, definitions=0, ranged=False):
     def limit_memory():
         resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
 
@@ -39,7 +39,7 @@ def session(binary, root, texts, *, diagnostics=None):
         watchdog = threading.Timer(120, server.kill)
         watchdog.start()
         try:
-            samples = exchange(server, root, texts, diagnostics)
+            samples = exchange(server, root, texts, diagnostics, definitions, ranged)
             log.seek(0)
             error = log.read()
             if error:
@@ -51,7 +51,7 @@ def session(binary, root, texts, *, diagnostics=None):
                 server.kill()
 
 
-def exchange(server, root, texts, diagnostics):
+def exchange(server, root, texts, diagnostics, definitions, ranged):
     def send(method, params, **fields):
         body = json.dumps(dict(jsonrpc="2.0", method=method, params=params, **fields)).encode()
         server.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
@@ -73,8 +73,18 @@ def exchange(server, root, texts, diagnostics):
         if version == 1:
             send("textDocument/didOpen", dict(textDocument=dict(uri=uri, version=version, text=text)))
         else:
+            change = dict(text=text)
+            if ranged:
+                # The generated ASCII programs vary only in the revision literal.
+                previous = texts[version - 2]
+                offset = previous.rindex(str(version - 2))
+                line = previous.count("\n", 0, offset)
+                column = offset - previous.rfind("\n", 0, offset) - 1
+                end = column + len(str(version - 2))
+                change = dict(text=str(version - 1), range=dict(
+                    start=dict(line=line, character=column), end=dict(line=line, character=end)))
             send("textDocument/didChange", dict(textDocument=dict(uri=uri, version=version),
-                                                contentChanges=[dict(text=text)]))
+                                                contentChanges=[change]))
         while True:
             message = receive()
             assert message.get("method") == "textDocument/publishDiagnostics", message
@@ -86,6 +96,21 @@ def exchange(server, root, texts, diagnostics):
                     diagnostics.append(params["diagnostics"])
                 timings.append((time.perf_counter_ns() - started) / 1e6)
                 break
+    if definitions:
+        timings.clear()
+        for request in range(3, definitions + 6):
+            started = time.perf_counter_ns()
+            send("textDocument/definition", dict(textDocument=dict(uri=uri),
+                                                 position=dict(line=0, character=texts[0].index("n +"))),
+                 id=request)
+            reply = receive()
+            elapsed = (time.perf_counter_ns() - started) / 1e6
+            location = reply["result"]
+            if (reply["id"] != request or location["uri"] != uri
+                    or location["range"]["start"] != dict(line=0, character=texts[0].index("n:"))):
+                raise RuntimeError(reply)
+            if request > 5:
+                timings.append(elapsed)
     send("shutdown", {}, id=2)
     while True:
         message = receive()
@@ -107,13 +132,25 @@ def main():
     parser.add_argument("--sizes", type=int, nargs="+", default=[10, 30, 100, 300])
     parser.add_argument("--opens", type=int, default=5)
     parser.add_argument("--edits", type=int, default=30)
-    parser.add_argument("--compare-diagnostics", type=Path, metavar="CANDIDATE")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-diagnostics", type=Path, metavar="CANDIDATE")
+    mode.add_argument("--definitions", type=int, default=0,
+                        help="Measure repeated local definitions after three warmups instead of edits")
+    mode.add_argument("--ranged", action="store_true",
+                      help="Replace only the revision literal in each edit")
     args = parser.parse_args()
     binary = str(Path(args.binary).resolve())
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         (root / "src").mkdir()
         (root / "project.toml").write_text("[package]\nname='edit'\n[host.cli]\nentry='main::main'\n")
+        if args.definitions:
+            for count in args.sizes:
+                text = source(count, 0, "functions")
+                (root / "src/main.mb").write_text(text)
+                times = session(binary, root, [text], definitions=args.definitions)
+                print(json.dumps(dict(count=count, definition=summary(times))))
+            return
         if args.compare_diagnostics:
             valid = source(10, 0, "functions")
             texts = [valid, valid.replace("helper0(0)", "missing(0)"), valid,
@@ -138,7 +175,7 @@ def main():
                 texts = [source(count, n, shape) for n in range(args.edits + 1)]
                 (root / "src/main.mb").write_text(texts[0])
                 opens = [session(binary, root, texts[:1])[0] for _ in range(args.opens)]
-                edits = session(binary, root, texts)[1:]
+                edits = session(binary, root, texts, ranged=args.ranged)[1:]
                 print(json.dumps(dict(shape=shape, count=count, cold_open=summary(opens),
                                       serial_edit=summary(edits))), flush=True)
 

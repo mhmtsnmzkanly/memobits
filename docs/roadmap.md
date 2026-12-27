@@ -10,7 +10,8 @@ covers package transfer cleanup and Core and Component outcome shapes.
 [Phase 5.1](compiler/refactor/phase-5-1.md) adds checked allocation and
 rollback on failed Core package preparation. [Phase 6](compiler/refactor/phase-6.md)
 covers browser event snapshots, command buffers and Worker transfers.
-Shipped language rules are unchanged.
+[Phase 7](compiler/refactor/phase-7.md) covers editor revisions, structural
+validation and function erasure. Shipped language rules are unchanged.
 
 ## Work list
 

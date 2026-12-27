@@ -40,6 +40,7 @@ def replay(binary, root, burst):
                     raise AssertionError(message)
                 params = message["params"]
                 if params.get("version") is None:
+                    assert not params["diagnostics"], params
                     continue
                 assert params["uri"] == uri and params["version"] == version, message
                 return params["diagnostics"]
@@ -104,12 +105,15 @@ def replay(binary, root, burst):
         return rows[10:110], outputs
 
 
-def main(binary):
+def main(binary, extra_modules="0"):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         (root / "src").mkdir()
         (root / "project.toml").write_text("[package]\nname='edit'\n[host.cli]\nentry='main::main'\n")
         (root / "src/main.mb").write_text("fn main() -> i32 { 42 }")
+        for index in range(int(extra_modules)):
+            (root / f"src/aux{index}.mb").write_text("".join(
+                f"fn other{i}(n: i32) -> i32 {{ n + {i} }}\n" for i in range(20)))
         reference = None
         for burst in (1, 10):
             rows, output = replay(binary, root, burst)
