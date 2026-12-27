@@ -240,3 +240,6 @@ mod tests {
         assert!(!dominance(function));
     }
 }
+
+#[cfg(test)]
+mod planner;

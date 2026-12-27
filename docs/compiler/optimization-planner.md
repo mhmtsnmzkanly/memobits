@@ -1,0 +1,116 @@
+# A bounded optimization planner
+
+Design and [test-only prototype](../../crates/memobits-compiler/src/passes/planner.rs).
+The [CLI](../../crates/memobits-cli/README.md) still uses explicit experimental
+flags. Changing defaults requires the [compiler decision gates](../roadmap.md#compiler-decision-gates).
+
+## What the machine sees
+
+The compiler already resolves names, types and ownership. Match instructions,
+operands and control-flow edges in the resulting typed IR. A name such as
+`below` provides no evidence that a call is a comparison. A user can rename
+the function, shadow it, give it side effects or import it from a host.
+
+Keep the planner in the compiler. The CLI supplies a policy and selected
+exports. The Wasm backend receives the last verified program. No extra
+runtime state, guest memory, ABI changes or browser-specific decisions
+are necessary.
+
+## State transitions
+
+```mermaid
+stateDiagram-v2
+    [*] --> CheckInput
+    CheckInput --> Error: invalid input
+    CheckInput --> Inspect: checked IR
+    Inspect --> Emit: no more rules or budget exhausted
+    Inspect --> Advance: no proof or policy declines
+    Inspect --> Apply: applicable rule
+    Apply --> Verify: isolated candidate
+    Verify --> Error: broken invariant
+    Verify --> Advance: accept revision and invalidate stale facts
+    Advance --> Inspect: next rule
+    Emit --> [*]
+    Error --> [*]
+```
+
+An absent proof skips the optimization. A broken invariant stops compilation
+with the existing diagnostic. Never cache a failed candidate. Preserve export
+indices and signatures, source locations for surviving traps, order of effects,
+moves, exclusive loans, cleanup, and observable allocation failures. A valid
+IR graph alone cannot establish equivalence.
+
+The probe visits each rule at most once, in the existing CLI order. Its
+budget counts whole-program transformations, independent of the clock.
+Zero permits normal emission. On the first match the probe clones the
+input, runs the actual pass and rechecks IR, dominance and ownership. A
+later detector sees that new revision. The tests replay the selected rules
+through the [pass driver](../../crates/memobits-compiler/src/passes.rs)
+for export checks and actual Core emission. Replay is test instrumentation.
+A production implementation would select and verify in the same driver
+and emit once, with no replay or clone for an empty selection.
+
+| Rule | Required evidence | Decline example |
+| --- | --- | --- |
+| Fold | Same integer kind, literal inputs and a defined checked result | Division by zero or overflow |
+| Prune | Scalar control flow with a proven condition or unused discardable literal | A call with unknown effects |
+| Inline comparison | Direct call in a loop to a single supported comparison on two owned i32 parameters | Host import, indirect call or extra side effect |
+| Fixed index | Locally proven in-range constant on a fixed array, with independent verifier check | Dynamic index or mutable List length |
+| Return copy | Last scalar local copy used exactly once by the adjacent return | An owner, another use or intervening cleanup |
+
+For `if 6 * 7 == 42 { 42 } else { 0 }`, folding establishes a constant
+condition. Pruning then removes the unused branch. With a one-pass budget
+the branch stays. For `let i := 2; a[i]` on a two-element array the original
+bounds trap must survive. Neither a loop nor an array type alone authorizes
+removing checks.
+
+## Production acceptance
+
+1. Start with explicit opt-in. Keep existing flags and diagnostics reproducible.
+   Record rule, matched function and source span, evidence, decision and
+   invalidated facts in an optional trace. Exclude timing from decisions.
+2. Share one summary per function revision for cheap rejection. Track direct
+   callees, cycles, literal operands, local copies and potential effects.
+   Recheck the exact instruction immediately before rewriting. Invalidate
+   affected callers when callee evidence changes. Bound both visited
+   instructions and transformations. A cap on passes alone cannot bound
+   the cost of inspecting a large module.
+3. Include policy, rule version, budget and output mode in the exact cache
+   key before lookup. Key emitted bodies from verified post-pass IR. Never
+   replay a source offset, proof or SSA identifier across unrelated revisions.
+4. Compare unchanged and selected builds on edit-heavy and stable projects.
+   Include planning time, peak memory, artifact bytes, engine fuel, execution
+   time and heap pages. Check values, errors, surviving trap spans, host
+   traces and cleanup on source, Wasmi, Wasmtime, Component and Chromium
+   where supported. Fuel can differ. Test both exact hits and real edits.
+5. Keep allocation hoisting, collection replacement, loop fusion and
+   suspension reordering outside the initial rules. Pre-reserving a List
+   can move an allocation failure before an observable operation. Combining
+   polls can change cancellation points. Each needs its own proof and
+   measurements before it becomes a candidate.
+
+Run the experiment from the repository root.
+
+```sh
+cargo test --locked -p memobits-compiler --lib passes::planner -- --nocapture
+```
+
+## Prototype results
+
+The test driver emitted the following Core byte counts before packaging.
+These tiny inputs establish selection and code size only. They do not
+predict application throughput or compiler latency.
+
+| Input | Selected rules | Baseline bytes | Planned bytes |
+| --- | --- | ---: | ---: |
+| Literal arithmetic and branch | Fold, prune | 209 | 97 |
+| Literal boolean branch | Prune | 135 | 97 |
+| Two fixed array reads | Fixed index | 270 | 242 |
+| Scalar local return | Return copy | 125 | 121 |
+| Loop calling a comparison | Inline comparison, return copy | 411 | 368 |
+
+A separate CLI comparison used the same five source strings with flags
+disabled and with the corresponding [explicit flags](../../crates/memobits-cli/README.md).
+All five returned 42 from source, Core on Wasmi and Wasmtime, and Component
+on Wasmtime. The CLI comparison used the selections printed by the probe.
+The planner itself remains confined to compiler tests.
