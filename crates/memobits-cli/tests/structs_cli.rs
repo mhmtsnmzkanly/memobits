@@ -242,3 +242,36 @@ fn scalar_field_of_a_temporary_struct_runs_in_both_engines() {
         "Result: i32(1)"
     );
 }
+
+#[test]
+fn core_row_lists_reject_private_or_nested_rows_and_component_exports() {
+    let f = make_fixture();
+    f.write(
+        "project.toml",
+        "[package]\nname='structs'\n[exports]\nforward='app::forward'\n",
+    );
+    for (field, component) in [
+        ("value: i32", false),
+        ("pub values: List<u32>", false),
+        ("pub value: i32", true),
+    ] {
+        f.write(
+            "src/app.mb",
+            format!(
+                "pub type Row {{ {field} }}\n\
+                 pub fn forward(rows: List<Row>) -> List<Row> {{ rows }}\n"
+            ),
+        );
+        let output = if component {
+            f.run(&["build", "--lib"])
+        } else {
+            f.run(&["build", "--lib", "--core"])
+        };
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{field}: {output:?}");
+        assert!(
+            message.contains("List") || message.contains("list"),
+            "{field}: {message}"
+        );
+    }
+}

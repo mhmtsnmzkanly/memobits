@@ -536,25 +536,18 @@ pub fn compile_core(
                 ));
                 continue;
             }
-            let has_list = function
+            let unsupported_list = |ty: &Type| {
+                matches!(ty, Type::List(_))
+                    && !(component_abi && component_list_supported(ty)
+                        || package_abi && !application && package_list_supported(program, ty))
+            };
+            if function
                 .signature
                 .parameters
                 .iter()
-                .any(|parameter| matches!(parameter.ty, Type::List(_)))
-                || matches!(function.signature.result.as_ref(), Type::List(_));
-            let unsupported_list =
-                function.signature.parameters.iter().any(|parameter| {
-                    matches!(parameter.ty, Type::List(_))
-                        && (!(component_abi
-                            || package_abi
-                                && !application
-                                && (parameter.access == memobits_ir::Access::Owned
-                                    || package_reference_supported(program, &parameter.ty)))
-                            || !component_list_supported(&parameter.ty))
-                }) || matches!(function.signature.result.as_ref(), Type::List(_))
-                    && (!(component_abi || package_abi && !application)
-                        || !component_list_supported(&function.signature.result));
-            if has_list && unsupported_list {
+                .any(|p| unsupported_list(&p.ty))
+                || unsupported_list(&function.signature.result)
+            {
                 errors.push(diagnostic(
                     if component_abi {
                         "Component list exports currently support only primitive or String elements"
@@ -720,7 +713,9 @@ pub fn compile_core(
                         && (matches!(p.ty, Type::Primitive(_))
                             || is_empty_struct(program, &p.ty)
                             || package_abi && !application && p.ty == Type::String
-                            || package_abi && !application && component_list_supported(&p.ty)
+                            || package_abi
+                                && !application
+                                && package_list_supported(program, &p.ty)
                             || package_abi
                                 && !application
                                 && matches!(p.ty, Type::Struct(_))
@@ -753,7 +748,7 @@ pub fn compile_core(
                     && !(package_abi
                         && !application
                         && (*function.signature.result == Type::String
-                            || component_list_supported(&function.signature.result)
+                            || package_list_supported(program, &function.signature.result)
                             || package_record_supported(program, &function.signature.result)
                             || package_enum_supported(program, &function.signature.result)
                             || function.signature.borrowed_result_source.is_some()
@@ -934,7 +929,7 @@ pub fn compile_core(
                 && parameters.iter().all(|parameter| {
                     (parameter.access == memobits_ir::Access::Owned
                         && (parameter.ty == Type::String
-                            || component_list_supported(&parameter.ty)
+                            || package_list_supported(program, &parameter.ty)
                             || package_record_supported(program, &parameter.ty)
                             || package_enum_supported(program, &parameter.ty)
                             || package_array_supported(program, &parameter.ty)
@@ -945,7 +940,7 @@ pub fn compile_core(
                 })
                 && (function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
                     || function.signature.result.as_ref() == &Type::String
-                    || component_list_supported(&function.signature.result)
+                    || package_list_supported(program, &function.signature.result)
                     || package_record_supported(program, &function.signature.result)
                     || package_enum_supported(program, &function.signature.result)
                     || function.signature.borrowed_result_source.is_some()

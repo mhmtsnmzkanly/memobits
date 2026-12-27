@@ -9,7 +9,7 @@ async function exercise() {
   const bytes = new Uint8Array(await (await fetch('/record.wasm')).arrayBuffer());
   const open = () => openStateSession(bytes, { dispose: 'dispose' });
   const rows = 512, steps = 512, output = new Uint32Array(16);
-  const modes = ['step', 'update', 'full', 'bounded', 'reuse'];
+  const modes = ['step', 'update', 'full', 'bounded', 'reuse', 'fixed'];
   const samples = Object.fromEntries(modes.map(mode => [mode, []]));
   const check = (ok, label) => { if (!ok) throw Error(label); };
   const inventory = await openStateSession(bytes, {dispose: 'close_inventory'});
@@ -18,23 +18,36 @@ async function exercise() {
     inventory.update('restock', 6);
     check(inventory.query('value') === 15, 'Bad aligned record');
   } finally { inventory.close(); }
+  const shipments = await openStateSession(bytes, {dispose: 'close_shipments'});
+  try {
+    shipments.start('shipments');
+    check(shipments.query('received') === 42, 'Bad shipment root');
+  } finally { shipments.close(); }
+  const cargo = await openStateSession(bytes, {dispose: 'close_manifest'});
+  try {
+    cargo.start('manifest');
+    for (let i = 0; i < 64; i++) check(cargo.update('dispatch', 7) === 3, 'Bad port total');
+    check(cargo.query('cargo_count') === 448, 'Lost shipment records');
+  } finally { cargo.close(); }
   const session = await open();
   try {
     session.start('start', rows);
     const stats = () => session.stats();
     let tick = 0, pages;
     // Each mode advances every row by the same delta. Full and bounded reads
-    // add a guest preview after each update. Only reuse retains its JS buffer.
+    // add a guest preview after each update. Both reuse and fixed retain the JS buffer.
     for (let round = -4; round < 10; round++) {
       for (const mode of round % 2 ? [...modes].reverse() : modes) {
         const count = mode === 'full' ? rows : mode === 'step' || mode === 'update' ? 0 : 16;
+        const retained = mode === 'reuse' || mode === 'fixed';
         const before = stats();
         let value, returnedTick;
         const start = performance.now();
         for (let j = 0; j < steps; j++) {
           if (mode === 'step') session.step('step', 3);
           else returnedTick = session.update('update', 3);
-          if (mode === 'reuse') value = session.queryInto(output, 'preview', count);
+          if (mode === 'fixed') value = session.fillInto(output, 'fill', 0);
+          else if (mode === 'reuse') value = session.queryInto(output, 'preview', count);
           else if (count) value = session.query('preview', count);
         }
         const elapsed = performance.now() - start;
@@ -45,8 +58,8 @@ async function exercise() {
         check(after.calls - before.calls === steps * (count ? 2 : 1), 'Unexpected guest call count');
         tick += steps;
         if (mode !== 'step') check(returnedTick === tick, 'Incorrect tick');
-        if (mode === 'reuse') check(value === count, 'Incorrect reused length');
-        const preview = mode === 'reuse' ? output : value;
+        if (retained) check(value === count, 'Incorrect reused length');
+        const preview = retained ? output : value;
         if (count) check(preview.length === count && preview.every((v, i) => v === i + 3 * tick), 'Bad preview');
         check(session.query('peek', rows - 1) === rows - 1 + 3 * tick, 'Bad final row');
         if (round >= 0) check(after.pages === pages, 'Memory grew after warmup');
@@ -72,7 +85,9 @@ async function exercise() {
       const sorted = [...samples[mode]].sort((a, b) => a - b);
       medianMs[mode] = +((sorted[4] + sorted[5]) / 2).toFixed(4);
     }
-    return { rows, steps, tick, pages, saveBytes: words.byteLength, medianMs, samples };
+    const {projectionAllocations} = stats();
+    check(projectionAllocations === 1, 'Unexpected fixed buffer allocations');
+    return { rows, steps, tick, pages, projectionAllocations, saveBytes: words.byteLength, medianMs, samples };
   } finally { session.close(); }
 }
 

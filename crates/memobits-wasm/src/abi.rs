@@ -207,7 +207,7 @@ impl<'a> ExportPlan<'a> {
             .any(|p| p.access != memobits_ir::Access::Owned)
             || self.types().any(|ty| {
                 *ty == Type::String
-                    || component_list_supported(ty)
+                    || package_list_supported(program, ty)
                     || package_record_supported(program, ty)
                     || package_enum_supported(program, ty)
                     || package_array_supported(program, ty)

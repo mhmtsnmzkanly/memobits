@@ -85,7 +85,15 @@ function stateContract(iface, types, dispose) {
                 if (++depth > 16) throw TypeError("Unsupported list depth");
                 leaf = leaf.list;
             }
-            if (!widths.has(leaf) && leaf !== "string") throw TypeError("Unsupported list element");
+            if (depth === 1 && leaf?.record) {
+                const row = records.get(nominal(leaf.record));
+                if (!row?.fields?.every(f => f.public === true && (widths.has(f.ty) || f.ty === "string"))) {
+                    throw TypeError("Unsupported row layout");
+                }
+                layout(leaf);
+            } else if (!widths.has(leaf) && leaf !== "string") {
+                throw TypeError("Unsupported list element");
+            }
             return [descriptorSize, 4];
         }
         if (ty?.array) {
@@ -412,6 +420,46 @@ function bind(w, types, maxBytes, root) {
             if (view.bytes.byteLength > maxBytes) throw RangeError("State input exceeds payload limit");
             call("load", name, args, view);
         }
+        // A borrowed owner and an independent fixed array have disjoint
+        // lifetimes. The guest cannot resize or retain this scalar array.
+        let projection = null, projectionAllocations = 0;
+        function fillInto(destination, name, ...args) {
+            const view = checkedView(destination);
+            const signature = types.get(name);
+            const params = signature?.parameters;
+            const state = params?.at(-2), dest = params?.at(-1);
+            const array = dest?.ty?.array;
+            if (!live || signature?.result !== "u32" || params?.length !== args.length + 2 ||
+                args.some((v, i) => params[i].access !== "owned" || !accepts(params[i].ty, v)) ||
+                state?.access !== "borrow" || !root.same(state.ty) || dest?.access !== "share" ||
+                !array || arrays.get(array.element) !== view.Type ||
+                !Number.isSafeInteger(array.length) || array.length < 1 ||
+                typeof w[name] !== "function" || w[name].length !== params.length) {
+                throw TypeError("Unexpected projection signature or argument");
+            }
+            const width = view.Type.BYTES_PER_ELEMENT;
+            const size = array.length * width;
+            if (size > maxBytes || size > view.bytes.byteLength) {
+                throw RangeError("Projection exceeds destination or payload limit");
+            }
+            return execute(() => {
+                if (!projection || projection.size < size) {
+                    release(projection);
+                    const block = reserve(size + 7);
+                    distinct(block, scratch);
+                    projection = {...block, size, ptr:Math.ceil(block.ptr / 8) * 8};
+                    projectionAllocations++;
+                }
+                // A share parameter can read before writing. Never expose
+                // previous results or allocator contents to that read.
+                new Uint8Array(memory.buffer, projection.ptr, size).fill(0);
+                calls++;
+                const count = w[name](...args, owner, projection.ptr) >>> 0;
+                if (count > array.length) throw RangeError("Invalid projection length");
+                read({...projection, Type:view.Type}, 0, view.bytes.subarray(0, count * width));
+                return count;
+            });
+        }
         function close() {
             if (!w) return;
             ready();
@@ -420,6 +468,7 @@ function bind(w, types, maxBytes, root) {
                     live = false;
                     w[root.dispose](owner);
                 }
+                release(projection);
                 release(scratch);
                 retire();
             });
@@ -431,9 +480,10 @@ function bind(w, types, maxBytes, root) {
             update: (name, ...args) => call("update", name, args),
             query: (name, ...args) => call("query", name, args),
             queryInto: (dest, name, ...args) => queryInto(dest, name, args, call),
+            fillInto,
             stats() {
                 ready();
-                return {pages:memory.buffer.byteLength / 65536, calls, bytesRead, bytesWritten};
+                return {pages:memory.buffer.byteLength / 65536, calls, bytesRead, bytesWritten, projectionAllocations};
             },
             close,
         });

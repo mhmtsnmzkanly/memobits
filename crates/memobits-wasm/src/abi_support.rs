@@ -229,11 +229,46 @@ fn package_path_supported(definition: &TypeDef) -> bool {
     identifier(&definition.path.name) && definition.path.module.iter().all(|part| identifier(part))
 }
 
+// The Core package bridge knows the stride and destructor of a nominal
+// row. Keep this separate from canonical Component list lowering.
+pub(super) fn package_list_supported(program: &Program, ty: &Type) -> bool {
+    if component_list_supported(ty) {
+        return true;
+    }
+    let Type::List(element) = ty else {
+        return false;
+    };
+    let Type::Struct(id) = element.as_ref() else {
+        return false;
+    };
+    let Some(definition) = program.types.get(id.0 as usize) else {
+        return false;
+    };
+    let TypeDefKind::Struct { fields } = &definition.kind else {
+        return false;
+    };
+    package_path_supported(definition)
+        && !fields.is_empty()
+        && fields.iter().all(|field| {
+            field.public
+                && match &field.ty {
+                    Type::Primitive(p) => *p != Primitive::Unit,
+                    Type::String => true,
+                    _ => false,
+                }
+        })
+}
+
 pub(super) fn package_record_error<'a>(
     program: &Program,
     types: impl IntoIterator<Item = &'a Type>,
     action: &str,
 ) -> String {
+    let subject = if action == "take" {
+        "structs or struct references"
+    } else {
+        "structs"
+    };
     for ty in types {
         let Type::Struct(id) = ty else { continue };
         let Some(definition) = program.types.get(id.0 as usize) else {
@@ -248,14 +283,16 @@ pub(super) fn package_record_error<'a>(
                     && !package_reference_supported(program, &field.ty)
                 {
                     return format!(
-                        "Core package ABI does not support the type of field '{}.{}'",
+                        "Wasm exported signatures cannot {action} {subject} with unsupported Core package field '{}.{}'",
                         definition.path.name, field.name
                     );
                 }
             }
         }
     }
-    format!("Wasm exported signatures cannot {action} structs unsupported by the Core package ABI")
+    format!(
+        "Wasm exported signatures cannot {action} {subject} unsupported by the Core package ABI"
+    )
 }
 
 pub(super) fn package_record_supported(program: &Program, ty: &Type) -> bool {
@@ -288,7 +325,7 @@ pub(super) fn package_record_supported_inner(
         && fields.iter().all(|field| match &field.ty {
             Type::Primitive(primitive) => *primitive != Primitive::Unit,
             Type::String => true,
-            Type::List(_) => component_list_supported(&field.ty),
+            Type::List(_) => package_list_supported(program, &field.ty),
             Type::Array { .. } => {
                 package_array_supported_inner(program, &field.ty, active_records, active_enums)
             }
@@ -388,7 +425,7 @@ pub(super) fn package_reference_supported(program: &Program, ty: &Type) -> bool 
     match ty {
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
         Type::String => true,
-        Type::List(_) => component_list_supported(ty),
+        Type::List(_) => package_list_supported(program, ty),
         Type::Struct(_) => package_record_supported(program, ty),
         Type::Enum(_) => package_enum_supported(program, ty),
         Type::Array { .. } => package_array_supported(program, ty),

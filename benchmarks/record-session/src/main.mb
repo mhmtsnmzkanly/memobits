@@ -155,3 +155,61 @@ test fn priced_inventory() {
     assert(items.labels[1].len() == 6);
     close_inventory(items);
 }
+
+// Reuse a caller-owned fixed array. No result list or per-row allocation.
+pub fn fill(offset: u32, state: borrow State, dest: share array<u32, 16>) -> u32 {
+    if offset >= state.rows.len() { return 0; }
+    let left := state.rows.len() - offset;
+    let n := if left < 16u32 { left } else { 16u32 };
+    loop i in 0u32..n { dest[i] = state.rows[offset + i][0]; }
+    n
+}
+
+pub fn invalid_count(state: borrow State, dest: share array<u32, 16>) -> u32 { 17 }
+
+pub type Shipment { pub port: u32, pub label: string, pub units: i32 }
+pub type Manifest { pub rows: List<Shipment> }
+
+pub fn manifest() -> Manifest { Manifest { rows: [] } }
+
+// Process a batch in FIFO order and aggregate repeated destinations.
+// Only the completed shipment records outlive this call.
+pub fn dispatch(n: u32, state: share Manifest) -> i32 {
+    var pending: Queue<Shipment> = Queue::with_capacity(n);
+    var totals: IntMap<i32> = IntMap::new();
+    loop i in 0u32..n {
+        pending.enqueue(Shipment { port: i % 3, label: "Cargo {i}", units: 1 });
+    }
+    loop i in 0u32..n {
+        match pending.dequeue() {
+            Some(row) => {
+                let next := totals.get_or(row.port, 0) + row.units;
+                totals.put(row.port, next);
+                state.rows.push(row);
+            },
+            None => { return -1; }
+        }
+    }
+    totals.get_or(0, 0)
+}
+
+pub fn cargo_count(state: borrow Manifest) -> u32 { state.rows.len() }
+pub fn close_manifest(state: Manifest) {}
+
+test fn owned_shipments() {
+    var m := manifest();
+    assert(dispatch(0, m.share()) == 0);
+    assert(dispatch(7, m.share()) == 3);
+    assert(cargo_count(m.borrow()) == 7);
+    assert(m.rows[4].port == 1);
+    assert(m.rows[4].label.starts_with("Cargo 4"));
+    close_manifest(m);
+}
+
+pub fn shipments() -> List<Shipment> {
+    var rows: List<Shipment> = [];
+    rows.push(Shipment { port: 2, label: "Dock".concat(" C"), units: 42 });
+    rows
+}
+pub fn received(rows: borrow List<Shipment>) -> i32 { rows[0].units }
+pub fn close_shipments(rows: List<Shipment>) {}

@@ -66,6 +66,7 @@ Field values are never decoded by the host.
 | `update(name, ...scalars)` | Scalars then `share` state → unit or scalar | Mutate the same cell exclusively during this call |
 | `query(name, ...scalars)` | Scalars then `borrow` state → scalar or owned numeric list | Return a number or a private copy and release temporary guest storage |
 | `queryInto(dest, name, ...scalars)` | Same borrow with a numeric list result | Fill a matching reusable destination and return the count |
+| `fillInto(dest, name, ...scalars)` | Scalars, `borrow` state, `share array<T, N>` → u32 | Copy the reported prefix from a reusable guest array |
 | `close()` | Configured consuming export | Drop a live state once, free scratch storage and retire the instance |
 
 The guest defines its save format. In the example, the first word stores
@@ -93,8 +94,9 @@ use separate memories and their existing copy rules.
   primitive or string leaves up to sixteen list levels. Inline enum fields,
   boxes, arbitrary generic collections and borrowed results are outside
   this adapter. The compiler also limits which library signatures may be
-  exported. A record containing a Queue, IntMap or list of records cannot
-  currently serve as the exported state.
+  exported. A single list of flat public rows with primitive and string
+  fields can be the root or a record field. Queue and IntMap remain
+  private implementation types.
 - The JS boundary accepts i32, u32, f32 and f64 scalars. Numeric lists for
   save, load and projections use u8, u32 or f64. The same private buffer
   rules as [list sessions](list-session.md) apply. There is no raw state
@@ -104,12 +106,43 @@ use separate memories and their existing copy rules.
   calls and copied list bytes read and written. This excludes scalar
   arguments, descriptors, internal storage, UI work and Worker messages.
 
+## Row ownership and reusable projections
+
+The shipment fixture retains `Manifest.rows: List<Shipment>` between
+calls. Open with `dispose: "close_manifest"`, call `start("manifest")`
+and then `update("dispatch", 7)`. The guest moves seven labelled shipments
+from a local FIFO into the manifest and returns the first port's total
+(3) from a local IntMap. Each batch releases the queue and map.
+`query("cargo_count")` reports the accumulated number of rows.
+With `dispose: "close_shipments"`, `start("shipments")` retains the
+list directly and `query("received")` returns 42. No row handles escape.
+
+When the UI needs at most 16 counters, replace the variable-size projection
+in the station example with a fixed-capacity export.
+
+```js
+const visible = new Uint32Array(16);
+// Dynamic result, one guest list per preview.
+stations.queryInto(visible, "preview", 16);
+// Fixed result, reuse both buffers after the first call.
+const used = stations.fillInto(visible, "fill", 0);
+```
+
+The last argument is the starting row. The host accepts fixed arrays of
+u8, u32 or f64. Their full capacity must fit the matching private destination
+and `maxBytes`. A single disjoint guest allocation grows on demand. It is
+zeroed before every call and released at close. An invalid returned count
+retires the instance without copying data. Only the first `used` values
+change in JS. `stats().projectionAllocations` counts adapter reservations
+for this array, excluding allocations made inside guest code.
+
 ## Reproduce
 
 From the repository root with the release CLI, Node 20+, Playwright and
 Chromium installed, run these commands in order.
 
 ```sh
+cargo build --locked --release -p memobits-cli --bin mb
 p=benchmarks/record-session/project.toml
 target/release/mb test --project "$p"
 target/release/mb build --project "$p" --lib --core --strip --output target/record.wasm
@@ -123,23 +156,39 @@ rows 512 times. Four warmups precede ten measured samples per mode with
 alternating order. Checks cover every saved row and continuation in a
 second instance. Timings exclude setup, save/load, messaging and drawing.
 
+
+To repeat with a fixed two-page heap, copy the fixture into a temporary
+directory and change only its allocator settings. The Node growth test
+above requires the growable build.
+
+```sh
+tmp=$(mktemp -d)
+cp -R benchmarks/record-session "$tmp/fixture"
+sed -i 's/allocator = "growable"/allocator = "fixed"\nfixed_heap_pages = 2/' "$tmp/fixture/project.toml"
+target/release/mb build --project "$tmp/fixture/project.toml" --lib --core --strip --output "$tmp/fixed.wasm"
+node benchmarks/record-session.mjs "$tmp/fixed.wasm"
+```
+
 ## Reference measurement
 
-Chromium 161.0.8219.4 ran the same stripped Core file in both contexts
-(SHA-256 `1130382b4488cb6384e881f03f0ebdeaf07b6d78e9fd6dd0f0a3b2f387643be6`).
-Values are milliseconds per batch, median (minimum–maximum) on one machine.
+Chromium 161.0.8219.4 ran one stripped artifact per memory policy in both
+contexts. SHA-256 digests were `7ff5ba244f7abc42815954372ccf72f6070c3cc5fd01e13caa43f781d25d8396`
+(growable) and `a75010925627991f0bf3d2b13e3588e1bd5fd51301e55f07bf8be5e0e112f703`
+(fixed). Values are median milliseconds per batch on one machine.
 
-| Work per step | Page | Worker |
-| --- | ---: | ---: |
-| Owned move | 0.49 (0.385–0.67) | 0.445 (0.405–0.66) |
-| Exclusive update | 0.4275 (0.375–0.83) | 0.415 (0.365–1.05) |
-| Update and copy 512 counters | 2.2575 (2.045–2.955) | 2.08 (1.94–2.43) |
-| Update and copy 16 counters | 0.855 (0.775–1.405) | 0.7825 (0.69–1.19) |
-| Update and reuse a 16-counter buffer | 0.7125 (0.615–1.25) | 0.715 (0.615–0.925) |
+| Work per step | Growable page | Growable Worker | Fixed page | Fixed Worker |
+| --- | ---: | ---: | ---: | ---: |
+| Owned move | 0.47 | 0.4175 | 0.47 | 0.425 |
+| Exclusive update | 0.41 | 0.39 | 0.3975 | 0.4125 |
+| Update and copy 512 counters | 2.1975 | 2.1625 | 2.195 | 2.1725 |
+| Update and copy 16 counters | 0.95 | 0.8375 | 0.8575 | 0.815 |
+| Reuse JS destination for 16 | 0.6625 | 0.7025 | 0.66 | 0.73 |
+| Reuse both buffers for 16 | 0.635 | 0.59 | 0.595 | 0.5875 |
 
-Both runs ended at 35,840 updates and 17 Wasm pages with a 2,052-byte
-save. The two 16-counter modes return the same data. Requesting a subset
-reduces copied bytes per batch from 1,048,576 to 32,768 when only 16
-counters are needed. Reusing the destination avoids a fresh JS result
-array on each call. The guest still builds and releases a temporary list.
-The ranges overlap, so these observations are not speed guarantees.
+All runs ended at 43,008 updates with a 2,052-byte save and stable
+memory after warmup (17 pages growable, 19 fixed including the reserved
+heap). The final two modes copy exactly 32,768 bytes per batch and verify
+the same counters. Across 7,168 fixed-array calls per context the adapter
+reserved the projection buffer once. The variable preview constructs a
+temporary list per call. Timing ranges overlap and these measurements do
+not imply a guaranteed frame rate or a reduction in peak memory.

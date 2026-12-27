@@ -172,4 +172,56 @@ for (const trap of [s => s.step("fail", 1), s => s.query("peek", 1)]) {
     assert.throws(() => s.query("preview", 2), RangeError);
     checkClosed(s);
 }
+{
+    const s = await open({maxBytes:64});
+    const out = new Uint32Array(18).fill(99);
+    assert.throws(() => s.fillInto(out, "fill", 0));
+    s.start("start", 24);
+    const before = s.stats();
+    assert.throws(() => s.fillInto(out, "preview", 0), TypeError);
+    assert.throws(() => s.fillInto(out, "fill", -1), TypeError);
+    assert.throws(() => s.fillInto(new Float64Array(16), "fill", 0), TypeError);
+    assert.throws(() => s.fillInto(out.subarray(0, 15), "fill", 0), RangeError);
+    assert.deepEqual(s.stats(), before);
+    assert.equal(s.fillInto(out.subarray(1), "fill", 21), 3);
+    assert.deepEqual([...out.slice(0, 5)], [99, 21, 22, 23, 99]);
+    assert.equal(s.fillInto(out, "fill", 0xffffffff), 0);
+    assert.equal(s.stats().bytesRead, 12);
+    s.step("resize", 48000);
+    for (let i = 0; i < 1024; i++) {
+        assert.equal(s.fillInto(out, "fill", i), 16);
+        assert.equal(out[15], i + 15);
+    }
+    assert.equal(s.stats().projectionAllocations, 1);
+    out.fill(99);
+    assert.throws(() => s.fillInto(out, "invalid_count"), RangeError);
+    assert.ok(out.every(v => v === 99));
+    checkClosed(s);
+}
+{
+    const s = await open({maxBytes:63});
+    s.start("start", 16);
+    assert.throws(() => s.fillInto(new Uint32Array(16), "fill", 0), RangeError);
+    assert.equal(s.stats().projectionAllocations, 0);
+    s.close();
+}
+{
+    const s = await open({dispose:"close_manifest"});
+    s.start("manifest");
+    assert.throws(() => s.fillInto(new Uint32Array(16), "fill", 0), TypeError);
+    for (let i = 0; i < 256; i++) assert.equal(s.update("dispatch", 7), 3);
+    assert.equal(s.query("cargo_count"), 1792);
+    s.close();
+    checkClosed(s);
+}
+
+{
+    const s = await open({dispose:"close_shipments"});
+    assert.throws(() => s.start("nested", 1), TypeError);
+    s.start("shipments");
+    assert.equal(s.query("received"), 42);
+    assert.throws(() => s.query("nested_peek", 0), TypeError);
+    s.close();
+    checkClosed(s);
+}
 console.log("Opaque state ownership, disposal, growth and persistence checks passed");

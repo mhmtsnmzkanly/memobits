@@ -93,6 +93,15 @@ levels. Arguments move into the callee and results move into the caller.
 Successful calls release temporary storage. See the
 [fixed-memory tests](../../crates/memobits-cli/tests/fixed_memory_packages.rs).
 
+Core libraries also accept a single `List<Row>` as an argument, result
+or record field when the nominal row has at least one field and all
+fields are public primitive values (except Unit) or owned strings.
+The existing package interface supplies the row stride and string
+ownership information. Nested lists of rows, private collection internals
+and Component exports of row lists remain unsupported. See the
+[shipment example](../../benchmarks/record-session/src/main.mb) and
+[browser ownership checks](../../crates/memobits-runner/web/state-session.md#row-ownership-and-reusable-projections).
+
 When preparing a Core package call, the runtime checks each reserved
 block against memory after the allocator returns. If preparation fails,
 the runtime attempts to release valid pending copies. The callee entry

@@ -311,3 +311,17 @@ test fn queue_refill_visits_fifo_order() {
     assert(match queue.dequeue() { Some(value) => value == 3, None => false });
     assert(queue.len() == 2);
 }
+
+// A Core package record can own a list of flat public rows with scalar
+// and String fields. See benchmarks/record-session/project.toml for a
+// --lib --core example. Keep Queue and IntMap private to the guest.
+pub type CargoRow { pub label: string, pub units: u32 }
+pub type Manifest { pub rows: List<CargoRow> }
+
+test fn owned_manifest_rows() {
+    var manifest := Manifest { rows: [] };
+    manifest.rows.push(CargoRow { label: "Port".concat(" A"), units: 42 });
+    assert(manifest.rows.len() == 1);
+    assert(manifest.rows[0].label.starts_with("Port A"));
+    assert(manifest.rows[0].units == 42);
+}

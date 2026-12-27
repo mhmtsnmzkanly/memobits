@@ -1,7 +1,7 @@
 # Browser host
 
 [Retained numeric list sessions](list-session.md) let a trusted Core library keep state in Wasm and return selected ranges or borrowed-query results.
-[Typed state sessions](state-session.md) retain owned records and nested lists, support exclusive updates and restore application-defined saves in a fresh instance.
+[Typed state sessions](state-session.md) retain records, row lists and nested numeric lists in Wasm. They support exclusive updates, reusable fixed-array projections and restoring application-defined saves in a fresh instance.
 
 The [generated platform](platform/README.md) exposes scoped browser services
 to Memobits programs. See [event applications](../platform/README.md)
