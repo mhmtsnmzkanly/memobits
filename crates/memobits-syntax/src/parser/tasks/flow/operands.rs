@@ -39,8 +39,10 @@ impl Parser {
         mut at: usize,
         expr: &mut Expr,
     ) -> PResult<usize> {
+        // Each lifted operand creates at least one stage. The stage count
+        // and insertion ordinal are unique and independent of source trivia.
         let mut requests = vec![];
-        if collect(expr, &mut requests, scope, false).is_err() {
+        if collect(expr, &mut requests, scope, f.stages.len(), false).is_err() {
             return self.fail("bind earlier work in separate task statements");
         }
         if requests.len() > 128 {
@@ -85,7 +87,13 @@ impl Parser {
 // later request. Emit in reverse order too, including nested requests.
 type Operand = (Expr, String, Option<String>);
 
-fn collect(expr: &mut Expr, out: &mut Vec<Operand>, scope: &[Slot], later: bool) -> Result<(), ()> {
+fn collect(
+    expr: &mut Expr,
+    out: &mut Vec<Operand>,
+    scope: &[Slot],
+    base_stage: usize,
+    later: bool,
+) -> Result<(), ()> {
     let before = out.len();
     let snapshot = match &expr.kind {
         ExprKind::Path(p) if p.len() == 1 => {
@@ -113,8 +121,8 @@ fn collect(expr: &mut Expr, out: &mut Vec<Operand>, scope: &[Slot], later: bool)
                 return Err(());
             }
             let mut request = arguments.pop().unwrap();
-            collect(&mut request, out, scope, false)?;
-            let name = format!("__taskReplySlot{}", expr.span.start);
+            collect(&mut request, out, scope, base_stage, false)?;
+            let name = format!("__taskReplySlot{base_stage}_{}", out.len());
             expr.kind = ExprKind::Path(vec![format!("\0{name}")]);
             out.insert(before, (request, name, None));
             return Ok(());
@@ -125,15 +133,15 @@ fn collect(expr: &mut Expr, out: &mut Vec<Operand>, scope: &[Slot], later: bool)
             right,
         } => {
             if !matches!(operator.as_str(), "&&" | "||" | "??" | "and" | "or") {
-                collect(right, out, scope, false)?;
+                collect(right, out, scope, base_stage, false)?;
             }
-            collect(left, out, scope, out.len() > before)?;
+            collect(left, out, scope, base_stage, out.len() > before)?;
         }
         ExprKind::Call {
             callee, arguments, ..
         } => {
             for arg in arguments.iter_mut().rev() {
-                collect(arg, out, scope, out.len() > before)?;
+                collect(arg, out, scope, base_stage, out.len() > before)?;
             }
             if let ExprKind::Field { base, .. } = &mut callee.kind {
                 if out.len() > before
@@ -142,23 +150,23 @@ fn collect(expr: &mut Expr, out: &mut Vec<Operand>, scope: &[Slot], later: bool)
                     // Copying a receiver could redirect a share update.
                     return Err(());
                 }
-                collect(base, out, scope, out.len() > before)?;
+                collect(base, out, scope, base_stage, out.len() > before)?;
             } else {
-                collect(callee, out, scope, out.len() > before)?;
+                collect(callee, out, scope, base_stage, out.len() > before)?;
             }
         }
         ExprKind::Unary { operand, .. }
         | ExprKind::Cast { value: operand, .. }
-        | ExprKind::Field { base: operand, .. } => collect(operand, out, scope, false)?,
+        | ExprKind::Field { base: operand, .. } => collect(operand, out, scope, base_stage, false)?,
         ExprKind::Index { base, index } => {
-            collect(index, out, scope, false)?;
-            collect(base, out, scope, out.len() > before)?;
+            collect(index, out, scope, base_stage, false)?;
+            collect(base, out, scope, base_stage, out.len() > before)?;
         }
         _ => {}
     }
     if later {
         let ty = snapshot.filter(|ty| primitive(ty)).ok_or(())?;
-        let name = format!("__taskSaved{}_{}", expr.span.start, expr.span.end);
+        let name = format!("__taskSaved{base_stage}_{}", out.len());
         let kind = std::mem::replace(&mut expr.kind, ExprKind::Path(vec![format!("\0{name}")]));
         out.insert(
             before,

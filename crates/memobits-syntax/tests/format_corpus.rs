@@ -496,3 +496,11 @@ fn multiline_task_protocol_accepts_formatter_trailing_comma() {
     let formatted = format_source(SourceId(0), source).unwrap();
     assert_eq!(format_source(SourceId(0), &formatted).unwrap(), formatted);
 }
+
+#[test]
+fn lifted_operands_keep_their_names_when_whitespace_changes() {
+    let source = "async fn calc()->u32{var n:u32=1;let x:u32=n+(await 2u32);x+(await n)+(await x)}";
+    let formatted = format_source(SourceId(0), source).unwrap();
+    assert_ne!(formatted, source);
+    assert_eq!(format_source(SourceId(0), &formatted).unwrap(), formatted);
+}
