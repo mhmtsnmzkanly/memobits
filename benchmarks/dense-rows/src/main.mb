@@ -1,0 +1,3 @@
+pub type Pair { pub a: u32, pub b: i32 }
+pub type Dense { pub pair: Pair, pub tag: u32 }
+pub fn dense(rows: List<Dense>) -> List<Dense> { rows }

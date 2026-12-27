@@ -328,3 +328,6 @@ buffers. It preserves all previous shape limits and wire formats.
 
 Run `cargo test --locked -p memobits-cli --test cli row_lists` for empty,
 dense, padded and nested owned round trips on a two-page fixed heap.
+
+The [dense row comparison](../../benchmarks/dense-rows/README.md) measures
+the embedded Wasm adapter separately from host lifting and lowering.

@@ -1,0 +1,7 @@
+[package]
+name='layout'
+[host.cli]
+allocator='fixed'
+fixed_heap_pages=2
+[exports]
+dense='main::dense'
