@@ -183,11 +183,11 @@ pub(super) fn place_name(function: &Function, program: &Program, place: &Place) 
                 text.push_str(&format!("::{}.{field}", declared.name));
                 ty = payload;
             }
-            (Step::Const(index), Type::Array { element, .. }) => {
+            (Step::Const(index), Type::Array { element, .. } | Type::List(element)) => {
                 text.push_str(&format!("[{index}]"));
                 ty = element;
             }
-            (Step::Dynamic, Type::Array { element, .. }) => {
+            (Step::Dynamic, Type::Array { element, .. } | Type::List(element)) => {
                 text.push_str("[_]");
                 ty = element;
             }

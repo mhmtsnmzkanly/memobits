@@ -114,3 +114,9 @@ order. A join only adds roots, loans and ownership facts. First delivery
 or growth in any of those sets requires another pass. The checker still
 compares loan metadata between passes. These invariants also apply to
 self-edges and to first delivery of an empty state.
+
+List conflict labels retain the same index and field path as array labels.
+For example, `rows[_].a` denotes field a at a dynamic position. The
+checker computes the set of ancestor loans once per call and still checks
+every argument against active loans and other arguments. See the
+[diagnostic regression](../memobits-cli/tests/loan_diagnostics_cli.rs).

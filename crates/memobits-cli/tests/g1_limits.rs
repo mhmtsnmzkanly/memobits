@@ -418,7 +418,7 @@ fn nested_list_misuse_is_rejected() {
         &f,
         &wrap("var outer: List<List<u32>> = [[1]]; loop row in outer { outer[0].push(2); } 0"),
         "BE005",
-        "cannot share this value while it is borrowed",
+        "cannot share `outer[0]` while it is borrowed",
     );
     rejects(
         &f,

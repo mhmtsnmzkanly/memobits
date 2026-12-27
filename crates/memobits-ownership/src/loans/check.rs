@@ -803,13 +803,14 @@ fn check_call(
         call_loans.push((argument, parameter.access, provenance));
     }
 
+    // The ancestor set is identical for every argument at this call.
+    // Conflicts between the arguments themselves are reported pairwise below.
+    let mut own = BTreeSet::new();
+    for (_, _, other) in &call_loans {
+        own.extend(parent_closure(&other.loans, active));
+    }
     for index in 0..call_loans.len() {
         let (argument, access, provenance) = &call_loans[index];
-        // Conflicts between the arguments themselves are reported pairwise below.
-        let mut own = BTreeSet::new();
-        for (_, _, other) in &call_loans {
-            own.extend(parent_closure(&other.loans, active));
-        }
         if let Some(conflict) = active_conflict(&provenance.roots, *access, active, &own) {
             diagnostics.push(conflict_diagnostic(
                 argument.span.or(instruction.span),

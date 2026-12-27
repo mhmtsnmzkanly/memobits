@@ -118,3 +118,18 @@ fn dynamic_index_overlap_uses_a_placeholder_index() {
     assert!(text.contains("app.mb:5:14"), "{text}");
     assert!(text.contains("app.mb:7:5"), "{text}");
 }
+
+#[test]
+fn list_conflicts_keep_the_index_and_field_path() {
+    let f = make_fixture();
+    for (index, rendered) in [("i", "[_]"), ("0", "[0]")] {
+        let text = f.rejected(&format!(
+            "{TYPES}fn two(a: share A, b: share A) {{}}\nfn main() {{\n    var rows: List<L> = [L {{ a: A {{ x: 1 }}, b: A {{ x: 2 }} }}];\n    var i := 0u32;\n    two(rows[{index}].a.share(), rows[0].a.share());\n}}"
+        ));
+        assert!(
+            text.contains(&format!("note: `rows{rendered}.a` is shared here first")),
+            "{text}"
+        );
+        assert_eq!(text.matches("error[BE005]").count(), 1, "{text}");
+    }
+}

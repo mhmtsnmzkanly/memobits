@@ -182,3 +182,33 @@ fn owned_algorithms_release_allocations_in_a_fixed_instance() {
         assert_eq!(run.stdout, b"Result: i32(42)\n");
     }
 }
+
+#[test]
+fn portable_collection_imports_survive_fixed_heap_refusal() {
+    let f = Fixture::new("portable-collections");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../benchmarks/portable-collections/project.toml");
+    let project = manifest.to_str().unwrap();
+    let check = |args: &[&str]| {
+        let run = f.run(args);
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(run.stdout, b"Result: Ok(i32(42))\n");
+    };
+    check(&["run", "--project", project]);
+    let build = f.run(&[
+        "build",
+        "--core",
+        "--project",
+        project,
+        "--output",
+        "probe.wasm",
+    ]);
+    assert!(build.status.success(), "{build:?}");
+    check(&["run", "--engine", "wasmi", "probe.wasm"]);
+    if cfg!(feature = "wasmtime") {
+        check(&["run", "--engine", "wasmtime", "probe.wasm"]);
+        let build = f.run(&["build", "--project", project, "--output", "component.wasm"]);
+        assert!(build.status.success(), "{build:?}");
+        check(&["run", "component.wasm"]);
+    }
+}
