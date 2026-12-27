@@ -219,6 +219,6 @@ See the [Core capability review](core-capability-review.md) for the current data
 ## Asynchronous tasks
 
 [Owned tasks](rules.md#owned-asynchronous-tasks) support private linear
-`async fn` bodies with u32 request/reply pairs. Use `poll(None)`,
+`async fn` bodies with default u32 pairs or [typed requests and children](rules.md#typed-requests-and-child-tasks) via `using(Query, Reply)` and `let n: u32 = await task child(2);`. Use `poll(None)`,
 `poll(Some((ticket, reply)))` and consuming `cancel()`. The caller schedules
 the next turn. See [fetch_count](../../examples/guide/src/functions.mb).

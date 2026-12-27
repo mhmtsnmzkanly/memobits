@@ -649,3 +649,42 @@ test fn poll_owned_task() {
     }
     task.cancel();
 }
+
+// A protocol names the owned request and reply types. A child has its
+// own ticket sequence. The parent forwards requests under fresh tickets.
+// See benchmarks/task-tree for an Agenda driving a group of these owners.
+async fn ask_name() -> u32 using(string, string) {
+    let name := await "name";
+    name.len()
+}
+
+async fn greeting() -> u32 using(string, string) {
+    let size: u32 = await task ask_name();
+    let suffix := await "suffix";
+    size + suffix.len()
+}
+
+test fn nested_requests_are_delivered_once() {
+    var task := greeting();
+    match task.poll(None) {
+        greetingStep::Pending(id, text) => { assert(id == 1); assert(text.len() == 4); }
+        _ => assert(false),
+    }
+    match task.poll(None) {
+        greetingStep::Waiting(id) => assert(id == 1),
+        _ => assert(false),
+    }
+    match task.poll(Some((1, "abc"))) {
+        greetingStep::Pending(id, text) => { assert(id == 2); assert(text.len() == 6); }
+        _ => assert(false),
+    }
+    match task.poll(Some((1, "late"))) {
+        greetingStep::Waiting(id) => assert(id == 2),
+        _ => assert(false),
+    }
+    match task.poll(Some((2, "!"))) {
+        greetingStep::Ready(n) => assert(n == 4),
+        _ => assert(false),
+    }
+    task.cancel();
+}

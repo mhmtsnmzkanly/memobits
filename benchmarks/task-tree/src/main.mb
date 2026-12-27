@@ -1,0 +1,58 @@
+use portable;
+use portable::Agenda;
+
+type Query { text: string, key: u32 }
+
+fn query(key: u32) -> Query {
+    Query { text: "get".concat(" data"), key }
+}
+
+async fn child(key: u32) -> u32 using(Query, string) {
+    let first := await query(key);
+    let extra := await query(first.len());
+    first.len() + extra.len()
+}
+
+async fn parent() -> u32 using(Query, string) {
+    let count: u32 = await task child(2);
+    let final_reply := await query(count);
+    count + final_reply.len() + 36
+}
+
+type Work { job: parentTask, reply: (u32, string)? }
+
+fn work() -> Work {
+    Work { job: parent(), reply: None }
+}
+
+fn run(id: u32, item: share Work) -> u64? {
+    let input := replace(item.reply, None);
+    match item.job.poll(input) {
+        parentStep::Pending(ticket, query) => {
+            assert(query.key == if ticket == 3 { 4 } else { 2 });
+            assert(query.text.len() == 8);
+            let value := "o".concat("k");
+            item.reply = Some((ticket, value));
+            Some(ticket as u64)
+        }
+        parentStep::Ready(n) => { assert(n == 42); None }
+        _ => { assert(false); None }
+    }
+}
+
+fn main() -> i32 ! Error {
+    var jobs: Agenda<Work> = portable::agenda(2);
+    loop i in 0..256u32 {
+        let first := work();
+        let second := work();
+        assert(jobs.schedule(1, 0, first).is_none());
+        assert(jobs.schedule(2, 0, second).is_none());
+        assert(jobs.drive(0, 10, run) == 2);
+        assert(jobs.cancel(2).is_some());
+        assert(jobs.drive(1, 10, run) == 1);
+        assert(jobs.drive(2, 10, run) == 1);
+        assert(jobs.drive(3, 10, run) == 1);
+        assert(jobs.len() == 0);
+    }
+    Ok(42)
+}

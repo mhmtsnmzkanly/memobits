@@ -16,7 +16,7 @@ it 4,096 times per context on 22 total pages with no growth.
 | 3. Loans | [Pair updates](../../crates/memobits-core/portable/README.md#3-checked-pair-access) and [List conflict paths](../../crates/memobits-cli/tests/loan_diagnostics_cli.rs) preserve exclusive access. | No arbitrary dynamic disjointness inference or escaping loans. |
 | 4. Generics | [Owned generic record patterns](../../examples/guide/src/generics.mb) match declaration identity. Ranked dispatch works from a source dependency. | Method Self and [generic compound places](../../examples/guide/src/operators.mb) use ordinary conformance and loan checks. |
 | 5. Traversal | [Streaming and reusable output](../../crates/memobits-core/portable/src/algorithms.mb) support early termination and reuse. | No general lazy iterator protocol. |
-| 6. Tasks | [Agenda](../../crates/memobits-core/portable/src/events.mb) orders, cancels and polls owned tasks. | A host must provide time and wakeups. [Async functions](../language/rules.md#owned-asynchronous-tasks) use explicit polls without stack suspension or parallel execution. |
+| 6. Tasks | [Agenda](../../crates/memobits-core/portable/src/events.mb) orders, cancels and drives [nested tasks](../../benchmarks/task-tree/src/main.mb) within a callback budget. | A host must provide time and wakeups. [Async functions](../language/rules.md#owned-asynchronous-tasks) use explicit polls without stack suspension or parallel execution. |
 | 7. Errors | Bounded append checks before transfer. Fallible fold propagates errors. | Infallible allocation can still trap. There is no recovery from arbitrary traps. |
 | 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | [Optional Unicode 17](../../crates/memobits-core/unicode/README.md) covers grapheme boundaries and four normalization forms. |
 | 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | [Incremental sessions](../../crates/memobits-compiler/README.md#incremental-sessions) reuse parses, identical checked revisions, unchanged ownership analyses and a single emission. No persistent cache. |
@@ -42,6 +42,6 @@ cargo test --locked --workspace --no-fail-fast
 cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
 ```
 
-The portable package has 27 tests. The cross-engine probe also runs as
+The portable package has 28 tests. The cross-engine probe also runs as
 `portable_collection_imports_survive_fixed_heap_refusal` in the CLI suite.
 Browser verification needs the separate Playwright command in the probe.

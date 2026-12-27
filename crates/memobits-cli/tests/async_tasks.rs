@@ -36,6 +36,9 @@ fn poll_cancel_and_stale_replies_on_one_page() {
 fn invalid_tasks_do_not_escape_ownership_checks() {
     let f = fixture();
     for (source, code) in [
+        ("async fn load() -> u32 using(string, u32) { let x := await true; x } fn main() { var t := load(); t.poll(None); }", "TE"),
+        (r#"async fn load() -> u32 using(string, u32) { let x := await "q"; x } fn main() { var t := load(); t.poll(Some((1, "bad"))); }"#,"TE"),
+        ("async fn load() -> u32 using(string, u32) { let x: u32 = await task load(); x } fn main() {}", "SE002"),
         ("async fn load(a: borrow string) -> u32 { let x := await 1u32; x } fn main() {}", "SE002"),
         ("async fn load(a: share List<i32>) -> u32 { let x := await 1u32; x } fn main() {}", "SE002"),
         ("async fn load() -> u32 { let x := await true; x } fn main() { var t := load(); t.poll(None); }", "TE"),

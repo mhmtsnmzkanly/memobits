@@ -970,12 +970,12 @@ library function or reduced to syntax sugar. See the [state and effect decisions
 A private top-level `async fn read(id: u32) -> u32 { let n := await id; n }`
 creates a synchronous constructor `read(id)` returning an owned `readTask`.
 It also defines `readStep`. These names must be free in the module. A task
-stores its owned arguments, completed replies and current request. No borrow
+stores its owned arguments, completed replies and any pending child. No borrow
 or share parameter, external stack reference or outstanding loan crosses a
 suspension. Ordinary moves, exclusive access and cleanup apply.
 
 * The body has 1 to 32 sequential `let name := await expression;` statements
-  followed by one result expression of the declared type. Requests and
+  followed by one result expression of the declared type. By default requests and
   replies are u32. Use distinct binding names, at most 64 including parameters,
   and at most 128 bytes per identifier. The prefix `__task`, self and explicit
   return are unavailable inside task expressions.
@@ -990,7 +990,26 @@ suspension. Ordinary moves, exclusive access and cleanup apply.
   late completions and cancel external work separately when necessary.
 * The host supplies wakeups, permissions and the request protocol. Each
   poll runs synchronously until suspension or completion. No event loop,
-  thread, automatic timeout, nested await or Promise import is implied.
+  thread, automatic timeout or Promise import is implied.
+
+### Typed requests and child tasks
+
+Add `using(Query, Reply)` after the result type to select two owned types
+named in this module. A record can wrap a compound type. Each `Pending`
+transfers the request once. Missing or stale replies produce `Waiting(ticket)`
+and drop any rejected input. The first poll still starts the task.
+
+In this form, `let n: u32 = await task child(2);` delegates to a local
+child with a matching request and reply protocol. The explicit type names
+its result. The parent stores the child, forwards each request under a new
+parent ticket and delivers a matching reply under the child's own ticket.
+Child completion continues the parent in that poll. Ticket exhaustion
+closes the task before reuse. Cancellation drops the whole suspended tree.
+Recursive inline task layouts, loans across turns and arbitrary suspension
+inside loops or conditional expressions are unsupported.
+
+The [task tree](../../benchmarks/task-tree/src/main.mb) uses optional
+`Agenda.drive` to run a bounded number of ready steps per host turn.
 
 See the [guide](../../examples/guide/src/functions.mb) and the
 [fixed-memory regression](../../benchmarks/async-task/src/main.mb).

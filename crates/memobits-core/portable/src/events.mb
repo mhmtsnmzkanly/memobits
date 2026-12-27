@@ -4,6 +4,32 @@ type Pending<T> { id: u32, deadline: u64, work: T }
 pub type Agenda<T> { pending: List<Pending<T>>, limit: u32 } extend {
     pub fn len(borrow self) -> u32 { self.pending.len() }
 
+    // Drive ready jobs fairly. None completes and drops the job. A deadline
+    // reuses its existing slot, including when no allocation is possible.
+    pub fn drive(share self, now: u64, budget: u32, step: share fn(u32, share T) -> u64?) -> u32 {
+        var ran := 0u32;
+        loop if ran < budget {
+            let n := self.pending.len();
+            if n == 0 || self.pending[n - 1].deadline > now { break; }
+            let id := self.pending[n - 1].id;
+            let wake := step(id, self.pending[n - 1].work.share());
+            ran += 1;
+            match wake {
+                None => { self.pending.pop(); }
+                Some(deadline) => {
+                    self.pending[n - 1].deadline = if deadline < now { now } else { deadline };
+                    var pos := n - 1;
+                    loop if pos > 0 {
+                        if self.pending[pos - 1].deadline > self.pending[pos].deadline { break; }
+                        swap(self.pending[pos - 1], self.pending[pos]);
+                        pos -= 1;
+                    }
+                }
+            }
+        }
+        ran
+    }
+
     pub fn next_deadline(borrow self) -> u64? {
         let n := self.pending.len();
         if n == 0 { return None; }
@@ -62,4 +88,22 @@ test fn ordered_bounded_tasks_cancel_and_wake() {
     assert((tasks.poll(5) ?? "").starts_with("first"));
     assert((tasks.poll(6) ?? "").starts_with("second"));
     assert(tasks.len() == 0);
+}
+
+test fn fair_turns_respect_deadlines_and_budget() {
+    var jobs: Agenda<string> = agenda(2);
+    assert(jobs.schedule(1, 4, "a".concat("b")).is_none());
+    assert(jobs.schedule(2, 5, "x").is_none());
+    var run := fn(id: u32, job: share string) -> u64? {
+        job.push_str("!");
+        if id == 2 { return None; }
+        Some(0)
+    };
+    assert(jobs.drive(3, 10, run) == 0);
+    assert(jobs.drive(5, 0, run) == 0);
+    assert(jobs.drive(5, 2, run) == 2);
+    assert(jobs.len() == 1);
+    assert((jobs.next_deadline() ?? 0) == 5);
+    assert(jobs.drive(5, 10, run) == 10);
+    assert((jobs.cancel(1) ?? "").len() == 13);
 }

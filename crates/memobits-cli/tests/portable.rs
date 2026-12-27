@@ -138,7 +138,12 @@ fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
 
 #[test]
 fn portable_package_tests_run_in_cli() {
-    check_package("portable", 27);
+    check_package("portable", 28);
+}
+
+#[test]
+fn task_tree_drives_typed_children_on_one_page() {
+    check_fixed_probe("task-tree");
 }
 
 #[test]

@@ -488,3 +488,11 @@ fn expanded_comprehensions_never_gain_a_trailing_comma() {
         assert_eq!(format_source(SourceId(0), &formatted).unwrap(), formatted);
     }
 }
+
+#[test]
+fn multiline_task_protocol_accepts_formatter_trailing_comma() {
+    let source =
+        "async fn read() -> u32 using(string, // reply\n u32) { let v := await \"key\"; v }";
+    let formatted = format_source(SourceId(0), source).unwrap();
+    assert_eq!(format_source(SourceId(0), &formatted).unwrap(), formatted);
+}
