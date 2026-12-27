@@ -110,3 +110,13 @@ ties. Dispatch after poll returns, then use next_deadline to arm a host
 timer. Schedule and cancel cost O(n), poll costs O(1). The cross-engine
 probe checks a pending and a ready task. This is cooperative dispatch.
 It does not suspend a stack, spawn threads or drive a host event loop.
+
+## 7. Refusal and error propagation
+
+`try_append(dst.share(), src.share(), limit)` checks the final length
+and reserves before moving anything. On refusal both lists are retained.
+On success the source is empty. `try_fold` returns the first callback
+error without evaluating later elements. [Tests](src/algorithms.mb) cover
+quota refusal and numeric overflow. The one-page cross-engine probe refuses
+20,000 string slots and then runs useful work. Infallible operations can
+still trap on exhaustion.

@@ -314,3 +314,52 @@ test fn stream_stops_and_projection_reuses_storage() {
     assert(output[3] == 4);
     assert(output.capacity() == capacity);
 }
+
+// Check policy and reserve before transferring either owner.
+pub fn try_append<T>(dst: share List<T>, src: share List<T>, limit: u32) -> bool {
+    let n := src.len();
+    if dst.len() > limit || n > limit - dst.len() { return false; }
+    if !dst.try_reserve(n) { return false; }
+    reverse(src.share());
+    loop if src.len() > 0 {
+        let item := src.remove(src.len() - 1);
+        dst.push(item);
+    }
+    true
+}
+
+pub fn try_fold<T, A, E>(
+    items: borrow List<T>, initial: A, step: borrow fn(A, borrow T) -> A ! E,
+) -> A ! E {
+    var value := initial;
+    loop i in 0..items.len() {
+        match step(value, items[i].borrow()) {
+            Ok(next) => { value = next; }
+            Err(error) => { return Err(error); }
+        }
+    }
+    Ok(value)
+}
+
+fn limited_sum(sum: u32, next: borrow u32) -> u32 ! Error {
+    if next.copy() > 4294967295u32 - sum { return Err(Error { code: 7 }); }
+    Ok(sum + next.copy())
+}
+
+test fn bounded_append_and_short_circuit_fold() {
+    var a: List<string> = ["a"];
+    let word := "b".concat("b");
+    var b: List<string> = [word, "c"];
+    assert(!try_append(a.share(), b.share(), 2));
+    assert(a.len() == 1);
+    assert(b.len() == 2);
+    assert(try_append(a.share(), b.share(), 3));
+    assert(a[1].len() == 2);
+    assert(a[2].starts_with("c"));
+    assert(b.len() == 0);
+    let values: List<u32> = [1, 2, 3];
+    assert(match try_fold(values.borrow(), 0u32, limited_sum) { Ok(n) => n == 6, Err(_) => false });
+    assert(match try_fold(values.borrow(), 4294967294u32, limited_sum) {
+        Err(e) => e.code == 7, Ok(_) => false
+    });
+}
