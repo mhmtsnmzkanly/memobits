@@ -142,6 +142,15 @@ checks IR equality. Timings exclude Wasm
 emission and are descriptive. Other tests compare emitted bytes and trap
 spans and verify diagnostic recovery after invalid changes.
 
+### Incremental optimizer
+
+Use `passes::emit_planned` with optional execution counts in IR function
+order and an optional mutable `passes::OptimizationCache`. Counts affect
+cost only. A mismatched slice length falls back to static planning with a
+diagnostic in the decision log. The CLI rejects stale profiles before this
+call. Keep encoded cache bytes in trusted, compiler-specific storage.
+See [profile and plan invalidation](../../docs/compiler/profile-guided-optimization.md).
+
 ### Wasm body cache
 
 Sessions keep the last reachable function bodies. On a full artifact miss,

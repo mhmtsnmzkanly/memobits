@@ -88,6 +88,12 @@ individual passes or `--tests`. It leaves the unoptimized input available
 for semantic caching. See the [planner](../../docs/compiler/optimization-planner.md)
 for budgets and exclusions. The default remains unchanged.
 
+Use `mb build --profile-generate PATH` to execute an import-free application
+once under Wasmi limits and create a new profile without publishing Wasm.
+Use `mb build --optimize --profile-use PATH` on the same project revision.
+The [training guide](../../docs/compiler/profile-guided-optimization.md)
+covers limits, cost weights and a runnable example. The profile is optional.
+
 Experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
 `--fold-constants` evaluates safe operations on integer literals of the same type.
 `--dead-code` prunes constant branches and unused literals in scalar
@@ -128,7 +134,9 @@ write it can supply executable code. Never import it from untrusted
 checkouts or build archives. The checksum detects accidental damage only.
 A missing, oversized (over 64 MiB) or incompatible file causes a cold build.
 Corruption invalidates the affected section. Up to 8 MiB of the total can
-hold checked functions. File access errors and non-regular entries are errors.
+hold checked functions. With `--optimize`, up to another 8 MiB of payload
+can hold compiler-specific function-level optimization evidence. Use
+`--explain-optimizations` to see rule hits and misses after an edit. File access errors and non-regular entries are errors.
 Builds report exact hits, checked body reuse and Wasm counts on stderr. The option excludes
 `--tests`. Other commands never consult it. See the [invalidation rules and
 measurements](../memobits-compiler/README.md#wasm-body-cache).

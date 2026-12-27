@@ -174,7 +174,9 @@ suite and baselines. The five manual switches remain available. The
 set of verified rules under a separate opt-in policy. Its
 [static cost model](compiler/optimization-planner.md#cost-model) weighs
 estimated guest work and artifact size against compiler effort.
-Compare compilation cost as well as execution before changing defaults.
+[Profile-guided builds and incremental planning](compiler/profile-guided-optimization.md)
+reuse per-function evidence and optionally weight operations by measured
+entry counts. Compare compilation cost as well as execution before changing defaults.
 
 ### J · Core and standard library
 

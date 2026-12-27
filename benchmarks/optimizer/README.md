@@ -1,6 +1,7 @@
 # Automatic optimizer measurements
 
-See the [release cost model comparison](release.md) for current results.
+See [profile-guided builds and function cache measurements](pgo.md)
+and the [release cost model comparison](release.md).
 The following historical measurements predate cost scoring. The current
 harness adds dense dispatch and sparse return probes and uses longer warm-ups.
 

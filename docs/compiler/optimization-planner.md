@@ -109,8 +109,10 @@ The estimates assume 16 loop visits, a speculative hoist on a zero-trip
 path, four byte comparisons per scan and short Wasm immediates. Inlined
 saturation can expand into widening and clamping instructions. The model
 gives it a growth allowance of twelve bytes. These are engineering choices.
-The score predicts neither elapsed time nor exact encoded size. It has no
-runtime profiling, engine detection or feedback from earlier builds.
+The score predicts neither elapsed time nor exact encoded size.
+[Optional execution counts](profile-guided-optimization.md) weight the
+operation estimates. Without a supplied profile the model remains static.
+Per-function caching reuses evidence without changing the cost rule.
 
 For one final return copy the benefit is four points. In a 384-unit
 program the charge is three. At 385 units the tie skips the rewrite.
