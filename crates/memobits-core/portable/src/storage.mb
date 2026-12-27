@@ -85,3 +85,104 @@ test fn spare_storage_has_no_readable_owner() {
     assert(pool.len() == 0);
     assert(pool.try_push("x".concat("y")).is_none());
 }
+
+// Each page stores owners densely, ordered by their bit in the mask.
+// Positions remain stable even when other values move within the page.
+type Page<T> { mask: u32, values: List<T> }
+
+fn rank(mask: u32, bit: u32) -> u32 { (mask & (bit - 1)).count_ones() }
+
+pub type SparseSlots<T> { pages: List<Page<T>>, limit: u32, count: u32 } extend {
+    pub fn len(borrow self) -> u32 { self.count }
+    pub fn capacity(borrow self) -> u32 { self.limit }
+    pub fn contains(borrow self, index: u32) -> bool {
+        index < self.limit && (self.pages[index / 32].mask & (1u32 << (index % 32))) != 0
+    }
+    pub fn grow(share self, size: u32) -> bool {
+        if size <= self.limit { return true; }
+        let pages := 1 + (size - 1) / 32;
+        if !self.pages.try_reserve(pages - self.pages.len()) { return false; }
+        loop if self.pages.len() < pages {
+            self.pages.push(Page<T> { mask: 0, values: [] });
+        }
+        self.limit = size;
+        true
+    }
+    pub fn put(share self, index: u32, value: T) -> T? {
+        if index >= self.limit { return Some(value); }
+        let page := index / 32;
+        let bit := 1u32 << (index % 32);
+        let mask := self.pages[page].mask;
+        if (mask & bit) != 0 { return Some(value); }
+        let pos := rank(mask, bit);
+        var last := self.pages[page].values.len();
+        if !self.pages[page].values.try_reserve(1) { return Some(value); }
+        self.pages[page].values.push(value);
+        loop if last > pos {
+            swap(self.pages[page].values[last], self.pages[page].values[last - 1]);
+            last -= 1;
+        }
+        self.pages[page].mask = mask | bit;
+        self.count += 1;
+        None
+    }
+    pub fn take(share self, index: u32) -> T? {
+        if !self.contains(index) { return None; }
+        let page := index / 32;
+        let bit := 1u32 << (index % 32);
+        let mask := self.pages[page].mask;
+        self.pages[page].mask = mask ^ bit;
+        self.count -= 1;
+        Some(self.pages[page].values.remove(rank(mask, bit)))
+    }
+    pub fn read<R>(borrow self, index: u32, reader: borrow fn(borrow T) -> R) -> R? {
+        if !self.contains(index) { return None; }
+        let page := index / 32;
+        let pos := rank(self.pages[page].mask, 1u32 << (index % 32));
+        Some(reader(self.pages[page].values[pos].borrow()))
+    }
+    pub fn update<R>(share self, index: u32, writer: borrow fn(share T) -> R) -> R? {
+        if !self.contains(index) { return None; }
+        let page := index / 32;
+        let pos := rank(self.pages[page].mask, 1u32 << (index % 32));
+        Some(writer(self.pages[page].values[pos].share()))
+    }
+    pub fn clear(share self) {
+        loop i in 0..self.pages.len() {
+            self.pages[i].values.clear();
+            self.pages[i].mask = 0;
+        }
+        self.count = 0;
+    }
+}
+
+pub fn sparse_slots<T>(size: u32) -> SparseSlots<T>? {
+    var slots := SparseSlots<T> { pages: [], limit: 0, count: 0 };
+    if !slots.grow(size) { return None; }
+    Some(slots)
+}
+
+test fn sparse_pages_preserve_indices_and_owners() {
+    let made: SparseSlots<string>? = sparse_slots(0);
+    var pool := try made else { assert(false); return; };
+    assert(pool.grow(31));
+    assert(pool.grow(32));
+    assert(pool.grow(33));
+    assert(pool.put(31, "ab".concat("c")).is_none());
+    assert(pool.put(0, "d".concat("e")).is_none());
+    assert(pool.put(32, "x".concat("y")).is_none());
+    assert((pool.put(31, "du".concat("pe")) ?? "").len() == 4);
+    assert((pool.put(33, "fu".concat("ll")) ?? "").len() == 4);
+    assert(pool.len() == 3);
+    assert((pool.read(31, fn(s: borrow string) => s.len()) ?? 0) == 3);
+    assert((pool.update(0, fn(s: share string) -> u32 { s.push_str("f"); s.len() }) ?? 0) == 3);
+    assert((pool.take(0) ?? "").starts_with("def"));
+    assert(pool.take(0).is_none());
+    assert((pool.take(31) ?? "").starts_with("abc"));
+    assert(pool.contains(32));
+    pool.clear();
+    assert(!pool.contains(32));
+    assert(!pool.contains(4294967295u32));
+    assert(pool.len() == 0);
+    assert(pool.capacity() == 33);
+}

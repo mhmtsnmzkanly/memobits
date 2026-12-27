@@ -11,7 +11,7 @@ it 4,096 times per context on 22 total pages with no growth.
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
-| 1. Storage | [Checked optional slots](../../crates/memobits-core/portable/src/storage.mb) initialize after successful reserve and move owners out once. | Uses existing fallible List allocation. [DenseSlots](../../crates/memobits-core/portable/README.md#untagged-storage) uses an untagged live prefix. Sparse slots retain tags. |
+| 1. Storage | [Checked optional slots](../../crates/memobits-core/portable/src/storage.mb) initialize after successful reserve and move owners out once. | Uses existing fallible List allocation. [DenseSlots](../../crates/memobits-core/portable/README.md#untagged-storage) uses an untagged live prefix. [SparseSlots](../../crates/memobits-core/portable/README.md#sparse-storage) uses one occupancy bit per logical index plus group descriptors. |
 | 2. Collections | [Bounded ring, hash buckets and heap](../../crates/memobits-core/portable/README.md#2-opt-in-collections) support owner-preserving refusal. | Explicit ring growth is linear. [Policy-based hash tables](../../crates/memobits-core/portable/README.md#hash-policies) double before exceeding load one. The embedded Queue still shifts. |
 | 3. Loans | [Pair updates](../../crates/memobits-core/portable/README.md#3-checked-pair-access) and [List conflict paths](../../crates/memobits-cli/tests/loan_diagnostics_cli.rs) preserve exclusive access. | No arbitrary dynamic disjointness inference or escaping loans. |
 | 4. Generics | [Owned generic record patterns](../../examples/guide/src/generics.mb) match declaration identity. Ranked dispatch works from a source dependency. | Method Self and [generic compound places](../../examples/guide/src/operators.mb) use ordinary conformance and loan checks. |
@@ -42,6 +42,6 @@ cargo test --locked --workspace --no-fail-fast
 cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
 ```
 
-The portable package has 28 tests. The cross-engine probe also runs as
+The portable package has 29 tests. The cross-engine probe also runs as
 `portable_collection_imports_survive_fixed_heap_refusal` in the CLI suite.
 Browser verification needs the separate Playwright command in the probe.

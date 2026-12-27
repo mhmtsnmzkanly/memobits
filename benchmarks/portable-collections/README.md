@@ -27,5 +27,5 @@ Each runs 4,096 calls on one instance and checks the result and unchanged
 linear memory size. The host reads the specific entry result layout for
 this trusted probe only. On Chromium 161.0.8219.4 both held 18 total pages
 including one heap page. The tested 46,370-byte Core artifact had SHA-256
-`ff06e94dbde7d354b436a1f52e722fdeee90644a793a1f3a5e9421095f09b93d`.
+`2af0f36d2ae5015c8c7e2855c0b8fedc5f8141d608f3797f56893f1e279aaac0`.
 The Component was 46,735 bytes. Rebuilds can change these values.

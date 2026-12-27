@@ -138,7 +138,7 @@ fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
 
 #[test]
 fn portable_package_tests_run_in_cli() {
-    check_package("portable", 28);
+    check_package("portable", 29);
 }
 
 #[test]
@@ -200,7 +200,12 @@ fn owned_algorithms_release_allocations_in_a_fixed_instance() {
 
 #[test]
 fn portable_collection_imports_survive_fixed_heap_refusal() {
-    for name in ["portable-collections", "dense-slots", "hash-growth"] {
+    for name in [
+        "portable-collections",
+        "dense-slots",
+        "sparse-slots",
+        "hash-growth",
+    ] {
         check_fixed_probe(name);
     }
 }

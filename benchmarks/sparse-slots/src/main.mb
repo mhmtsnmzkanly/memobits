@@ -1,0 +1,52 @@
+use portable;
+use portable::SparseSlots;
+
+fn main() -> i32 ! Error {
+    var tagged: List<string?> = [];
+    assert(!portable::grow_slots(tagged.share(), 20000));
+    let created: SparseSlots<string>? = portable::sparse_slots(20000);
+    var slots := try created else { return Err(Error { code: 1 }); };
+    assert(!slots.grow(4294967295u32));
+    assert(slots.capacity() == 20000);
+    loop turn in 0..64u32 {
+        loop i in 0..32u32 {
+            let key := 31 - i;
+            let label := "key-{key}";
+            assert(slots.put(key, label).is_none());
+        }
+        assert(slots.put(19999, "en".concat("d")).is_none());
+        loop i in 0..32u32 {
+            let key := (i * 13) % 32;
+            let label := try slots.take(key) else { return Err(Error { code: 2 }); };
+            let expected := "key-{key}";
+            assert(portable::equal(label.borrow(), expected.borrow()));
+        }
+        assert(slots.len() == 1);
+        assert((slots.take(19999) ?? "").len() == 3);
+    }
+    // Exhaust backing storage by populating more pages. The original
+    // value and all earlier keys must survive the first refusal.
+    var refused := false;
+    loop i in 0..20000u32 {
+        let value := "live item";
+        let result := slots.put(i, value);
+        if result.is_some() {
+            assert((result ?? "").len() == 9);
+            assert(!slots.contains(i));
+            assert(slots.len() == i);
+            refused = true;
+            break;
+        }
+    }
+    assert(refused);
+    assert(slots.len() > 32);
+    loop i in 0..slots.len() {
+        let owner := try slots.take(i) else { return Err(Error { code: 3 }); };
+        assert(owner.len() == 9);
+    }
+    assert(slots.len() == 0);
+    slots.clear();
+    assert(slots.len() == 0);
+    assert(slots.put(63, "new".concat(" owner")).is_none());
+    Ok(42)
+}

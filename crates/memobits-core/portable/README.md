@@ -153,7 +153,7 @@ the existing typed List allocator. Only indices below len can be read,
 updated or taken. Insertion initializes the next slot. Taking an item
 moves the last live owner into its place, so indices are transient.
 Clear and normal exit drop only live values. No per-element tags or
-vacancy map are needed. Use grow_slots for stable, sparse indices instead.
+vacancy map are needed. Use SparseSlots for stable sparse indices or grow_slots for a tagged array.
 
 Run `mb run --project benchmarks/dense-slots/project.toml`. The [probe](../../../benchmarks/dense-slots/src/main.mb)
 fills and drains 20,000 u32 slots on two fixed heap pages, where the
@@ -179,3 +179,32 @@ Run `mb run --project benchmarks/hash-growth/project.toml` to exercise
 [owned record keys](../../../benchmarks/hash-growth/src/main.mb), forced
 collisions and a refused resize with 1,024 live pairs on a one-page heap.
 Every original pair remains retrievable. The expected result is Ok(42).
+
+## Sparse storage
+
+`sparse_slots<T>(size)` returns an optional `SparseSlots<T>`. Each group
+of 32 indices has one u32 mask and a List descriptor. Set bits map to live
+owners in increasing index order. Counting lower bits gives a position
+within that group. No uninitialized value is addressable. Removing one
+owner preserves all other logical indices.
+
+- `capacity()` is the logical index limit. `grow` reserves the directory
+  before changing the limit. Value storage allocates on demand.
+- `put` returns the owner unchanged for an occupied or invalid index or
+  a refused allocation. It reserves before setting the bit. `take` clears
+  the bit and moves the value out once. Either operation can move up to 31
+  neighbors within its group.
+- `contains`, `read` and `update` use the mask before accessing storage.
+  Callback loans end in the call. `clear` releases live values but retains
+  backing capacities. Drop the container to free those allocations.
+- Directory cost scales with the index limit. Dense storage avoids page
+  descriptors, shifts and fragmented per-group allocations when stable
+  indices are unnecessary. The original optional List API remains available.
+
+Run `mb run --project benchmarks/sparse-slots/project.toml`. The
+[fixed probe](../../../benchmarks/sparse-slots/src/main.mb) addresses 20,000
+logical string slots on two heap pages where the tagged array cannot be
+reserved. It exercises a full group, the highest index and rejection during
+dense filling, then retrieves every accepted value. The probe does not
+claim that 20,000 live strings fit. Keep its fixed allocator for the
+deliberately oversized growth request.
