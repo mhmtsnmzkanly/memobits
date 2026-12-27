@@ -3,6 +3,7 @@ mod bounds;
 pub use bounds::{fixed_indices, has_fixed_index};
 mod inline;
 pub use inline::{has_inline_candidate, inline_comparisons};
+mod loops;
 mod repeated;
 mod scalar;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};

@@ -22,3 +22,22 @@ becomes a read of the first result, retaining the duplicate's output ID and
 span. Its preceding capture remains in place. A fresh table for each block
 keeps the definition before every replacement in the same dynamic execution.
 No expression is propagated across a join.
+
+## Hoisting out of cycles
+
+The [loop pass](../../crates/memobits-compiler/src/passes/loops.rs) uses the
+[inliner's cycle search](../../crates/memobits-compiler/src/passes/inline.rs)
+with a 64-edge budget per candidate block. It moves at most 32 capture and
+operation pairs per function to the end of the entry block, before its
+terminator. Functions with edges into entry are skipped. The entry dominates
+every reachable use and the incoming integers remain available throughout
+the function. The original instructions keep their value IDs and spans.
+
+A zero-trip loop or an untaken branch can now incur extra scalar work.
+Neither rule moves calls, allocation, local writes, checked arithmetic,
+memory accesses, loans or cleanup. Neither promises a runtime improvement.
+Compare optimized and baseline execution for both short and long loops under
+the [verification contract](verification.md), including signed and unsigned
+saturation boundaries and zero trips. The module tests check the transformed
+IR and refusal cases for changed inputs, different blocks and trapping
+operations.

@@ -53,7 +53,7 @@ fn comparison(f: &Function) -> Option<BinaryOp> {
 
 // A return path to this block is a static hint of repeated execution.
 // Give up on large cycles to bound compile time independently of CFG depth.
-fn in_loop(f: &Function, origin: usize) -> bool {
+pub(super) fn in_loop(f: &Function, origin: usize) -> bool {
     let mut seen = vec![origin];
     let mut next = 0;
     let mut budget = 64;
