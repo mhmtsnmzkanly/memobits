@@ -88,6 +88,10 @@ pub fn discardable(instruction: &Instruction) -> bool {
 
 fn verify(program: &Program) -> Result<(), Vec<Diagnostic>> {
     memobits_wasm::validate_input(program)?;
+    verify_dominance(program)
+}
+
+fn verify_dominance(program: &Program) -> Result<(), Vec<Diagnostic>> {
     for function in &program.functions {
         if !dominance(function) {
             let mut error = Diagnostic::new(
@@ -242,8 +246,20 @@ mod tests {
             .unwrap();
         result.source = Source::Value(branch_value);
         assert!(!dominance(function));
+        assert!(p.validate().is_ok());
+        assert!(emit_optimized(
+            &p,
+            crate::Output::Application(memobits_ir::FunctionId(0)),
+            &Default::default(),
+            false,
+            None,
+        )
+        .err()
+        .unwrap()[0]
+            .message
+            .contains("dominate"));
     }
 }
 
 mod planner;
-pub use planner::{optimize, Optimization};
+pub use planner::{emit_optimized, optimize, Optimization};

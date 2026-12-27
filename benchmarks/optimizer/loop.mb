@@ -1,0 +1,14 @@
+fn main() -> i32 ! Error {
+    assert(hot(6, 7, 512) == 512);
+    assert(hot(6, 7, 0) == 0);
+    assert(hot(2147483647, 7, 512) == 0);
+    Ok(42)
+}
+
+fn hot(x: i32, y: i32, n: i32) -> i32 {
+    var i := 0;
+    loop if i < n {
+        if x.saturating_mul(y) < n { i += 1; } else { break; }
+    }
+    i
+}

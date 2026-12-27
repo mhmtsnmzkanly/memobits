@@ -1,0 +1,12 @@
+fn main() -> i32 ! Error {
+    var n := 0u32;
+    loop i in 0..512u32 {
+        n = add(n, i);
+    }
+    assert(n == 130816);
+    Ok(42)
+}
+
+fn add(x: u32, y: u32) -> u32 {
+    x.saturating_add(y)
+}

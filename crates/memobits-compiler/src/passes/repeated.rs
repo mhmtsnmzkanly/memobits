@@ -6,7 +6,8 @@ use memobits_ir::{
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn parameters(f: &Function) -> HashSet<LocalId> {
-    f.parameter_locals
+    let mut stable: HashSet<_> = f
+        .parameter_locals
         .iter()
         .copied()
         .zip(&f.signature.parameters)
@@ -20,7 +21,23 @@ pub(super) fn parameters(f: &Function) -> HashSet<LocalId> {
                 && ty.integer_kind().is_some_and(|kind| kind.bits <= 32))
             .then_some(id)
         })
-        .collect()
+        .collect();
+    // Raw checked IR can contain an initializing assignment to an incoming
+    // local. Do not infer stability solely from its source mutability flag.
+    if !stable.is_empty() {
+        for instruction in f.blocks.iter().flat_map(|b| &b.instructions) {
+            if let Inst::Assign { target, .. } = instruction.kind {
+                stable.remove(&target);
+            }
+            instruction.kind.for_each_operand(|op| {
+                if let (Source::Local(id), UseMode::Share | UseMode::Consume) = (op.source, op.mode)
+                {
+                    stable.remove(&id);
+                }
+            });
+        }
+    }
+    stable
 }
 
 // Lowering captures the left parameter before evaluating the right one.
@@ -152,4 +169,30 @@ fn saturation_matches_only_narrow_owned_integers() {
         super::verify(&p).unwrap();
         assert!(!applicable(&p));
     }
+}
+
+#[test]
+fn incoming_binding_with_an_initialization_is_not_stable() {
+    let mut p = lower("fn same(x: i32, y: i32) -> bool { (x < y) == (x < y) }");
+    let f = &mut p.functions[0];
+    let x = f.parameter_locals[0];
+    let y = f.parameter_locals[1];
+    f.blocks[0].instructions.insert(
+        2,
+        Instruction {
+            output: None,
+            span: Some(f.span),
+            kind: Inst::Assign {
+                target: x,
+                initialize: true,
+                value: Operand {
+                    source: Source::Local(y),
+                    mode: UseMode::Read,
+                    span: Some(f.span),
+                },
+            },
+        },
+    );
+    super::verify(&p).unwrap();
+    assert!(!applicable(&p));
 }

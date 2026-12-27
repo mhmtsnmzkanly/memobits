@@ -1,0 +1,11 @@
+fn main() -> i32 ! Error {
+    var xs: List<u32> = [1, 2, 3];
+    var total := 0u32;
+    loop i in 0..512 {
+        total += xs.len() + xs.len();
+        assert(xs.capacity() == xs.capacity());
+        if i == 255 { xs.push(4); }
+    }
+    assert(total == 3584);
+    Ok(42)
+}

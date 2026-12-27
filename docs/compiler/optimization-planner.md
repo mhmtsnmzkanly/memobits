@@ -50,8 +50,10 @@ through the [pass driver](../../crates/memobits-compiler/src/passes.rs)
 for export checks and actual Core emission. Replay is test instrumentation.
 The production path emits the final checked revision once. It checks every
 function identity, signature and the entire type table after each rewrite.
-Empty selections borrow the original program. Automatic branch pruning
-declines programs with host imports. The cache separates the automatic flag
+Empty selections borrow the original program and leave the ownership
+check to the emitter. Automatic pruning skips host imports and functions
+containing calls. Even a call on an unreachable path can affect the
+configured fixed-heap requirements. The cache separates the automatic flag
 and compiler build identity from manual selections, and stores semantic
 evidence before rewrites and Wasm bodies after rewrites.
 
@@ -73,7 +75,16 @@ the branch stays. For `let i := 2; a[i]` on a two-element array the original
 bounds trap must survive. Neither a loop nor an array type alone authorizes
 removing checks.
 
-## Measurement and extension requirements
+## Emission and measurement
+
+The [Wasm backend](optimizer-dispatch.md) selects dense forward switches,
+fallthrough and direct scalar loads independently of the IR pass count.
+The explanation reports rule decisions and the backend policy. On an
+exact artifact hit the planner is skipped. No per-site trace is stored.
+See [paired measurements](../../benchmarks/optimizer/README.md) for
+reproduction, costs and limitations.
+
+## Requirements for further expansion
 
 1. Start with explicit opt-in. Keep existing flags and diagnostics reproducible.
    Record rule, matched function and source span, evidence, decision and
@@ -98,7 +109,7 @@ removing checks.
    polls can change cancellation points. Each needs its own proof and
    measurements before it becomes a candidate.
 
-Run the experiment from the repository root.
+Run the planner regression tests from the repository root.
 
 ```sh
 cargo test --locked -p memobits-compiler --lib passes::planner -- --nocapture

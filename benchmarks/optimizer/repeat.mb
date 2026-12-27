@@ -1,0 +1,13 @@
+fn main() -> i32 ! Error {
+    var n := 0;
+    loop i in 0..512 {
+        n += twice(i, 2);
+    }
+    assert(n == 523264);
+    assert(twice(2147483647, 2) == 2147483647);
+    Ok(42)
+}
+
+fn twice(x: i32, y: i32) -> i32 {
+    x.saturating_mul(y).saturating_add(x.saturating_mul(y))
+}

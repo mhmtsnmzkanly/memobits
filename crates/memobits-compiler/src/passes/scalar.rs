@@ -176,8 +176,35 @@ pub fn constants(program: &mut Program) {
 /// Prune constant branches in scalar functions, then compact definitions.
 /// Requires verified IR. Select this pass through [super::emit].
 pub fn dead_code(program: &mut Program) {
+    prune_where(program, scalar);
+}
+
+// A discarded call can remove reachable imports, heap requirements or
+// static data. Keep every call-bearing function intact in automatic mode.
+fn automatic(f: &Function) -> bool {
+    scalar(f)
+        && !memobits_ir::is_host_import(f)
+        && !f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(i.kind, Inst::Call { .. }))
+}
+
+pub(super) fn can_prune_automatically(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| automatic(f) && pruning_candidate(f, &scan(f, false)))
+}
+
+pub(super) fn prune_automatically(program: &mut Program) {
+    prune_where(program, automatic)
+}
+
+fn prune_where(program: &mut Program, eligible: fn(&Function) -> bool) {
     for f in &mut program.functions {
-        if !scalar(f) {
+        if !eligible(f) {
             continue;
         }
         let known = scan(f, false).known;

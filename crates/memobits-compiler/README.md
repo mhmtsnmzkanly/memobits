@@ -19,6 +19,8 @@ engine. See the [in-memory client](tests/snapshot.rs) for a complete example.
    the earlier error order and suppress cascades.
 4. Builds use `lower` after resolution and pass the resulting IR through
    `backend_options` and `emit`. The backend runs its own ownership gate.
+   For automatic selection call [`passes::emit_optimized`](../../docs/compiler/optimization-planner.md)
+   with the original IR. Keep the returned decisions with this build.
    `Output` distinguishes an application entry from library exports.
    Both packaging modes use the [shared Core emitter](../../docs/compiler/architecture.md#shared-export-abi).
    The component setting requests its required adapter hooks. The

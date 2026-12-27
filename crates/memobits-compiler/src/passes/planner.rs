@@ -40,10 +40,7 @@ impl Rule {
             Fold => !select_scalar(p, true, false).is_empty(),
             // Removing the only reachable call can change a module's import
             // requirements. Keep the automatic policy conservative.
-            Prune => {
-                !p.functions.iter().any(memobits_ir::is_host_import)
-                    && !select_scalar(p, false, true).is_empty()
-            }
+            Prune => scalar::can_prune_automatically(p),
             InlineOperation => inline::automatic_candidate(p),
             FixedIndex => has_fixed_index(p),
             ReturnCopy => has_return_copy(p),
@@ -57,7 +54,7 @@ impl Rule {
             Collections => collections::apply,
             Buffers => buffers::apply,
             Fold => constants,
-            Prune => dead_code,
+            Prune => scalar::prune_automatically,
             InlineOperation => inline::automatic_inline,
             FixedIndex => fixed_indices,
             ReturnCopy => return_copies,
@@ -83,7 +80,34 @@ pub struct Optimization<'a> {
 }
 
 pub fn optimize(input: &Program) -> Result<Optimization<'_>, Vec<Diagnostic>> {
-    run(input, usize::MAX).map(|(result, _)| result)
+    let (result, _) = run(input, usize::MAX)?;
+    if matches!(result.program, Cow::Borrowed(_)) {
+        verify(input)?;
+    }
+    Ok(result)
+}
+
+/// Every changed revision passes the optimizer gates. On a complete miss
+/// the backend performs ownership validation once on the unchanged input.
+pub fn emit_optimized(
+    input: &Program,
+    output: crate::Output<'_>,
+    options: &memobits_wasm::CompileOptions,
+    component: bool,
+    cache: Option<&mut memobits_wasm::BodyCache>,
+) -> Result<(memobits_wasm::Compiled, Vec<String>), Vec<Diagnostic>> {
+    let (result, _) = run(input, usize::MAX)?;
+    if matches!(result.program, Cow::Borrowed(_)) {
+        verify_dominance(input)?;
+    }
+    let abi = if component {
+        memobits_wasm::ExportAbi::Component
+    } else {
+        memobits_wasm::ExportAbi::Package
+    };
+    let compiled =
+        memobits_wasm::compile_core_optimized(&result.program, output, options, abi, cache)?;
+    Ok((compiled, result.decisions))
 }
 
 fn within_budget(p: &Program) -> bool {
@@ -108,7 +132,11 @@ fn run(
     input: &Program,
     mut remaining: usize,
 ) -> Result<(Optimization<'_>, Vec<Rule>), Vec<Diagnostic>> {
-    verify(input)?;
+    // Detectors inspect only structurally valid instructions. Preserve the
+    // backend's diagnostic format on malformed input.
+    if input.validate().is_err() {
+        verify(input)?;
+    }
     let mut selected = Vec::new();
     let mut result = Optimization {
         program: Cow::Borrowed(input),
@@ -135,6 +163,9 @@ fn run(
                 }
             }
             State::Apply(rule) => {
+                if selected.is_empty() {
+                    verify(input)?;
+                }
                 rule.transform()(result.program.to_mut());
                 State::Verify(rule)
             }
@@ -191,31 +222,31 @@ mod tests {
     #[test]
     fn choose_from_current_evidence_and_replay_through_verified_emission() {
         for (source, expected) in [
-        ("fn main() -> i32 { if 6 * 7 == 42 { 42 } else { 0 } }", Fold),
-        ("fn main() -> i32 { if true { 42 } else { 0 } }", Prune),
-        ("fn main() -> i32 { let a := [20,22]; a[0] + a[1] }", FixedIndex),
-        ("fn main() -> i32 { var answer := 6; answer *= 7; answer }", ReturnCopy),
-        ("fn main() -> i32 { var n := 0; loop i in 0..100 { if below(i,42) { n += 1; } } n } fn below(x:i32,y:i32) -> bool { x < y }", InlineOperation),
-    ] {
-        let p = lower(source);
-        let chosen = plan(&p, usize::MAX).unwrap();
-        assert!(chosen.contains(&expected), "{chosen:?}");
-        if expected == Fold {
-            assert_eq!(&chosen[..2], &[Fold, Prune]);
-            assert_eq!(plan(&p, 1).unwrap(), [Fold]);
+            ("fn main() -> i32 { if 6 * 7 == 42 { 42 } else { 0 } }", Fold),
+            ("fn main() -> i32 { if true { 42 } else { 0 } }", Prune),
+            ("fn main() -> i32 { let a := [20,22]; a[0] + a[1] }", FixedIndex),
+            ("fn main() -> i32 { var answer := 6; answer *= 7; answer }", ReturnCopy),
+            ("fn main() -> i32 { var n := 0; loop i in 0..100 { if below(i,42) { n += 1; } } n } fn below(x:i32,y:i32) -> bool { x < y }", InlineOperation),
+        ] {
+            let p = lower(source);
+            let chosen = plan(&p, usize::MAX).unwrap();
+            assert!(chosen.contains(&expected), "{chosen:?}");
+            if expected == Fold {
+                assert_eq!(&chosen[..2], &[Fold, Prune]);
+                assert_eq!(plan(&p, 1).unwrap(), [Fold]);
+            }
+            assert!(plan(&p, 0).unwrap().is_empty());
+            let selected: Vec<_> = chosen.iter().map(|r| r.transform()).collect();
+            let compile = |passes: &[Pass]| {
+                emit(&p, crate::Output::Application(FunctionId(0)), &Default::default(), false, passes).unwrap()
+            };
+            let before = compile(&[]);
+            let after = compile(&selected);
+            println!("{chosen:?} Core bytes {} -> {}", before.bytes.len(), after.bytes.len());
+            assert_eq!(after, compile(&selected));
+            let optimized = optimize(&p).unwrap();
+            assert_eq!(after, emit(&optimized.program, crate::Output::Application(FunctionId(0)), &Default::default(), false, &[]).unwrap());
         }
-        assert!(plan(&p, 0).unwrap().is_empty());
-        let selected: Vec<_> = chosen.iter().map(|r| r.transform()).collect();
-        let compile = |passes: &[Pass]| {
-            emit(&p, crate::Output::Application(FunctionId(0)), &Default::default(), false, passes).unwrap()
-        };
-        let before = compile(&[]);
-        let after = compile(&selected);
-        println!("{chosen:?} Core bytes {} -> {}", before.bytes.len(), after.bytes.len());
-        assert_eq!(after, compile(&selected));
-        let optimized = optimize(&p).unwrap();
-        assert_eq!(after, emit(&optimized.program, crate::Output::Application(FunctionId(0)), &Default::default(), false, &[]).unwrap());
-    }
     }
 
     #[test]
@@ -223,11 +254,14 @@ mod tests {
         let division = lower("fn main() -> i32 { let n := 0; 42 / n }");
         assert!(!plan(&division, 5).unwrap().contains(&Fold));
         let array = lower("fn main() -> i32 { let a := [20,22]; let i := 2; a[i] }");
-        assert!(!plan(&array, 5).unwrap().contains(&FixedIndex));
+        assert!(!plan(&array, usize::MAX).unwrap().contains(&FixedIndex));
         let invalid = lower(
             r#"fn main() -> i32 { let s := "a".concat("b"); let moved := s; s.len() as i32 }"#,
         );
-        assert!(plan(&invalid, 5).is_err());
+        assert!(optimize(&invalid).is_err());
+        let calls =
+            lower("fn main()->i32 { if true { 42 } else { helper() } } fn helper()->i32 { 1 }");
+        assert!(!plan(&calls, usize::MAX).unwrap().contains(&Prune));
         assert!(plan(&lower("fn main() -> i32 { 42 }"), 5)
             .unwrap()
             .is_empty());

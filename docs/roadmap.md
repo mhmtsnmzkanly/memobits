@@ -169,7 +169,9 @@ for commands that work today.
 ### I · Compiler optimization
 
 The [optimization sequence](#compiler-decision-gates) uses the H verification
-suite and baselines. Each shipped pass remains independently switchable.
+suite and baselines. The five manual switches remain available. The
+[automatic planner](compiler/optimization-planner.md) selects a wider
+set of verified rules under a separate opt-in policy.
 Compare compilation cost as well as execution before changing defaults.
 
 ### J · Core and standard library

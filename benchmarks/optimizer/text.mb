@@ -1,0 +1,13 @@
+fn main() -> i32 ! Error {
+    let key := "ölçüm-0123456789abcdefghijklmnopqrstuvwxyz";
+    let data := key.concat(" / END");
+    var n := 0u32;
+    loop i in 0..256 {
+        let bytes := data.len() + data.len();
+        if data.starts_with(key) == data.starts_with(key) {
+            n += bytes;
+        }
+    }
+    assert(n == data.len() * 512);
+    Ok(42)
+}

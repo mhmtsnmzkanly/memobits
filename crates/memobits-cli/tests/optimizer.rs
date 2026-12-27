@@ -52,3 +52,155 @@ fn automatic_rules_are_explicit_and_cache_separated() {
     assert_eq!(build(true, true), after);
     assert_eq!(build(false, false), before);
 }
+
+fn table_count(bytes: &[u8]) -> usize {
+    let mut tables = 0;
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+            for op in body.get_operators_reader().unwrap() {
+                if matches!(op.unwrap(), wasmparser::Operator::BrTable { .. }) {
+                    tables += 1;
+                }
+            }
+        }
+    }
+    tables
+}
+
+#[test]
+fn optimizer_workloads_keep_results_across_engines() {
+    let f = Fixture::new("optimizer-workloads");
+    f.write(
+        "project.toml",
+        include_str!("../../../benchmarks/task-flow/project.toml"),
+    );
+    for (source, rule) in [
+        (
+            include_str!("../../../benchmarks/optimizer/scalar.mb"),
+            "Fold",
+        ),
+        (
+            include_str!("../../../benchmarks/optimizer/repeat.mb"),
+            "ReuseScalar",
+        ),
+        (
+            include_str!("../../../benchmarks/optimizer/loop.mb"),
+            "HoistInvariant",
+        ),
+        (
+            include_str!("../../../benchmarks/optimizer/collection.mb"),
+            "Collections",
+        ),
+        (
+            include_str!("../../../benchmarks/optimizer/text.mb"),
+            "Buffers",
+        ),
+        (
+            include_str!("../../../benchmarks/optimizer/call.mb"),
+            "InlineOperation",
+        ),
+        (
+            include_str!("../../../benchmarks/optimizer/dispatch.mb"),
+            "dispatch",
+        ),
+        (
+            include_str!("../../../benchmarks/task-flow/src/main.mb"),
+            "async",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        let check = |args: &[&str]| {
+            let output = f.run(args);
+            assert!(output.status.success(), "{rule} {output:?}");
+            assert_eq!(output.stdout, b"Result: Ok(i32(42))\n");
+        };
+        check(&["run"]);
+        let build = f.run(&[
+            "build",
+            "--core",
+            "--optimize",
+            "--explain-optimizations",
+            "--output",
+            "case.wasm",
+        ]);
+        assert!(build.status.success(), "{rule} {build:?}");
+        if rule == "async" {
+            assert!(f
+                .run(&["build", "--core", "--output", "plain.wasm"])
+                .status
+                .success());
+            let tables = |name| table_count(&std::fs::read(f.0.join(name)).unwrap());
+            assert!(tables("case.wasm") > tables("plain.wasm"));
+        } else if rule != "dispatch" {
+            assert!(
+                String::from_utf8_lossy(&build.stderr).contains(&format!("{rule}: applied")),
+                "{build:?}"
+            );
+        }
+        check(&["run", "case.wasm"]);
+        if cfg!(feature = "wasmtime") {
+            check(&["run", "--engine", "wasmtime", "case.wasm"]);
+            let build = f.run(&["build", "--optimize", "--output", "component.wasm"]);
+            assert!(build.status.success(), "{rule} {build:?}");
+            check(&["run", "component.wasm"]);
+        }
+    }
+}
+
+#[test]
+fn optimizer_preserves_traps_and_invalid_ownership() {
+    let f = Fixture::new("optimizer-errors");
+    f.write(
+        "project.toml",
+        include_str!("../../../benchmarks/task-flow/project.toml"),
+    );
+    for source in [
+        "fn main()->i32 { let n := 0; 42 / n }",
+        "fn main()->i32 { let xs := [1,2]; let i := 2; xs[i] }",
+        "fn main()->i32 { let n := 2147483647; n + 1 }",
+    ] {
+        f.write("src/main.mb", source);
+        let run = |flags: &[&str]| {
+            let mut args = vec!["build", "--core", "--output", "case.wasm"];
+            args.extend_from_slice(flags);
+            let build = f.run(&args);
+            assert!(build.status.success(), "{source} {build:?}");
+            let result = f.run(&["run", "case.wasm"]);
+            assert!(!result.status.success());
+            result.stderr
+        };
+        assert_eq!(run(&[]), run(&["--optimize"]));
+    }
+    f.write(
+        "src/main.mb",
+        r#"fn main()->i32 { let a := "a".concat("b"); let b := a; a.len() as i32 }"#,
+    );
+    let regular = f.run(&["build", "--core"]);
+    assert!(!regular.status.success());
+    assert_eq!(
+        regular.stderr,
+        f.run(&["build", "--core", "--optimize"]).stderr
+    );
+}
+
+#[test]
+fn pruning_keeps_heap_capacity_diagnostics_in_unselected_arms() {
+    let f = Fixture::new("optimizer-reachability");
+    f.write(
+        "project.toml",
+        include_str!("../../../benchmarks/task-flow/project.toml")
+            .replace("fixed_heap_pages=1", "fixed_heap_pages=65534"),
+    );
+    f.write(
+        "src/main.mb",
+        "fn main() -> i32 { if true { 42 } else { helper() } }
+        fn helper() -> i32 { let xs: List<i32> = [1, 2]; xs.len() as i32 }",
+    );
+    let normal = f.run(&["build", "--core"]);
+    assert!(!normal.status.success());
+    assert!(String::from_utf8_lossy(&normal.stderr).contains("fixed heap capacity"));
+    assert_eq!(
+        normal.stderr,
+        f.run(&["build", "--core", "--optimize"]).stderr
+    );
+}

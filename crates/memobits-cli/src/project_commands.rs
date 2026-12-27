@@ -383,27 +383,17 @@ pub(super) fn project_command(
             };
             // Persist only pre-pass semantic evidence. Wasm caching sees the
             // verified revision after the last selected transformation.
-            let optimized = if optimize {
-                let result = memobits_compiler::passes::optimize(&program)
-                    .map_err(|diagnostics| source_error(diagnostics, &result))?;
-                if explain {
-                    for decision in &result.decisions {
-                        eprintln!("Optimization: {decision}");
-                    }
-                }
-                Some(result)
-            } else {
-                None
-            };
             let bytes = super::compiler::emit_with_locations(
-                optimized
-                    .as_ref()
-                    .map_or(&program, |plan| plan.program.as_ref()),
+                &program,
                 roots,
                 &options,
                 &result,
                 component_output,
-                &passes,
+                if optimize {
+                    super::compiler::EmissionPolicy::Optimized { explain }
+                } else {
+                    super::compiler::EmissionPolicy::Manual(&passes)
+                },
                 cache.as_mut().map(|c| &mut c.bodies),
             )?;
             let bytes = if session {

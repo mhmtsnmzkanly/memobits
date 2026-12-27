@@ -3,7 +3,9 @@
 These opt-in rules operate on verified typed IR. Both recognize a capture of
 the left operand immediately followed by a binary operation that reads the
 capture and the right operand. Both inputs must be immutable, owned integer
-parameters of at most 32 bits. An immutable binding inside a loop could be
+parameters of at most 32 bits. Reject a parameter assigned, consumed or
+exclusively accessed anywhere in the function, including a reinitialization
+in hand-built IR. An immutable binding inside a loop could be
 initialized on every iteration, so local bindings do not qualify.
 
 The allowed operations are equality, inequality, ordered comparisons and
