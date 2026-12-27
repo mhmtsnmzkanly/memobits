@@ -85,7 +85,10 @@ export function createBroker(root, policy = {}, emitEventObject = () => {}, host
         try {
             if (![kind, id, status, x, y].every(i32)) throw 2;
             payload(text, bytes);
-            emitEventObject({ kind, id, status, text, bytes: bytes?.slice(), x, y });
+            // Give the receiver sole ownership of an exact snapshot. A subclass
+            // can override slice to alias caller, shared or guest storage.
+            const snapshot = bytes === undefined ? undefined : new Uint8Array(bytes);
+            emitEventObject({ kind, id, status, text, bytes: snapshot, x, y });
         } catch {
             /* Reject malformed host events. */
         }

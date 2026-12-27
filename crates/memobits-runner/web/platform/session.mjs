@@ -87,7 +87,8 @@ export async function start(
             return;
         }
         queuedBytes += size;
-        queue.push({ ...event, ...(event.bytes ? { bytes: event.bytes.slice() } : {}) });
+        // Only the broker supplies binary events. It hands off a private snapshot.
+        queue.push(event);
         schedule();
     }
     function batch(commands, result) {
@@ -141,8 +142,11 @@ export async function start(
         const event = queue.shift();
         queuedBytes -= event.bytes?.length ?? new TextEncoder().encode(event.text ?? "").length;
         try {
-            if (thread) thread.postMessage({ type: "step", event });
-            else {
+            if (thread) {
+                const message = { type: "step", event };
+                if (event.bytes?.length) thread.postMessage(message, [event.bytes.buffer]);
+                else thread.postMessage(message);
+            } else {
                 const result = transport.step(event);
                 queueMicrotask(() => batch(result.commands, result.result));
             }
@@ -175,6 +179,7 @@ export async function start(
         } else {
             // Trusted mode cannot interrupt synchronous Wasm. Use a Worker for untrusted code.
             transport = await createTransport(copy, descriptor, limits);
+            if (closed) transport.close();
         }
         enqueue({ kind: 0, id: 0, status: 0, text: "" });
         if (closed) throw Error("session closed");

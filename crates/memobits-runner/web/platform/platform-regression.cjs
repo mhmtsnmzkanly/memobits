@@ -1,3 +1,4 @@
+const transfer = require("./transfer.cjs");
 const { fixture } = require("./security.cjs");
 const { chromium } = require("playwright");
 const http = require("node:http");
@@ -33,7 +34,13 @@ const bootGuest = fixture([
 ]]);
 (async () => {
     const server = http.createServer((req, res) => {
-        const name = new URL(req.url, "http://localhost").pathname.slice(1);
+        let name = new URL(req.url, "http://localhost").pathname.slice(1);
+        const testing = name.startsWith("transfer/");
+        if (testing) {
+            name = name.slice("transfer/".length);
+            res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+            res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+        }
         if (!name || name === "test.html") {
             return res.writeHead(200, { "content-type": "text/html" }).end(
                 "<!doctype html><main></main>",
@@ -45,7 +52,7 @@ const bootGuest = fixture([
             const data = fs.readFileSync(
                 fs.existsSync(local) ? local : path.join(__dirname, "..", name),
             );
-            res.writeHead(200, { "content-type": "text/javascript" }).end(data);
+            res.writeHead(200, { "content-type": "text/javascript" }).end(testing ? transfer.instrument(name, data) : data);
         } catch {
             res.writeHead(404).end();
         }
@@ -72,6 +79,7 @@ const bootGuest = fixture([
                 console.error(name + " FAILED", e.message);
             }
         };
+        await check("Worker transfers", () => transfer.run(browser, page.url(), assert));
         await check("B1 terminal ordering", async (f) => {
             const results = await page.evaluate(async (f) => {
                 const { start } = await import("./session.mjs");

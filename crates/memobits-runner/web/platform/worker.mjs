@@ -12,7 +12,14 @@ self.onmessage = async ({ data }) => {
             busy = true;
             const batch = transport.step(data.event);
             busy = false;
-            self.postMessage({ type: "batch", ...batch });
+            // Each finished binary command owns its exact buffer. The transport
+            // has released the turn, so nothing on this side needs it again.
+            const transfers = [];
+            for (const { bytes } of batch.commands)
+                if (bytes.length) transfers.push(bytes.buffer);
+            const message = { type: "batch", ...batch };
+            if (transfers.length) self.postMessage(message, transfers);
+            else self.postMessage(message);
         } else throw Error("invalid worker request");
     } catch (error) {
         transport?.close();
