@@ -8,7 +8,7 @@ mod metrics;
 mod place;
 mod provenance;
 
-use check::{check_instruction, check_terminator};
+use check::{check_instruction, check_terminator, InstructionContext};
 use diagnostics::{diagnostic, Explain, Pending};
 use liveness::{block_liveness, is_reference, liveness, reachable};
 use memobits_diagnostics::{Diagnostic, Span};
@@ -86,6 +86,13 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
     let consts = constants(function);
     let intermediates = intermediate_addresses(function);
     let (inputs, infos) = provenance(program, function, &reachable);
+    let context = InstructionContext {
+        program,
+        function,
+        infos: &infos,
+        consts: &consts,
+        intermediates: &intermediates,
+    };
     let explain = Explain {
         function,
         program,
@@ -130,15 +137,11 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
             let after = active_loans(&after_state, &boundaries[instruction_index + 1], &infos);
             let first = diagnostics.len();
             check_instruction(
-                program,
-                function,
+                &context,
                 instruction,
                 &state,
                 &before,
                 &after,
-                &infos,
-                &consts,
-                &intermediates,
                 &mut diagnostics,
             );
             explain.attach(&mut diagnostics[first..], block_index, instruction_index);

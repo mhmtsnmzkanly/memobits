@@ -1,13 +1,25 @@
 # Portable library and compiler verification
 
-The follow-up from `ec63a9b8` passed 2,835 workspace tests and the
+The follow-up from `975eff9b` passed 2,840 workspace tests and the
 separate extended fixed-memory test. The [guide](../../examples/guide/README.md)
-passed 418 tests and returned Ok(42) from source, both Core engines and
+passed 419 tests and returned Ok(42) from source, both Core engines and
 the Component. The [timer session](../../benchmarks/async-session/README.md)
 returned 42 in Chromium on both the page and a Worker with 18 total pages
 and one fixed heap page. The [Unicode client](../../benchmarks/unicode-client/src/main.mb)
 returned Ok(42) across the four native paths. The browser probe repeated
 it 4,096 times per context on 22 total pages with no growth.
+
+The [typed task tree](../../benchmarks/task-tree/src/main.mb) completed
+one parent and cancelled another in each of 256 rounds per call. The
+[sparse storage probe](../../benchmarks/sparse-slots/src/main.mb) tested
+20,000 logical indices and allocation refusal. Both returned Ok(42) from
+source, Wasmi, Wasmtime and Component. On Chromium 161.0.8219.4 eight
+calls per page and Worker held 18 and 19 total pages respectively.
+
+| Core module | SHA-256 shared by native engines, page and Worker |
+| --- | --- |
+| Task tree | `5b6f3a963c1e1e13d7dd841173e318282123164ae16c3e9af87659bf78150c04` |
+| Sparse slots | `95d8d94ba126415ab069ff014f8b33234f91121c8a015e72a6f427a78f7af0d5` |
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |

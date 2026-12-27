@@ -101,6 +101,11 @@ without `var`. Scalar Load instructions produce snapshots, not memory views.
 
 ## Loan dataflow
 
+One [instruction context](src/loans/check.rs) borrows the immutable program,
+function, loan metadata, constants and intermediate addresses for the entire
+function. Each instruction receives its own incoming provenance, active
+loans on both sides and diagnostic buffer. The context owns no snapshots.
+
 The checker computes liveness to a fixed point over reachable blocks.
 It materializes the current block's instruction boundaries during replay.
 A block with N instructions has N + 1 boundaries. The last boundary includes

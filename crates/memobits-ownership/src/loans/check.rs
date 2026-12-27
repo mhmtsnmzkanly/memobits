@@ -273,18 +273,30 @@ fn check_write_reference(
     }
 }
 
+/// Immutable facts shared by every instruction of the checked function.
+pub(super) struct InstructionContext<'a> {
+    pub(super) program: &'a Program,
+    pub(super) function: &'a Function,
+    pub(super) infos: &'a HashMap<LoanKey, LoanInfo>,
+    pub(super) consts: &'a [Option<u128>],
+    pub(super) intermediates: &'a HashSet<u32>,
+}
+
 pub(super) fn check_instruction(
-    program: &Program,
-    function: &Function,
+    context: &InstructionContext<'_>,
     instruction: &Instruction,
     state: &[Provenance],
     active_before: &HashMap<LoanKey, LoanInfo>,
     active_after: &HashMap<LoanKey, LoanInfo>,
-    infos: &HashMap<LoanKey, LoanInfo>,
-    consts: &[Option<u128>],
-    intermediates: &HashSet<u32>,
     diagnostics: &mut Vec<Pending>,
 ) {
+    let InstructionContext {
+        program,
+        function,
+        infos,
+        consts,
+        intermediates,
+    } = *context;
     let transported = match &instruction.kind {
         InstructionKind::Capture(operand) | InstructionKind::Assign { value: operand, .. } => {
             Some(operand)
