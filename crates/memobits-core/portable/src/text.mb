@@ -81,3 +81,41 @@ test fn decimal_scanner_reports_offsets_and_overflow() {
     });
     assert(match decimal_i32("é", 0) { Err(e) => e.code == 1 && e.offset == 0, Ok(_) => false });
 }
+
+// Convert browser/editor offsets without materializing a UTF-16 copy.
+fn convert_index(input: borrow string, index: u32, to_bytes: bool) -> u32? {
+    if index > input.len() { return None; }
+    var bytes := 0u32;
+    var units := 0u32;
+    loop if bytes < input.len() {
+        let current := if to_bytes { units } else { bytes };
+        if current >= index { break; }
+        let step := try input.next_scalar(bytes) else { return None; };
+        bytes = step.1;
+        units += if step.0 > 65535 { 2u32 } else { 1u32 };
+    }
+    if to_bytes && units == index { return Some(bytes); }
+    if !to_bytes && bytes == index { return Some(units); }
+    None
+}
+
+pub fn utf16_to_byte(input: borrow string, index: u32) -> u32? {
+    convert_index(input, index, true)
+}
+
+pub fn byte_to_utf16(input: borrow string, index: u32) -> u32? {
+    convert_index(input, index, false)
+}
+
+test fn browser_offsets_respect_scalar_boundaries() {
+    let text := "aé😀é";
+    assert((utf16_to_byte(text.borrow(), 2) ?? 0) == 3);
+    assert(utf16_to_byte(text.borrow(), 3).is_none());
+    assert((utf16_to_byte(text.borrow(), 4) ?? 0) == 7);
+    assert(byte_to_utf16(text.borrow(), 2).is_none());
+    assert(byte_to_utf16(text.borrow(), 6).is_none());
+    assert((byte_to_utf16(text.borrow(), 10) ?? 0) == 6);
+    assert(utf16_to_byte(text.borrow(), 7).is_none());
+    assert(byte_to_utf16(text.borrow(), 4294967295u32).is_none());
+    assert((utf16_to_byte("", 0) ?? 1) == 0);
+}

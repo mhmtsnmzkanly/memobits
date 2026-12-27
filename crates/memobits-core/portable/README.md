@@ -120,3 +120,11 @@ error without evaluating later elements. [Tests](src/algorithms.mb) cover
 quota refusal and numeric overflow. The one-page cross-engine probe refuses
 20,000 string slots and then runs useful work. Infallible operations can
 still trap on exhaustion.
+
+## 8. Unicode coordinates
+
+Use `utf16_to_byte` for browser selections and `byte_to_utf16` for
+the reverse conversion. Both walk the string once without an intermediate
+buffer. End is valid. Mid-surrogate, mid-UTF-8 and out-of-range offsets
+return None. [Tests](src/text.mb) include combining marks and an emoji.
+Offsets count code units, with no normalization or grapheme segmentation.
