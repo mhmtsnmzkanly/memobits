@@ -2,7 +2,7 @@
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_ir::{
     ArrayInit, Block, Edge, Function, Instruction, InstructionKind, LocalId, Operand, Program,
-    Source, TerminatorKind, UseMode,
+    Source, TerminatorKind, UseMode, ValidatedProgram,
 };
 use std::collections::VecDeque;
 
@@ -18,14 +18,15 @@ pub fn check_ownership(program: &Program) -> Vec<Diagnostic> {
         Ok(checked) => checked,
         Err(errors) => return errors,
     };
+    check_validated_ownership(checked)
+}
+
+/// Run both ownership analyses on the exact revision validated by the caller.
+pub fn check_validated_ownership(checked: ValidatedProgram<'_>) -> Vec<Diagnostic> {
     let mut diagnostics = moves_in(checked);
     diagnostics.extend(loans::loans_in(checked));
     diagnostics
 }
-
-/// Both workers borrow the same immutable, structurally valid revision.
-#[derive(Clone, Copy)]
-struct Checked<'a>(&'a Program);
 
 /// Check local availability after moves. Primitive values are copied implicitly
 /// (lowering reads them), so only aggregates and handles are consumed.
@@ -37,8 +38,8 @@ pub fn check_moves(program: &Program) -> Vec<Diagnostic> {
         .unwrap_or_else(|errors| errors)
 }
 
-fn validate(program: &Program) -> Result<Checked<'_>, Vec<Diagnostic>> {
-    program.validate().map_err(|errors| {
+fn validate(program: &Program) -> Result<ValidatedProgram<'_>, Vec<Diagnostic>> {
+    program.validated().map_err(|errors| {
         errors
             .into_iter()
             .map(|error| {
@@ -49,11 +50,11 @@ fn validate(program: &Program) -> Result<Checked<'_>, Vec<Diagnostic>> {
                 diagnostic(3, span, format!("invalid typed IR: {}", error.message))
             })
             .collect::<Vec<_>>()
-    })?;
-    Ok(Checked(program))
+    })
 }
 
-fn moves_in(Checked(program): Checked<'_>) -> Vec<Diagnostic> {
+fn moves_in(checked: ValidatedProgram<'_>) -> Vec<Diagnostic> {
+    let program = checked.program();
     let mut diagnostics = Vec::new();
     for function in &program.functions {
         diagnostics.extend(check_function(function));

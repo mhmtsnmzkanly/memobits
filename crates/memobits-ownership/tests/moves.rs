@@ -447,3 +447,27 @@ fn copy_reads_its_source_and_is_rejected_after_a_move() {
     assert_eq!(diagnostics[0].code.to_string(), "BE001");
     assert_eq!(diagnostics[0].span.unwrap().start, 14);
 }
+
+#[test]
+fn validated_view_preserves_move_errors_and_rejects_invalid_revisions() {
+    use memobits_ownership::{check_ownership, check_validated_ownership};
+    let mut function = base();
+    function.blocks[0].instructions = vec![
+        consume(local(0, UseMode::Consume, 12)),
+        consume(local(0, UseMode::Consume, 13)),
+    ];
+    let mut program = Program {
+        functions: vec![function],
+        ..Program::default()
+    };
+    let view = program.validated().unwrap();
+    let diagnostics = check_validated_ownership(view);
+    assert_eq!(diagnostics, check_ownership(&program));
+    assert_eq!(diagnostics[0].code.to_string(), "BE001");
+    program.functions[0].entry = BlockId(1);
+    assert_eq!(
+        program.validated().unwrap_err(),
+        program.validate().unwrap_err()
+    );
+    assert_eq!(check_ownership(&program)[0].code.to_string(), "BE003");
+}

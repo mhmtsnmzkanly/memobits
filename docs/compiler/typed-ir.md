@@ -18,6 +18,19 @@ analysis, and ownership checking run as separate checks. See the
 | [Emission](../../crates/memobits-wasm/src/lib.rs) | Check raw input independently, including ownership and export rules | Reject invalid programs before encoding |
 | [Function erasure](../../crates/memobits-wasm/src/function_values.rs) | In debug builds compare blocks, entry, parameter slots, spans, erased signatures, local and value types and indirect-call records with validated input | Fail verification before encoding if the conversion breaks its contract |
 
+[Program::validated](../../crates/memobits-ir/src/program.rs) returns an
+opaque view borrowing exactly one immutable program. The backend shares
+this structural proof with both ownership checks. Mutation requires ending
+the borrow and validating the new revision. Public raw input and the output
+of each typed pass still pass through validation.
+
+Function erasure borrows the input when the full scan of signatures,
+locals, SSA values, struct fields and enum payloads finds no function types
+or recognized function wrappers. A validated indirect call requires a
+typed callee. The borrowed path keeps empty per-function call maps.
+Otherwise the emitter clones and rewrites a private program. Debug builds
+verify both paths against the original program.
+
 For a copyable field read such as `panel.size?.width`, lowering saves
 the address of the optional field once. `EnumTag` reads through that
 borrow. Only the `Some` edge takes a `VariantAddr` and reads the field.

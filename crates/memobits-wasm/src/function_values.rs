@@ -21,11 +21,12 @@
 //! call's output value, for `call_indirect`.
 use super::*;
 use memobits_ir::Signature;
+use std::borrow::Cow;
 
 /// The program with function types erased, plus the signature of each
 /// indirect call (per function: output value to erased signature).
-pub(super) struct Erased {
-    pub(super) program: Program,
+pub(super) struct Erased<'a> {
+    pub(super) program: Cow<'a, Program>,
     // Encoding assigns Wasm type indices in output value order.
     pub(super) calls: Vec<BTreeMap<u32, Signature>>,
 }
@@ -87,7 +88,34 @@ pub(super) fn signature_has_function(program: &Program, signature: &Signature) -
         || contains_function(program, &signature.result)
 }
 
-pub(super) fn erase(program: &Program) -> Erased {
+// Scan every type position rewritten below. Nominal definitions are visited
+// once, including unused ones. An indirect call also has a typed local or SSA
+// callee, so the borrowed path always has empty call tables.
+fn needs_erasure(program: &Program) -> bool {
+    let contains = |ty: &Type| contains_function(program, ty);
+    program.functions.iter().any(|function| {
+        function.values.iter().any(contains)
+            || function.locals.iter().any(|local| contains(&local.ty))
+            || signature_has_function(program, &function.signature)
+    }) || program
+        .types
+        .iter()
+        .any(|definition| match &definition.kind {
+            TypeDefKind::Struct { fields } => fields.iter().any(|field| contains(&field.ty)),
+            TypeDefKind::Enum { variants } => variants
+                .iter()
+                .flat_map(|variant| &variant.payload)
+                .any(contains),
+        })
+}
+
+pub(super) fn erase(program: &Program) -> Erased<'_> {
+    if !needs_erasure(program) {
+        return Erased {
+            program: Cow::Borrowed(program),
+            calls: vec![BTreeMap::new(); program.functions.len()],
+        };
+    }
     let mut erased = program.clone();
     for definition in &mut erased.types {
         match &mut definition.kind {
@@ -136,7 +164,7 @@ pub(super) fn erase(program: &Program) -> Erased {
         }
     }
     Erased {
-        program: erased,
+        program: Cow::Owned(erased),
         calls,
     }
 }
@@ -250,7 +278,22 @@ pub(super) fn owned_environments(
 // be passed back to the typed validator. Verify its contract against the
 // already validated input before encoding in verification builds.
 #[cfg(debug_assertions)]
-pub(super) fn verify_erasure(input: &Program, erased: &Erased) {
+pub(super) fn verify_erasure(input: &Program, erased: &Erased<'_>) {
+    // Check nominal definitions independently of the fast-path predicate.
+    for definition in &erased.program.types {
+        let unchanged = |ty: &Type| erase_type(ty) == *ty;
+        match &definition.kind {
+            TypeDefKind::Struct { fields } => {
+                assert!(fields.iter().all(|field| unchanged(&field.ty)));
+            }
+            TypeDefKind::Enum { variants } => {
+                assert!(variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload)
+                    .all(unchanged));
+            }
+        }
+    }
     assert_eq!(input.functions.len(), erased.calls.len());
     assert_eq!(input.functions.len(), erased.program.functions.len());
     for ((before, after), calls) in input
@@ -292,4 +335,50 @@ pub(super) fn verify_erasure(input: &Program, erased: &Erased) {
         }
         assert_eq!(count, calls.len());
     }
+}
+
+#[test]
+fn erasure_borrows_plain_ir_and_finds_nested_payloads() {
+    use memobits_ir::{CanonicalType, VariantDef};
+    let mut program = Program::default();
+    program.types.push(TypeDef {
+        path: CanonicalType {
+            package: "test".into(),
+            module: vec!["main".into()],
+            name: "Event".into(),
+        },
+        span: Span {
+            source: memobits_diagnostics::SourceId(0),
+            start: 0,
+            end: 1,
+        },
+        error_ancestry: None,
+        entry_outcome: None,
+        kind: TypeDefKind::Enum {
+            variants: vec![VariantDef {
+                name: "Item".into(),
+                payload: vec![Type::Primitive(Primitive::U64)],
+            }],
+        },
+    });
+    assert!(std::ptr::eq(erase(&program).program.as_ref(), &program));
+    let nested = |ty| Type::List(Box::new(Type::Box(Box::new(ty))));
+    let TypeDefKind::Enum { variants } = &mut program.types[0].kind else {
+        unreachable!()
+    };
+    variants[0].payload[0] = nested(Type::Function(Signature {
+        parameters: vec![],
+        result: Box::new(Type::Primitive(Primitive::Unit)),
+        borrowed_result_source: None,
+    }));
+    let original = program.clone();
+    let erased = erase(&program);
+    let TypeDefKind::Enum { variants } = &erased.program.types[0].kind else {
+        unreachable!()
+    };
+    assert_eq!(
+        variants[0].payload,
+        [nested(Type::Primitive(Primitive::U64))]
+    );
+    assert_eq!(program, original);
 }

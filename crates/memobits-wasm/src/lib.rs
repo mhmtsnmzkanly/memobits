@@ -381,8 +381,8 @@ pub enum ExportAbi {
 
 /// Apply the same structural and ownership gates before and after IR passes.
 pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
-    if let Err(errors) = program.validate() {
-        return Err(errors
+    let validated = program.validated().map_err(|errors| {
+        errors
             .into_iter()
             .map(|error| {
                 let span = error
@@ -391,9 +391,9 @@ pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
                     .map(|function| function.span);
                 diagnostic(format!("invalid IR: {}", error.message), span)
             })
-            .collect());
-    }
-    let ownership = memobits_ownership::check_ownership(program);
+            .collect::<Vec<_>>()
+    })?;
+    let ownership = memobits_ownership::check_validated_ownership(validated);
     if !ownership.is_empty() {
         return Err(ownership);
     }
@@ -450,7 +450,7 @@ pub fn compile_core(
     #[cfg(debug_assertions)]
     function_values::verify_erasure(program, &erased);
     let calls = erased.calls;
-    let program = &erased.program;
+    let program = erased.program.as_ref();
     let structs = match struct_layouts(&program.types) {
         Ok(structs) => structs,
         Err(message) => return Err(vec![diagnostic(message, None)]),

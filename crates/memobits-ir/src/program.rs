@@ -66,6 +66,31 @@ pub struct ValidationError {
     pub message: String,
 }
 
+/// Structural validity for one immutable revision. Ownership is a separate gate.
+#[derive(Clone, Copy, Debug)]
+pub struct ValidatedProgram<'a>(&'a Program);
+
+impl Program {
+    /// A transformed program must be validated again.
+    ///
+    /// ```compile_fail,E0502
+    /// let mut program = memobits_ir::Program::default();
+    /// let view = program.validated().unwrap();
+    /// program.functions.clear();
+    /// let _ = view.program();
+    /// ```
+    pub fn validated(&self) -> Result<ValidatedProgram<'_>, Vec<ValidationError>> {
+        self.validate()?;
+        Ok(ValidatedProgram(self))
+    }
+}
+
+impl<'a> ValidatedProgram<'a> {
+    pub fn program(self) -> &'a Program {
+        self.0
+    }
+}
+
 impl Function {
     /// The immediately preceding definition must supply the exact SSA
     /// index. A fixed array's length cannot change through an alias.

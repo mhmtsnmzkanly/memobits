@@ -23,54 +23,56 @@ use std::collections::HashMap;
 /// This is a separate experimental pass from `check_moves`; callers that need
 /// both availability and loan checking should run both passes.
 pub fn check_loans(program: &Program) -> Vec<Diagnostic> {
-    if let Err(errors) = program.validate() {
-        let mut diagnostics = Vec::new();
-        for error in errors {
-            let function = error
-                .function
-                .and_then(|id| program.functions.get(id.0 as usize));
-            let unsupported_result = error
-                .message
-                .contains("function result type cannot be a reference");
-            let unsupported_call_result = function.is_some_and(|function| {
-                function
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.instructions)
-                    .any(|instruction| {
-                        matches!(instruction.kind, InstructionKind::Call { .. })
-                            && instruction.output.is_some_and(|output| {
-                                function
-                                    .values
-                                    .get(output.0 as usize)
-                                    .is_some_and(is_reference)
-                            })
-                    })
-            });
-            diagnostics.push(
-                diagnostic(
-                    if unsupported_result || unsupported_call_result {
-                        6
-                    } else {
-                        3
-                    },
-                    function.map(|function| function.span),
-                    if unsupported_result || unsupported_call_result {
-                        "reference returns are not supported by loan checking".to_owned()
-                    } else {
-                        format!("invalid typed IR: {}", error.message)
-                    },
-                )
-                .diagnostic,
-            );
-        }
-        return diagnostics;
-    }
-
-    loans_in(super::Checked(program))
+    program.validated().map_or_else(
+        |errors| {
+            let mut diagnostics = Vec::new();
+            for error in errors {
+                let function = error
+                    .function
+                    .and_then(|id| program.functions.get(id.0 as usize));
+                let unsupported_result = error
+                    .message
+                    .contains("function result type cannot be a reference");
+                let unsupported_call_result = function.is_some_and(|function| {
+                    function
+                        .blocks
+                        .iter()
+                        .flat_map(|block| &block.instructions)
+                        .any(|instruction| {
+                            matches!(instruction.kind, InstructionKind::Call { .. })
+                                && instruction.output.is_some_and(|output| {
+                                    function
+                                        .values
+                                        .get(output.0 as usize)
+                                        .is_some_and(is_reference)
+                                })
+                        })
+                });
+                diagnostics.push(
+                    diagnostic(
+                        if unsupported_result || unsupported_call_result {
+                            6
+                        } else {
+                            3
+                        },
+                        function.map(|function| function.span),
+                        if unsupported_result || unsupported_call_result {
+                            "reference returns are not supported by loan checking".to_owned()
+                        } else {
+                            format!("invalid typed IR: {}", error.message)
+                        },
+                    )
+                    .diagnostic,
+                );
+            }
+            diagnostics
+        },
+        loans_in,
+    )
 }
 
-pub(super) fn loans_in(super::Checked(program): super::Checked<'_>) -> Vec<Diagnostic> {
+pub(super) fn loans_in(checked: memobits_ir::ValidatedProgram<'_>) -> Vec<Diagnostic> {
+    let program = checked.program();
     program
         .functions
         .iter()
