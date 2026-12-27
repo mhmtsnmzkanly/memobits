@@ -1,5 +1,19 @@
 //! Block terminators and control-flow edges.
 use super::*;
+use memobits_ir::Edge;
+
+/// Every destination must be an enclosing empty label. A table cannot
+/// perform argument assignments on individual outgoing edges.
+pub(super) fn dense_forward(current: u32, targets: &[(u32, Edge)], default: Option<&Edge>) -> bool {
+    let direct = |edge: &Edge| edge.target.0 > current && edge.arguments.is_empty();
+    // Short compare chains are cheaper on the measured interpreter.
+    targets.len() >= 5
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(i, (tag, edge))| *tag as usize == i && direct(edge))
+        && default.is_none_or(direct)
+}
 
 pub(crate) fn compile_terminator(
     body: &mut wasm_encoder::Function,
@@ -7,6 +21,7 @@ pub(crate) fn compile_terminator(
     function: &Function,
     pc: u32,
     table_block: Option<u32>,
+    optimize_dispatch: bool,
     param_count: u32,
     frame: Option<FrameState>,
     layout: &FrameLayout,
@@ -37,7 +52,11 @@ pub(crate) fn compile_terminator(
                 current.map_or(1, |i| function.blocks.len() as u32 - i)
             }
         };
-        body.instruction(&WasmInstruction::Br(depth + nested));
+        // Ending the innermost block enters its immediate successor.
+        // A nested conditional or dispatcher loop still needs the branch.
+        if !(optimize_dispatch && table_block.is_some() && nested == 0 && depth == 0) {
+            body.instruction(&WasmInstruction::Br(depth + nested));
+        }
         Ok(())
     };
     match terminator {
@@ -74,6 +93,17 @@ pub(crate) fn compile_terminator(
                     (rest, &last.1)
                 }
             };
+            if let Some(current) = table_block
+                .filter(|&i| optimize_dispatch && dense_forward(i, targets, default.as_ref()))
+            {
+                let depth = |edge: &Edge| edge.target.0 - current - 1;
+                emit_operand(body, function, param_count, tag, layout, frame)?;
+                body.instruction(&WasmInstruction::BrTable(
+                    std::borrow::Cow::Owned(tested.iter().map(|(_, edge)| depth(edge)).collect()),
+                    depth(fallthrough),
+                ));
+                return Ok(());
+            }
             for (variant, edge) in tested {
                 emit_operand(body, function, param_count, tag, layout, frame)?;
                 body.instruction(&WasmInstruction::I32Const(*variant as i32));
@@ -240,4 +270,33 @@ fn emit_edge_arguments(
         }
     }
     Ok(())
+}
+
+#[test]
+fn dense_dispatch_rejects_gaps_backedges_and_edge_assignments() {
+    let edge = |target| Edge {
+        target: BlockId(target),
+        arguments: Vec::new(),
+    };
+    let mut targets = [
+        (0, edge(3)),
+        (1, edge(4)),
+        (2, edge(5)),
+        (3, edge(6)),
+        (4, edge(7)),
+    ];
+    assert!(!dense_forward(2, &targets[..4], None));
+    assert!(dense_forward(2, &targets, Some(&edge(5))));
+    assert!(dense_forward(2, &targets, None));
+    assert!(!dense_forward(2, &targets, Some(&edge(1))));
+    assert!(!dense_forward(3, &targets, None));
+    targets[1].0 = 2;
+    assert!(!dense_forward(2, &targets, Some(&edge(5))));
+    targets[1].0 = 1;
+    targets[1].1.arguments.push(Operand {
+        source: Source::Local(LocalId(0)),
+        mode: memobits_ir::UseMode::Read,
+        span: None,
+    });
+    assert!(!dense_forward(2, &targets, None));
 }

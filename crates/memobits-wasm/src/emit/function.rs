@@ -47,6 +47,7 @@ pub(crate) fn compile_function(
     values: &FunctionValues,
     frame_size: u32,
     observe: bool,
+    optimize_dispatch: bool,
     structs: &[StructLayout],
     stack_size: u32,
     strings: &BTreeMap<&[u8], u32>,
@@ -208,6 +209,7 @@ pub(crate) fn compile_function(
             count,
         ));
     }
+    let uses = optimize_dispatch.then(|| use_counts(function));
     for (block_id, block) in function.blocks.iter().enumerate() {
         if table {
             body.instruction(&WasmInstruction::End);
@@ -217,10 +219,18 @@ pub(crate) fn compile_function(
             body.instruction(&WasmInstruction::I32Eq);
             body.instruction(&WasmInstruction::If(BlockType::Empty));
         }
-        for instruction in &block.instructions {
+        let mut instructions = block.instructions.iter().peekable();
+        while let Some(instruction) = instructions.next() {
+            let destination = uses.as_ref().and_then(|counts| {
+                binding_destination(instruction, instructions.peek()?, function, &layout, counts)
+            });
+            if destination.is_some() {
+                instructions.next();
+            }
             compile_instruction(
                 body,
                 instruction,
+                destination,
                 function,
                 param_count,
                 scratch64,
@@ -249,6 +259,7 @@ pub(crate) fn compile_function(
             function,
             pc,
             table.then_some(block_id as u32),
+            optimize_dispatch,
             param_count,
             frame,
             &layout,
@@ -268,4 +279,60 @@ pub(crate) fn compile_function(
     }
     body.instruction(&WasmInstruction::End);
     Ok(wasm)
+}
+
+// Count all uses, including edge arguments and unreachable blocks. Two
+// means multiple uses. A pristine SSA binding cannot escape this function.
+fn use_counts(function: &Function) -> Vec<u8> {
+    let mut counts = vec![0u8; function.values.len()];
+    let mut count = |operand: &Operand| {
+        if let Source::Value(id) = operand.source {
+            let n = &mut counts[id.0 as usize];
+            *n = (*n + 1).min(2);
+        }
+    };
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            inst.kind.for_each_operand(&mut count);
+        }
+        block.terminator.kind.for_each_operand(&mut count);
+    }
+    counts
+}
+
+// A resumed task extracts its enum payload into fresh bindings. Emit a
+// primitive read directly into the binding. Keep the original load, tag
+// checks, consuming extraction cleanup and all address-taken locals.
+fn binding_destination(
+    read: &Instruction,
+    next: &Instruction,
+    function: &Function,
+    layout: &FrameLayout,
+    counts: &[u8],
+) -> Option<LocalId> {
+    if !matches!(
+        read.kind,
+        InstructionKind::VariantExtract { .. }
+            | InstructionKind::Extract { .. }
+            | InstructionKind::ListLen { .. }
+            | InstructionKind::StringLen { .. }
+            | InstructionKind::ListCapacity { .. }
+    ) {
+        return None;
+    }
+    let InstructionKind::Assign {
+        target,
+        value,
+        initialize: true,
+    } = next.kind
+    else {
+        return None;
+    };
+    let id = read.output?;
+    (value.source == Source::Value(id)
+        && counts[id.0 as usize] == 1
+        && matches!(function.locals[target.0 as usize].ty, Type::Primitive(_))
+        && !layout.slots.contains_key(&target.0)
+        && !layout.arrays.contains_key(&Slot::Local(target.0)))
+    .then_some(target)
 }

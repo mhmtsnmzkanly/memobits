@@ -12,6 +12,7 @@ pub(super) fn encode(
     component_abi: bool,
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
+    optimize_dispatch: bool,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let structs = struct_layouts(&program.types)?;
@@ -37,6 +38,7 @@ pub(super) fn encode(
         heap_strings,
         package_abi,
         fixed_heap_pages,
+        optimize_dispatch,
         cache,
     )
 }
@@ -74,6 +76,7 @@ pub(super) fn encode_frames(
         &program.heap_strings(),
         false,
         None,
+        false,
         None,
     )
     .map(|(bytes, _)| bytes)
@@ -150,6 +153,7 @@ pub(super) fn encode_frames_traced(
     heap_strings: &[memobits_ir::HeapStrings],
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
+    optimize_dispatch: bool,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let mut reachable = BTreeSet::new();
@@ -853,6 +857,7 @@ pub(super) fn encode_frames_traced(
             (
                 stack_size,
                 observe,
+                optimize_dispatch,
                 component_abi,
                 package_abi,
                 fixed_heap_pages,
@@ -921,6 +926,7 @@ pub(super) fn encode_frames_traced(
             },
             sizes[*id as usize],
             observe,
+            optimize_dispatch,
             &structs,
             stack_size,
             &strings.offsets,

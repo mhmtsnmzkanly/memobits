@@ -348,6 +348,68 @@ mod activation_tests {
         (store, instance)
     }
 
+    #[test]
+    fn dense_dispatch_executes_all_arms_and_separates_cache_entries() {
+        let program = lower(
+            "type State [ Start, Waiting, Ready, Closed, Cancelled ]
+             fn main(x: i32) -> i32 {
+                 let state := if x == 0 { State::Start } else if x == 1 { State::Waiting }
+                              else if x == 2 { State::Ready } else if x == 3 { State::Closed } else { State::Cancelled };
+                 match state {
+                     State::Start => 11, State::Waiting => 22,
+                     State::Ready => 33, State::Closed => 44, State::Cancelled => 55,
+                 }
+             }",
+        );
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        let options = CompileOptions::default();
+        let mut cache = BodyCache::default();
+        let compile = |optimized, cache: &mut BodyCache| {
+            let emit = if optimized {
+                compile_core_optimized
+            } else {
+                compile_core_cached
+            };
+            emit(
+                &program,
+                Output::Library(&exports),
+                &options,
+                ExportAbi::Bare,
+                Some(cache),
+            )
+            .unwrap()
+            .bytes
+        };
+        let original = compile(false, &mut cache);
+        let optimized = compile(true, &mut cache);
+        assert_eq!(cache.hits(), 0);
+        assert_eq!(compile(true, &mut cache), optimized);
+        assert_eq!(cache.hits(), 1);
+        assert_eq!(compile(false, &mut cache), original);
+        assert_eq!(cache.hits(), 0);
+        let tables = |bytes: &[u8]| {
+            let mut count = 0;
+            for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+                if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+                    for op in body.get_operators_reader().unwrap() {
+                        if matches!(op.unwrap(), wasmparser::Operator::BrTable { .. }) {
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            count
+        };
+        assert_eq!(tables(&optimized), tables(&original) + 1);
+        for bytes in [original, optimized] {
+            let (mut store, instance) = instance(&bytes);
+            let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
+            for (x, result) in [(0, 11), (1, 22), (2, 33), (3, 44), (4, 55)] {
+                assert_eq!(main.call(&mut store, x).unwrap(), result);
+            }
+        }
+    }
+
     fn sp(store: &Store<()>, instance: wasmi::Instance) -> i32 {
         instance
             .get_global(store, "__test_sp")
@@ -453,6 +515,7 @@ mod activation_tests {
                 &program.heap_strings(),
                 false,
                 fixed,
+                false,
                 None,
             )
             .unwrap();

@@ -432,6 +432,28 @@ pub fn compile_core_cached(
     abi: ExportAbi,
     cache: Option<&mut BodyCache>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_with_dispatch(program, output, options, abi, cache, false)
+}
+
+/// Enable direct dense switch dispatch and adjacent block fallthrough.
+pub fn compile_core_optimized(
+    program: &Program,
+    output: Output<'_>,
+    options: &CompileOptions,
+    abi: ExportAbi,
+    cache: Option<&mut BodyCache>,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_with_dispatch(program, output, options, abi, cache, true)
+}
+
+fn compile_with_dispatch(
+    program: &Program,
+    output: Output<'_>,
+    options: &CompileOptions,
+    abi: ExportAbi,
+    cache: Option<&mut BodyCache>,
+    optimize_dispatch: bool,
+) -> Result<Compiled, Vec<Diagnostic>> {
     let session = matches!(output, Output::Session(_));
     if session && abi != ExportAbi::Package {
         return Err(vec![diagnostic(
@@ -1147,6 +1169,7 @@ pub fn compile_core_cached(
         component_abi,
         package_abi,
         options.fixed_heap_pages,
+        optimize_dispatch,
         cache,
     )
     .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })

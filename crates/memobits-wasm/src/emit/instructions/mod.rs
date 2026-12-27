@@ -36,6 +36,7 @@ pub(super) struct EmitCtx<'a> {
 pub(crate) fn compile_instruction(
     body: &mut wasm_encoder::Function,
     instruction: &Instruction,
+    destination: Option<LocalId>,
     function: &Function,
     param_count: u32,
     scratch64: u32,
@@ -57,9 +58,11 @@ pub(crate) fn compile_instruction(
     fmt: Option<u32>,
     traps: &mut Traps,
 ) -> Result<(), String> {
-    let output = instruction
-        .output
-        .map(|id| value_local(function, param_count, id));
+    let output = destination.map(|local| param_count + local.0).or_else(|| {
+        instruction
+            .output
+            .map(|id| value_local(function, param_count, id))
+    });
     let mut ctx = EmitCtx {
         body,
         function,
