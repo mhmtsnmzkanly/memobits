@@ -1,7 +1,7 @@
 //! Source-level host declarations. Engine bindings and I/O live outside Core.
 pub const CONSOLE_MODULE: &str = "memobits:console";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Hash, Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Deserialize),

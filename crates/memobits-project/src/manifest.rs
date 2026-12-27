@@ -18,7 +18,7 @@ pub const MAX_STACK_SIZE: u32 = 256 * 1024 * 1024;
 /// `[host.<name>].stack_size` must be a multiple of this many bytes.
 pub const STACK_SIZE_ALIGNMENT: u32 = 16;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Manifest {
     pub package: Package,
     pub export: BTreeMap<String, String>,
@@ -29,7 +29,7 @@ pub struct Manifest {
 }
 
 /// Selected host policy and available signatures.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Host {
     pub profile: Option<String>,
     pub permissions: crate::Permissions,
@@ -38,7 +38,7 @@ pub struct Host {
 }
 
 /// One typed host function import enabled by the selected profile.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HostImport {
     pub module: String,
     pub name: String,
@@ -49,7 +49,7 @@ pub struct HostImport {
 pub use memobits_core::host::HostValueType;
 
 /// Memory settings selected for one host.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Build {
     /// Size of the stack in bytes. Kept signed so a negative value reaches
     /// validation with a clear message; see [`Manifest::stack_size`].
@@ -62,7 +62,7 @@ pub struct Build {
     pub fixed_heap_pages: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Package {
     pub name: String,
     pub version: Option<String>,
@@ -70,7 +70,7 @@ pub struct Package {
     pub src: PathBuf,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
 pub struct Dependency {
     #[serde(rename = "type")]
@@ -85,7 +85,7 @@ pub struct Dependency {
     pub memory: DependencyMemory,
 }
 
-#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum DependencyMemory {
     #[default]
@@ -113,7 +113,7 @@ impl Dependency {
 
 /// Source dependencies identify manifest-bearing packages; binary dependencies
 /// identify compiled artifacts. Locations remain opaque until dependency loading.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum DependencyKind {
     Source,

@@ -40,7 +40,7 @@ checks closed files by content and clears removed files. Open buffers take
 precedence. The server resolves dependencies and resources on each publication.
 Each active root has a [single-revision session](../../crates/memobits-compiler/README.md#incremental-sessions).
 Unchanged modules reuse raw parses, and identical resolved inputs reuse
-checked results. [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse) skips repeated typing and lowering of independent computations and unchanged ordinary callers under stable declarations. Changes to declarations and unsupported bodies trigger broader analysis.
+checked results. [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse) skips repeated typing and lowering of independent computations and unchanged ordinary callers under stable declarations. Generic and closure producers are checked again while ordinary callers can still reuse their bodies. Changes to declarations and unsupported bodies trigger broader analysis.
 Previously validated functions can reuse move and loan results when their
 IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
 trigger a publication. There is no background file watcher or atomic

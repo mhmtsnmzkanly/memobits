@@ -66,7 +66,7 @@ pub struct BinaryPackageTypeExport {
     pub enums: Vec<memobits_package_abi::PackageEnum>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Hash, Clone, Debug, PartialEq, Eq)]
 pub struct BinaryPackageArtifact {
     pub dependency_alias: String,
     pub aliases: Vec<String>,

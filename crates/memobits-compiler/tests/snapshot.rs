@@ -566,3 +566,45 @@ fn restored_bodies_track_static_data_traps_and_heap_policy() {
         }
     }
 }
+
+#[test]
+fn generated_functions_do_not_invalidate_independent_callers() {
+    for producer in [
+        "fn id<T>(x:T)->T { x } fn make(x:i32)->i32 { id(x) }",
+        "fn make(x:i32)->i32 { let f := fn(y:i32)->i32 => y+x; f(1) }",
+    ] {
+        let project = project();
+        let path = project.modules[0].path.clone();
+        let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+        let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+        let compilation = graph.compilation();
+        let mut session = memobits_compiler::incremental::Session::default();
+        for (i, n) in ["40", "41", "true", "42"].into_iter().enumerate() {
+            sources.insert(
+                path.clone(),
+                format!(
+                    "{producer} fn run(x:i32)->i32 {{ make(x) }} fn main()->i32 {{ run({n}) }}"
+                ),
+            );
+            let request = || Request {
+                compilation: &compilation,
+                target: Target::Application,
+                sources: &sources,
+            };
+            let cold = request().check();
+            let warm = session.check(request());
+            assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+            assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+            assert_eq!(
+                warm.program().is_ok(),
+                i != 2,
+                "{producer} {:?}",
+                cold.program.as_ref().err()
+            );
+            if i == 1 {
+                assert!(session.reuse.body_edit, "{producer}");
+                assert_eq!(session.reuse.checked_bodies, 1, "{producer}");
+            }
+        }
+    }
+}

@@ -47,7 +47,7 @@ struct Target {
     dependencies: BTreeMap<String, Dependency>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Hash, Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Permissions {
     pub required: Vec<String>,

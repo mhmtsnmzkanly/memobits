@@ -1,7 +1,7 @@
 use crate::NumberLiteral;
 use memobits_diagnostics::{Diagnostic, Span};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Node<T> {
     pub span: Span,
     pub kind: T,
@@ -15,11 +15,11 @@ impl ExprKind {
 }
 pub type Statement = Node<StatementKind>;
 pub type Item = Node<ItemKind>;
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Module {
     pub items: Vec<Item>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum ItemKind {
     Function {
         public: bool,
@@ -82,29 +82,29 @@ pub enum ItemKind {
         value: Expr,
     },
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct UseMember {
     pub name: String,
     pub alias: Option<String>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GenericParameter {
     pub span: Span,
     pub name: String,
     pub kind: GenericParameterKind,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum GenericParameterKind {
     Type,
     Const(Type),
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct WhereBound {
     pub span: Span,
     pub parameter: String,
     pub interface: Type,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct InterfaceMethod {
     pub span: Span,
     pub public: bool,
@@ -125,19 +125,19 @@ pub struct InterfaceMethod {
     pub default_result: Option<Expr>,
     pub body: Option<Block>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct AssociatedTypeBinding {
     pub span: Span,
     pub name: String,
     pub ty: Option<Type>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Type {
     pub span: Span,
     pub path: Vec<String>,
     pub arguments: Vec<TypeArgument>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum TypeArgument {
     Type(Type),
     TupleField {
@@ -152,19 +152,19 @@ pub enum TypeArgument {
     },
     Integer(IntegerLiteral),
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct IntegerLiteral {
     pub span: Span,
     pub raw: String,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum TypeDefinition {
     Alias(Type),
     Bodyless,
     Struct(Vec<Field>),
     Enum(Vec<Variant>),
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Field {
     pub span: Span,
     pub public: bool,
@@ -174,19 +174,19 @@ pub struct Field {
     /// Resolver-generated initializer for literals whose type is learned later.
     pub default_helper: Option<String>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Variant {
     pub span: Span,
     pub name: String,
     pub payload: Vec<Type>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Access {
     Owned,
     Borrow,
     Share,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Parameter {
     pub span: Span,
     pub mutable: bool,
@@ -195,13 +195,13 @@ pub struct Parameter {
     pub ty: Type,
     pub default: Option<Expr>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Block {
     pub span: Span,
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum StatementKind {
     /// `let Type { field, field: alias } := value;` (or `var`). Every field is
     /// named; the parser does not check them against the declaration.
@@ -261,7 +261,7 @@ pub enum StatementKind {
     Break(usize),
     Continue(usize),
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum ExprKind {
     Array(Vec<Expr>),
     Tuple(Vec<TupleElement>),
@@ -355,7 +355,7 @@ pub enum ExprKind {
 }
 /// An anonymous function expression. Parameter and result types may be
 /// omitted where an expected function type supplies them.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct AnonymousFunction {
     pub parameters: Vec<AnonymousParameter>,
     pub result: Option<Type>,
@@ -364,7 +364,7 @@ pub struct AnonymousFunction {
     /// Written `=> expr`: the result type may be inferred from the expression.
     pub expression: bool,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct AnonymousParameter {
     pub span: Span,
     pub mutable: bool,
@@ -372,7 +372,7 @@ pub struct AnonymousParameter {
     pub access: Access,
     pub ty: Option<Type>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum InterpolationPart {
     /// Literal text, never empty.
     Text(String),
@@ -397,7 +397,7 @@ impl InterpolationPart {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationAlignment {
     Left,
     Center,
@@ -406,7 +406,7 @@ pub enum InterpolationAlignment {
 
 /// Fixed-width byte padding for an interpolated value. The supported fill is
 /// space or ASCII zero, so width is exact in UTF-8 bytes for every value type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InterpolationFormat {
     pub width: u16,
     pub fill: u8,
@@ -416,7 +416,7 @@ pub struct InterpolationFormat {
     pub precision: Option<u16>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationRadix {
     Decimal,
     Binary,
@@ -424,7 +424,7 @@ pub enum InterpolationRadix {
     HexLower,
     HexUpper,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct MatchArm {
     /// The failure arm of a binding with `else` must leave the scope.
     pub must_diverge: bool,
@@ -437,12 +437,12 @@ pub struct MatchArm {
     pub guard: Option<Expr>,
     pub body: Expr,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Pattern {
     pub span: Span,
     pub kind: PatternKind,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum PatternKind {
     /// `_`: matches any value.
     Wildcard,
@@ -494,31 +494,31 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
 }
 /// One `field` or `field: alias` entry of a destructuring pattern.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct FieldPattern {
     pub span: Span,
     pub field: String,
     pub binding: String,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct StructPatternField {
     pub span: Span,
     pub field: String,
     pub pattern: Pattern,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct TupleBinding {
     pub span: Span,
     pub binding: String,
     pub nested: Option<Vec<TupleBinding>>,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct FieldInit {
     pub span: Span,
     pub name: String,
     pub value: Expr,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct TupleElement {
     pub span: Span,
     pub label: Option<String>,

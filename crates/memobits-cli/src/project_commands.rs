@@ -272,6 +272,55 @@ pub(super) fn project_command(
             }
         }
         if (command == "build" || command == "check") && result.diagnostics.is_empty() {
+            let output_path = output
+                .clone()
+                .unwrap_or_else(|| default_build_output(project, library, component_output));
+            let publish = |bytes: &[u8], export_count: usize| -> CliResult<CommandOutcome> {
+                let external_dependencies = if component_output {
+                    Vec::new()
+                } else {
+                    compilation
+                        .binary_artifacts
+                        .iter()
+                        .filter(|d| d.external)
+                        .cloned()
+                        .collect()
+                };
+                write_build_artifact_set_atomically(&output_path, bytes, &external_dependencies)?;
+                let output = format!(
+                    "Built {}: {} export(s), {} bytes\n",
+                    output_path.display(),
+                    export_count,
+                    bytes.len()
+                );
+                Ok(CommandOutcome::success(output))
+            };
+            let mut cache = if let Some(dir) = cache_dir.as_deref() {
+                let flags = [
+                    library,
+                    component_output,
+                    session,
+                    strip,
+                    fold,
+                    prune,
+                    inline,
+                    fixed_indices,
+                    return_copies,
+                ];
+                let key = super::build_cache::revision_key(
+                    project,
+                    &result,
+                    &compilation.binary_artifacts,
+                    flags,
+                );
+                let store = super::build_cache::Store::open(dir, key)?;
+                if let Some((bytes, exports)) = store.artifact() {
+                    return publish(bytes, exports);
+                }
+                Some(store)
+            } else {
+                None
+            };
             let program = memobits_compiler::lower(project, &result)
                 .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(project, &result, &program, library)?;
@@ -300,10 +349,6 @@ pub(super) fn project_command(
             } else {
                 memobits_compiler::Output::Application(exports["main"])
             };
-            let mut cache = cache_dir
-                .as_deref()
-                .map(super::build_cache::Store::open)
-                .transpose()?;
             let bytes = super::compiler::emit_with_locations(
                 &program,
                 roots,
@@ -313,9 +358,6 @@ pub(super) fn project_command(
                 &passes,
                 cache.as_mut().map(|c| &mut c.bodies),
             )?;
-            if let Some(store) = cache {
-                store.commit()?;
-            }
             let bytes = if session {
                 super::session::attach(bytes, &program, &exports)?
             } else {
@@ -413,27 +455,10 @@ pub(super) fn project_command(
                     &compilation.binary_artifacts
                 },
             )?;
-            let output_path = output
-                .clone()
-                .unwrap_or_else(|| default_build_output(project, library, component_output));
-            let external_dependencies = if component_output {
-                Vec::new()
-            } else {
-                compilation
-                    .binary_artifacts
-                    .iter()
-                    .filter(|dependency| dependency.external)
-                    .cloned()
-                    .collect()
-            };
-            write_build_artifact_set_atomically(&output_path, &bytes, &external_dependencies)?;
-            let output = format!(
-                "Built {}: {} export(s), {} bytes\n",
-                output_path.display(),
-                export_count,
-                bytes.len()
-            );
-            return Ok(CommandOutcome::success(output));
+            if let Some(store) = cache {
+                store.commit(&bytes, export_count)?;
+            }
+            return publish(&bytes, export_count);
         }
         if !result.diagnostics.is_empty() {
             return Err(source_error(result.diagnostics.clone(), &result));

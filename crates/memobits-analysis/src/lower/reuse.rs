@@ -364,15 +364,18 @@ pub fn relower_body_edits(
     if !edited || stable.is_empty() {
         return None;
     }
-    // Anonymous and specialized registrations must be regenerated with
-    // their producer, even if their signatures would happen to match.
-    if program
+    // Recheck the producers of generated functions in declaration order.
+    // Their ordinary callers need only the unchanged signature. If any
+    // registration changes the tables, the final equality gate retries cold.
+    let generated: HashSet<_> = program
         .functions
         .iter()
-        .any(|f| f.path.name.contains("$specialization$") || f.path.name.contains("$anonymous$"))
-    {
-        return None;
-    }
+        .enumerate()
+        .filter(|(_, f)| {
+            f.path.name.contains("$specialization$") || f.path.name.contains("$anonymous$")
+        })
+        .map(|(i, _)| FunctionId(i as u32))
+        .collect();
     let mut reused = HashMap::new();
     let mut lookup = |item: &Item, id: FunctionId, sig: &memobits_ir::Signature| {
         if !stable.contains(&item.span) {
@@ -382,6 +385,7 @@ pub fn relower_body_edits(
             return false;
         };
         if old.span != item.span
+            || registers_functions(old, &generated)
             || old.signature != *sig
             || !matches!(&item.kind, ItemKind::Function{name,..} if *name==old.path.name)
         {
@@ -406,4 +410,31 @@ pub fn relower_body_edits(
         return None;
     }
     Some((next, reused.len()))
+}
+
+fn registers_functions(body: &Function, generated: &HashSet<FunctionId>) -> bool {
+    if generated.is_empty() {
+        return false;
+    }
+    body.blocks.iter().any(|block| {
+        let mut found = false;
+        let mut visit = |operand: &Operand| {
+            if let Source::Function(id) = operand.source {
+                found |= generated.contains(&id);
+            }
+        };
+        for instruction in &block.instructions {
+            match &instruction.kind {
+                InstructionKind::ClosureNew { .. } | InstructionKind::ClosureOwned { .. } => {
+                    return true
+                }
+                InstructionKind::Constant(Constant::Function(id)) if generated.contains(id) => {
+                    return true
+                }
+                other => other.for_each_operand(&mut visit),
+            }
+        }
+        block.terminator.kind.for_each_operand(visit);
+        found
+    })
 }

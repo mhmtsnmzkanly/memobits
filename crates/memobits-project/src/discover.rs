@@ -4,14 +4,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Hash, Debug, Clone, PartialEq, Eq)]
 pub struct Module {
     /// Source-root-relative module name, for example `math::vector`.
     pub name: String,
     /// Canonical source path.
     pub path: PathBuf,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Hash, Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     pub manifest_path: PathBuf,
     pub source_root: PathBuf,

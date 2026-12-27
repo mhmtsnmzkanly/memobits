@@ -84,8 +84,7 @@ emission. Inspect `session.reuse` after releasing the borrow.
   program and emitted bytes. Callers cannot change them in place.
 - Retaining raw syntax and checked IR costs memory proportional to project
   size. Graph discovery, syntax copies and equality checks still cost time.
-  A separate CLI process starts with cold semantic analysis. Build commands
-  can opt into the [Wasm body cache](#wasm-body-cache).
+  CLI builds can opt into [cross-process reuse](#wasm-body-cache).
 
 [Snapshot regressions](tests/snapshot.rs) compare cold and warm results
 for valid and broken edits, embedded data changes and removal, mode switches,
@@ -104,8 +103,11 @@ The session tries three paths when the resolved revision changes.
 2. With unchanged module environments and declaration headers, ordinary
    body edits can retain unchanged callers and aggregate operations.
    Item locations must match for reuse. The new type table, function paths
-   and signatures must match in order. Anonymous functions and generic
-   specializations require registration and disable this broader shortcut.
+   and signatures must match in order. Functions that register anonymous
+   functions or generic specializations run through the checker again.
+   Their unchanged ordinary callers can still qualify for reuse. The
+   compiler checks closure creation, function constants, call operands
+   and terminators for references to generated functions.
    `reuse.body_edit` records this path.
 3. On broader edits the session checks declarations again. It skips typing
    and lowering unchanged local computations only when the entire item,
@@ -122,7 +124,7 @@ that shift locations can invalidate otherwise identical bodies.
 Run `cargo test --locked -p memobits-compiler --test snapshot measure_repeated_edits -- --nocapture`.
 With 256 unchanged numeric functions and 21 edits to the caller, a local
 unoptimized test run measured median cold and incremental checks of
-72.18 ms and 36.63 ms. Each pair checks IR equality. Timings exclude Wasm
+68.23 ms and 34.86 ms. Each pair checks IR equality. Timings exclude Wasm
 emission and are descriptive. Other tests compare emitted bytes and trap
 spans and verify diagnostic recovery after invalid changes.
 
@@ -136,19 +138,35 @@ trap index. A hit restores both bytes and trap spans. Validation, module
 planning, adapters and packaging still run. Changed layouts or shifted
 locations can invalidate many bodies at once.
 
-[CLI builds](../memobits-cli/README.md) optionally persist this stage only.
-The build script fingerprints backend sources, manifests, lockfile, Rust
-toolchain and target settings. Snapshots are private build products.
-Their format carries no compatibility guarantee.
+[CLI builds](../memobits-cli/README.md) with `--cache-dir DIR` retain one
+successful artifact alongside the body snapshot when both fit within the
+64 MiB file limit. The build script fingerprints compiler sources, manifests,
+lockfile, toolchain, target and features. Resolution, resource expansion,
+warning reporting and dependency checks run every time. The revision key
+includes the project and host settings, output and optimization flags,
+module environments, source text, expanded syntax and binary dependencies.
+The output path is independent of this key.
 
-Local unoptimized CLI medians in ms over five alternating pairs after
-one warm-up pair, with identical output bytes in every pair:
+An exact hit republishes the previous artifact and regenerates its sidecars
+at the requested destination. This skips type checking, ownership analysis,
+lowering and code generation for identical inputs. An edit runs fresh CLI
+analysis and can still reuse matching Wasm bodies. Semantic facts for
+partial edits live only in an in-process session. The cache holds executable
+code and requires a private trusted directory. A checksum detects corruption.
 
-| Project and mode | Default | Warm disk cache | Bodies reused |
+Local unoptimized CLI medians in ms over seven rotating triples after
+one warm-up triple. Each triple compared identical Wasm bytes. The prior
+CLI was built from `d39089a1` with the same profile. Run `mb build` with
+`--project benchmarks/NAME/project.toml`, using a separate trusted cache
+directory per version and configuration. Use `--core` for Core, no format
+flag for Component and `--lib --core --session` for the session.
+
+| Project and mode | Cache off | Prior warm bodies | Warm exact hit |
 | --- | ---: | ---: | ---: |
-| task-flow Core | 405.56 | 390.52 | 13/13 |
-| task-flow Component | 383.94 | 398.23 | 13/13 |
-| async-session Core session | 43.99 | 49.07 | 6/6 |
+| task-flow Core | 527.08 | 607.36 | 24.18 |
+| task-flow Component | 360.44 | 377.85 | 25.42 |
+| async-session Core session | 41.51 | 43.34 | 11.27 |
 
-Fingerprinting and file I/O can outweigh emission savings. Measure on
-the intended workload before enabling persistence.
+These samples measure unchanged inputs. Timings depend on system load.
+A first build or edit pays for fingerprints and disk I/O. Measure before
+enabling persistence on workloads dominated by changes.

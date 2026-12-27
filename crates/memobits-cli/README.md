@@ -104,13 +104,16 @@ instead of a linkable package. Choose a separate output path when keeping
 both forms. The flag only applies to Core library builds.
 
 For repeated builds, append `--cache-dir DIR` to reserve
-`DIR/memobits-v1.bodies` for one generation of compiled functions. Use a
+`DIR/memobits-v1.bodies` for one generation of compiled functions and
+their built artifact. An exact hit reuses a previously checked build after
+resolving sources and expanding resources. An edit still allows matching
+functions to reuse their Wasm bytes after fresh analysis. Use a
 private trusted directory per project and configuration. Anyone who can
 write it can supply executable code. Never import it from untrusted
 checkouts or build archives. The checksum detects accidental damage only.
 Missing, corrupt, oversized (over 64 MiB) and incompatible snapshots cause
 a cold build. File access errors and non-regular entries are errors.
-Builds report reused and total bodies on stderr. The option excludes
+Builds report exact hits, reused and total bodies on stderr. The option excludes
 `--tests`. Other commands never consult it. See the [invalidation rules and
 measurements](../memobits-compiler/README.md#wasm-body-cache).
 

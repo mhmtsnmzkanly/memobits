@@ -39,7 +39,7 @@ pub enum Target {
     /// Every project module, including its `test fn` items.
     Test,
 }
-#[derive(PartialEq)]
+#[derive(Hash, PartialEq)]
 pub struct SourceModule {
     /// Qualified values mapped into a package namespace or resolved ahead of an
     /// implicit Core type with the same first segment.
@@ -70,7 +70,7 @@ pub struct Resolution {
     /// Canonical table of declared top-level symbols across loaded modules.
     pub symbols: SymbolTable,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Hash, Clone, Debug, PartialEq, Eq)]
 pub struct BinaryFunctionImport {
     pub module: String,
     pub name: String,

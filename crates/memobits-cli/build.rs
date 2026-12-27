@@ -45,6 +45,8 @@ fn cache_identity() {
     for key in [
         "TARGET",
         "PROFILE",
+        "CARGO_FEATURE_WASMTIME",
+        "CARGO_FEATURE_EDITOR_TIMINGS",
         "CARGO_CFG_TARGET_FEATURE",
         "CARGO_ENCODED_RUSTFLAGS",
     ] {
@@ -56,6 +58,16 @@ fn cache_identity() {
         "build.rs".to_owned(),
     ];
     for name in [
+        "analysis",
+        "cli",
+        "compiler",
+        "host",
+        "package-abi",
+        "project",
+        "resolve",
+        "runner",
+        "runtime",
+        "syntax",
         "wasm",
         "ir",
         "core",
