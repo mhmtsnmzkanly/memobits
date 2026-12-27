@@ -1,9 +1,13 @@
 # Portable library and compiler verification
 
-Starting revision `38339389`. The final code run at `7f4325f0` passed
-2,830 workspace tests. The one ignored extended fixed-memory case passed
-separately. The [guide](../../examples/guide/README.md) passed 415 tests
-and returned Ok(42) from source, both Core engines and the Component.
+The follow-up from `ec63a9b8` passed 2,835 workspace tests and the
+separate extended fixed-memory test. The [guide](../../examples/guide/README.md)
+passed 418 tests and returned Ok(42) from source, both Core engines and
+the Component. The [timer session](../../benchmarks/async-session/README.md)
+returned 42 in Chromium on both the page and a Worker with 18 total pages
+and one fixed heap page. The [Unicode client](../../benchmarks/unicode-client/src/main.mb)
+returned Ok(42) across the four native paths. The browser probe repeated
+it 4,096 times per context on 22 total pages with no growth.
 
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
@@ -15,7 +19,7 @@ and returned Ok(42) from source, both Core engines and the Component.
 | 6. Tasks | [Agenda](../../crates/memobits-core/portable/src/events.mb) orders, cancels and polls owned tasks. | A host must provide time and wakeups. [Async functions](../language/rules.md#owned-asynchronous-tasks) use explicit polls without stack suspension or parallel execution. |
 | 7. Errors | Bounded append checks before transfer. Fallible fold propagates errors. | Infallible allocation can still trap. There is no recovery from arbitrary traps. |
 | 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | [Optional Unicode 17](../../crates/memobits-core/unicode/README.md) covers grapheme boundaries and four normalization forms. |
-| 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | No persistent build cache or incremental semantic graph. |
+| 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | [Incremental sessions](../../crates/memobits-compiler/README.md#incremental-sessions) reuse parses, identical checked revisions, unchanged ownership analyses and a single emission. No persistent cache. |
 | 10. ABI | [Dense row transport](../language/component-model-contract.md#dense-row-transport) copies compatible layouts in bulk. | No new wire version, stable ABI promise, zero-copy ownership transfer or relaxed depth limits. |
 
 The [application probe](../../benchmarks/portable-collections/README.md)
@@ -31,6 +35,7 @@ sequentially. The extended case is intentionally outside the default run.
 
 ```sh
 mb test --project crates/memobits-core/portable/project.toml
+mb test --project crates/memobits-core/unicode/project.toml
 mb test --project examples/guide/project.toml
 cargo fmt --all -- --check
 cargo test --locked --workspace --no-fail-fast

@@ -62,3 +62,31 @@ in a stable order. [Measurements and decisions](../../docs/compiler/research.md#
 cover folding, branch pruning, loop comparisons, bounds and final scalar
 copies. Keep application and library entry checks in the
 [combined pass suite](../memobits-cli/tests/optimization.rs).
+
+## Incremental sessions
+
+A caller can retain one `incremental::Session::default()` per project.
+Use `session.check(request)` for a borrowed revision or
+`session.compile(request, output, options, component)` for a borrowed
+emission. Inspect `session.reuse` after releasing the borrow.
+
+- Each request resolves the graph again. Reached modules reuse raw parses
+  only for the same source ID and identical text. Test filtering and resource
+  expansion operate on fresh copies. Unreachable parse entries are evicted.
+- The session keeps one resolved revision, including editor diagnostics.
+  Target, project and complete resolution equality permit a semantic hit.
+  On a change, type checking and lowering run again. Structural validation
+  runs on the new IR before reusing move and loan results for exactly equal
+  functions with unchanged type tables and function paths and signatures.
+  Only successful ownership checks can serve as evidence.
+- One emission can be retained for the same revision, export kind and
+  mappings, backend options and Component mode. The session owns the
+  program and emitted bytes. Callers cannot change them in place.
+- Retaining raw syntax and checked IR costs memory proportional to project
+  size. Graph discovery, syntax copies and equality checks still cost time.
+  A separate CLI process starts cold. No persistent cache, independent
+  function code emission or stable binary interface is promised.
+
+[Snapshot regressions](tests/snapshot.rs) compare cold and warm results
+for valid and broken edits, embedded data changes and removal, mode switches,
+heap settings and target changes.

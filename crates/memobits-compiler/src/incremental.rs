@@ -1,0 +1,137 @@
+//! A caller-owned, single-revision compiler session. Always re-resolve the
+//! graph so imports, changed resources and disk errors remain observable.
+use super::*;
+use memobits_ownership::CheckedRevision;
+use memobits_wasm::{CompileOptions, Compiled};
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reuse {
+    pub modules: usize,
+    pub semantic: bool,
+    pub ownership_functions: usize,
+    pub artifact: bool,
+}
+
+#[derive(Default)]
+pub struct Session {
+    parses: memobits_resolve::ParseCache,
+    last: Option<Revision>,
+    artifact: Option<(Emission, Compiled)>,
+    pub reuse: Reuse,
+}
+
+pub struct Revision {
+    project: Project,
+    target: Target,
+    resolution: Resolution,
+    editor_errors: std::sync::OnceLock<Vec<Diagnostic>>,
+    checked: Result<CheckedRevision, Vec<Diagnostic>>,
+}
+
+impl Revision {
+    pub fn resolution(&self) -> &Resolution {
+        &self.resolution
+    }
+    pub fn program(&self) -> Result<&Program, &[Diagnostic]> {
+        self.checked
+            .as_ref()
+            .map(CheckedRevision::program)
+            .map_err(Vec::as_slice)
+    }
+    pub fn editor_diagnostics(&self) -> Vec<Diagnostic> {
+        match &self.checked {
+            Ok(_) => Vec::new(),
+            Err(errors) => self
+                .editor_errors
+                .get_or_init(|| super::editor_errors(&self.project, &self.resolution, errors))
+                .clone(),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Exports {
+    Application(FunctionId),
+    Library(BTreeMap<String, FunctionId>),
+    Session(BTreeMap<String, FunctionId>),
+}
+
+#[derive(PartialEq, Eq)]
+struct Emission {
+    exports: Exports,
+    options: CompileOptions,
+    component: bool,
+}
+
+impl Session {
+    pub fn check(&mut self, request: Request<'_>) -> &Revision {
+        let target = request.target;
+        let project = &request.compilation.project;
+        let resolution = self
+            .parses
+            .resolve(request.compilation, target, request.sources);
+        self.reuse = Reuse {
+            modules: self.parses.hits(),
+            ..Reuse::default()
+        };
+        if self.last.as_ref().is_some_and(|old| {
+            old.target == target && old.project == *project && old.resolution == resolution
+        }) {
+            self.reuse.semantic = true;
+        } else {
+            self.artifact = None;
+            let old = self.last.as_ref().and_then(|r| r.checked.as_ref().ok());
+            let checked = if resolution.diagnostics.is_empty() {
+                lower(project, &resolution).and_then(|program| {
+                    CheckedRevision::check(program, old).map(|(checked, reused)| {
+                        self.reuse.ownership_functions = reused;
+                        checked
+                    })
+                })
+            } else {
+                Err(resolution.diagnostics.clone())
+            };
+            self.last = Some(Revision {
+                project: project.clone(),
+                target,
+                resolution,
+                checked,
+                editor_errors: Default::default(),
+            });
+        }
+        self.last.as_ref().expect("checked revision")
+    }
+
+    /// Both the export kind and the complete named export map contribute to
+    /// artifact identity. Borrowing the output prevents stale mutation.
+    pub fn compile(
+        &mut self,
+        request: Request<'_>,
+        output: Output<'_>,
+        options: CompileOptions,
+        component: bool,
+    ) -> Result<&Compiled, Vec<Diagnostic>> {
+        self.check(request);
+        let key = Emission {
+            exports: match output {
+                Output::Application(id) => Exports::Application(id),
+                Output::Library(names) => Exports::Library(names.clone()),
+                Output::Session(names) => Exports::Session(names.clone()),
+            },
+            options,
+            component,
+        };
+        if self.artifact.as_ref().is_some_and(|(old, _)| old == &key) {
+            self.reuse.artifact = true;
+        } else {
+            let program = self
+                .last
+                .as_ref()
+                .expect("checked revision")
+                .program()
+                .map_err(|errs| errs.to_vec())?;
+            self.artifact = Some((key, emit(program, output, &options, component)?));
+        }
+        Ok(&self.artifact.as_ref().expect("compiled revision").1)
+    }
+}

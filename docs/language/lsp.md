@@ -37,8 +37,12 @@ until close.
 
 Before publishing diagnostics the server refreshes the workspace inventory,
 checks closed files by content and clears removed files. Open buffers take
-precedence. The server rebuilds project analysis for each publication,
-including dependency and resource checks. A disk change alone does not
+precedence. The server resolves dependencies and resources on each publication.
+Each active root has a [single-revision session](../../crates/memobits-compiler/README.md#incremental-sessions).
+Unchanged modules reuse raw parses, and identical resolved inputs reuse
+checked results. Changed inputs trigger type checking and lowering.
+Previously validated functions can reuse move and loan results when their
+IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
 trigger a publication. There is no background file watcher or atomic
 filesystem snapshot across roots.
 

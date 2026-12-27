@@ -1,5 +1,6 @@
 //! Compiler phases for a caller-supplied package graph and source snapshot.
 //! Filesystem discovery, presentation, packaging and execution stay with clients.
+pub mod incremental;
 pub mod passes;
 
 use memobits_diagnostics::{Category, Diagnostic};
@@ -72,25 +73,33 @@ impl Checked<'_> {
         let Err(errors) = &self.program else {
             return Vec::new();
         };
-        if !self.resolution.diagnostics.is_empty()
-            || errors.iter().all(|d| d.code.category() == Category::Borrow)
-        {
-            return errors.clone();
-        }
-        let mut primary = memobits_analysis::check_resolved_types(self.project, &self.resolution);
-        if primary.is_empty() {
-            return memobits_analysis::lower_resolved(self.project, &self.resolution)
-                .map(|program| check_ownership(&program))
-                .unwrap_or_else(|errors| errors);
-        }
-        primary.extend(
-            errors
-                .iter()
-                .filter(|d| d.code.category() == Category::Borrow)
-                .cloned(),
-        );
-        primary
+        editor_errors(self.project, &self.resolution, errors)
     }
+}
+
+fn editor_errors(
+    project: &Project,
+    resolution: &Resolution,
+    errors: &[Diagnostic],
+) -> Vec<Diagnostic> {
+    if !resolution.diagnostics.is_empty()
+        || errors.iter().all(|d| d.code.category() == Category::Borrow)
+    {
+        return errors.to_vec();
+    }
+    let mut primary = memobits_analysis::check_resolved_types(project, resolution);
+    if primary.is_empty() {
+        return memobits_analysis::lower_resolved(project, resolution)
+            .map(|program| check_ownership(&program))
+            .unwrap_or_else(|errors| errors);
+    }
+    primary.extend(
+        errors
+            .iter()
+            .filter(|d| d.code.category() == Category::Borrow)
+            .cloned(),
+    );
+    primary
 }
 
 /// Resolve a graph with no editor overlays.

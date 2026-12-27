@@ -80,7 +80,7 @@ pub(super) fn loans_in(checked: memobits_ir::ValidatedProgram<'_>) -> Vec<Diagno
         .collect()
 }
 
-fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
+pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
     let reachable = reachable(function);
     let liveness = liveness(function, &reachable);
     let consts = constants(function);

@@ -522,6 +522,50 @@ fn transfer_operand(
     }
 }
 
+/// Evidence for an immutable program that passed both ownership analyses.
+/// The private field prevents callers from replacing its already checked IR.
+pub struct CheckedRevision(Program);
+
+impl CheckedRevision {
+    pub fn program(&self) -> &Program {
+        &self.0
+    }
+
+    /// Function analysis depends on local IR, the complete type table and
+    /// direct callee signatures. Structural validation always runs first.
+    pub fn check(
+        program: Program,
+        previous: Option<&Self>,
+    ) -> Result<(Self, usize), Vec<Diagnostic>> {
+        validate(&program)?;
+        let old = previous.map(Self::program).filter(|old| {
+            old.types == program.types
+                && old.functions.len() == program.functions.len()
+                && old
+                    .functions
+                    .iter()
+                    .zip(&program.functions)
+                    .all(|(a, b)| a.path == b.path && a.signature == b.signature)
+        });
+        let mut reused = 0;
+        let mut moves = Vec::new();
+        let mut loans = Vec::new();
+        for (index, function) in program.functions.iter().enumerate() {
+            if old.is_some_and(|old| old.functions[index] == *function) {
+                reused += 1;
+                continue;
+            }
+            moves.extend(check_function(function));
+            loans.extend(loans::check_function(&program, function));
+        }
+        moves.extend(loans);
+        if !moves.is_empty() {
+            return Err(moves);
+        }
+        Ok((Self(program), reused))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{join_availability, Availability::*};

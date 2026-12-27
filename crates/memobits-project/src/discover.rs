@@ -11,7 +11,7 @@ pub struct Module {
     /// Canonical source path.
     pub path: PathBuf,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     pub manifest_path: PathBuf,
     pub source_root: PathBuf,

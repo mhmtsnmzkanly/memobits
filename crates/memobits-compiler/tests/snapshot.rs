@@ -177,3 +177,149 @@ fn trap_and_operand_spans_follow_the_exact_utf8_revision() {
         }
     }
 }
+
+#[test]
+fn incremental_revisions_preserve_diagnostics_and_invalidate_artifacts() {
+    use memobits_compiler::incremental::Session;
+    let mut project = project();
+    let path = project.modules[0].path.clone();
+    let helper = std::path::PathBuf::from("virtual/src/helper.mb");
+    project.modules.push(Module {
+        name: "helper".into(),
+        path: helper.clone(),
+    });
+    let mut sources = BTreeMap::from([
+        (
+            path.clone(),
+            "use helper::value; fn main() -> i32 { value() }".to_string(),
+        ),
+        (helper.clone(), "pub fn value() -> i32 { 42 }".to_string()),
+    ]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    for (round, body) in [
+        "pub fn value() -> i32 { 42 }",
+        "pub fn value() -> i32 { 43 }",
+        "pub fn value() -> i32 { true }",
+        "pub fn value(",
+        "pub fn value() -> i32 { let a := \"x\".concat(\"y\"); let b := a; a.len() as i32 }",
+        "pub fn value() -> i32 { 42 }",
+    ]
+    .iter()
+    .enumerate()
+    {
+        sources.insert(helper.clone(), body.to_string());
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert!(!session.reuse.semantic);
+        if round == 1 {
+            assert!(session.reuse.modules >= 1);
+            assert!(session.reuse.ownership_functions >= 1);
+        }
+        let options = memobits_wasm::CompileOptions::default();
+        let Ok(program) = &cold.program else {
+            assert!(session
+                .compile(
+                    request(),
+                    Output::Application(FunctionId(0)),
+                    options,
+                    false
+                )
+                .is_err());
+            continue;
+        };
+        let entry = program
+            .functions
+            .iter()
+            .position(|f| f.path.name == "main")
+            .unwrap();
+        let output = || Output::Application(FunctionId(entry as u32));
+        let expected = emit(program, output(), &options, false).unwrap();
+        assert_eq!(
+            session
+                .compile(request(), output(), options, false)
+                .unwrap(),
+            &expected
+        );
+        assert!(!session.reuse.artifact);
+        assert_eq!(
+            session
+                .compile(request(), output(), options, false)
+                .unwrap(),
+            &expected
+        );
+        assert!(session.reuse.artifact && session.reuse.semantic);
+        assert_eq!(
+            session.compile(request(), output(), options, true).unwrap(),
+            &emit(program, output(), &options, true).unwrap()
+        );
+        assert!(!session.reuse.artifact);
+        session
+            .compile(request(), output(), options, false)
+            .unwrap();
+        assert!(!session.reuse.artifact);
+        let different = memobits_wasm::CompileOptions {
+            fixed_heap_pages: Some(1),
+            ..options
+        };
+        assert_eq!(
+            session
+                .compile(request(), output(), different, false)
+                .unwrap(),
+            &emit(program, output(), &different, false).unwrap()
+        );
+        assert!(!session.reuse.artifact);
+    }
+    let tests = Request {
+        compilation: &compilation,
+        target: Target::Test,
+        sources: &sources,
+    };
+    assert!(session.check(tests).program().is_ok());
+    assert!(!session.reuse.semantic);
+}
+
+#[test]
+fn resource_edits_and_deletion_are_visible_on_parse_hits() {
+    let mut project = project();
+    let dir =
+        std::env::temp_dir().join(format!("memobits-embedded-revision-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(dir.join("src")).unwrap();
+    project.manifest_path = dir.join("project.toml");
+    project.source_root = dir.join("src");
+    project.modules[0].path = project.source_root.join("main.mb");
+    let sources = BTreeMap::from([(
+        project.modules[0].path.clone(),
+        "fn main() -> u32 { embed_bytes(\"tag.bin\").len() }".to_owned(),
+    )]);
+    let file = dir.join("tag.bin");
+    std::fs::write(&file, b"a").unwrap();
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let request = || Request {
+        compilation: &compilation,
+        target: Target::Application,
+        sources: &sources,
+    };
+    let mut session = memobits_compiler::incremental::Session::default();
+    let first = session.check(request()).program().unwrap().clone();
+    std::fs::write(&file, b"b").unwrap();
+    let edited = session.check(request()).program().unwrap();
+    assert_ne!(edited, &first);
+    assert_eq!(edited, &request().check().program.unwrap());
+    assert!(session.reuse.modules > 0 && !session.reuse.semantic);
+    std::fs::remove_file(&file).unwrap();
+    assert!(session.check(request()).program().is_err());
+    assert!(!session.reuse.semantic);
+    std::fs::remove_dir(dir.join("src")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

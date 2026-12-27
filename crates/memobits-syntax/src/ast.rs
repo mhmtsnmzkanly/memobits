@@ -543,6 +543,7 @@ pub struct LexResult {
     pub tokens: Vec<Token>,
     pub diagnostics: Vec<Diagnostic>,
 }
+#[derive(Clone)]
 pub struct ParseResult {
     /// Source occurrence and declaration of each label, including declarations
     /// themselves. Unknown jump targets have no declaration.

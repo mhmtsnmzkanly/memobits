@@ -26,9 +26,8 @@ use std::{
 };
 
 // A request retains its exact revision even when a later edit arrives.
-// Only standalone syntax depends solely on these bytes. Rebuild project
-// analysis for each publication so disk, dependency, resource, feature and
-// target changes never reuse semantic facts from a previous check.
+// Re-resolve the graph at publication. The per-root compiler session checks
+// resolved inputs before it reuses semantic results.
 struct Document {
     text: String,
     version: Option<i64>,
@@ -87,6 +86,7 @@ struct Server {
     // Key by file identity, reply with the spelling from didOpen.
     open_documents: BTreeMap<String, String>,
     published: BTreeMap<String, String>,
+    sessions: Arc<Mutex<BTreeMap<PathBuf, memobits_compiler::incremental::Session>>>,
     shutdown: bool,
 }
 
@@ -195,6 +195,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         documents: BTreeMap::new(),
         open_documents: BTreeMap::new(),
         published: BTreeMap::new(),
+        sessions: Default::default(),
         shutdown: false,
     };
     let mut active_requests = 0usize;
@@ -779,6 +780,10 @@ impl Server {
 
     fn semantic_diagnostics(&self, projects: LoadedProjects) -> BTreeMap<String, Vec<Value>> {
         let mut all = BTreeMap::<String, Vec<Value>>::new();
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|key, _| projects.iter().any(|(root, _)| root == key));
         for (root, loaded) in projects {
             for (uri, diagnostics) in self.semantic_diagnostics_for_root(&root, loaded) {
                 all.entry(uri).or_default().extend(diagnostics);
@@ -817,14 +822,18 @@ impl Server {
             Err(error) => return project_diagnostic(root, CliError::project(error)),
         };
         let compilation = graph.compilation();
-        let checked = memobits_compiler::Request {
-            compilation: &compilation,
-            target: Target::Application,
-            sources: &source_overrides,
-        }
-        .check();
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let checked =
+            sessions
+                .entry(root.to_owned())
+                .or_default()
+                .check(memobits_compiler::Request {
+                    compilation: &compilation,
+                    target: Target::Application,
+                    sources: &source_overrides,
+                });
         let diagnostics = checked.editor_diagnostics();
-        let resolution = &checked.resolution;
+        let resolution = checked.resolution();
         let mut by_uri = BTreeMap::<String, Vec<Value>>::new();
         for diagnostic in diagnostics {
             let Some(span) = diagnostic.span else {
@@ -2148,6 +2157,7 @@ mod tests {
                 documents: BTreeMap::new(),
                 open_documents: BTreeMap::new(),
                 published: BTreeMap::new(),
+                sessions: Default::default(),
                 shutdown: false,
             };
             server.initialize(&json!({"workspaceFolders":folders}));
@@ -2200,6 +2210,7 @@ mod tests {
             documents: BTreeMap::new(),
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
+            sessions: Default::default(),
             shutdown: false,
         };
         server.did_open(&json!({"textDocument":{"uri":uri,"version":1,"text":"("}}));
@@ -2263,6 +2274,7 @@ mod tests {
             documents: BTreeMap::new(),
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
+            sessions: Default::default(),
             shutdown: false,
         };
         let (sender, receiver) = mpsc::channel();

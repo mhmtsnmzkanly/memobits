@@ -54,7 +54,11 @@ impl<'a> SourceLoader<'a> {
         }
     }
 
-    pub(crate) fn load(&self, module: &str) -> Result<LoadedModule, Diagnostic> {
+    pub(crate) fn load(
+        &self,
+        module: &str,
+        cache: Option<&mut crate::ParseCache>,
+    ) -> Result<LoadedModule, Diagnostic> {
         let candidate = self.project.modules.iter().find(|m| m.name == module);
         let id = SourceId(
             if let Some(position) = self.project.modules.iter().position(|m| m.name == module) {
@@ -142,7 +146,10 @@ impl<'a> SourceLoader<'a> {
             ));
             };
 
-            let parsed = memobits_syntax::parse(id, &text);
+            let parsed = match cache {
+                Some(cache) => cache.parse(id, &text),
+                None => memobits_syntax::parse(id, &text),
+            };
             (text, parsed)
         };
         if !matches!(self.target, Target::Test) {
@@ -220,15 +227,17 @@ mod tests {
         );
 
         let app_loader = SourceLoader::new(&project, None, &overrides, Target::Application);
-        let app_mod = app_loader.load("main").expect("override should load");
+        let app_mod = app_loader.load("main", None).expect("override should load");
         assert_eq!(app_mod.id, SourceId(0));
         assert_eq!(app_mod.syntax.items.len(), 1);
 
         let test_loader = SourceLoader::new(&project, None, &overrides, Target::Test);
-        let test_mod = test_loader.load("main").expect("override should load");
+        let test_mod = test_loader
+            .load("main", None)
+            .expect("override should load");
         assert_eq!(test_mod.syntax.items.len(), 2);
 
-        let missing = app_loader.load("missing::mod");
+        let missing = app_loader.load("missing::mod", None);
         assert!(missing.is_err());
     }
 

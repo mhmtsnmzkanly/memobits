@@ -32,13 +32,14 @@ pub use memobits_core::host::{console_api, provider, provider_path, CONSOLE_PATH
 use memobits_core::library;
 pub use memobits_core::library::COLLECTIONS as CORE_COLLECTIONS_MODULE;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Application,
     Library,
     /// Every project module, including its `test fn` items.
     Test,
 }
+#[derive(PartialEq)]
 pub struct SourceModule {
     /// Qualified values mapped into a package namespace or resolved ahead of an
     /// implicit Core type with the same first segment.
@@ -48,6 +49,7 @@ pub struct SourceModule {
     pub text: String,
     pub syntax: Module,
 }
+#[derive(PartialEq)]
 pub struct Resolution {
     pub package: String,
     /// Canonical package identity for each loaded source module.
@@ -492,7 +494,7 @@ pub fn fold_standalone_constants(module: &mut Module) -> Vec<Diagnostic> {
 
 /// Resolve explicit imports from one package's modules.
 pub fn resolve(project: &Project, target: Target) -> Resolution {
-    resolve_with_packages(project, target, None, &BTreeMap::new())
+    resolve_with_packages(project, target, None, &BTreeMap::new(), None)
 }
 
 /// Resolve a package graph using its alias-qualified source compilation view.
@@ -513,7 +515,57 @@ pub fn resolve_packages_with_source_overrides(
         target,
         Some(compilation),
         source_overrides,
+        None,
     )
+}
+
+/// Reuse only the raw parse of byte-identical modules with the same source
+/// identity. Resolution, resource substitution and test filtering work on
+/// fresh copies. Unreachable modules disappear on the next resolve.
+#[derive(Default)]
+pub struct ParseCache {
+    entries: BTreeMap<u32, (String, memobits_syntax::ParseResult)>,
+    visited: BTreeSet<u32>,
+    hits: usize,
+}
+
+impl ParseCache {
+    pub fn hits(&self) -> usize {
+        self.hits
+    }
+
+    pub fn resolve(
+        &mut self,
+        compilation: &PackageCompilation,
+        target: Target,
+        sources: &BTreeMap<std::path::PathBuf, String>,
+    ) -> Resolution {
+        self.visited.clear();
+        self.hits = 0;
+        let result = resolve_with_packages(
+            &compilation.project,
+            target,
+            Some(compilation),
+            sources,
+            Some(self),
+        );
+        self.entries.retain(|id, _| self.visited.contains(id));
+        result
+    }
+
+    fn parse(&mut self, source: SourceId, text: &str) -> memobits_syntax::ParseResult {
+        self.visited.insert(source.0);
+        if let Some((old, parsed)) = self.entries.get(&source.0) {
+            if old == text {
+                self.hits += 1;
+                return parsed.clone();
+            }
+        }
+        let parsed = memobits_syntax::parse(source, text);
+        self.entries
+            .insert(source.0, (text.to_owned(), parsed.clone()));
+        parsed
+    }
 }
 
 fn resolve_with_packages(
@@ -521,6 +573,7 @@ fn resolve_with_packages(
     target: Target,
     packages: Option<&PackageCompilation>,
     source_overrides: &BTreeMap<std::path::PathBuf, String>,
+    mut cache: Option<&mut ParseCache>,
 ) -> Resolution {
     let mut result = Resolution {
         package: project.manifest.package.name.clone(),
@@ -776,7 +829,7 @@ fn resolve_with_packages(
         if !visited.insert(module.clone()) {
             continue;
         }
-        let loaded = match loader.load(&module) {
+        let loaded = match loader.load(&module, cache.as_deref_mut()) {
             Ok(loaded) => loaded,
             Err(diag) => {
                 result.diagnostics.push(diag);
