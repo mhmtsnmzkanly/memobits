@@ -9,7 +9,7 @@ function measure({modules, batch}) {
     const pages = instances.map(e => e.__mb_entry_memory_v1.buffer.byteLength / 65536);
     const samples = [[], []];
     if (pages[0] !== pages[1]) throw Error('page mismatch');
-    for (let i = 0; i < 13; i++) {
+    for (let i = 0; i < 14; i++) {
         for (let j = 0; j < 2; j++) {
             const side = (i + j) % 2;
             const e = instances[side];
@@ -21,11 +21,11 @@ function measure({modules, batch}) {
                 if (len !== 12 || result.getUint32(0, true) || result.getInt32(4, true) !== 42)
                     throw Error('expected Ok(42)');
             }
-            if (i >= 2) samples[side].push((performance.now() - t) * 1e6 / batch);
+            if (i >= 3) samples[side].push((performance.now() - t) * 1e6 / batch);
             if (memory.buffer.byteLength !== pages[side] * 65536) throw Error('memory grew');
         }
     }
-    return {pages: pages[0], ns: samples.map(a => Math.round(a.sort((a,b) => a-b)[5]))};
+    return {pages: pages[0], samples, ns: samples.map(a => Math.round([...a].sort((a,b) => a-b)[5]))};
 }
 
 (async () => {

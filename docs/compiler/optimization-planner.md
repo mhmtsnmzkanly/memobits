@@ -23,8 +23,10 @@ stateDiagram-v2
     CheckInput --> Error: invalid input
     CheckInput --> Inspect: checked IR
     Inspect --> Emit: no more rules or budget exhausted
-    Inspect --> Advance: no proof or policy declines
-    Inspect --> Apply: applicable rule
+    Inspect --> Advance: no eligible sites
+    Inspect --> Estimate: eligible sites
+    Estimate --> Advance: savings at or below cost
+    Estimate --> Apply: savings exceed cost
     Apply --> Verify: isolated candidate
     Verify --> Error: broken invariant
     Verify --> Advance: accept revision and invalidate stale facts
@@ -43,7 +45,7 @@ The planner visits each rule at most once. The size gate skips automatic IR rewr
 functions, values, locals, blocks and instructions). Verification still
 runs. This is a structural limit, not a time or allocation bound. A test
 budget also counts whole-program transformations independent of the clock.
-Zero permits normal emission. On the first match the planner clones the
+Zero permits normal emission. On the first profitable match the planner clones the
 input, runs the actual pass and rechecks IR, dominance and ownership. A
 later detector sees that new revision. The tests replay the selected rules
 through the [pass driver](../../crates/memobits-compiler/src/passes.rs)
@@ -74,6 +76,53 @@ condition. Pruning then removes the unused branch. With a one-pass budget
 the branch stays. For `let i := 2; a[i]` on a two-element array the original
 bounds trap must survive. Neither a loop nor an array type alone authorizes
 removing checks.
+
+## Cost model
+
+Only the automatic policy scores a pass. Count eligible sites on the
+current revision before cloning it. Sum the following static weights and
+apply a whole pass only when **saved operations + saved bytes > extra
+operations + compilation work**. A tie keeps the current revision. Failed
+proofs never receive credit. A declined rule neither consumes a rewrite
+slot nor changes the input to the next rule.
+
+| Site | Saved operations | Estimated Wasm bytes saved | Extra operations |
+| --- | ---: | ---: | ---: |
+| Fold | 2 | 0 | 0 |
+| Prune, once per eligible function | 1 | 2 | 0 |
+| ReuseScalar | 2 | 3 | 0 |
+| HoistInvariant | 32 | 0 | 2 |
+| Collections or String byte length | 1 | 2 | 0 |
+| Prefix or suffix scan | 17 | 2 | 0 |
+| InlineOperation, comparison | 16 | 1 | 0 |
+| InlineOperation, saturation | 16 | −12 | 0 |
+| FixedIndex, previously unchecked | 3 | 5 | 0 |
+| ReturnCopy | 1 | 3 | 0 |
+
+Compilation work is one point per started group of 128 IR units. Recount
+after pruning. Cap this charge at 12 for loop hoisting, inlining and a
+buffer pass containing a scan. This keeps unrelated code from outweighing
+the assumed repeated work of a short loop or scan. The separate 250,000
+unit admission gate still applies.
+
+The estimates assume 16 loop visits, a speculative hoist on a zero-trip
+path, four byte comparisons per scan and short Wasm immediates. Inlined
+saturation can expand into widening and clamping instructions. The model
+gives it a growth allowance of twelve bytes. These are engineering choices.
+The score predicts neither elapsed time nor exact encoded size. It has no
+runtime profiling, engine detection or feedback from earlier builds.
+
+For one final return copy the benefit is four points. In a 384-unit
+program the charge is three. At 385 units the tie skips the rewrite.
+Already proven indices cannot earn credit on a second pass. An expensive
+site can justify cheaper sites in the same pass because the planner
+chooses at rule granularity. Explicit flags bypass the cost comparison.
+
+Run
+`mb build --optimize --explain-optimizations` to see the site count,
+operation and byte estimates, extra work and compilation weight. A negative
+byte saving estimates growth. See [release comparisons](../../benchmarks/optimizer/release.md)
+for the observed tradeoffs and how to reproduce them.
 
 ## Emission and measurement
 

@@ -80,7 +80,9 @@ for every possible language feature.
 The ownership commands check owned `String` transfers and internal loans.
 
 Use `mb build --optimize` to select transformations automatically on checked
-IR. Add `--explain-optimizations` for decisions on stderr. An exact disk hit
+IR. Eligible rewrites must exceed a [static cost threshold](../../docs/compiler/optimization-planner.md#cost-model).
+Add `--explain-optimizations` for site counts, estimated savings, costs and
+decisions on stderr. An exact disk hit
 reports that no rules ran. Automatic selection cannot be combined with
 individual passes or `--tests`. It leaves the unoptimized input available
 for semantic caching. See the [planner](../../docs/compiler/optimization-planner.md)

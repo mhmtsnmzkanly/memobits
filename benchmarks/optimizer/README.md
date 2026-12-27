@@ -1,5 +1,9 @@
 # Automatic optimizer measurements
 
+See the [release cost model comparison](release.md) for current results.
+The following historical measurements predate cost scoring. The current
+harness adds dense dispatch and sparse return probes and uses longer warm-ups.
+
 Compare the default CLI from `4ceb8b0e` with the [automatic planner](../../docs/compiler/optimization-planner.md)
 enabled. Each cell shows baseline → optimized. The seven local probes and
 [task-flow](../task-flow/src/main.mb) use the same fixed one-page heap

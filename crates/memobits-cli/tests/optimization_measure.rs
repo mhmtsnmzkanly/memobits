@@ -80,10 +80,11 @@ fn measure(
     (after_pages, mut after): (u64, impl FnMut() -> u128),
 ) {
     assert_eq!(pages, after_pages, "{case} on {engine}");
-    before();
-    after();
-    let slower = after().max(before());
-    let samples = if slower >= 50_000_000 { 5 } else { 21 };
+    for _ in 0..3 {
+        before();
+        after();
+    }
+    let samples = 21;
     let mut a = Vec::new();
     let mut b = Vec::new();
     for i in 0..samples {
@@ -95,9 +96,10 @@ fn measure(
             a.push(before());
         }
     }
+    println!("raw={case} engine={engine} before_ns={a:?} after_ns={b:?}");
     a.sort_unstable();
     b.sort_unstable();
-    println!("case={case} engine={engine} pages={pages} warmups=2 samples={samples} before_ns={} after_ns={}", a[samples/2], b[samples/2]);
+    println!("case={case} engine={engine} pages={pages} warmups=3 samples={samples} before_ns={} after_ns={}", a[samples/2], b[samples/2]);
 }
 
 #[test]
@@ -123,7 +125,23 @@ fn paired_core_execution() {
         };
         let before = read("before");
         let after = read("after");
-        measure(&case, "wasmi", interpreted(&before), interpreted(&after));
-        measure(&case, "wasmtime", compiled(&before), compiled(&after));
+        macro_rules! paired {
+            ($engine:literal, $setup:ident) => {{
+                let start = Instant::now();
+                let a = $setup(&before);
+                let first = start.elapsed();
+                let start = Instant::now();
+                let b = $setup(&after);
+                println!(
+                    "setup={case} engine={} before_us={} after_us={}",
+                    $engine,
+                    first.as_micros(),
+                    start.elapsed().as_micros()
+                );
+                measure(&case, $engine, a, b);
+            }};
+        }
+        paired!("wasmi", interpreted);
+        paired!("wasmtime", compiled);
     }
 }

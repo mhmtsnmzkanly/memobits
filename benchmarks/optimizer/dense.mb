@@ -1,0 +1,26 @@
+type Event [Open(i32), Close(i32), Idle, Stop, Wait, Restart]
+
+fn apply(e: Event) -> i32 {
+    match e {
+        Event::Open(x) => x,
+        Event::Close(x) => 0 - x,
+        Event::Idle => 0,
+        Event::Stop => 1,
+        Event::Wait => 2,
+        Event::Restart => 3,
+    }
+}
+
+fn main() -> i32 ! Error {
+    var n := 0;
+    loop i in 0..128 {
+        n += apply(Event::Open(2));
+        n += apply(Event::Close(1));
+        n += apply(Event::Idle);
+        n += apply(Event::Stop);
+        n += apply(Event::Wait);
+        n += apply(Event::Restart);
+    }
+    assert(n == 896);
+    Ok(42)
+}

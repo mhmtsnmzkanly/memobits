@@ -171,7 +171,9 @@ for commands that work today.
 The [optimization sequence](#compiler-decision-gates) uses the H verification
 suite and baselines. The five manual switches remain available. The
 [automatic planner](compiler/optimization-planner.md) selects a wider
-set of verified rules under a separate opt-in policy.
+set of verified rules under a separate opt-in policy. Its
+[static cost model](compiler/optimization-planner.md#cost-model) weighs
+estimated guest work and artifact size against compiler effort.
 Compare compilation cost as well as execution before changing defaults.
 
 ### J · Core and standard library

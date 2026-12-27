@@ -11,10 +11,18 @@ revision `4ceb8b0e`.
 The task parser builds a state match in the generated poll method.
 The backend examines the resulting IR switch using the same checks as
 an ordinary enum match. A direct `br_table` requires contiguous tags
-starting at zero, at least five tested tags, forward edges and no edge
+starting at zero, at least five numbered targets, forward edges and no edge
 arguments. The table evaluates the tag once. Its default label selects
 the explicit default or the last arm of an exhaustive match. Other
 switches retain the compare chain.
+
+The cutoff prices a lookup at 2.5 comparisons, with equal weights on
+numbered arms. The mean crosses this threshold at five arms for both an
+explicit fallback and an exhaustive final arm. The tests check the cutoff
+against a byte model for tag loads, signed and unsigned LEB widths, nested
+branches and fallthrough. The emitter uses the equivalent constant cutoff
+to avoid recomputing instruction sizes. No switch speedup is attributed
+to the introduction of IR cost scoring.
 
 In the structured dispatcher, leaving the innermost label enters the
 next block. A jump from block i to block j therefore uses label depth
