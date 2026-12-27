@@ -29,22 +29,23 @@ impl BodyCache {
             lower_resolved_for_check(project, resolution, analyze)
         } else {
             let mut lookup = |item: &Item, id: FunctionId, signature: &memobits_ir::Signature| {
-                let Some((old, function)) = self.entries.get(&item.span) else {
+                let Some((old, function)) = self.entries.remove(&item.span) else {
                     return false;
                 };
-                if old != item || function.signature != *signature {
+                if &old != item || function.signature != *signature {
                     return false;
                 }
                 reused.insert(id, function);
                 true
             };
-            let attempt =
-                crate::types::check_reusing(project, resolution, &mut lookup).and_then(|typed| {
-                    lower_checked_project(project, resolution, typed, &Default::default(), &reused)
-                });
+            let typed = crate::types::check_reusing(project, resolution, &mut lookup);
+            let count = reused.len();
+            let attempt = typed.and_then(|typed| {
+                lower_checked_project(project, resolution, typed, &Default::default(), reused)
+            });
             match attempt {
                 Ok(program) => {
-                    self.hits = reused.len();
+                    self.hits = count;
                     Ok(program)
                 }
                 Err(_) => lower_resolved_for_check(project, resolution, analyze),
@@ -396,6 +397,17 @@ pub fn relower_trusted_bodies<'a>(
     current: &Resolution,
     mut find: impl FnMut(&Item, FunctionId) -> Option<&'a Function>,
 ) -> Option<(Program, usize)> {
+    relower_trusted_owned_bodies(project, current, |item, id| find(item, id).cloned())
+}
+
+/// Like [`relower_trusted_bodies`], taking ownership of each matching body
+/// so disk cache readers can decode directly into the rebuilt program.
+/// The same trust, layout, validation and ownership checks are required.
+pub fn relower_trusted_owned_bodies(
+    project: &Project,
+    current: &Resolution,
+    mut find: impl FnMut(&Item, FunctionId) -> Option<Function>,
+) -> Option<(Program, usize)> {
     let mut reused = HashMap::new();
     let mut lookup = |item: &Item, id: FunctionId, sig: &memobits_ir::Signature| {
         let Some(old) = find(item, id) else {
@@ -414,8 +426,9 @@ pub fn relower_trusted_bodies<'a>(
     if reused.is_empty() {
         return None;
     }
-    let next = lower_checked_project(project, current, typed, &Default::default(), &reused).ok()?;
-    Some((next, reused.len()))
+    let count = reused.len();
+    let next = lower_checked_project(project, current, typed, &Default::default(), reused).ok()?;
+    Some((next, count))
 }
 
 /// Generated registrations must run in source order on the next revision.
@@ -467,7 +480,11 @@ fn generated_ids(program: &Program) -> HashSet<FunctionId> {
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            f.path.name.contains("$specialization$") || f.path.name.contains("$anonymous$")
+            // Interpolation helpers are interned by shape. Different text
+            // can occupy the same slot with the same name and signature.
+            f.path.name.contains("$specialization$")
+                || f.path.name.contains("$anonymous$")
+                || f.path.name.starts_with("$interpolate$")
         })
         .map(|(i, _)| FunctionId(i as u32))
         .collect()

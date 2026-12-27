@@ -49,5 +49,5 @@ use memobits_diagnostics::{Diagnostic, SourceId, Span};
 pub(crate) use parser::parse_surface;
 #[cfg(feature = "editor-timings")]
 pub use parser::take_parse_timings;
-pub use parser::{parse, parse_with_tokens, MAX_NESTING};
+pub use parser::{parse, parse_with_tokens, ParsedSource, MAX_NESTING};
 use parser::{PResult, Parser};

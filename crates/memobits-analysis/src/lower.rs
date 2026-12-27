@@ -28,7 +28,7 @@ mod reuse;
 use operations::{binary_op, primitive_type, unary_op};
 pub use reuse::{
     independent_registrations, relower_body_edits, relower_local_changes, relower_trusted_bodies,
-    BodyCache,
+    relower_trusted_owned_bodies, BodyCache,
 };
 
 fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
@@ -290,7 +290,7 @@ pub fn lower_resolved(
         resolution,
         typed,
         &Default::default(),
-        &HashMap::new(),
+        HashMap::new(),
     )
 }
 
@@ -310,7 +310,7 @@ pub fn lower_resolved_for_check(
             resolution,
             typed,
             &Default::default(),
-            &HashMap::new(),
+            HashMap::new(),
         );
     }
 
@@ -356,7 +356,7 @@ pub fn lower_resolved_for_check(
             resolution,
             typed.clone(),
             &skipped,
-            &HashMap::new(),
+            HashMap::new(),
         ) {
             Ok(program) => {
                 diagnostics.extend(analyze(&program));
@@ -391,7 +391,7 @@ fn lower_checked_project(
     resolution: &Resolution,
     typed: TypedModule,
     skipped: &std::collections::HashSet<memobits_ir::FunctionId>,
-    reused: &HashMap<memobits_ir::FunctionId, &Function>,
+    mut reused: HashMap<memobits_ir::FunctionId, Function>,
 ) -> Result<Program, Vec<Diagnostic>> {
     for (module_name, source) in &resolution.modules {
         for item in &source.syntax.items {
@@ -795,22 +795,28 @@ fn lower_checked_project(
         } else {
             (module_path, ir_name)
         };
-        let function = Function {
-            path: CanonicalFunction {
-                // A sized console wrapper has a unique IR identity but shares
-                // the physical host import with every other buffer width.
-                package: if external && fact.specialization_key.is_some() {
-                    format!(
-                        "{}#{}",
-                        resolution.package_for_module(module_name),
-                        fact.id.0
-                    )
-                } else {
-                    resolution.package_for_module(module_name).to_owned()
-                },
-                module: module_path,
-                name: ir_name,
+        let path = CanonicalFunction {
+            // A sized console wrapper has a unique IR identity but shares
+            // the physical host import with every other buffer width.
+            package: if external && fact.specialization_key.is_some() {
+                format!(
+                    "{}#{}",
+                    resolution.package_for_module(module_name),
+                    fact.id.0
+                )
+            } else {
+                resolution.package_for_module(module_name).to_owned()
             },
+            module: module_path,
+            name: ir_name,
+        };
+        if let Some(mut body) = reused.remove(&fact.id) {
+            body.path = path;
+            functions.push(body);
+            continue;
+        }
+        let function = Function {
+            path,
             span: fact.span,
             signature: fact.signature.clone(),
             parameter_locals: fact
@@ -841,12 +847,6 @@ fn lower_checked_project(
             }],
             entry: BlockId(0),
         };
-        if let Some(&cached) = reused.get(&fact.id) {
-            let mut body = cached.clone();
-            body.path = function.path;
-            functions.push(body);
-            continue;
-        }
         if skipped.contains(&fact.id) {
             // Preserve the canonical ID and signature for calls in valid bodies.
             // The unreachable body contains no instructions from the failed AST.

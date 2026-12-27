@@ -1,3 +1,5 @@
+mod revision;
+pub use revision::ParsedSource;
 mod counter;
 mod exprs;
 mod lists;
@@ -55,11 +57,14 @@ fn parse_with(
     let started = std::time::Instant::now();
     let result = parse_tokens(lex(source, text), rewrite, |_, _| {});
     #[cfg(feature = "editor-timings")]
-    {
-        let (count, elapsed) = PARSES.get();
-        PARSES.set((count + 1, elapsed + started.elapsed()));
-    }
+    record_parse(started);
     result
+}
+
+#[cfg(feature = "editor-timings")]
+fn record_parse(started: std::time::Instant) {
+    let (count, elapsed) = PARSES.get();
+    PARSES.set((count + 1, elapsed + started.elapsed()));
 }
 
 // Report source declarations before grouped imports and associated functions
@@ -67,6 +72,23 @@ fn parse_with(
 fn parse_tokens(
     lexed: crate::LexResult,
     rewrite: bool,
+    event: impl FnMut(Span, Option<&Item>),
+) -> (ParseResult, Vec<usize>, Vec<Token>) {
+    let (mut parsed, coalescing, tokens) = parse_items(lexed, Vec::new(), event);
+    finish(&mut parsed, rewrite);
+    (parsed, coalescing, tokens)
+}
+
+fn finish(parsed: &mut ParseResult, rewrite: bool) {
+    self_type::resolve(&mut parsed.module, &mut parsed.diagnostics);
+    if rewrite {
+        associated::resolve(&mut parsed.module, &mut parsed.diagnostics);
+    }
+}
+
+fn parse_items(
+    lexed: crate::LexResult,
+    mut items: Vec<Item>,
     mut event: impl FnMut(Span, Option<&Item>),
 ) -> (ParseResult, Vec<usize>, Vec<Token>) {
     let mut p = Parser {
@@ -87,7 +109,6 @@ fn parse_tokens(
         height: 0,
         nesting_reported: false,
     };
-    let mut items = Vec::new();
     while !p.eof() {
         p.next_counter = 0;
         let before = p.pos;
@@ -142,11 +163,7 @@ fn parse_tokens(
         }
         items.append(&mut p.pending);
     }
-    let mut module = Module { items };
-    self_type::resolve(&mut module, &mut p.diagnostics);
-    if rewrite {
-        associated::resolve(&mut module, &mut p.diagnostics);
-    }
+    let module = Module { items };
     (
         ParseResult {
             loop_labels: p.label_spans,

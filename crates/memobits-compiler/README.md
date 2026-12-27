@@ -70,9 +70,16 @@ Use `session.check(request)` for a borrowed revision or
 `session.compile(request, output, options, component)` for a borrowed
 emission. Inspect `session.reuse` after releasing the borrow.
 
-- Each request resolves the graph again. Reached modules reuse raw parses
-  only for the same source ID and identical text. Test filtering and resource
-  expansion operate on fresh copies. Unreachable parse entries are evicted.
+- Each request resolves the graph again. Whole-module hits require the same
+  source ID and identical text. On edits the [parser](../memobits-syntax/src/parser/revision.rs)
+  can keep a byte-identical prefix of complete imports and ordinary
+  brace-bodied functions. It lexes and parses from the first changed or
+  ineligible declaration through EOF at the original byte offsets. A change
+  inside the first declaration still requires a fresh parse. Recovery,
+  warnings and label metadata disable prefix reuse. Module-wide rewrites
+  run again on a reused prefix so a later import can still affect earlier
+  functions. Test filtering and resource expansion operate on fresh copies.
+  Unreachable parse entries are evicted. Only whole hits count in `reuse.modules`.
 - The session keeps one resolved revision, including editor diagnostics.
   Target, project and complete resolution equality permit a semantic hit.
   On a change, the session checks which bodies require fresh analysis. Structural validation
@@ -104,7 +111,10 @@ The session tries three paths when the resolved revision changes.
    body edits can retain unchanged callers and aggregate operations.
    Item locations must match for reuse. The new type table, function paths
    and signatures must match in order. Functions that register anonymous
-   functions or generic specializations run through the checker again.
+   functions, interpolation helpers or generic specializations run through
+   the checker again. Two interpolations can share a helper until one
+   string changes. Matching helper names and signatures alone cannot
+   distinguish those implementations.
    Their unchanged ordinary callers can still qualify for reuse. The
    compiler checks closure creation, function constants, call operands
    and terminators for references to generated functions.
@@ -122,9 +132,11 @@ The cache retains syntax and IR for eligible bodies in memory. Source edits
 that shift locations can invalidate otherwise identical bodies.
 
 Run `cargo test --locked -p memobits-compiler --test snapshot measure_repeated_edits -- --nocapture`.
-With 256 unchanged numeric functions and 21 edits to the caller, a local
-unoptimized test run measured median cold and incremental checks of
-68.23 ms and 34.86 ms. Each pair checks IR equality. Timings exclude Wasm
+With 256 unchanged numeric functions and 21 edits to the caller, three
+paired local unoptimized runs measured a median of 35.15 ms per incremental
+check on `e40d5917` and 22.03 ms with prefix reuse and owned IR transfer.
+The corresponding cold medians were 69.22 ms and 68.22 ms. Each pair
+checks IR equality. Timings exclude Wasm
 emission and are descriptive. Other tests compare emitted bytes and trap
 spans and verify diagnostic recovery after invalid changes.
 
@@ -161,9 +173,13 @@ producers of generated functions are excluded. A second check compares
 the complete ordered type and function tables. Any mismatch triggers
 fresh analysis. Validation and ownership run on the rebuilt program.
 
-Each retained section has its own checksum. Only matching IR records are
-decoded. Accepted records can be copied into the next generation without
-serializing the function again. Small hash writes are batched for SHA-256.
+Each retained section has its own checksum. Exact hits read the header,
+artifact and its checksum. On edits the reader seeks past the executable.
+A declaration index selects matching IR records for decoding only when
+the checker reaches the corresponding function slot. Lowering takes
+ownership of the decoded body. Accepted records can be copied into the
+next generation without serializing the function again. Older private
+cache formats rebuild once. Small hash writes are batched for SHA-256.
 The IR serialization feature is private to the build cache. Never accept
 a cache from an untrusted source. Checksums detect accidental damage.
 
@@ -178,21 +194,21 @@ fixture builds a Core session. Task flow uses the fixed-memory application.
 Each triple requires identical output bytes across all three modes.
 
 Local unoptimized medians in milliseconds over seven rotating triples
-after one warm-up triple. The earlier CLI was built from `52a1b9c0`.
+after one warm-up triple. The earlier CLI was built from `e40d5917`.
 The small first-build timing for calc256 varied substantially between
 runs. These are descriptive measurements and include process startup.
 
 | Project | Scenario | Cache off | Earlier cache | Current cache |
 | --- | --- | ---: | ---: | ---: |
-| calc256 | first | 55.77 | 126.52 | 64.67 |
-| calc256 | warm | 51.61 | 22.65 | 18.1 |
-| calc256 | edit | 44.85 | 54.28 | 53.5 |
-| async-session | first | 41.13 | 46.44 | 44.81 |
-| async-session | warm | 43.62 | 12.42 | 11.48 |
-| async-session | edit | 42.1 | 48.64 | 46.34 |
-| task-flow | first | 515.31 | 546.43 | 514.13 |
-| task-flow | warm | 501.74 | 31.32 | 22.13 |
-| task-flow | edit | 506.62 | 547.53 | 515.64 |
+| calc256 | first | 126.05 | 160.81 | 83.71 |
+| calc256 | warm | 44.33 | 15.58 | 15.36 |
+| calc256 | edit | 48.36 | 57.96 | 53.68 |
+| async-session | first | 44.1 | 46.31 | 47.4 |
+| async-session | warm | 40.51 | 10.16 | 9.77 |
+| async-session | edit | 41.5 | 46.21 | 45.03 |
+| task-flow | first | 533.62 | 529.52 | 534.53 |
+| task-flow | warm | 495.02 | 21.93 | 21.85 |
+| task-flow | edit | 497.84 | 519.76 | 502.84 |
 
 Edited builds reused 256, 3 and 9 checked functions respectively.
 On these workloads an edit still cost more with caching than with the

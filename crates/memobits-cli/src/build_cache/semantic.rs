@@ -2,7 +2,7 @@
 //! Only the CLI's private, compiler-specific build directory can supply IR.
 use super::{fingerprint, Inputs, Key};
 use memobits_diagnostics::Span;
-use memobits_ir::{Function, FunctionId, Program};
+use memobits_ir::{FunctionId, Program};
 use memobits_project::Project;
 use memobits_resolve::Resolution;
 use memobits_syntax::ItemKind;
@@ -16,8 +16,11 @@ pub(super) struct Index {
     declarations: Key,
     pub(super) reused: usize,
     layout: Option<Key>,
-    replay: HashMap<FunctionId, std::ops::Range<usize>>,
-    keys: HashMap<Span, Option<Key>>,
+    // Declaration order gives every candidate a dense slot. A record still
+    // has to match its full key and span before it can be reused.
+    slots: HashMap<Span, Option<usize>>,
+    keys: Vec<Key>,
+    replay: Vec<Option<(FunctionId, std::ops::Range<usize>)>>,
 }
 
 fn layout(program: &Program) -> Key {
@@ -33,7 +36,8 @@ impl Index {
     pub(super) fn new(context: Key, r: &Resolution) -> Self {
         let mut declarations = Inputs::default();
         context.hash(&mut declarations);
-        let mut keys = HashMap::new();
+        let mut slots = HashMap::new();
+        let mut keys = Vec::new();
         for (name, module) in &r.modules {
             (
                 name,
@@ -75,9 +79,11 @@ impl Index {
                             .hash(&mut declarations);
                         // Synthetic declarations may share anchors. Never
                         // use ambiguous spans as a source identity.
-                        keys.entry(item.span)
+                        slots
+                            .entry(item.span)
                             .and_modify(|k| *k = None)
-                            .or_insert_with(|| Some(fingerprint((item.span, body))));
+                            .or_insert(Some(keys.len()));
+                        keys.push(fingerprint((item.span, body)));
                         continue;
                     }
                 }
@@ -88,7 +94,8 @@ impl Index {
             declarations: declarations.key(),
             reused: 0,
             layout: None,
-            replay: HashMap::new(),
+            replay: Vec::new(),
+            slots,
             keys,
         }
     }
@@ -102,38 +109,46 @@ impl Index {
         let (table, mut data) = bytes
             .strip_prefix(&self.declarations)?
             .split_at_checked(32)?;
-        let keys: std::collections::HashSet<_> = self.keys.values().flatten().collect();
-        let mut stable = HashMap::new();
-        let mut replay = HashMap::new();
+        let mut matched = 0;
+        let mut replay = vec![None; self.keys.len()];
         while !data.is_empty() {
             let offset = bytes.len() - data.len();
-            let (header, rest) = data.split_at_checked(40)?;
+            let (header, rest) = data.split_at_checked(44)?;
             let id = FunctionId(u32::from_le_bytes(header[..4].try_into().ok()?));
             let len = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
-            let key: Key = header[8..].try_into().ok()?;
-            let (encoded, tail) = rest.split_at_checked(len)?;
+            let slot = u32::from_le_bytes(header[8..12].try_into().ok()?) as usize;
+            let (_, tail) = rest.split_at_checked(len)?;
             data = tail;
-            if !keys.contains(&key) {
+            if self.keys.get(slot)?[..] != header[12..] {
                 continue;
             }
-            let body: Function = postcard::from_bytes(encoded).ok()?;
-            if self.keys.get(&body.span) != Some(&Some(key)) || stable.insert(id, body).is_some() {
+            if replay[slot].is_some() {
                 return None;
             }
-            replay.insert(id, offset..bytes.len() - tail.len());
+            replay[slot] = Some((id, offset..bytes.len() - tail.len()));
+            matched += 1;
         }
-        if stable.is_empty() {
+        if matched == 0 {
             return None;
         }
+        // Decode only after the checker has identified the current item and
+        // its function slot. It checks the decoded span, signature and name.
         let (program, count) =
-            memobits_analysis::relower_trusted_bodies(project, r, |_, id| stable.get(&id))?;
+            memobits_analysis::relower_trusted_owned_bodies(project, r, |item, id| {
+                let slot = (*self.slots.get(&item.span)?)?;
+                let (prior, range) = replay[slot].as_ref()?;
+                if *prior != id {
+                    return None;
+                }
+                postcard::from_bytes(&bytes[range.start + 44..range.end]).ok()
+            })?;
         let stamp = layout(&program);
         if table != stamp {
             return None;
         }
         self.layout = Some(stamp);
         // Retain raw records only when all candidates were accepted.
-        if count == replay.len() {
+        if count == matched {
             self.replay = replay;
         }
         self.reused = count;
@@ -155,28 +170,34 @@ impl Index {
         output.extend(self.layout.unwrap_or_else(|| layout(program)));
         let end = start + limit;
         for (id, body) in memobits_analysis::independent_registrations(program) {
-            let Some(Some(key)) = self.keys.get(&body.span) else {
+            let Some(&Some(slot)) = self.slots.get(&body.span) else {
                 continue;
             };
-            if let Some(range) = self.replay.get(&id) {
+            if let Some((_, range)) = self
+                .replay
+                .get(slot)
+                .and_then(Option::as_ref)
+                .filter(|(old, _)| *old == id)
+            {
                 if range.len() > end - output.len() {
                     break;
                 }
                 output.extend_from_slice(&previous[range.clone()]);
                 continue;
             }
-            if end - output.len() < 40 {
+            if end - output.len() < 44 {
                 break;
             }
             let offset = output.len();
             output.extend(id.0.to_le_bytes());
             output.extend(0u32.to_le_bytes());
-            output.extend_from_slice(key);
+            output.extend((slot as u32).to_le_bytes());
+            output.extend_from_slice(&self.keys[slot]);
             if postcard::to_io(body, Bounded { output, end }).is_err() {
                 output.truncate(offset);
                 break;
             }
-            let size = (output.len() - offset - 40) as u32;
+            let size = (output.len() - offset - 44) as u32;
             output[offset + 4..offset + 8].copy_from_slice(&size.to_le_bytes());
         }
         if output.len() == start + 64 {

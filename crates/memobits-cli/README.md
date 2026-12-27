@@ -106,12 +106,15 @@ both forms. The flag only applies to Core library builds.
 For repeated builds, append `--cache-dir DIR` to reserve
 `DIR/memobits-v1.bodies` for one generation of compiled functions and
 their built artifact. An exact hit reuses a previously checked build after
-resolving sources and expanding resources. An edit still allows matching
-functions to reuse checked IR and Wasm bytes across processes. The compiler
+resolving sources and expanding resources. Exact hits read only the header,
+artifact and its checksum. Edited builds skip the artifact and can reuse
+matching checked IR and Wasm bodies across processes. The compiler
 validates the rebuilt program and checks ownership. Changed declarations,
 source locations or generated registrations may require broader analysis.
-Use a
-private trusted directory per project and configuration. Anyone who can
+Functions that generate interpolation helpers are rechecked so changed text
+cannot redirect an unchanged call to a different helper.
+
+Use a private trusted directory per project and configuration. Anyone who can
 write it can supply executable code. Never import it from untrusted
 checkouts or build archives. The checksum detects accidental damage only.
 A missing, oversized (over 64 MiB) or incompatible file causes a cold build.

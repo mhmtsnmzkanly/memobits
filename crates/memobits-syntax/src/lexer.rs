@@ -32,9 +32,13 @@ fn join_update_signs(tokens: &mut Vec<Token>) {
 /// Lex UTF-8 text; all locations are byte offsets on scalar boundaries.
 /// SE001 denotes a lexical error.
 pub fn lex(source: SourceId, text: &str) -> LexResult {
-    let mut tokens = Vec::with_capacity(text.len() / 4);
+    lex_from(source, text, 0)
+}
+
+pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult {
+    let mut tokens = Vec::with_capacity((text.len() - start) / 4);
     let mut diagnostics = Vec::new();
-    let mut i = 0;
+    let mut i = start;
     while i < text.len() {
         let start = i;
         let c = text[i..].chars().next().unwrap();

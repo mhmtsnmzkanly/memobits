@@ -608,3 +608,33 @@ fn generated_functions_do_not_invalidate_independent_callers() {
         }
     }
 }
+
+#[test]
+fn splitting_shared_interpolation_rebuilds_both_producers() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for prefix in ["abc", "xyz", "abc"] {
+        sources.insert(
+            path.clone(),
+            format!(
+                r#"
+            fn first(x:i32)->string {{ "abc{{x}}" }}
+            fn second(x:i32)->string {{ "{prefix}{{x}}" }}
+            fn main()->i32 {{ if first(1).starts_with("abc") && second(1).starts_with("xyz") {{ 42 }} else {{ 0 }} }}
+        "#
+            ),
+        );
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert_eq!(warm.program().unwrap(), cold.program.as_ref().unwrap());
+    }
+}

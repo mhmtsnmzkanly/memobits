@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     hash::Hash,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -79,7 +79,7 @@ pub(super) struct Store {
 }
 
 const MAX_SEMANTIC: usize = 8 * 1024 * 1024;
-const MAGIC: &[u8] = b"MB-build-3";
+const MAGIC: &[u8] = b"MB-build-4";
 
 impl Store {
     pub(super) fn open(dir: &Path, revision: Revision) -> CliResult<Self> {
@@ -94,46 +94,78 @@ impl Store {
             bodies: BodyCache::default(),
             hit: None,
         };
-        let data = load(&store.path).map_err(|e| CliError::file(store.path.display(), e))?;
-        if let Some(bytes) = data {
-            store.restore(&bytes);
+        if let Err(error) = store.restore() {
+            // A truncated generation is a miss, other I/O errors are real.
+            if error.kind() != io::ErrorKind::UnexpectedEof {
+                return Err(CliError::file(store.path.display(), error));
+            }
         }
         Ok(store)
     }
 
-    fn restore(&mut self, input: &[u8]) -> Option<()> {
-        if input.len() > BodyCache::MAX_BYTES {
-            return None;
+    fn restore(&mut self) -> io::Result<()> {
+        let Some(mut file) = open_cache(&self.path)? else {
+            return Ok(());
+        };
+        let len = file.metadata()?.len();
+        if len > BodyCache::MAX_BYTES as u64 {
+            return Ok(());
         }
-        let (header, tail) = input.strip_prefix(MAGIC)?.split_at_checked(48)?;
-        let exports = u32::from_le_bytes(header[32..36].try_into().ok()?) as usize;
-        let size = u32::from_le_bytes(header[36..40].try_into().ok()?) as usize;
-        let count = u32::from_le_bytes(header[40..44].try_into().ok()?) as usize;
-        let body_size = u32::from_le_bytes(header[44..48].try_into().ok()?) as usize;
-        let (artifact, rest) = tail.split_at_checked(size)?;
-        let (checksum, rest) = rest.split_at_checked(32)?;
-        let (snapshot, semantic) = rest.split_at_checked(body_size)?;
-        // Each section has an independent checksum. Only hash and decode
-        // the executable or the edit evidence needed by this request.
-        if !artifact.is_empty() && header[..32] == self.revision.exact {
-            if &Sha256::digest(&input[..MAGIC.len() + header.len() + size])[..] != checksum {
-                return None;
+        self.read_sections(&mut file, len as usize)
+    }
+
+    fn read_sections(&mut self, file: &mut (impl Read + Seek), len: usize) -> io::Result<()> {
+        let mut header = [0; MAGIC.len() + 48];
+        file.read_exact(&mut header)?;
+        let Some(fields) = header.strip_prefix(MAGIC) else {
+            return Ok(());
+        };
+        let field = |i: usize| u32::from_le_bytes(fields[i..i + 4].try_into().unwrap()) as usize;
+        let size = field(36);
+        let body_size = field(44);
+        let Some(rest) = len.checked_sub(header.len() + 32) else {
+            return Ok(());
+        };
+        if size > rest || body_size > rest - size {
+            return Ok(());
+        }
+        // Exact hits never read the snapshots. Edits seek past the executable.
+        if size != 0 && fields[..32] == self.revision.exact {
+            let mut artifact = vec![0; size];
+            file.read_exact(&mut artifact)?;
+            let mut checksum = [0; 32];
+            file.read_exact(&mut checksum)?;
+            let digest = Sha256::new()
+                .chain_update(header)
+                .chain_update(&artifact)
+                .finalize();
+            if digest[..] == checksum {
+                self.hit = Some((artifact, field(32), field(40)));
             }
-            self.hit = Some((artifact.to_vec(), exports, count));
-        } else {
-            self.bodies = BodyCache::from_trusted_snapshot(snapshot, self.compiler)?;
-            if let Some(len) = semantic
-                .len()
-                .checked_sub(32)
-                .filter(|&len| len <= MAX_SEMANTIC)
-            {
-                let (data, checksum) = semantic.split_at(len);
-                if &Sha256::digest(data)[..] == checksum {
-                    self.semantic = data.to_vec();
-                }
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start((header.len() + size + 32) as u64))?;
+        let mut snapshot = vec![0; body_size];
+        file.read_exact(&mut snapshot)?;
+        if let Some(bodies) = BodyCache::from_trusted_snapshot(&snapshot, self.compiler) {
+            self.bodies = bodies;
+        }
+        drop(snapshot);
+        // Semantic evidence has an independent checksum and declaration key.
+        // A damaged Wasm section need not discard matching checked bodies.
+        if let Some(size) = (rest - size - body_size)
+            .checked_sub(32)
+            .filter(|&n| n <= MAX_SEMANTIC)
+        {
+            let mut data = vec![0; size];
+            file.read_exact(&mut data)?;
+            let mut checksum = [0; 32];
+            file.read_exact(&mut checksum)?;
+            if Sha256::digest(&data)[..] == checksum {
+                self.semantic = data;
             }
         }
-        Some(())
+        Ok(())
     }
 
     pub(super) fn lower(
@@ -191,7 +223,9 @@ impl Store {
         bytes.extend((artifact.len() as u32).to_le_bytes());
         bytes.extend((self.bodies.len() as u32).to_le_bytes());
         bytes.extend((snapshot.len() as u32).to_le_bytes());
-        bytes.reserve(artifact.len() + 32 + snapshot.len());
+        // Reused records usually fill a similar budget on the next edit.
+        let prior = (self.semantic.len() + 32).min(remaining - artifact.len());
+        bytes.reserve(artifact.len() + 32 + snapshot.len() + prior);
         bytes.extend_from_slice(artifact);
         bytes.extend(Sha256::digest(&bytes));
         bytes.extend_from_slice(&snapshot);
@@ -210,7 +244,7 @@ impl Store {
     }
 }
 
-fn load(path: &Path) -> io::Result<Option<Vec<u8>>> {
+fn open_cache(path: &Path) -> io::Result<Option<fs::File>> {
     match fs::symlink_metadata(path) {
         Ok(m) if !m.is_file() => {
             return Err(io::Error::new(
@@ -222,9 +256,5 @@ fn load(path: &Path) -> io::Result<Option<Vec<u8>>> {
         Err(e) => return Err(e),
         _ => {}
     }
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(BodyCache::MAX_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(Some(bytes))
+    fs::File::open(path).map(Some)
 }

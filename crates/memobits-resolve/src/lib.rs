@@ -519,12 +519,12 @@ pub fn resolve_packages_with_source_overrides(
     )
 }
 
-/// Reuse only the raw parse of byte-identical modules with the same source
+/// Cache exact modules and eligible unchanged declaration prefixes by source
 /// identity. Resolution, resource substitution and test filtering work on
 /// fresh copies. Unreachable modules disappear on the next resolve.
 #[derive(Default)]
 pub struct ParseCache {
-    entries: BTreeMap<u32, (String, memobits_syntax::ParseResult)>,
+    entries: BTreeMap<u32, memobits_syntax::ParsedSource>,
     visited: BTreeSet<u32>,
     hits: usize,
 }
@@ -555,15 +555,9 @@ impl ParseCache {
 
     fn parse(&mut self, source: SourceId, text: &str) -> memobits_syntax::ParseResult {
         self.visited.insert(source.0);
-        if let Some((old, parsed)) = self.entries.get(&source.0) {
-            if old == text {
-                self.hits += 1;
-                return parsed.clone();
-            }
-        }
-        let parsed = memobits_syntax::parse(source, text);
-        self.entries
-            .insert(source.0, (text.to_owned(), parsed.clone()));
+        let entry = self.entries.entry(source.0).or_default();
+        let (parsed, exact) = entry.update(source, text);
+        self.hits += usize::from(exact);
         parsed
     }
 }

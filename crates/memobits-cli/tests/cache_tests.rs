@@ -138,3 +138,98 @@ fn edited_builds_check_declarations_and_reuse_only_matching_ir() {
     std::fs::write(path, data).unwrap();
     check("i32", "caller(101)", true, false);
 }
+
+#[test]
+fn edited_interpolation_cannot_retarget_an_unchanged_call() {
+    let f = Fixture::new("cache-interpolation");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    for prefix in ["abc", "xyz", "abc"] {
+        f.write(
+            "src/main.mb",
+            format!(
+                r#"
+            fn first(x:i32)->string {{ "abc{{x}}" }}
+            fn second(x:i32)->string {{ "{prefix}{{x}}" }}
+            fn main()->i32 {{ if first(1).starts_with("abc") && second(1).starts_with("xyz") {{ 42 }} else {{ 0 }} }}
+        "#
+            ),
+        );
+        let cold = f.run(&["build", "--core", "--output", "cold.wasm"]);
+        let warm = f.run(&[
+            "build",
+            "--core",
+            "--cache-dir",
+            "cache",
+            "--output",
+            "warm.wasm",
+        ]);
+        assert!(cold.status.success(), "{cold:?}");
+        assert!(warm.status.success(), "{warm:?}");
+        assert_eq!(
+            std::fs::read(f.0.join("cold.wasm")).unwrap(),
+            std::fs::read(f.0.join("warm.wasm")).unwrap()
+        );
+    }
+}
+
+#[test]
+fn damaged_sections_and_oversized_files_fall_back_independently() {
+    let f = Fixture::new("cache-sections");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    let build = |n| {
+        f.write(
+            "src/main.mb",
+            format!("fn add(n:i32)->i32 {{ n + 1 }} fn main()->i32 {{ add({n}) }}"),
+        );
+        let run = f.run(&[
+            "build",
+            "--core",
+            "--cache-dir",
+            "cache",
+            "--output",
+            "warm.wasm",
+        ]);
+        assert!(run.status.success(), "{run:?}");
+        let cold = f.run(&["build", "--core", "--output", "cold.wasm"]);
+        assert!(cold.status.success(), "{cold:?}");
+        assert_eq!(
+            std::fs::read(f.0.join("cold.wasm")).unwrap(),
+            std::fs::read(f.0.join("warm.wasm")).unwrap()
+        );
+        String::from_utf8(run.stderr).unwrap()
+    };
+    let path = f.0.join("cache/memobits-v1.bodies");
+    assert!(build(40).contains("0/2"));
+    let mut data = std::fs::read(&path).unwrap();
+    let artifact = std::fs::read(f.0.join("warm.wasm")).unwrap();
+    let start = data
+        .windows(artifact.len())
+        .position(|x| x == artifact)
+        .unwrap();
+    data[start] ^= 1;
+    std::fs::write(&path, data).unwrap();
+    assert!(!build(40).contains("Build cache hit"));
+
+    let mut data = std::fs::read(&path).unwrap();
+    // The body snapshot follows the artifact and its SHA-256 checksum.
+    data[start + artifact.len() + 32] ^= 1;
+    std::fs::write(&path, data).unwrap();
+    assert!(build(40).contains("Build cache hit"));
+    let edited = build(41);
+    assert!(edited.contains("Checked bodies reused: 1"), "{edited}");
+    assert!(edited.contains("0/2"), "{edited}");
+
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(memobits_wasm::BodyCache::MAX_BYTES as u64 + 1)
+        .unwrap();
+    assert!(build(41).contains("0/2"));
+}
