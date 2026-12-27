@@ -101,17 +101,14 @@ pub(crate) fn compile_function(
     } // activation frame base
     let cleanup_local_count = 1usize.saturating_add(max_array_depth.saturating_mul(2));
     local_types.extend(std::iter::repeat_n(ValType::I32, cleanup_local_count));
-    let locals = local_types
-        .into_iter()
-        .map(|ty| (1, ty))
-        .collect::<Vec<_>>();
     let pc = param_count + function.locals.len() as u32 + function.values.len() as u32;
     let scratch64 = pc + 1;
     let power_count = scratch64 + 1;
     let search_scratch = power_count + 1;
     let cleanup_base =
         power_count + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
-    let mut wasm = WasmFunction::new(locals);
+    // Group consecutive locals of the same type without renumbering them.
+    let mut wasm = WasmFunction::new_with_locals_types(local_types);
     let body = &mut wasm;
     let frame = (frame_size != 0).then_some(FrameState {
         base: power_count + 1 + if has_string_search { 3 } else { 0 },
@@ -187,14 +184,29 @@ pub(crate) fn compile_function(
         body.instruction(&WasmInstruction::LocalGet(index as u32));
         body.instruction(&WasmInstruction::LocalSet(param_count + local.0));
     }
-    body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
-    body.instruction(&WasmInstruction::LocalSet(pc));
-    body.instruction(&WasmInstruction::Loop(BlockType::Empty));
+    // Edge terminators branch to the dispatcher even for a self-loop. Only
+    // a single terminal block can safely omit both enclosing control labels.
+    let direct = matches!(function.blocks.as_slice(), [block] if function.entry.0 == 0
+        && matches!(block.terminator.kind, TerminatorKind::Return(_) | TerminatorKind::Unreachable));
+    if !direct {
+        // Wasm initializes the dedicated pc local to zero.
+        if function.entry.0 != 0 {
+            body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
+            body.instruction(&WasmInstruction::LocalSet(pc));
+        }
+        body.instruction(&WasmInstruction::Loop(BlockType::Empty));
+    }
     for (block_id, block) in function.blocks.iter().enumerate() {
-        body.instruction(&WasmInstruction::LocalGet(pc));
-        body.instruction(&WasmInstruction::I32Const(block_id as i32));
-        body.instruction(&WasmInstruction::I32Eq);
-        body.instruction(&WasmInstruction::If(BlockType::Empty));
+        if !direct {
+            body.instruction(&WasmInstruction::LocalGet(pc));
+            if block_id == 0 {
+                body.instruction(&WasmInstruction::I32Eqz);
+            } else {
+                body.instruction(&WasmInstruction::I32Const(block_id as i32));
+                body.instruction(&WasmInstruction::I32Eq);
+            }
+            body.instruction(&WasmInstruction::If(BlockType::Empty));
+        }
         for instruction in &block.instructions {
             compile_instruction(
                 body,
@@ -231,11 +243,15 @@ pub(crate) fn compile_function(
             &layout,
             &program.types,
         )?;
-        body.instruction(&WasmInstruction::End);
+        if !direct {
+            body.instruction(&WasmInstruction::End);
+        }
     }
-    body.instruction(&WasmInstruction::Unreachable);
-    body.instruction(&WasmInstruction::End);
-    body.instruction(&WasmInstruction::Unreachable);
+    if !direct {
+        body.instruction(&WasmInstruction::Unreachable);
+        body.instruction(&WasmInstruction::End);
+        body.instruction(&WasmInstruction::Unreachable);
+    }
     body.instruction(&WasmInstruction::End);
     Ok(wasm)
 }

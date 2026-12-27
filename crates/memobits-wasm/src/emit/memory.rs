@@ -5,9 +5,7 @@ use super::*;
 // helpers use Wasm locals as instruction-scoped snapshots, refreshed on every
 // operand use; assignments never update a second persistent owner copy.
 pub(crate) fn emit_address(body: &mut WasmFunction, frame: FrameState, offset: u32) {
-    body.instruction(&WasmInstruction::LocalGet(frame.base));
-    body.instruction(&WasmInstruction::I32Const(offset as i32));
-    body.instruction(&WasmInstruction::I32Add);
+    emit_relative_address(body, frame.base, offset);
 }
 
 /// Unaligned-safe memory argument: the hint is the weakest, so any struct

@@ -31,8 +31,8 @@ fn instantiate(bytes: &[u8]) -> (Engine, Store<()>, wasmi::Instance) {
 
 #[test]
 fn generated_constant_module_validates_and_executes() {
-    let wasm =
-        memobits_wasm::compile(&lower("fn main() -> i32 { 42 }"), &exports("main", 0)).unwrap();
+    let mut program = lower("fn main() -> i32 { 42 }");
+    let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
     wasmparser::validate(&wasm).unwrap();
     let (engine, mut store, instance) = instantiate(&wasm);
     let result = instance
@@ -45,6 +45,66 @@ fn generated_constant_module_validates_and_executes() {
         .unwrap();
     assert_eq!(result, 42);
     let _ = engine;
+
+    let body = first_body(&wasm);
+    let mut previous = None;
+    for local in body.get_locals_reader().unwrap() {
+        let (_, ty) = local.unwrap();
+        assert_ne!(previous, Some(ty), "adjacent local groups should merge");
+        previous = Some(ty);
+    }
+    assert!(!has_loop(&body));
+
+    // A single block with a back edge still needs a dispatcher. Check the
+    // emitted control flow without invoking the nonterminating function.
+    let function = &mut program.functions[0];
+    assert_eq!(function.blocks.len(), 1);
+    function.blocks[0].terminator.kind = TerminatorKind::Goto(Edge {
+        target: BlockId(0),
+        arguments: vec![],
+    });
+    let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+    wasmparser::validate(&wasm).unwrap();
+    assert!(has_loop(&first_body(&wasm)));
+}
+
+#[test]
+fn single_unreachable_block_traps_without_dispatch() {
+    let mut program = lower("fn main() -> i32 { 42 }");
+    let function = &mut program.functions[0];
+    assert_eq!(function.blocks.len(), 1);
+    function.blocks[0].terminator.kind = TerminatorKind::Unreachable;
+    let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+    wasmparser::validate(&wasm).unwrap();
+    assert!(!has_loop(&first_body(&wasm)));
+
+    let (_engine, mut store, instance) = instantiate(&wasm);
+    let error = instance
+        .get_typed_func::<(), i32>(&store, "main")
+        .unwrap()
+        .call(&mut store, ())
+        .unwrap_err();
+    assert_eq!(
+        error.as_trap_code(),
+        Some(wasmi::TrapCode::UnreachableCodeReached)
+    );
+}
+
+fn first_body(wasm: &[u8]) -> wasmparser::FunctionBody<'_> {
+    wasmparser::Parser::new(0)
+        .parse_all(wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::CodeSectionEntry(body) => Some(body),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn has_loop(body: &wasmparser::FunctionBody<'_>) -> bool {
+    body.get_operators_reader()
+        .unwrap()
+        .into_iter()
+        .any(|op| matches!(op.unwrap(), wasmparser::Operator::Loop { .. }))
 }
 
 #[test]
