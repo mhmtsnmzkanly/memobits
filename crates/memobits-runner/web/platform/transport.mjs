@@ -158,16 +158,34 @@ export async function createTransport(bytes, descriptor, limits = {}) {
     let input = new Uint8Array(),
         mode = 0,
         pending = null,
+        scratch = null,
         commands = [],
         total = 0,
         active = false;
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const int = (n) => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+    function reserve(count, pushing) {
+        if (total + count > turnBytes) throw Error("turn byte budget exceeded");
+        const needed = pending.size + count;
+        if (needed > MAX_BYTES) throw Error("command byte budget exceeded");
+        if (pushing && !pending.data) {
+            // Reuse one small staging area per turn. First forwards stay exact.
+            scratch ??= new Uint8Array(Math.min(256, turnBytes - total));
+            pending.data = scratch;
+        } else if (!pending.data || needed > pending.data.length) {
+            const limit = Math.min(MAX_BYTES, turnBytes - total + pending.size);
+            const capacity = Math.max(needed, pending.data ? pending.data.length * 2 : 0);
+            const data = new Uint8Array(Math.min(limit, capacity));
+            if (pending.data) data.set(pending.data.subarray(0, pending.size));
+            pending.data = data;
+        }
+        total += count;
+    }
     const custom = {
         wire_begin(op, a, b, c, d, e, f, m) {
             if (!active || pending || ![op, a, b, c, d, e, f].every(int) || ![0, 1].includes(m))
                 throw Error("invalid begin");
-            pending = { op, args: [a, b, c, d, e, f], mode: m, data: new Uint8Array(256), size: 0 };
+            pending = { op, args: [a, b, c, d, e, f], mode: m, data: null, size: 0 };
         },
         wire_push(word, count) {
             if (
@@ -181,42 +199,29 @@ export async function createTransport(bytes, descriptor, limits = {}) {
                 word >= 256 ** count
             )
                 throw Error("invalid word");
-            if (total + count > turnBytes) throw Error("turn byte budget exceeded");
-            const needed = pending.size + count;
-            if (needed > MAX_BYTES) throw Error("command byte budget exceeded");
-            if (needed > pending.data.length) {
-                const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
-                grown.set(pending.data);
-                pending.data = grown;
-            }
+            reserve(count, true);
             for (let i = 0; i < count; i++) pending.data[pending.size++] = (word >>> (8 * i)) & 255;
-            total += count;
         },
         wire_forward(offset, count) {
             if (!active || !pending || pending.mode !== mode || !int(offset) || !int(count) ||
                 offset < 0 || count < 0 || offset > input.length || count > input.length - offset)
                 throw Error("invalid forward");
-            if (total + count > turnBytes) throw Error("turn byte budget exceeded");
-            const needed = pending.size + count;
-            if (needed > MAX_BYTES) throw Error("command byte budget exceeded");
-            if (needed > pending.data.length) {
-                const grown = new Uint8Array(Math.max(needed, pending.data.length * 2));
-                grown.set(pending.data);
-                pending.data = grown;
-            }
+            if (!count) return;
+            reserve(count, false);
             pending.data.set(input.subarray(offset, offset + count), pending.size);
-            pending.size = needed;
-            total += count;
+            pending.size += count;
         },
         wire_finish() {
             if (!active || !pending || commands.length >= MAX_COMMANDS)
                 throw Error("command budget exceeded");
-            const data = pending.data.slice(0, pending.size);
+            const { data, size } = pending;
+            // Even a completely filled scratch buffer must stay private to this turn.
+            const owned = data !== scratch && data?.length === size;
             commands.push({
                 op: pending.op,
                 args: pending.args,
-                text: pending.mode ? "" : decoder.decode(data),
-                bytes: pending.mode ? data : new Uint8Array(),
+                text: pending.mode ? "" : decoder.decode(data?.subarray(0, size)),
+                bytes: pending.mode && data ? (owned ? data : data.slice(0, size)) : new Uint8Array(),
             });
             pending = null;
         },
@@ -235,7 +240,7 @@ export async function createTransport(bytes, descriptor, limits = {}) {
             return n;
         },
     };
-    let current = { kind: 0, id: 0, status: 0 };
+    let current = null;
     const host = await createHost(bytes, descriptor, { allow: ["custom"], custom });
     return {
         step(event) {
@@ -253,6 +258,8 @@ export async function createTransport(bytes, descriptor, limits = {}) {
                 return { commands, result };
             } finally {
                 active = false;
+                current = null;
+                scratch = null;
                 input = new Uint8Array();
                 pending = null;
                 commands = [];
