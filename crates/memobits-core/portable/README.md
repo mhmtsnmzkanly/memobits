@@ -55,3 +55,12 @@ evaluated eagerly and released when the value is present.
 `result_to_option` releases an error on failure. `result_map`,
 `result_then` and `result_map_error` transform or chain results while
 preserving the other branch. All these functions consume their input.
+
+## 1. Initialized storage
+
+Use `grow_slots(slots.share(), size)` on a List of options. It reserves
+the full shortfall before publishing vacancies. Smaller sizes leave slots
+alone. `put_slot` returns the incoming owner on conflict or bad index.
+`take_slot` leaves a vacancy and returns None for a missing owner.
+These use the existing fallible allocator. Optional tags cost space.
+[Storage tests](src/storage.mb) cover partial cleanup and overflow.

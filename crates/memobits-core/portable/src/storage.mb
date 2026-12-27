@@ -1,0 +1,38 @@
+use text::equal;
+
+// Spare capacity is never addressed. Only initialized optional slots can be read.
+pub fn grow_slots<T>(slots: share List<T?>, size: u32) -> bool {
+    let old := slots.len();
+    if size <= old { return true; }
+    if !slots.try_reserve(size - old) { return false; }
+    loop if slots.len() < size { slots.push(None); }
+    true
+}
+
+pub fn take_slot<T>(slots: share List<T?>, index: u32) -> T? {
+    if index >= slots.len() { return None; }
+    replace(slots[index], None)
+}
+
+pub fn put_slot<T>(slots: share List<T?>, index: u32, value: T) -> T? {
+    if index >= slots.len() { return Some(value); }
+    match slots[index] {
+        Some(_) => { return Some(value); }
+        None => {}
+    }
+    slots[index] = Some(value);
+    None
+}
+
+test fn slots_preserve_owners_on_refusal_and_partial_cleanup() {
+    var slots: List<string?> = [];
+    assert(grow_slots(slots.share(), 3));
+    assert(equal((put_slot(slots.share(), 1, "a".concat("b")) ?? "").borrow(), ""));
+    assert(equal((put_slot(slots.share(), 1, "c".concat("d")) ?? "").borrow(), "cd"));
+    assert(equal((put_slot(slots.share(), 3, "e".concat("f")) ?? "").borrow(), "ef"));
+    assert(!grow_slots(slots.share(), 4294967295u32));
+    assert(slots.len() == 3);
+    assert(equal((take_slot(slots.share(), 1) ?? "").borrow(), "ab"));
+    assert(equal((take_slot(slots.share(), 1) ?? "").borrow(), ""));
+    put_slot(slots.share(), 2, "g".concat("h"));
+}
