@@ -23,6 +23,12 @@ pub type PriorityQueue<T> where T: Ranked { items: List<T> } extend {
         sift_up(self.items.share(), last);
     }
 
+    pub fn try_push(share self, value: T) -> T? {
+        if !self.items.try_reserve(1) { return Some(value); }
+        self.push(value);
+        None
+    }
+
     pub fn pop(share self) -> T? {
         if self.items.len() == 0 { return None; }
         let last := self.items.len() - 1;
@@ -114,7 +120,7 @@ test fn test_heap_orders_plain_values() {
 test fn test_heap_moves_owned_elements() {
     var heap: PriorityQueue<Named> = priority_queue();
     let first := "second".concat("");
-    heap.push(Named { label: first, value: 2 });
+    assert(heap.try_push(Named { label: first, value: 2 }).is_none());
     heap.push(Named { label: "first", value: 1 });
     heap.push(Named { label: "third", value: 3 });
     let top := match heap.pop() { Some(item) => item.label.len(), None => 0 };

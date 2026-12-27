@@ -71,17 +71,18 @@ Use both `use portable;` for method activation and selective imports for
 type names, as in [the cross-engine probe](../../../benchmarks/portable-collections/src/main.mb).
 Run `mb run --project benchmarks/portable-collections/project.toml` for 42.
 
-* `ring_queue<T>` creates a fixed-size FIFO. Construction initializes each
+* `ring_queue<T>` creates a bounded FIFO. Construction initializes each
   option. Enqueue and dequeue are constant time. Full queues return the
-  input. A two-slot test cycles 20,000 times with owned strings. The
+  input. Explicit try_reserve grows the logical limit and rotates the old
+  range only after successful allocation. Growth takes linear time. A two-slot test cycles 20,000 times with owned strings. The
   [existing Queue](../collections.md) retains its dense memory budget.
 * `hash_map<V>` and `hash_set` take a nonzero bucket count. Keys are u32.
   Fixed bucket count means linear worst case and no automatic rehash.
   Duplicate keys and failed reservation both refuse insertion. Map
-  refusal returns the input. Tests force collisions in a single bucket.
+  refusal returns the input. Use read and update for scoped access without removal. Tests force collisions in a single bucket.
 * `priority_queue<T>` is a binary min-heap using `Ranked.rank` from the
   [scheduler pattern](../../../examples/apps/generic-scheduler/src/heap.mb).
-  Push and pop take logarithmic comparisons. Equal ranks have no FIFO guarantee.
+  try_push returns the owner on reservation failure. Push and pop take logarithmic comparisons. Equal ranks have no FIFO guarantee.
 
 ## 3. Checked pair access
 
@@ -91,6 +92,14 @@ moves to a separate local. The other stays in the list. The function
 restores both positions on normal return without growing the list.
 The [account test](src/algorithms.mb) covers either argument at the tail.
 Ordinary unchecked dynamic loans still conflict under BE005.
+
+## 4. Generic records and interfaces
+
+HashMap.take consumes a complete Entry using a [generic record pattern](src/hash.mb).
+The type checker recovers its actual arguments from the owner. A different
+declaration with the same fields fails. PriorityQueue dispatches through
+the caller's Ranked implementation. Interface signatures still follow
+the [existing restrictions](../../../docs/language/known-limits.md).
 
 ## 5. Traversal and reuse
 

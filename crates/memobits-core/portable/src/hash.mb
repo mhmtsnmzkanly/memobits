@@ -1,5 +1,6 @@
 // Fixed bucket count with separate chaining. Identity is the full unsigned key.
 type Entry<V> { key: u32, value: V }
+
 pub type HashMap<V> { bins: List<List<Entry<V>>>, count: u32 } extend {
     pub fn len(borrow self) -> u32 { self.count }
     fn bucket(borrow self, key: u32) -> u32 {
@@ -13,6 +14,16 @@ pub type HashMap<V> { bins: List<List<Entry<V>>>, count: u32 } extend {
         None
     }
     pub fn contains(borrow self, key: u32) -> bool { !self.position(key).is_none() }
+    pub fn read<R>(borrow self, key: u32, reader: borrow fn(borrow V) -> R) -> R? {
+        let i := try self.position(key) else { return None; };
+        let b := self.bucket(key);
+        Some(reader(self.bins[b][i].value.borrow()))
+    }
+    pub fn update<R>(share self, key: u32, writer: borrow fn(share V) -> R) -> R? {
+        let i := try self.position(key) else { return None; };
+        let b := self.bucket(key);
+        Some(writer(self.bins[b][i].value.share()))
+    }
     pub fn try_insert(share self, key: u32, value: V) -> V? {
         if self.contains(key) { return Some(value); }
         let b := self.bucket(key);
@@ -53,13 +64,21 @@ pub fn hash_set(size: u32) -> HashSet? {
     Some(HashSet { map })
 }
 
+fn extend_label(value: share string) -> u32 {
+    value.push_str("!");
+    value.len()
+}
+
 test fn colliding_keys_keep_distinct_owners() {
     let created: HashMap<string>? = hash_map(1);
     var m := try created else { assert(false); return; };
     assert(m.try_insert(0, "a".concat("b")).is_none());
     assert(m.try_insert(4294967295u32, "xyz").is_none());
     assert((m.try_insert(0, "other") ?? "").len() == 5);
-    assert((m.take(0) ?? "").len() == 2);
+    assert((m.read(0, fn(v: borrow string) => v.len()) ?? 0) == 2);
+    assert((m.update(0, extend_label) ?? 0) == 3);
+    assert(m.update(1, extend_label).is_none());
+    assert((m.take(0) ?? "").len() == 3);
     assert(m.take(0).is_none());
     assert(m.len() == 1);
     assert((m.take(4294967295u32) ?? "").len() == 3);

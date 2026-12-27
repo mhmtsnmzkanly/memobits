@@ -1,16 +1,51 @@
 use portable;
-use portable::{Agenda, HashMap, RingQueue};
+use portable::{Agenda, HashMap, RingQueue, PriorityQueue, Ranked};
+
 fn main() -> i32 ! Error {
+    exercise();
     let refused: RingQueue<string>? = portable::ring_queue(20000);
     assert(refused.is_none());
     let created: HashMap<i32>? = portable::hash_map(4);
     var m := try created else { return Err(Error { code: 1 }); };
     let r: RingQueue<i32>? = portable::ring_queue(2);
     var q := try r else { return Err(Error { code: 2 }); };
-    m.try_insert(1, 42);
-    q.try_enqueue(m.take(1) ?? 0);
+    assert(m.try_insert(1, 41).is_none());
+    assert((m.update(1, increment) ?? 0) == 42);
+    assert((m.read(1, fn(n: borrow i32) => n.copy()) ?? 0) == 42);
+    assert(q.try_enqueue(0).is_none());
+    assert(q.try_enqueue(m.take(1) ?? 0).is_none());
+    assert((q.dequeue() ?? 1) == 0);
+    assert(q.try_enqueue(7).is_none());
+    assert(!q.try_reserve(20000));
+    assert(q.try_reserve(3));
     var tasks: Agenda<i32> = portable::agenda(2);
     tasks.schedule(1, 10, q.dequeue() ?? 0);
     assert(tasks.poll(9).is_none());
     Ok(tasks.poll(10) ?? 0)
+}
+
+type Job { label: string, priority: i64 }
+extend Job of Ranked { fn rank(borrow self) -> i64 { self.priority } }
+
+fn exchange_labels(a: share Job, b: share Job) {
+    swap(a.label, b.label);
+}
+
+fn exercise() {
+    var jobs: List<Job> = [
+        Job { label: "a".concat("b"), priority: 2 },
+        Job { label: "😀", priority: 1 },
+    ];
+    assert(portable::update_pair(jobs.share(), 0, 1, exchange_labels));
+    var ready: PriorityQueue<Job> = portable::priority_queue();
+    loop if jobs.len() > 0 { assert(ready.try_push(jobs.remove(0)).is_none()); }
+    let first := try ready.pop() else { assert(false); return; };
+    assert(first.label.starts_with("ab"));
+    let second := try ready.pop() else { assert(false); return; };
+    assert((portable::utf16_to_byte(second.label.borrow(), 2) ?? 0) == 4);
+}
+
+fn increment(value: share i32) -> i32 {
+    value += 1;
+    value.copy()
 }

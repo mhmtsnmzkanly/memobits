@@ -4,6 +4,33 @@ pub type RingQueue<T> { slots: List<T?>, head: u32, count: u32 } extend {
     pub fn len(borrow self) -> u32 { self.count }
     pub fn capacity(borrow self) -> u32 { self.slots.len() }
 
+    // Explicit growth only. Rotate the old range after successful reservation.
+    fn reverse_range(share self, start: u32, end: u32) {
+        var lo := start;
+        var hi := end;
+        loop if lo < hi {
+            hi -= 1;
+            if lo < hi { swap(self.slots[lo], self.slots[hi]); }
+            lo += 1;
+        }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        if additional > 4294967295u32 - self.count { return false; }
+        let required := self.count + additional;
+        let old := self.capacity();
+        if required <= old { return true; }
+        if !grow_slots(self.slots.share(), required) { return false; }
+        let pivot := self.head;
+        if pivot > 0 {
+            self.reverse_range(0, pivot);
+            self.reverse_range(pivot, old);
+            self.reverse_range(0, old);
+            self.head = 0;
+        }
+        true
+    }
+
     pub fn try_enqueue(share self, value: T) -> T? {
         if self.count == self.slots.len() { return Some(value); }
         let tail := self.slots.len() - self.head;
@@ -36,8 +63,29 @@ test fn bounded_fifo_wrap_and_refusal() {
     loop i in 0..20000u32 {
         assert(q.try_enqueue("a".concat("b")).is_none());
         assert((q.try_enqueue("r".concat("ef")) ?? "").len() == 3);
-        assert((q.dequeue() ?? "").len() == 2);
+        let front := q.dequeue() ?? "";
+        if i == 0 { assert(front.starts_with("xx")); } else { assert(front.starts_with("ab")); }
     }
     assert(q.len() == 1);
     assert(q.capacity() == 2);
+}
+
+test fn wrapped_growth_is_atomic_and_keeps_order() {
+    let created: RingQueue<string>? = ring_queue(3);
+    var q := try created else { assert(false); return; };
+    assert(q.try_enqueue("a").is_none());
+    assert(q.try_enqueue("b".concat("b")).is_none());
+    assert(q.try_enqueue("c").is_none());
+    assert((q.dequeue() ?? "").starts_with("a"));
+    assert(q.try_enqueue("d").is_none());
+    assert(!q.try_reserve(4294967295u32));
+    assert(q.capacity() == 3);
+    assert(q.try_reserve(2));
+    assert(q.capacity() == 5);
+    assert(q.try_enqueue("e").is_none());
+    assert((q.dequeue() ?? "").starts_with("bb"));
+    assert((q.dequeue() ?? "").starts_with("c"));
+    assert((q.dequeue() ?? "").starts_with("d"));
+    assert((q.dequeue() ?? "").starts_with("e"));
+    assert(q.dequeue().is_none());
 }

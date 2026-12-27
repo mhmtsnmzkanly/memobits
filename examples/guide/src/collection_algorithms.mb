@@ -27,3 +27,8 @@ test fn stable_sort_preserves_order_for_equal_values() {
     assert(samples[1].order == 0);
     assert(samples[2].order == 2);
 }
+
+// For checked pair mutation, FIFO growth, ranked jobs and deferred work, see
+// benchmarks/portable-collections. Its manifest imports the portable source
+// package. Run mb run --project benchmarks/portable-collections/project.toml.
+// The application supplies the clock and checks one fixed heap page.

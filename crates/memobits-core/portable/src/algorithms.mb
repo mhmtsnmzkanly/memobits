@@ -227,7 +227,12 @@ test fn partition_and_filter_map_preserve_order() {
 }
 
 // Move one owner to a local so the callback receives provably disjoint loans.
-pub fn update_pair<T>(items: share List<T>, a: u32, b: u32, action: borrow fn(share T, share T)) -> bool {
+pub fn update_pair<T>(
+    items: share List<T>,
+    a: u32,
+    b: u32,
+    action: borrow fn(share T, share T),
+) -> bool {
     if a == b || a >= items.len() || b >= items.len() { return false; }
     let last := items.len() - 1;
     swap(items[a], items[last]);
@@ -240,6 +245,7 @@ pub fn update_pair<T>(items: share List<T>, a: u32, b: u32, action: borrow fn(sh
 }
 
 type Account { balance: i32, name: string }
+
 fn transfer(a: share Account, b: share Account) {
     a.balance -= 1;
     b.balance += 1;
@@ -329,7 +335,9 @@ pub fn try_append<T>(dst: share List<T>, src: share List<T>, limit: u32) -> bool
 }
 
 pub fn try_fold<T, A, E>(
-    items: borrow List<T>, initial: A, step: borrow fn(A, borrow T) -> A ! E,
+    items: borrow List<T>,
+    initial: A,
+    step: borrow fn(A, borrow T) -> A ! E,
 ) -> A ! E {
     var value := initial;
     loop i in 0..items.len() {
@@ -360,6 +368,7 @@ test fn bounded_append_and_short_circuit_fold() {
     let values: List<u32> = [1, 2, 3];
     assert(match try_fold(values.borrow(), 0u32, limited_sum) { Ok(n) => n == 6, Err(_) => false });
     assert(match try_fold(values.borrow(), 4294967294u32, limited_sum) {
-        Err(e) => e.code == 7, Ok(_) => false
+        Err(e) => e.code == 7,
+        Ok(_) => false,
     });
 }

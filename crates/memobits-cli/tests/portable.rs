@@ -150,7 +150,7 @@ fn portable_package_tests_run_in_cli() {
         "{output:?}"
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains("23 passed; 0 failed"),
+        String::from_utf8_lossy(&output.stdout).contains("24 passed; 0 failed"),
         "{output:?}"
     );
 }

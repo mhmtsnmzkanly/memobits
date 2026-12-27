@@ -1,5 +1,6 @@
 // The host supplies monotonic time. Only the caller runs a ready task.
 type Pending<T> { id: u32, deadline: u64, work: T }
+
 pub type Agenda<T> { pending: List<Pending<T>>, limit: u32 } extend {
     pub fn len(borrow self) -> u32 { self.pending.len() }
 

@@ -233,3 +233,11 @@ Scoped access holds a loan on the map for the call. A read callback may
 query the map through a shared loan. An update holds exclusive access and
 prevents reaccess. Changes through the value share are not automatically
 rolled back on failure.
+
+## Optional portable structures
+
+The [portable source package](portable/README.md) adds a bounded ring FIFO,
+a priority heap, u32 hash buckets, checked pair access and a task agenda.
+The [fixed-heap probe](../../benchmarks/portable-collections/README.md)
+uses them through a source dependency. Existing embedded types retain their
+layouts, ordering and growth policies.
