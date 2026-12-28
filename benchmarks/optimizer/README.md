@@ -1,6 +1,7 @@
 # Automatic optimizer measurements
 
-See [incremental verification measurements](verification.md),
+See [dependency-based verification](dependencies.md),
+[incremental verification measurements](verification.md),
 [profile-guided builds and function cache measurements](pgo.md)
 and the [release cost model comparison](release.md).
 The following historical measurements predate cost scoring. The current

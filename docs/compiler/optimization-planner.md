@@ -68,8 +68,11 @@ skipping move, loan and dominance checks. Every function changed relative
 to that input is checked again after each pass, including a function
 modified by an earlier pass. Failed candidates cannot supply proofs.
 Final Wasm emission independently checks structure and ownership.
-Disk plan hits never supply validation evidence. See the
-[release comparison](../../benchmarks/optimizer/verification.md).
+Disk plan hits never supply validation evidence. The dependency graph is
+computed in memory on a global change. It can spare independent functions
+after heap or indirect call changes. The planner still rejects rewrites
+that alter declarations. See the [original comparison](../../benchmarks/optimizer/verification.md)
+and [dependency measurements](../../benchmarks/optimizer/dependencies.md).
 
 ### Rules
 

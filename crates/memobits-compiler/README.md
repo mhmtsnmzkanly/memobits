@@ -90,6 +90,8 @@ emission. Inspect `session.reuse` after releasing the borrow.
   `reuse.ownership_functions` counts skipped move and loan checks separately.
   Ownership can still match after a global heap or indirect target change.
   A failed revision supplies no reusable snapshot to its successor.
+  The [dependency measurements](../../benchmarks/optimizer/dependencies.md)
+  distinguish edits to bodies, helper signatures and nominal fields.
 - One emission can be retained for the same revision, export kind and
   mappings, backend options and Component mode. The session owns the
   program and emitted bytes. Callers cannot change them in place.
@@ -129,7 +131,10 @@ The session tries three paths when the resolved revision changes.
    addresses. The current declaration supplies the canonical path.
 
 `reuse.checked_bodies` counts reused functions. All paths validate the
-assembled program. Unsupported edits and failed attempts fall back to the
+assembled program. Validation can skip independent functions even if
+the preceding lowering step had to rebuild the whole program. Changing a
+called signature, a referenced nominal definition or a propagated heap
+fact can invalidate an unchanged caller. Unsupported edits and failed attempts fall back to the
 regular checks and error recovery. Calls, closures, generic instantiations,
 aggregates and external data require the ordinary checker when edited.
 The cache retains syntax and IR for eligible bodies in memory. Source edits
