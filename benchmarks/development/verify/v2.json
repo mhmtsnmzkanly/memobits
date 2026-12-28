@@ -1,0 +1,10 @@
+{
+  "format_version": 2,
+  "module": {
+    "package": {"name": "args", "version": "0.1.0"},
+    "path": "args.wasm",
+    "sha256": "c2916790f0f6c7ddc3cfbea168c60dfd08bab74930975bc6f3a3b615663888fe"
+  },
+  "dependencies": [],
+  "dependency_memory": {}
+}

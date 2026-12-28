@@ -1,0 +1,81 @@
+# Local installation and compatibility checks
+
+Use Git, Python 3.11+ with SQLite, stable Rust and a checkout with Cargo.lock.
+Allow loopback and use a temporary directory outside the checkout. Start at
+the repository root with at least 40 GiB free and run builds sequentially.
+These commands use Bash. On Windows use the matching native Python and
+toolchain. The runner recognizes .exe automatically.
+
+```sh
+verify=benchmarks/development/verify/run.py
+cargo build --locked -p memobits-cli --bin mb -p memobits-runner --bin mb-runtime --example web_descriptor
+python3 -B "$verify" --bin target/debug --mode default --compat
+cargo build --locked --target-dir target/light -p memobits-cli -p memobits-runner --no-default-features
+python3 -B "$verify" --bin target/light/debug --mode light --compat
+```
+
+Point `--bin` at a matching pair of existing binaries to skip building.
+For the [Chromium checks](../../../crates/memobits-runner/platform/README.md)
+make Node's Playwright package resolvable from the platform directory and
+install its matching Chromium Headless Shell. Use the default build above.
+
+```sh
+python3 -B "$verify" --bin target/debug --mode default --browser --compat
+```
+
+Each call copies mb and mb-runtime into an empty installation and runs them
+from a fresh working directory. It checks the [numeric example](../../../examples/topics/numeric)
+and [guide](../../../examples/guide/README.md) from source and standalone Core,
+compares the test summary with the guide, and builds a Component with WIT.
+Both executables must run the Component on default builds and refuse it with
+the missing Wasmtime diagnostic on light builds. Core runs explicitly use
+Wasmi and, on default builds, Wasmtime. Failures end the run immediately.
+
+The inventory guest uses a loopback origin and fresh SQLite database per
+native case. It must return 42 and write the two counts at key 7. Removing
+the network grant must yield -1 with no stock request or stored value.
+With `--browser`, the Web builder supplies one Wasm file for native, Chromium
+page and Worker execution. The [existing browser driver](../../../crates/memobits-runner/platform/verify.cjs)
+checks the byte digest, results, closure and resource counts. This subset
+complements the [CLI smoke](../../../.github/scripts/cli-smoke.sh) and full
+platform suite.
+
+## Reading the report
+
+Save stdout as one JSON object per invocation. On failure the command exits
+nonzero with diagnostics on stderr. Schema 1 records the checkout revision
+and dirty flag, executable SHA-256 hashes, OS, architecture, requested build
+mode, selected engines, guide count, completed checks, skipped options,
+inventory input and policy hashes, and browser version when requested.
+The revision identifies the checkout. Rebuild for provenance of the binaries.
+Keep reports and raw timings outside the checkout. Record each platform
+independently, including any unrun systems.
+
+## Compatibility rehearsal
+
+`--compat` adds a minimal hand-encoded Core module exporting main that
+returns 42 with a frozen v2 header and matching locator. The rejected
+fixture changes only the version byte to 1. Keep these fixtures independent
+of the compiler writer. The runner copies the [codec project](../../../examples/apps/binary-package/README.md)
+into four fresh directories for internal source, isolated source, bundled
+binary and external binary dependencies. It rejects a v1 lock, refreshes
+and checks the lock, verifies the chosen linkage, and checks that a failed
+locked rebuild preserves all previous files.
+
+The rehearsal removes the copied sources, archives each output directory,
+then restores into a separate location. It rejects a mismatched locator and
+a substituted external dependency before restoring a clean copy and running
+it on each enabled Core engine. It also archives and verifies the guide
+Component with JSON and WIT. Archives are temporary. For an actual upgrade
+keep the prior installation, sources and complete artifact sets separately,
+following the [upgrade procedure](../../../docs/compatibility.md#upgrade-procedure).
+The rehearsal uses the selected binaries throughout. Cross-release execution
+requires a separately identified prior toolchain.
+
+Run the repository tests as separate gates for package and entry metadata,
+provider negotiation, bundles, standalone limits and Component host WIT.
+
+```sh
+cargo test --locked -p memobits-package-abi -p memobits-entry-abi -p memobits-host -p memobits-runtime -p memobits-runner --lib --test standalone --no-fail-fast
+cargo test --locked -p memobits-cli --test wit_hosts
+```

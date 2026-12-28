@@ -1,0 +1,146 @@
+"""Exercise installed tools in a fresh temporary directory and print one JSON report."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+
+from compatibility import rehearse
+from support import ROOT, OK, digest, require, run
+
+NATIVE = ROOT / "crates/memobits-runner/platform"
+WEB = NATIVE.parent / "web/platform"
+APP = NATIVE / "inventory"
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def smoke(work, mb, runtime, report):
+    for name in ["topics/numeric", "guide"]:
+        project = work / Path(name).name
+        shutil.copytree(ROOT / "examples" / name, project, ignore=shutil.ignore_patterns("target"))
+        manifest = project / "project.toml"
+        artifact = project.with_suffix(".wasm")
+        run(mb, "run", "--project", manifest, cwd=work, expected=OK)
+        run(mb, "build", "--core", "--project", manifest, "--output", artifact, cwd=work)
+        require(artifact.with_suffix(".json").is_file() and not artifact.with_suffix(".wit").exists(),
+                f"invalid Core companion set for {name}")
+        for engine in report["engines"]:
+            run(runtime, "run", artifact, "--engine", engine, cwd=work, expected=OK)
+        report["checks"].append(name)
+    summary = run(mb, "test", "--project", manifest, cwd=work).splitlines()[-1]
+    count = re.fullmatch(r"test result: ok\. (\d+) passed; 0 failed; 0 filtered out", summary)
+    require(count and int(count[1]) and summary in (project / "README.md").read_text(encoding="utf-8"),
+            f"guide summary does not match README: {summary}")
+    report["guide_tests"] = int(count[1])
+    component = work / "component.wasm"
+    run(mb, "build", "--project", manifest, "--output", component, cwd=work)
+    require(component.with_suffix(".json").is_file() and
+            "export main:" in component.with_suffix(".wit").read_text(), "missing Component companions")
+    light = report["mode"] == "light"
+    for tool in [mb, runtime]:
+        run(tool, "run", component, cwd=work, expected=OK,
+            rejection="built without the wasmtime feature" if light else None)
+    report["checks"].append("component-refused" if light else "component")
+
+
+def inventory(work, mb, runtime, options, report):
+    site = work / "site"
+    env = dict(os.environ, MEMOBITS_MB=str(mb))
+    if options.browser:
+        descriptor = options.bin / "examples" / ("web_descriptor" + EXE)
+        report["tools"]["web_descriptor"] = digest(descriptor)
+        env["MEMOBITS_DESCRIPTOR"] = str(descriptor)
+        run(sys.executable, WEB / "build.py", APP, site, cwd=work, env=env)
+        (site / "blank.html").write_text("<!doctype html><body></body>")
+        version = """(async()=>{const b=await require('playwright').chromium.launch();
+            console.log(b.version());await b.close()})().catch(e=>{console.error(e);process.exit(1)})"""
+        report["browser"] = "Chromium " + run("node", "-e", version, cwd=NATIVE)
+    else:
+        report["skipped"]["browser"] = "pass --browser for Chromium page and Worker"
+        shutil.copytree(APP / "public", site)
+        run(sys.executable, NATIVE / "build.py", APP, site / "app.wasm", cwd=work, env=env)
+    wasm = site / "app.wasm"
+    report["inventory_wasm"] = digest(wasm)
+    report["input"] = digest(site / "stock.txt")
+    report["policy"] = {"fixture": str((APP / "policy.json").relative_to(ROOT)),
+                        "sha256": digest(APP / "policy.json")}
+    requested = threading.Event()
+    serve = runpy.run_path(str(NATIVE / "verify.py"))["serve"]
+    with serve(site, requested) as base:
+        cfg = json.loads((APP / "policy.json").read_text())
+        cfg.update(origins=[base.rstrip("/")], endpoints={"1": base + "stock.txt"}, idleMs=3000)
+        for case, result in [("stock", 42), ("stock-denied", -1)]:
+            if result == -1:
+                cfg["grants"].remove("network")
+            cfg["stopOnResult"] = result
+            for engine in report["engines"]:
+                requested.clear()
+                db = work / f"{case}-{engine}.sqlite"
+                cfg["storage"]["path"] = str(db)
+                policy = work / "private.json"
+                policy.write_text(json.dumps(cfg))
+                run(runtime, "platform", wasm, "--policy", policy, "--engine", engine, cwd=work,
+                    expected=f"Result: i32({result})")
+                require(requested.is_set() == (result == 42), f"unexpected HTTP effect: {case}")
+                conn = sqlite3.connect(db)
+                try:
+                    row = conn.execute("SELECT value FROM mb_values WHERE key=7").fetchone()
+                    require(row == ((bytes([12, 0, 30, 0]),) if result == 42 else None),
+                            f"unexpected storage effect: {case}")
+                finally:
+                    conn.close()
+                report["checks"].append(f"{engine}/{case}/{result}")
+            if options.browser:
+                requested.clear()
+                run("node", NATIVE / "verify.cjs", case, base, report["inventory_wasm"], cwd=work)
+                require(requested.is_set() == (result == 42), f"unexpected browser HTTP effect: {case}")
+                report["checks"].append(f"page+worker/{case}/{result}")
+            require(digest(wasm) == report["inventory_wasm"], "inventory Wasm changed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, required=True)
+    parser.add_argument("--mode", choices=["default", "light"], required=True)
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--compat", action="store_true")
+    options = parser.parse_args()
+    options.bin = options.bin.resolve()
+    report = dict(schema=1, mode=options.mode, system=platform.system(), machine=platform.machine(),
+                  engines=["wasmi"] + (["wasmtime"] if options.mode == "default" else []),
+                  checks=[], tools={}, skipped={}, status="failed")
+    try:
+        report["source"] = run("git", "rev-parse", "HEAD", cwd=ROOT)
+        report["dirty"] = bool(run("git", "status", "--porcelain", cwd=ROOT))
+        with tempfile.TemporaryDirectory(prefix="mb-install-") as tmp:
+            work = Path(tmp).resolve()
+            require(ROOT not in work.parents, "set TMPDIR outside the checkout")
+            install = work / "bin"
+            install.mkdir()
+            for name in ["mb", "mb-runtime"]:
+                path = Path(shutil.copy2(options.bin / (name + EXE), install))
+                report["tools"][name] = digest(path)
+            mb, runtime = (install / (name + EXE) for name in ["mb", "mb-runtime"])
+            smoke(work, mb, runtime, report)
+            inventory(work, mb, runtime, options, report)
+            if options.compat:
+                rehearse(work, mb, runtime, report)
+            else:
+                report["skipped"]["compatibility"] = "pass --compat for package rollback"
+        report["status"] = "passed"
+    except Exception as error:
+        print(error, file=sys.stderr)
+        report["error"] = type(error).__name__
+    print(json.dumps(report, sort_keys=True))
+    return int(report["status"] != "passed")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
