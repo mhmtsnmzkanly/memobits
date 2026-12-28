@@ -22,14 +22,20 @@ RUNTIME = MB.with_name("mb-runtime" + MB.suffix)
 class Handler(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
 
+    def do_GET(self):
+        if self.path == "/stock.txt":
+            self.server.stock_requested.set()
+        super().do_GET()
+
     def log_message(self, *args):
         pass
 
 
 @contextmanager
-def serve(root):
+def serve(root, stock_requested=None):
     handler = partial(Handler, directory=str(root))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        server.stock_requested = stock_requested or threading.Event()
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -92,7 +98,8 @@ def verify(root):
     (site / "blank.html").write_text("<!doctype html><body></body>")
     wasm = site / "app.wasm"
     digest = hashlib.sha256(wasm.read_bytes()).hexdigest()
-    with serve(site) as base:
+    requested = threading.Event()
+    with serve(site, requested) as base:
         cfg = json.loads((site / "policy.json").read_text())
         cfg.update(origins=[base.rstrip("/")], endpoints={"1":base + "stock.txt"}, stopOnResult=42, idleMs=3000)
         cfg["storage"]["path"] = str(root / "inventory.sqlite")
@@ -103,6 +110,19 @@ def verify(root):
                 assert db.execute("SELECT value FROM mb_values WHERE key=7").fetchone()[0] == bytes([12,0,30,0])
             db.close()
         run("node", HERE / "verify.cjs", "stock", base, digest)
+        assert requested.is_set()
+        requested.clear()
+        # A denied request must not reach the endpoint, even with the timer granted.
+        cfg.update(grants=["timer", "storage"], stopOnResult=-1)
+        cfg["storage"]["path"] = str(root / "denied.sqlite")
+        for tool, engine in [(MB, "wasmi"), (RUNTIME, "wasmtime")]:
+            guest(tool, wasm, policy(root / "inventory-denied.json", cfg), engine, -1)
+        run("node", HERE / "verify.cjs", "stock-denied", base, digest)
+        assert not requested.is_set()
+        with sqlite3.connect(cfg["storage"]["path"]) as db:
+            assert db.execute("SELECT COUNT(*) FROM mb_values WHERE key=7").fetchone() == (0,)
+        db.close()
+        assert hashlib.sha256(wasm.read_bytes()).hexdigest() == digest
 
     run("node", HERE / "csv-check.cjs", root / "csv" / "app.wasm")
     # Small records, invalid fields and records spanning the maximum pull.
@@ -125,7 +145,7 @@ def verify(root):
     run(sys.executable, WEB / "build.py", HERE / "fixtures/wire-word", root / "wire-word")
     payload = bytes([0, 255, 128, 65, 53])
     verify_stream(root / "wire-word", [
-        (payload, 42), (payload[:-1], -2), (payload + b"x", -2), (b"x" + payload[1:], -2),
+        (b"", -2), (payload, 42), (payload[:-1], -2), (payload + b"x", -2), (b"x" + payload[1:], -2),
     ])
 
     cfg = json.loads((HERE / "ledger/policy.json").read_text())
@@ -194,6 +214,8 @@ def verify(root):
         config = json.loads(dashboard.read_text())
         config.update(origins=["http://" + address], endpoints={"1":"http://" + address + "/stock"})
         policy(dashboard, config)
+        (root / "dashboard/blank.html").write_text("<!doctype html><body></body>")
+        run("node", HERE / "verify.cjs", "dashboard-denied", base)
         server_policy = policy(root / "backend-policy.json", server_cfg)
         for engine, count in [("wasmi","42"),("wasmtime","57")]:
             if engine == "wasmtime":

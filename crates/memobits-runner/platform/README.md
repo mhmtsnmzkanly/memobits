@@ -138,3 +138,34 @@ Rebuild the descriptor whenever the module changes.
 - The ordinary `run` command retains its original grants. This event
   contract is for standalone Core modules. It adds no Core dependency,
   Component adapter, direct DOM import or general-purpose JavaScript execution.
+
+## Lifecycle evidence matrix
+
+Run each command separately at the repository root. The last row uses
+the default-feature binaries and Chromium setup from **Run the examples**.
+The rows describe assertions to verify, not recorded execution results.
+
+| Command | Evidence to retain |
+| --- | --- |
+| `cargo test --locked -p memobits-runner --lib platform::` | Broker denial kind 3, status 1 and request ID, timer rotation, network cancellation, HTTP timeout, stream EOF and pressure, file locks, child reaping and SQL rollback |
+| `cargo test --locked -p memobits-runner --test platform` | Wasmi and Wasmtime executable checks for grant denial, turn and fuel limits, queue overflow, idle deadline, unfinished batch and final shutdown |
+| `cargo test --locked -p memobits-runner --no-default-features --test platform` | Interpreter-only executable with the same assertions |
+| `cargo test --locked -p memobits-runner --test standalone` | Standalone host and locator checks |
+| `cargo test --locked -p memobits-cli --test host_selection --test wit_hosts --test http_host --test custom_host` | Explicit host grants, imports and signature checks |
+| `python3 crates/memobits-runner/platform/verify.py` | Native engine results, Core SHA-256, Chromium version, page and Worker turn results, dashboard denial and session cleanup |
+
+The [native HTTP tests](../src/platform/net.rs) hold a real request open
+through cancellation and shutdown. A disconnected channel proves there
+is no remaining sender. A second case fills the channel before opening a
+stream and checks that closing it leaves only the preloaded event. These
+checks cover cancellation before delivery. They cannot retract a request
+already received by the server or a completion already in the queue.
+
+The [cross-host driver](verify.py) checks a denied inventory fetch against a
+loopback request marker and a separate empty native database. The
+[Chromium harness](verify.cjs) checks no stock request on denied refresh,
+unchanged dashboard text, zero queued events and zero broker handles after
+close. The counters do not measure browser heap, pending GPU work or physical
+devices. Empty input uses the packed-word guest on all four hosts. An empty
+CSV returns zero, also the startup result, so [controlled replay](csv-check.cjs)
+checks it without a native stop condition.

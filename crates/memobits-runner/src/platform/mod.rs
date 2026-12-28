@@ -616,6 +616,37 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn denied_commands_preserve_request_identity_without_payload_or_followup() {
+        let mut broker = Broker::new(&json!({"grants":[]})).unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        for (op, args) in [
+            (300, [1, 10, 0, 0, 0, 0]),
+            (100, [2, 0, 1, 3000, 1, 0]),
+            (110, [4, 7, 1, 0, 0, 0]),
+            (120, [5, 1, 3000, 0, 0, 0]),
+            (121, [6, 5, 65536, 0, 0, 0]),
+        ] {
+            broker.command(
+                Command {
+                    op,
+                    args,
+                    data: vec![],
+                    binary: false,
+                },
+                &tx,
+            );
+            let event = rx.try_recv().unwrap();
+            assert_eq!((event.kind, event.id, event.status), (3, args[0], 1));
+            assert_eq!((event.x, event.y), (0, 0));
+            assert!(event.data.is_empty() && !event.binary);
+            assert!(!broker.overflow);
+        }
+        assert!(broker.timers.next().is_none());
+        drop(tx);
+        assert_eq!(rx.try_recv().unwrap_err(), mpsc::TryRecvError::Disconnected);
+    }
+
+    #[test]
     fn ready_sources_rotate_fairly() {
         let mut next = 0;
         for expected in [0, 1, 2, 0, 1, 2] {

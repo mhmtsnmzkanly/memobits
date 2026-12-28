@@ -14,16 +14,22 @@ const [mode, base, expected, count] = process.argv.slice(2);
             return u.protocol === "http:" && u.hostname === "127.0.0.1"
                 ? route.continue() : route.abort();
         });
-        if (mode === "stock" || mode === "stream" || mode === "csv") {
+        const requests = [];
+        page.on("request", request => {
+            if (["/stock", "/stock.txt"].includes(new URL(request.url()).pathname))
+                requests.push(request.url());
+        });
+        if (mode === "stock" || mode === "stock-denied" || mode === "stream" || mode === "csv") {
             await page.goto(base + "blank.html");
             for (const worker of [false, true]) {
-                const result = await page.evaluate(async worker => {
+                const result = await page.evaluate(async ({worker, denied}) => {
                     const { start } = await import("./session.mjs");
                     const bytes = await (await fetch("./app.wasm")).arrayBuffer();
                     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
                         v => v.toString(16).padStart(2, "0")).join("");
                     const descriptor = await (await fetch("./app.web.json")).json();
                     const policy = await (await fetch("./policy.json")).json();
+                    if (denied) policy.grants = policy.grants.filter(g => g !== "network");
                     let resolve, reject;
                     const finished = new Promise((ok, fail) => {resolve = ok; reject = fail;});
                     const timer = setTimeout(() => reject(Error("guest timed out")), 10000);
@@ -36,15 +42,23 @@ const [mode, base, expected, count] = process.argv.slice(2);
                     });
                     try {
                         await finished;
-                        return {digest, results};
+                        app.close();
+                        return {digest, results, stats: app.stats()};
                     } finally {
                         clearTimeout(timer);
                         app.close();
                     }
-                }, worker);
+                }, {worker, denied: mode === "stock-denied"});
                 assert.equal(result.digest, expected);
+                assert.equal(result.stats.closed, true);
+                assert.equal(result.stats.handles, 0);
+                assert.equal(result.stats.queued, 0);
+                assert.equal(result.stats.turns, result.results.length);
                 if (mode === "stock") assert.deepEqual(result.results, [0, 0, 0, 0, 42]);
-                else assert.equal(result.results.at(-1), Number(count));
+                else if (mode === "stock-denied") {
+                    assert.deepEqual(result.results, [0, 0, -1]);
+                    assert.deepEqual(requests, []);
+                } else assert.equal(result.results.at(-1), Number(count));
                 console.log(worker ? "worker" : "page", result.digest, result.results);
             }
         } else if (mode === "devices") {
@@ -168,6 +182,39 @@ const [mode, base, expected, count] = process.argv.slice(2);
             await page.getByRole("button", {name:"Send"}).click();
             await page.getByText(text, {exact:true}).waitFor({timeout:5000});
             console.log("WebSocket round trip passed");
+        } else if (mode === "dashboard-denied") {
+            await page.goto(base + "blank.html");
+            for (const worker of [false, true]) {
+                await page.evaluate(async worker => {
+                    const { start } = await import("./session.mjs");
+                    const bytes = await (await fetch("./app.wasm")).arrayBuffer();
+                    const descriptor = await (await fetch("./app.web.json")).json();
+                    const policy = await (await fetch("./policy.json")).json();
+                    policy.grants = policy.grants.filter(g => g !== "network");
+                    window.dashboard = await start(bytes, descriptor, document.body, policy, {
+                        worker, onError(error) { window.dashboardError = error.message; }
+                    });
+                }, worker);
+                await page.waitForFunction(() => dashboard.stats().turns >= 2, null, {timeout:5000});
+                await page.getByRole("button", {name:"Refresh stock"}).click();
+                await page.getByText("Refresh failed", {exact:true}).waitFor({timeout:5000});
+                await page.getByText("No saved count", {exact:true}).waitFor({timeout:5000});
+                const state = await page.evaluate(() => {
+                    const button = document.querySelector("button");
+                    dashboard.close();
+                    dashboard.close();
+                    button.click();
+                    return {...dashboard.stats(), error: window.dashboardError, buttons: document.querySelectorAll("button").length};
+                });
+                assert.equal(state.error, undefined);
+                assert.equal(state.closed, true);
+                assert.equal(state.handles, 0);
+                assert.equal(state.buttons, 0);
+                assert.equal(state.queued, 0);
+                assert.equal(state.turns, 4);
+                assert.deepEqual(requests, []);
+                console.log(worker ? "worker" : "page", "dashboard denied", state);
+            }
         } else if (mode === "dashboard") {
             await page.goto(base);
             await page.getByRole("button", {name:"Refresh stock"}).click();

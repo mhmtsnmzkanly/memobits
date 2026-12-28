@@ -95,6 +95,28 @@ fn platform_enforces_grants_and_turn_limits_in_both_builds() {
             );
         }
         assert!(!run(allowed, &["--fuel", "1"]).status.success());
+        let deny = "i32.const 300 i32.const 7 i32.const 10 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 call $begin call $finish";
+        let shutdown = "i32.const 1404 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 call $begin call $finish";
+        let one = r#"{"grants":[],"limits":{"pages":257,"queue":1},"stopOnResult":42}"#;
+        for (batch, reason) in [
+            (format!("{deny} {deny}"), "platform event queue exceeded"),
+            (
+                format!("{shutdown} {deny}"),
+                "shutdown must be the final command",
+            ),
+        ] {
+            fs::write(&file, guest(&format!("{batch} i32.const 42"))).unwrap();
+            let failed = run(one, &[]);
+            assert!(!failed.status.success(), "{failed:?}");
+            assert!(
+                String::from_utf8_lossy(&failed.stderr).contains(reason),
+                "{failed:?}"
+            );
+        }
+        fs::write(&file, guest(&format!("{deny} {shutdown} i32.const 17"))).unwrap();
+        let stopped = run(one, &[]);
+        assert!(stopped.status.success(), "{stopped:?}");
+        assert_eq!(stopped.stdout, b"Result: i32(17)\n");
         fs::write(&file,guest("i32.const 1404 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 call $begin i32.const 50")).unwrap();
         let failed = run(allowed, &[]);
         assert!(

@@ -431,14 +431,35 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+    fn accept_bounded(listener: &TcpListener) -> std::net::TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(2))
+                }
+                Err(e) => panic!("request never reached listener: {e}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        socket
+    }
+
     fn server(body: &'static [u8]) -> (String, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let worker = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
+            let mut stream = accept_bounded(&listener);
             let mut buf = [0; 4096];
             let _ = stream.read(&mut buf).unwrap();
             write!(
@@ -487,14 +508,26 @@ mod tests {
         let opened = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(opened.status, 0);
         assert_eq!(opened.x, 1);
-        n.dispatch(121, [2, 1, 3, 0, 0, 0], Vec::new(), false, &tx)
-            .unwrap();
-        let first = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(first.data, b"abc");
-        n.dispatch(121, [2, 1, 3, 0, 0, 0], Vec::new(), false, &tx)
-            .unwrap();
-        let second = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(second.data, b"def");
+        assert_eq!((opened.kind, opened.id, opened.binary), (2, 1, false));
+        let mut payload = Vec::new();
+        for id in 2..=8 {
+            n.dispatch(121, [id, 1, 3, 0, 0, 0], Vec::new(), false, &tx)
+                .unwrap();
+            let pull = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(
+                (pull.kind, pull.id, pull.status, pull.binary),
+                (2, id, 0, true)
+            );
+            if pull.x == 1 {
+                assert!(pull.data.is_empty());
+                break;
+            }
+            assert_eq!(pull.x, 0);
+            assert!((1..=3).contains(&pull.data.len()));
+            payload.extend(pull.data);
+            assert!(id < 8, "missing EOF");
+        }
+        assert_eq!(payload, b"abcdef");
         assert!(n
             .dispatch(122, [1, 0, 0, 0, 0, 0], Vec::new(), false, &tx)
             .unwrap()
@@ -502,6 +535,27 @@ mod tests {
         assert!(n.streams.lock().unwrap().is_empty());
         worker.join().unwrap();
     }
+    #[test]
+    fn stalled_binary_http_request_has_one_empty_failure_completion() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let mut n = Network::new(&policy(&url)).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        n.dispatch(100, [17, 0, 1, 50, 1, 0], vec![], false, &tx)
+            .unwrap();
+        drop(tx);
+        let event = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            (event.kind, event.id, event.status, event.binary),
+            (2, 17, 3, true)
+        );
+        assert!(event.data.is_empty());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap_err(),
+            std::sync::mpsc::RecvTimeoutError::Disconnected
+        );
+    }
+
     #[test]
     fn cancel_and_drop_abort_slow_request() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -517,6 +571,80 @@ mod tests {
         drop(n);
         assert!(start.elapsed() < Duration::from_secs(1));
     }
+    #[test]
+    fn accepted_request_cancellation_and_shutdown_leave_no_sender_or_late_reply() {
+        use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+        for cancel in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let mut n = Network::new(&policy(&url)).unwrap();
+            let streams = n.streams.clone();
+            let (tx, rx) = sync_channel(1);
+            n.dispatch(100, [7, 0, 1, 30000, 1, 0], vec![], false, &tx)
+                .unwrap();
+            // Wait for a real request, but withhold the response until teardown.
+            let mut socket = accept_bounded(&listener);
+            let mut request = [0; 4];
+            socket.read_exact(&mut request).unwrap();
+            assert_eq!(&request, b"GET ");
+            if cancel {
+                let event = n
+                    .dispatch(1290, [8, 7, 0, 0, 0, 0], vec![], false, &tx)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!((event.kind, event.id, event.status), (2, 8, 0));
+                assert!(event.data.is_empty() && !event.binary);
+                assert!(n.tasks.is_empty());
+                assert_eq!(
+                    n.dispatch(1290, [9, 7, 0, 0, 0, 0], vec![], false, &tx)
+                        .unwrap_err(),
+                    2
+                );
+            }
+            drop(tx);
+            if cancel {
+                // No remaining producer, even with the network runtime still alive.
+                assert_eq!(
+                    rx.recv_timeout(Duration::from_secs(2)).unwrap_err(),
+                    RecvTimeoutError::Disconnected
+                );
+            }
+            drop(n);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate");
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)).unwrap_err(),
+                RecvTimeoutError::Disconnected
+            );
+            assert!(streams.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn closing_a_stream_while_delivery_is_backpressured_joins_the_sender() {
+        let (url, worker) = server(b"body");
+        let mut n = Network::new(&policy(&url)).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(Event::result(99, 0)).unwrap();
+        n.dispatch(120, [7, 1, 3000, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        worker.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !n.streams.lock().unwrap().contains_key(&7) {
+            assert!(Instant::now() < deadline, "stream not installed");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        n.dispatch(122, [7, 0, 0, 0, 0, 0], vec![], false, &tx)
+            .unwrap();
+        assert!(n.tasks.is_empty());
+        assert!(n.streams.lock().unwrap().is_empty());
+        drop(tx);
+        assert_eq!(rx.try_recv().unwrap().id, 99);
+        assert_eq!(
+            rx.try_recv().unwrap_err(),
+            std::sync::mpsc::TryRecvError::Disconnected
+        );
+    }
+
     #[test]
     fn local_tls_requires_explicit_root() {
         #[allow(deprecated)] // Explicit ring provider keeps test crypto consistent with reqwest.

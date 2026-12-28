@@ -1,0 +1,108 @@
+// Chromium lifecycle checks for the trusted record owner, built from benchmarks/record-session.
+const { chromium } = require("playwright");
+const { createServer } = require("node:http");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const assert = require("node:assert/strict");
+
+async function main() {
+    const [artifact, web = __dirname] = process.argv.slice(2);
+    const files = new Map([
+        ["/", ["text/html", "<!doctype html>"]],
+        ["/owner.wasm", ["application/wasm", readFileSync(artifact)]],
+        ...["worker-session.mjs", "state-worker.mjs", "list-session.mjs"].map(name =>
+            ["/" + name, ["text/javascript", readFileSync(join(web, name))]]),
+    ]);
+    const server = createServer((req, res) => {
+        const file = files.get(req.url);
+        if (!file) return res.writeHead(404).end();
+        res.writeHead(200, { "Content-Type": file[0] }).end(file[1]);
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    let browser;
+    try {
+        browser = await chromium.launch();
+        const page = await browser.newPage();
+        const errors = [];
+        page.on("pageerror", e => errors.push(e.message));
+        await page.goto("http://127.0.0.1:" + server.address().port);
+        const result = await page.evaluate(async () => {
+            const { openWorkerSession } = await import("/worker-session.mjs");
+            const bytes = new Uint8Array(await (await fetch("/owner.wasm")).arrayBuffer());
+            const check = (ok, message) => { if (!ok) throw Error(message); };
+            async function rejects(pending, pattern) {
+                try { await pending; } catch (e) {
+                    check(pattern.test(String(e)), String(e));
+                    return;
+                }
+                throw Error("expected rejection " + pattern);
+            }
+            let last, started = 0, terminated = 0, stall = false;
+            const active = new Set();
+            window.Worker = class extends Worker {
+                constructor(...args) {
+                    super(...args);
+                    started++;
+                    last = this;
+                    active.add(this);
+                }
+                postMessage(...args) {
+                    // Withhold the initial turn deterministically for the deadline case.
+                    if (!stall) super.postMessage(...args);
+                }
+                terminate() {
+                    check(active.delete(this), "terminated twice");
+                    terminated++;
+                    super.terminate();
+                }
+            };
+            const open = options => openWorkerSession(bytes, { dispose: "dispose", ...options });
+            const aborted = AbortSignal.abort();
+            await rejects(open({ signal: aborted }), /AbortError/);
+            check(!started, "pre-abort started a worker");
+            await rejects(open({ dispose: "missing" }), /dispose|dispos|missing|export/i);
+            check(!active.size, "failed initialization leaked a worker");
+            stall = true;
+            await rejects(open({ timeoutMs: 50 }), /TimeoutError/);
+            stall = false;
+            check(!active.size, "deadline leaked a worker");
+
+            const controller = new AbortController();
+            const old = await open({ signal: controller.signal });
+            const stale = last;
+            const pending = old.start("start", 3);
+            const busy = old.stats();
+            controller.abort();
+            await Promise.all([rejects(pending, /AbortError/), rejects(busy, /busy/)]);
+            await old.close();
+            check(!active.size, "abort leaked a worker");
+
+            const healthy = await open();
+            await healthy.start("start", 4);
+            const next = healthy.query("peek", 3);
+            // Deliver a synthetic late reply through the old listener after cancellation.
+            stale.dispatchEvent(new MessageEvent("message", { data: { ok: true, value: 99 } }));
+            check(await next === 3, "stale reply crossed owners");
+            await rejects(old.stats(), /closed/);
+            const stats = await healthy.stats();
+            check(stats.pages > 0, "missing guest memory stats");
+            await healthy.close();
+            await healthy.close();
+            await rejects(healthy.stats(), /closed/);
+
+            const trapped = await open();
+            await trapped.start("start", 1);
+            await rejects(trapped.query("peek", 1), /trap|unreachable|bounds|RuntimeError/i);
+            await rejects(trapped.stats(), /closed/);
+            await trapped.close();
+            check(active.size === 0 && started === terminated, "worker leak");
+            return { started, terminated, pages: stats.pages };
+        });
+        assert.deepEqual(errors, []);
+        console.log(result);
+    } finally {
+        await browser?.close();
+        server.close();
+    }
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

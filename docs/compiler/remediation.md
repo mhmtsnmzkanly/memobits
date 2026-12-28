@@ -311,3 +311,32 @@ python3 crates/memobits-runner/web/platform/builder_test.py
 **R5 local gate.** Workspace 2921 passed, light 1616 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R6 · Host lifecycle
+
+Baseline `48c6b8ec`. Use the [local matrix](tools/host-matrix.sh) on Linux
+with GNU timeout, Node, Playwright Chromium, Xvfb and Python. Set NODE_PATH
+to the installed node_modules directory. OUT must be a new absolute path
+under an existing directory. Run the native workspace tests separately.
+The matrix records each status, the individual logs and artifact hashes.
+
+```sh
+cargo build --locked -p memobits-cli --bin mb -p memobits-runner --bin mb-runtime --example web_descriptor
+bash docs/compiler/tools/host-matrix.sh "$PWD" "$PWD/target/debug" "$OUT"
+```
+
+All 50 commands succeeded with Chromium 161.0.8219.4. The
+[portable checks](../../crates/memobits-runner/platform/README.md)
+compare common Core files across Wasmi, Wasmtime, page and Worker.
+The Worker probe counted five starts and five termination calls across
+normal disposal, trap, timeout, abort and late delivery. Its guest had
+17 pages. This does not measure browser garbage collection.
+The Web-only large stream delivered 104857600 bytes with a 65536-byte
+maximum guest chunk. Native grants and stream limits are unchanged.
+Loopback tests cover cancellation, denied commands, backpressure, timeout
+and shutdown. Graphics, media, authentication and picker fixtures do
+not certify physical hardware. Real device checks remain manual.
+
+**R6 local gate.** Workspace 2925 passed, light 1620 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.
