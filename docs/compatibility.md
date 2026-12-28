@@ -74,6 +74,16 @@ checks with the interpreter-only build.
 
 ## Supported targets and installation
 
+[Complete CI tool bundles](../.github/CI.md#release-bundles) include an
+SDK tree. Keep it beside the matching executables when moving a bundle.
+The source installation below copies just the two native tools. To add Web
+support to a source installation, use the packaging command in the bundle
+guide and extract the verified archive. `mb doctor` reports optional
+components. Compare the two tools with `--version --json`. A missing
+revision means that no valid revision was supplied at build time.
+See the [Beta checklist](development/beta.md) for the proposed support scope.
+
+
 These are the native compiler and runner targets in the
 [release matrix](../.github/workflows/release-ci.yml). Each builds
 `mb` and `mb-runtime` in default and light configurations.

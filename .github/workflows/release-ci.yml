@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      browser:
+        description: Check the Linux default ZIP in Chromium
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -32,10 +37,14 @@ jobs:
             target: aarch64-apple-darwin
     env:
       CARGO_TERM_COLOR: always
+      MEMOBITS_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -55,6 +64,24 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then BIN=mb.exe; else BIN=mb; fi
           cp "target/release/$BIN" "target/ci-release/default/$BIN"
           cp "target/release/mb-runtime${BIN#mb}" "target/ci-release/default/"
+      - name: Package and test extracted default tools and Web SDK
+        run: >-
+          python .github/scripts/package-tools.py
+          --bin target/ci-release/default --profile default --output target/ci-release
+          --target ${{ matrix.target }} --revision ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux' && (github.event_name == 'push' || inputs.browser)
+        with:
+          node-version: '22'
+      - name: Verify the extracted default SDK and shared Core in Chromium
+        if: runner.os == 'Linux' && (github.event_name == 'push' || inputs.browser)
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --no-audit --no-fund --ignore-scripts playwright@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node "$NODE_PATH/playwright/cli.js" install --with-deps --only-shell chromium
+          bash .github/scripts/release-browser.sh target/ci-release/mb-${{ matrix.target }}-default.zip
       - name: Release CLI build (no default features)
         run: cargo build --locked --release -p memobits-cli -p memobits-runner --no-default-features
       - name: Release smoke tests (no default features)
@@ -67,6 +94,11 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then BIN=mb.exe; else BIN=mb; fi
           cp "target/release/$BIN" "target/ci-release/light/$BIN"
           cp "target/release/mb-runtime${BIN#mb}" "target/ci-release/light/"
+      - name: Package and test extracted light tools and Web SDK
+        run: >-
+          python .github/scripts/package-tools.py
+          --bin target/ci-release/light --profile light --output target/ci-release
+          --target ${{ matrix.target }} --revision ${{ github.sha }}
       - uses: actions/upload-artifact@v4
         with:
           name: mb-${{ matrix.target }}

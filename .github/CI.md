@@ -8,7 +8,57 @@ are used consistently. Cache keys distinguish the target and CI tier.
 | --- | --- | --- |
 | Fast CI | Non-main branch pushes, fork PRs, manual | Linux; route changes, check Markdown, quick compiler checks and/or selected examples |
 | Full CI | Ready PRs to main, pushes to main, manual | Linux x64, Windows x64, macOS ARM64; route changes, full existing compiler matrix or selected examples |
-| Release CI | v* tags, manual | Unconditionally full reusable CI, then both optimized CLI builds and smoke tests on all three platforms |
+| Release CI | v* tags, manual | Full reusable CI, optimized default and light builds, smoke tests and extracted toolchain checks on all three platforms, plus the Linux default Chromium check on tags and by default on manual runs |
+
+## Release bundles
+
+The `mb-<target>` Actions artifact keeps the standalone files under
+`default/` and `light/`. For a complete installation, extract the matching
+inner `mb-<target>-<profile>.zip` into a new directory. Keep
+`share/memobits/web/` beside the binaries. Use an extractor that preserves
+the executable bits on Unix, or run `chmod +x mb mb-runtime` in that directory.
+The sibling `.zip.sha256` file checks the ZIP contents for accidental
+corruption. This workflow does not sign binaries or publish a GitHub release.
+
+The [package check](scripts/package-tools.py) unpacks each ZIP in a fresh
+temporary directory, checks the tool pair's JSON version reports against the
+expected target, revision and profile, checks the SDK and library starter,
+then runs a CLI starter test and its Core artifact. The Web notebook checks
+include an import-free test, a byte comparison between the direct and
+packaged Core builds and a descriptor digest comparison. This check does not
+run a browser.
+
+From the repository root with Python 3.12 and the matching pair already
+built, package into a fresh output directory. Use `--profile light` for
+an interpreter-only pair. Release CI supplies `MEMOBITS_REVISION` during
+both Cargo builds and passes `--target` and `--revision` to the check.
+
+```sh
+python3 -B .github/scripts/package-tools.py --bin target/release --profile default --output target/bundles
+```
+
+### Chromium release check
+
+The [Linux browser check](scripts/release-browser.sh) runs after packaging
+the default ZIP. Tag runs require it. Manual runs can turn off the
+`browser` input. A skipped check provides no browser evidence. The check
+verifies the ZIP checksum and builds Notebook with the extracted SDK.
+The [preview check](scripts/preview-notebook.cjs) saves and reloads a UTF-8 note through `mb serve`. The [shell test](../crates/memobits-runner/web/platform/shell.cjs) checks
+installability, redirect denial, UTF-8 limits, persistence, failed writes
+and mobile layout in Chromium. The [installation runner](../benchmarks/development/verify/README.md)
+then builds Inventory with the same SDK, compares its Core Wasm digest and
+results on Wasmi, Wasmtime, Chromium page and Worker, and exercises local
+rollback. The browser fixtures use loopback. Cross-release upgrades and
+physical devices remain separate checks.
+
+To repeat locally on Linux, use Node 22, Playwright 1.66.1 with its
+Chromium Headless Shell, Python 3.12, Bash, unzip and sha256sum. Make
+Playwright available to Node through `NODE_PATH`. Run from the repository
+root after the packaging command above.
+
+```sh
+bash .github/scripts/release-browser.sh target/bundles/mb-x86_64-unknown-linux-gnu-default.zip
+```
 
 ## Documentation checks
 

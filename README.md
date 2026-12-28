@@ -5,6 +5,30 @@ memory safety, compiled to portable WebAssembly. The compiler is a Rust
 workspace under `crates/`. The [compatibility contract](docs/compatibility.md)
 describes supported source, CLI and artifact boundaries before 1.0.
 
+## Try the installed tools
+
+Extract a [complete tool bundle](.github/CI.md#release-bundles) into a new
+directory and add that directory to PATH. Leave the SDK beside the tools.
+From a fresh working directory, use the [Web starter](crates/memobits-runner/web/platform/build.md)
+with Python 3.8 or later.
+
+```sh
+mb --version
+mb doctor
+mb init --web notebook
+cd notebook
+mb check
+mb test
+mb build --web --output ../site
+mb serve ../site
+```
+
+Open the printed loopback URL, save a note, then reload it. Stop the preview
+with Ctrl+C. The guest runs in a Worker. The packaged host supplies the
+browser bridge. For a terminal app or a library use
+[`mb init` or `mb init --lib`](crates/memobits-cli/README.md#starter-projects).
+These tools remain pre-1.0. See the [Beta readiness review](docs/development/beta.md).
+
 ## Usage
 
 See [supported platforms and installation](docs/compatibility.md#supported-targets-and-installation)

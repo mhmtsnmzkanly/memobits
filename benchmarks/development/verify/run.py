@@ -19,6 +19,7 @@ NATIVE = ROOT / "crates/memobits-runner/platform"
 WEB = NATIVE.parent / "web/platform"
 APP = NATIVE / "inventory"
 EXE = ".exe" if os.name == "nt" else ""
+SDK = Path("share/memobits/web")
 
 
 def smoke(work, mb, runtime, report):
@@ -54,10 +55,16 @@ def inventory(work, mb, runtime, options, report):
     site = work / "site"
     env = dict(os.environ, MEMOBITS_MB=str(mb))
     if options.browser:
-        descriptor = options.bin / "examples" / ("web_descriptor" + EXE)
-        report["tools"]["web_descriptor"] = digest(descriptor)
-        env["MEMOBITS_DESCRIPTOR"] = str(descriptor)
-        run(sys.executable, WEB / "build.py", APP, site, cwd=work, env=env)
+        if (options.bin / SDK).is_dir():
+            installed = mb.parent / SDK
+            shutil.copytree(options.bin / SDK, installed)
+            report["tools"]["web_builder"] = digest(installed / "platform/build.py")
+            run(mb, "build", "--web", "--project", APP, "--output", site, cwd=work)
+        else:
+            descriptor = options.bin / "examples" / ("web_descriptor" + EXE)
+            report["tools"]["web_descriptor"] = digest(descriptor)
+            env["MEMOBITS_DESCRIPTOR"] = str(descriptor)
+            run(sys.executable, WEB / "build.py", APP, site, cwd=work, env=env)
         (site / "blank.html").write_text("<!doctype html><body></body>")
         version = """(async()=>{const b=await require('playwright').chromium.launch();
             console.log(b.version());await b.close()})().catch(e=>{console.error(e);process.exit(1)})"""

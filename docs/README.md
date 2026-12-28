@@ -12,6 +12,7 @@ and [application catalog](../examples/README.md).
 | Choose an API | [Built-ins](language/builtins-and-stdlib.md) · [Collections](../crates/memobits-core/collections.md) · [Byte I/O](../crates/memobits-core/byte-io.md) |
 | Configure a project or editor | [CLI](../crates/memobits-cli/README.md) · [Packages](language/package-dependencies.md) · [Formatting](language/formatting.md) · [LSP](language/lsp.md) |
 | Link a library | [Memory and placement](language/package-dependencies.md#dependency-memory) · [Component transfers](language/component-model-contract.md#linking-local-packages) · [Runnable codec](../examples/apps/binary-package/README.md) |
+| Assess release readiness | [Beta checklist](development/beta.md) · [Extracted package checks](../.github/CI.md#release-bundles) |
 | Upgrade a project | [Compatibility and migration](compatibility.md) · [Installation and rollback checks](../benchmarks/development/verify/README.md) |
 | Build an offline inventory | [Stock by aisle](development/application.md) · [Host boundaries](development/hosts.md) · [Owned tasks](development/tasks.md) |
 | Run on native or browser hosts | [Embedded hosts](compiler/embedded-hosts.md) · [Native runner](../crates/memobits-runner/README.md) · [Browser host](../crates/memobits-runner/web/README.md) · [Memobits Web platform](../crates/memobits-runner/web/platform/README.md) · [Interactive web applications](compiler/browser-applications.md) |

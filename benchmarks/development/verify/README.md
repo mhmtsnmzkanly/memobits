@@ -23,6 +23,15 @@ install its matching Chromium Headless Shell. Use the default build above.
 python3 -B "$verify" --bin target/debug --mode default --browser --compat
 ```
 
+With the [release ZIP](../../../.github/CI.md#release-bundles) extracted,
+point `--bin` at the directory containing both executables and `share/`.
+For `--browser`, the runner copies `share/memobits/web` beside the
+installed tools and uses `mb build --web` on the Inventory fixture.
+The report records the installed builder digest as `tools.web_builder`.
+For a development directory without that SDK tree, the runner uses the
+checkout's builder and the supplied `examples/web_descriptor` executable
+and records `tools.web_descriptor`.
+
 Each call copies mb and mb-runtime into an empty installation and runs them
 from a fresh working directory. It checks the [numeric example](../../../examples/topics/numeric)
 and [guide](../../../examples/guide/README.md) from source and standalone Core,

@@ -1,5 +1,7 @@
 # Memobits roadmap
 
+See the [Beta readiness checklist](development/beta.md) for proposed stability boundaries and remaining release decisions.
+
 See the [D0–D7 local review](development/README.md) for the offline inventory, editor and compiler experiments and release boundaries.
 
 The [compiler and host refactor](compiler/refactor/README.md) completed
