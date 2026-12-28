@@ -6,6 +6,7 @@ Helper scripts used while developing the compiler. They are not part of the
 | Script | Purpose |
 | --- | --- |
 | [v3-matrix.sh](v3-matrix.sh) | Verify five [portable workloads](../../development/core.md) across source, Wasmi, Wasmtime, Component and Chromium page and Worker. Set `MBBIN` to choose a default-profile compiler. |
+| [source_load.py](source_load.py) | Measure [source dependency loading](../../development/source-loading.md) with two release CLIs. Requires Linux, Python and GNU time. Checks exact cache hits, Wasm equality and accompanying JSON digests. |
 | `editor_projects.py` | [Project publication and navigation replay](../../development/editor.md) with ordered diagnostics, timing counters and Linux memory samples. |
 | `owner-matrix.sh` | [Mixed-owner examples](../../development/owners.md) on source, both Core engines, Component, Chromium page and Worker. Requires the default CLI, Node and Playwright. |
 | `owner_graphs.py` | Linux comparison for two compiler binaries. Generates repeated List and enum subgraphs, measures Core size, elapsed time and peak RSS, and runs the generated List cases. |

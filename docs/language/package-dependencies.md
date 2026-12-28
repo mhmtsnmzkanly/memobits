@@ -12,6 +12,23 @@ Use `mb build --lib` for a WIT consumer. Its Component output cannot serve
 as a binary dependency. The [binary package example](../../examples/apps/binary-package/README.md)
 builds a codec, locks the application and runs it from source and Core Wasm.
 
+## Source export validation
+
+An empty `import` list selects all manifest targets. An explicit list
+selects the named targets. The loader checks targets in sorted order and
+requires public top-level functions, types or interfaces. It parses the
+whole declaring module on first use, including syntax in test bodies.
+Other exports and aliases of that file share its visibility index for
+this graph load. Each new graph starts fresh, including editor builds
+with different open buffers. Normal target resolution and type checking
+keep their existing reachability rules.
+
+When a lock applies, the CLI checks it against the declared graph before
+building isolated dependencies. A graph with only internal source or
+binary dependencies can be reused directly. Isolated source packages
+need a second graph with their compiled interfaces. See the
+[measurements and regressions](../development/source-loading.md).
+
 ## Dependency memory
 
 Each dependency can choose its own memory model. This application compiles

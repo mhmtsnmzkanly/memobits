@@ -10,6 +10,14 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+For package loading changes, check the
+[source dependency cases and release comparison](../development/source-loading.md).
+Run `cargo test --locked -p memobits-project` and
+`cargo test --locked -p memobits-cli --test cli --test cache_tests --test lsp`.
+Preserve the order of graph and lock errors, source locations, artifact
+companions and the result of closing an unsaved dependency buffer.
+Measure export validation separately from target resolution.
+
 See [portable library and compiler verification](portable-phases.md) for
 collection, browser, editor and Component evidence and scope limits.
 

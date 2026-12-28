@@ -94,8 +94,13 @@ filesystem snapshot across roots.
   the start and later use of a conflicting loan. The CLI renders these
   as notes. Errors without a source range such as ME006 for a missing
   application entry after a syntax error can appear only in CLI output.
-- Source dependencies marked `external = true` are prebuilt for diagnostics;
-  open-buffer overrides are used while compiling their package artifacts.
+- Source dependencies with isolated memory, including `external = true`,
+  are prebuilt for diagnostics. Open buffers determine export visibility
+  and the compiled library signature. An incompatible call is marked at
+  the caller. Errors inside an isolated library use its own source spans
+  and can prevent the root from being checked until the library is valid.
+  [Overlay tests](../../crates/memobits-cli/tests/lsp.rs) exercise two aliases,
+  a changed return type, an invalid body, repair and close.
 - Newly opened `.mb` files under the project source root participate in
   workspace module resolution without first being written to disk.
 - Go-to-definition follows same-module definitions and direct, grouped or

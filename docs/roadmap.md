@@ -173,6 +173,9 @@ for commands that work today.
 - [x] H5 · [CLI and editor replays](../crates/memobits-cli/tests/lsp.rs)
   compare valid and invalid revisions, ownership labels, dependency edits,
   stale imports and restored definitions using self-contained fixtures.
+- [x] H6 · [Source dependency loading](development/source-loading.md)
+  shares export validation within a graph and reuses it through lock
+  checking, compilation and editor diagnostics.
 
 ### I · Compiler optimization
 

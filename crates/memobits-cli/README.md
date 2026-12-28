@@ -177,6 +177,13 @@ source locations or generated registrations may require broader analysis.
 Functions that generate interpolation helpers are rechecked so changed text
 cannot redirect an unchanged call to a different helper.
 
+Even an exact hit validates the current dependency exports, applicable
+lock and resources. The [source loader](../../docs/development/source-loading.md)
+shares a module's declaration visibility across exports and aliases
+during a single graph load. This index is independent of `--cache-dir`.
+Normal internal source builds reuse the declared graph. Isolated source
+builds still prepare library artifacts and check the resulting interfaces.
+
 Keep the build cache file disjoint from the output, locator, WIT and
 dependency directory. The CLI rejects overlaps before lookup, including
 aliases through existing parent directories. For ambiguous ASCII case-only

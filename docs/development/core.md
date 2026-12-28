@@ -248,7 +248,9 @@ not require the old compiler to understand the new built-in.
 
 ### Compile cost
 
-The expanded source package has a real cost for existing clients.
+These historical figures explain the follow-up
+[source loading optimization](source-loading.md). The larger source
+package increased the cost for existing clients at `3d6febaf`.
 Each row below uses an unchanged V2 project. Run the two optimized
 compiler and source-package pairs from separate directories with the
 same relative paths. Time a fresh CLI process using GNU time for peak
@@ -274,5 +276,5 @@ explain most of the change in this sample. A full body-cache hit still
 includes package resolution. The cache is opt-in and some timings were
 noisy, especially Collection Report. This is compilation overhead, separate
 from [guest hash performance](hash-table.md#verification-and-measurements).
-Future source-loading work should measure dependency and test-body costs
-individually and preserve diagnostics for invalid unused declarations.
+The follow-up separates dependency validation from test body costs
+and exercises invalid unused declarations on warm builds.
