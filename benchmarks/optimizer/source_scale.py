@@ -53,9 +53,13 @@ def measure(directory, binaries, lines, rounds, cases, cold_only, live_only):
     assert len(source.splitlines()) == lines
     (directory / "src/main.mb").write_text(source)
     (directory / "input0").write_text(source)
+    # Expand two separated declarations, shifting every other function.
+    middle = partition(count // 2)
     cases_to_run = {
         "prefix": "// inventory Δ\r\n" + source,
         "digit": source.replace("rate := 1;", "rate := 2;", 1),
+        "multi": source.replace("rate := 1;", "rate := 100;", 1)
+            .replace(middle, middle.replace("fee := ", "fee := 10"), 1),
         "recovery": source.replace("rate := 1;", "rate := false;", 1),
         "dependency": source.replace("price_0(quantity:i32)->i32", "price_0(quantity:i32)->i64", 1)
             .replace("price - fee", "(price - fee) as i64", 1)
@@ -71,6 +75,10 @@ def measure(directory, binaries, lines, rounds, cases, cold_only, live_only):
             if not cold_only and not live_only:
                 trial(directory, binary, "oracle", case, 3)
             for row in trial(directory, binary, "fresh" if cold_only else "live", case, rounds):
+                if case == "multi" and name == "after" and not cold_only and int(row["iteration"]):
+                    expected = lines // 10 - 2
+                    if (int(row["checked_hits"]), int(row["relocated_functions"])) != (expected, expected):
+                        raise RuntimeError(f"expected {expected} unchanged bodies to move: {row}")
                 print(lines, case, name, row["iteration"], row["ns"], row["rss_kib"],
                       row["functions"], row["errors"], row["semantic"], row["checked_hits"],
                       row.get("relocated_functions", 0), sep=",", flush=True)
@@ -88,7 +96,7 @@ def main():
     isolated.add_argument("--live-only", action="store_true",
                           help="measure the live session alone, without establishing parity")
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--cases", nargs="+", choices=["prefix", "digit", "recovery", "dependency"],
+    parser.add_argument("--cases", nargs="+", choices=["prefix", "digit", "recovery", "dependency", "multi"],
                         default=["prefix", "digit", "recovery", "dependency"])
     args = parser.parse_args()
     if args.rounds < 3 or any(n < 30 or n % 10 for n in args.lines):

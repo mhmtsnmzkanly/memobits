@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 struct Moves {
     ranges: HashMap<SourceId, Vec<(Span, usize)>>,
-    replacement: Option<(usize, memobits_ir::Function)>,
+    replacements: HashMap<Span, memobits_ir::Function>,
 }
 
 impl Moves {
@@ -42,9 +42,10 @@ impl Moves {
         }
         let mut moves = Self {
             ranges: HashMap::new(),
-            replacement: None,
+            replacements: HashMap::new(),
         };
         let mut shifted = false;
+        let mut functions = None;
         for (name, old) in modules {
             let new = current.modules.get(name)?;
             if old.id != new.id
@@ -71,20 +72,23 @@ impl Moves {
                 if old.text.get(x.start..x.end)? != new.text.get(y.start..y.end)? {
                     // Exclude the changed item's entire range from translation.
                     // Any foreign span pointing into its old body forces a retry.
-                    if moves.replacement.is_some() || x.start != y.start || x.end == y.end {
-                        return None;
-                    }
-                    let mut slots = program
-                        .functions
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, f)| f.span == x);
-                    let (slot, function) = slots.next()?;
-                    if slots.next().is_some() {
-                        return None;
-                    }
+                    // Build the index once, only for edits that need lowering.
+                    let index = functions.get_or_insert_with(|| {
+                        let mut by_span = HashMap::new();
+                        for function in &program.functions {
+                            by_span
+                                .entry(function.span)
+                                .and_modify(|slot| *slot = None)
+                                .or_insert(Some(function));
+                        }
+                        by_span
+                    });
+                    let function = index.get(&x).copied().flatten()?;
                     let rebuilt = memobits_analysis::relower_shifted_local(a, b, function)?;
-                    moves.replacement = Some((slot, rebuilt));
+                    if moves.replacements.insert(x, rebuilt).is_some() {
+                        return None;
+                    }
+                    shifted |= x.start != y.start || x.end != y.end;
                     continue;
                 }
                 if x.start != y.start {
@@ -111,11 +115,10 @@ impl Moves {
         }
         for (a, b) in symbols.symbols().iter().zip(current.symbols.symbols()) {
             let mut translated = a.clone();
-            match &moves.replacement {
-                Some((slot, f)) if a.span == program.functions[*slot].span => {
-                    translated.span = f.span
-                }
-                _ => moves.apply(&mut translated.span)?,
+            if let Some(function) = moves.replacements.get(&a.span) {
+                translated.span = function.span;
+            } else {
+                moves.apply(&mut translated.span)?;
             }
             if &translated != b {
                 return None;
@@ -171,14 +174,10 @@ pub(super) fn program(
         moves.apply(&mut ty.span)?;
     }
     let mut count = 0;
-    let reused = old.functions.len() - usize::from(moves.replacement.is_some());
-    for (index, function) in next.functions.iter_mut().enumerate() {
-        if moves
-            .replacement
-            .as_ref()
-            .is_some_and(|(slot, _)| *slot == index)
-        {
-            *function = moves.replacement.take()?.1;
+    let reused = old.functions.len().checked_sub(moves.replacements.len())?;
+    for function in &mut next.functions {
+        if let Some(rebuilt) = moves.replacements.remove(&function.span) {
+            *function = rebuilt;
             continue;
         }
         let original = function.span;

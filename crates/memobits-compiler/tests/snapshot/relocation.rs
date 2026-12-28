@@ -313,3 +313,103 @@ fn independent_fallback_rejects_alias_changes_and_duplicate_spans() {
     items[1].span = items[0].span;
     assert!(attempt(&current).is_none());
 }
+
+#[test]
+fn multiple_edits_relocate_between_bodies_and_repair_against_the_verified_revision() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    for (first, second, moved, repair) in [
+        ("2", "840 / x", 0, false),
+        ("200", "12345", 1, false),
+        ("2", "840 / x", 1, false),
+        ("2000", "false", 0, false),
+        ("2000", "84 / x", 2, true),
+    ] {
+        let text = format!("fn first()->i32 {{ {first} }} fn middle(n:i32)->i32 {{ 42 / n }} fn second(x:i32)->i32 {{ {second} }} fn main()->i32 {{ second(first()) / first() + middle(first()) }}");
+        let sources = BTreeMap::from([(path.clone(), text.clone())]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let fresh = request().check();
+        let warm = session.check(request());
+        assert_eq!(
+            warm.program(),
+            fresh.program.as_ref().map_err(Vec::as_slice)
+        );
+        assert_eq!(warm.editor_diagnostics(), fresh.editor_diagnostics());
+        assert_eq!(session.reuse.relocated_functions, moved);
+        assert_eq!(session.reuse.repaired, repair);
+        assert_eq!(fresh.program.is_err(), second == "false");
+        if let Ok(program) = &fresh.program {
+            if moved > 0 {
+                assert_eq!(session.reuse.checked_bodies, 2);
+            }
+            let output = || Output::Application(FunctionId(3));
+            let options = memobits_wasm::CompileOptions::default();
+            let expected = emit(program, output(), &options, false).unwrap();
+            let actual = session
+                .compile(request(), output(), options, false)
+                .unwrap();
+            assert_eq!(actual, &expected);
+            // The first two edits cancel before main but change its trap index.
+            for expression in ["42 / n", "second(first()) / first()"]
+                .into_iter()
+                .chain(second.contains('/').then_some(second))
+            {
+                assert!(actual
+                    .trap_sites
+                    .iter()
+                    .any(|site| &text[site.start..site.end] == expression));
+            }
+        }
+    }
+}
+
+#[test]
+fn shifted_signature_default_or_dependency_changes_refuse_the_whole_relocation() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let original = "fn second(x:i32)->i32 { x + 1 }";
+    for changed in [
+        "fn second(x:i32)->bool { true }",
+        "fn second(x:i32 = 3)->i32 { x + 100 }",
+        "fn second(x:i32)->i32 { x + first() }",
+    ] {
+        let mut session = Session::default();
+        for (first, second) in [(2, original), (200, changed), (2, original)] {
+            let text = format!(
+                "fn first()->i32 {{ {first} }} {second} fn main()->i32 {{ second(first()) }}"
+            );
+            let sources = BTreeMap::from([(path.clone(), text)]);
+            let request = || Request {
+                compilation: &compilation,
+                target: Target::Application,
+                sources: &sources,
+            };
+            let fresh = request().check();
+            let warm = session.check(request());
+            assert_eq!(
+                warm.program(),
+                fresh.program.as_ref().map_err(Vec::as_slice)
+            );
+            assert_eq!(warm.editor_diagnostics(), fresh.editor_diagnostics());
+            assert_eq!(fresh.program.is_err(), second.contains("->bool"));
+            assert_eq!(session.reuse.relocated_functions, 0);
+        }
+    }
+}

@@ -355,6 +355,20 @@ fn header(item: &Item) -> Option<impl PartialEq + '_> {
     ))
 }
 
+// Keep all header fields and their relative locations, including the
+// opening brace. Only the body contents and end offset may differ.
+fn shifted_header(item: &Item) -> Option<Item> {
+    let mut result = item.clone();
+    let ItemKind::Function { body, .. } = &mut result.kind else {
+        return None;
+    };
+    body.statements.clear();
+    body.tail = None;
+    body.span.end = body.span.start;
+    result.span.end = body.span.start;
+    Some(result)
+}
+
 /// Rebuild one self-contained scalar function when a body edit changed its
 /// length. The caller must certify the surrounding declaration environment
 /// and relocate all other functions before verifying the complete program.
@@ -362,7 +376,7 @@ pub fn relower_shifted_local(before: &Item, after: &Item, old: &Function) -> Opt
     if old.span != before.span
         || !eligible(before)
         || !eligible(after)
-        || header(before)? != header(after)?
+        || !shifted_header(before)?.matches_shifted(&shifted_header(after)?)
     {
         return None;
     }

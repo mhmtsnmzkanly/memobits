@@ -182,10 +182,12 @@ fact can invalidate an unchanged caller. Calls, closures, generic instantiations
 aggregates and external data require the ordinary checker when edited.
 For comments or whitespace between declarations, the
 [relocation pass](src/incremental/relocate.rs) can translate byte spans in
-unchanged items. It can also rebuild one self-contained scalar body whose
-length changes at the same start offset. The session checks symbol identities,
-resolved syntax and item bytes before translating nested operands and trap
-locations. It reports moved functions in `reuse.relocated_functions` and
+unchanged items. It can also rebuild multiple independent scalar bodies,
+including bodies moved by earlier edits. Each replacement requires an
+unchanged signature and matching header spans relative to its new start.
+The session checks symbol identities, resolved syntax and item bytes before
+translating nested operands and trap locations. It reports moved, retained
+functions in `reuse.relocated_functions` and
 invalidates the artifact. Generated helpers, shifted extension names,
 nonliteral parameter defaults and ambiguous ranges require broader checking.
 

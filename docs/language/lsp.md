@@ -74,7 +74,10 @@ parse cache but still qualify for semantic reuse. All locations, including
 related diagnostics, follow the new ID. A comment edit can preserve a
 checked revision when resolved syntax, spans and other inputs still match.
 When comments or whitespace move later declarations, the session can also
-relocate spans within unchanged items. Navigation uses the current text.
+relocate spans within unchanged items. It can also rebuild several independent
+scalar bodies in one revision even when their edits move later declarations.
+It checks unchanged signatures, item identity, resolved references and nested
+source locations before accepting this path. Navigation uses the current text.
 See the [revision checks](../development/revision-reuse.md).
 [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse)
 can skip repeated typing and lowering of independent computations and

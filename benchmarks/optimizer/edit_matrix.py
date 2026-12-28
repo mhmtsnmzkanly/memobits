@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-LIVE = "early middle end signature field caller projection fanout recovery closure generic resource shift all exact trivia prefix public defaults"
+LIVE = "early middle end signature field caller projection fanout recovery closure generic resource shift all exact trivia prefix public defaults multi"
 DISK = "end all resource"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
@@ -66,6 +66,10 @@ def variants(n, case):
                 funcs[2] = "fn h2(x:i32 = -1)->i32 { x }"
         elif case == "shift":
             funcs[0] = f"fn h0()->i32 {{ {41 if not v else 100} }}"
+        elif case == "multi" and v:
+            middle = last // 2
+            funcs[0] = "fn h0()->i32 { 100 }"
+            funcs[middle] = f"fn h{middle}()->i32 {{ 1000 }}"
         elif case in ("caller", "projection"):
             calls.pop(0)
             if case == "caller":
@@ -142,7 +146,12 @@ def live(root, case, n):
     for process in range(args.processes):
         order = [(s, mode) for mode in ["live", "fresh"] for s in binaries]
         for side, mode in order[::(-1 if process % 2 else 1)]:
-            save(sample(binaries[side], mode), "live", side, case, n, process, mode)
+            rows = sample(binaries[side], mode)
+            if case == "multi" and side == "candidate" and mode == "live":
+                for row in rows[1:]:
+                    if (row["checked_hits"], row["relocated_functions"]) != (n - 2, n - 2):
+                        raise RuntimeError(f"expected two changes and {n - 2} relocated functions: {row}")
+            save(rows, "live", side, case, n, process, mode)
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
