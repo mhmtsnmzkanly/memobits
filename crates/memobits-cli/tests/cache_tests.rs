@@ -117,6 +117,96 @@ fn warm_source_builds_still_validate_selected_exports_and_unused_bodies() {
 }
 
 #[test]
+fn renumbered_modules_use_current_locations_and_fresh_resolution() {
+    let f = Fixture::new("cache-renumber");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { numbers::value() }");
+    let numbers = "pub fn value() -> i32 { 42 }";
+    f.write("src/numbers.mb", numbers);
+    let args = ["build", "--core", "--output", "app.wasm"];
+    let warm = || f.run(&[&args[..], &["--cache-dir", "cache"]].concat());
+    let read = |file: &str| std::fs::read(f.0.join(file)).unwrap();
+    let check = |reused, moved| {
+        let run = warm();
+        let log = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{run:?}");
+        assert!(!log.contains("Build cache hit"), "{log}");
+        assert!(
+            log.contains(&format!("0 export indexes, {reused} module trees")),
+            "{log}"
+        );
+        if moved > 0 {
+            assert!(
+                log.contains(&format!("Source IDs reassigned: {moved} module trees")),
+                "{log}"
+            );
+        }
+        let snapshot = || [read("app.wasm"), read("app.json")];
+        let saved = snapshot();
+        assert!(f.run(&args).status.success());
+        assert_eq!(saved, snapshot());
+    };
+    check(0, 0);
+    f.write("src/aaa.mb", "// change both source IDs");
+    f.write("src/numbers.mb", "pub fn value() -> bool { false }");
+    let saved = read("cache/memobits-v1.bodies");
+    let error = warm();
+    assert!(!error.status.success());
+    assert_eq!(error.stderr, f.run(&args).stderr);
+    assert!(String::from_utf8_lossy(&error.stderr).contains("main.mb:1:20"));
+    assert_eq!(read("cache/memobits-v1.bodies"), saved);
+    f.write("src/numbers.mb", numbers);
+    check(2, 2);
+    // An encoded tree can keep its original ID across several generations.
+    f.write("src/bbb.mb", "// shift both again");
+    check(2, 2);
+    std::fs::remove_file(f.0.join("src/aaa.mb")).unwrap();
+    std::fs::remove_file(f.0.join("src/bbb.mb")).unwrap();
+    check(2, 0);
+}
+
+#[test]
+fn pre_pass_bodies_survive_output_switches_without_reusing_the_artifact() {
+    let f = Fixture::new("cache-switch");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "fn add(n:i32) -> i32 { n + 1 } fn main() -> i32 { add(41) }",
+    );
+    for (i, flags) in [
+        &["--core"][..],
+        &["--core", "--strip"],
+        &[],
+        &["--core", "--optimize"],
+        &["--core"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut args = vec!["build", "--output", "app.wasm"];
+        args.extend(flags);
+        let cold = f.run(&args);
+        assert!(cold.status.success(), "{cold:?}");
+        let snapshot =
+            || ["app.wasm", "app.json"].map(|path| std::fs::read(f.0.join(path)).unwrap());
+        let expected = snapshot();
+        args.extend(["--cache-dir", "cache"]);
+        let warm = f.run(&args);
+        let log = String::from_utf8_lossy(&warm.stderr);
+        assert!(warm.status.success(), "{warm:?}");
+        assert_eq!(snapshot(), expected);
+        assert!(!log.contains("Build cache hit"), "{log}");
+        assert_eq!(log.contains("Checked bodies reused: 2"), i > 0, "{log}");
+    }
+}
+
+#[test]
 fn persistent_bodies_match_cold_output_across_processes() {
     let f = Fixture::new("body-cache");
     f.write(

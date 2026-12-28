@@ -31,7 +31,8 @@ pub(super) fn revision_key(
     project: &Project,
     r: &Resolution,
     deps: &[BinaryPackageArtifact],
-    flags: [bool; 10],
+    library: bool,
+    output_flags: [bool; 9],
     profile: Option<Key>,
 ) -> Revision {
     let context = fingerprint((
@@ -44,10 +45,13 @@ pub(super) fn revision_key(
         &r.binary_imports,
         &r.module_imports,
         deps,
-        flags,
+        library,
     ));
     let mut hash = Inputs::default();
     context.hash(&mut hash);
+    // The checked bodies precede optimization and packaging. Only the
+    // executable depends on these switches and the training profile.
+    output_flags.hash(&mut hash);
     profile.hash(&mut hash);
     for (name, module) in &r.modules {
         (

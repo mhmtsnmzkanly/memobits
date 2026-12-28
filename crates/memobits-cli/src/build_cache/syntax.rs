@@ -95,6 +95,10 @@ impl Inputs {
             self.exports.hits(),
             self.modules.hits()
         );
+        let moved = self.modules.rebased();
+        if moved != 0 {
+            eprintln!("Source IDs reassigned: {moved} module trees");
+        }
     }
 
     pub(super) fn snapshot(&self, budget: usize) -> Vec<u8> {

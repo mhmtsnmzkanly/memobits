@@ -173,8 +173,11 @@ can [reuse their parses](../../docs/development/syntax-reuse.md). An exact
 hit reuses a previously checked build after resolving sources and expanding
 resources. It reads the header, syntax section, artifact and relevant
 checksums. Edited builds skip the artifact and can reuse matching checked
-IR and Wasm bodies across processes. The compiler
-validates the rebuilt program and checks ownership. Changed declarations,
+IR and Wasm bodies across processes. Switching between Core and
+Component or changing `--strip` or `--optimize` invalidates the executable.
+The compiler can still reuse eligible bodies from before those passes.
+The application or library target remains part of the semantic key.
+The compiler validates the rebuilt program and checks ownership. Changed declarations,
 source locations or generated registrations may require broader analysis.
 Functions that generate interpolation helpers are rechecked so changed text
 cannot redirect an unchanged call to a different helper.
@@ -183,10 +186,12 @@ Even an exact hit validates the current dependency exports, applicable
 lock and resources. The [source loader](../../docs/development/source-loading.md)
 shares declaration visibility across exports and aliases during one graph
 load, even without a cache. With `--cache-dir` an identical full text digest
-also permits reuse between builds. Raw module trees require a matching
-source ID as well. A stale ID forces reparsing to keep diagnostic spans
-correct. Isolated source builds still compile the separate libraries and
-check the resulting interfaces.
+also permits reuse between builds. If an earlier file changes a module's
+source ID, the resolver rebinds the raw tree's spans to the current ID
+before resolving names. The `Source IDs reassigned` count is a subset of
+tree hits. It compares each use with the original encoded ID, which may
+survive several builds. Isolated source builds still compile the separate
+libraries and check the resulting interfaces.
 
 Keep the build cache file disjoint from the output, locator, WIT and
 dependency directory. The CLI rejects overlaps before lookup, including
@@ -199,7 +204,7 @@ checkouts or build archives. The checksum detects accidental damage only.
 A missing, oversized (over 64 MiB) or incompatible file causes a cold build.
 Corruption invalidates the affected section. Within the file limit, up to
 2 MiB can hold export indexes and 6 MiB can hold raw trees for up to
-4,096 modules. Protect this directory like source code. Parsed literals
+4,096 distinct texts. Protect this directory like source code. Parsed literals
 and names can be present. Up to 8 MiB can hold checked functions. With
 `--optimize`, up to another 8 MiB of payload can hold compiler-specific
 function-level optimization evidence. Use

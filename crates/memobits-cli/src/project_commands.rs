@@ -488,7 +488,8 @@ pub(super) fn project_command(
                     project,
                     &result,
                     &compilation.binary_artifacts,
-                    [false; 10],
+                    false,
+                    [false; 9],
                     None,
                 )
                 .exact
@@ -513,8 +514,7 @@ pub(super) fn project_command(
                 })
                 .transpose()?;
             let mut cache = if let Some(syntax) = inputs? {
-                let flags = [
-                    library,
+                let output_flags = [
                     component_output,
                     session,
                     strip,
@@ -529,7 +529,8 @@ pub(super) fn project_command(
                     project,
                     &result,
                     &compilation.binary_artifacts,
-                    flags,
+                    library,
+                    output_flags,
                     profile.as_ref().map(|p| p.digest),
                 );
                 let store = super::build_cache::Store::open(syntax, key, optimize)?;
