@@ -264,3 +264,5 @@ Use the existing [closure ownership tests](../../crates/memobits-cli/tests/h5_ow
 and [query parser](../../examples/apps/minisql/README.md) for capture
 lifetimes, framing, generic dispatch and malformed syntax. Add another
 workload only for a failure mode these checks cannot expose.
+
+See the [remediation record](remediation.md) for phase-specific checks and reference inputs.

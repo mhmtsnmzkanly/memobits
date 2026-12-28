@@ -1,0 +1,86 @@
+# Memobits remediation and verification record
+
+The baseline is `27dd83e1` on local main. The tracked tree was clean.
+No user workspace was removed. After `cargo clean` reclaimed 23 GiB, 72 GiB
+were available. Tests and builds run sequentially under one lock with at
+least 40 GiB free. This record follows the [verification contract](verification.md)
+and [compatibility contract](../compatibility.md). No ABI, language or default
+optimization change is assumed. A failed check requires investigation.
+Missing hardware or matching failures do not constitute success.
+
+## R0 · Reference and controls
+
+Linux x86-64, four logical AMD Ryzen 9 9950X CPUs, Rust 1.99.0
+(`b940084d7`), Cargo 1.99.0, Python 3.12.3, Node 20.20.2. Wasmi 2.0.0
+and Wasmtime 38.0.4 use the locked dependencies. CLI defaults use
+10,000,000,000 fuel and a 1 MiB guest stack unless overridden by a
+fixture. Heap policy follows the individual manifests. Host authority
+comes from explicit grants. The portable event examples require compatible
+scalar imports, unlike an import-free freestanding Core program.
+
+Inputs are the Git tree of the named revision. SHA-256 of Cargo.lock
+is `cb4045e4c55269054adff8023e4d8de419a6d79b4f3908dd9fc548474e51bd60`.
+At R0 the digest of the sorted example inventory is
+`91e8166352c7c7303b7aaaa66d12d2c84dbc8debf706f18e2af75eaa8e7be633`.
+
+```sh
+git ls-files -z examples | sort -z | xargs -0 sha256sum | sha256sum
+export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=3
+python3 -B .github/scripts/test_ci_scope.py
+FORCE_COMPILER=true GITHUB_OUTPUT=/dev/null python3 -B .github/scripts/ci_scope.py
+cargo fmt --all -- --check
+cargo check --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --no-fail-fast
+cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
+cargo build --locked -p memobits-cli -p memobits-runner
+bash .github/scripts/cli-smoke.sh debug default
+cargo test --locked -p memobits-cli -p memobits-runner --no-default-features --no-fail-fast
+cargo test --locked -p memobits-cli --no-default-features --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
+cargo build --locked -p memobits-cli -p memobits-runner --no-default-features
+bash .github/scripts/cli-smoke.sh debug light
+cargo build --locked -p memobits-cli -p memobits-runner
+```
+
+Each phase uses the above local gate. Smoke checks run the guide from
+source, standalone Core and both binaries. The default profile additionally
+runs Core on Wasmtime and the Component. The light profile must reject
+Components. The extended fixed workload runs separately in both profiles.
+
+Use separate snapshots of `15e3d599`, `f5761c92` and `27dd83e1` at the
+same build path. Save each binary before replacing its inputs.
+Run [equivalence](tools/equivalence.sh) in an isolated source copy with
+no pre-existing `target/equivalence-work`. Inspect individual exits, test
+rebuilds and hashes. Check optimized Core separately. Browser tests use
+Playwright headless Chromium on loopback, SwiftShader and synthetic media
+where requested. This does not exercise physical devices.
+
+```sh
+cargo build --locked -p memobits-cli
+cargo build --locked --release -p memobits-cli
+MBBIN="$baseline" bash docs/compiler/tools/equivalence.sh "$out"
+python3 benchmarks/optimizer/projects.py "$baseline" "$candidate"
+cargo build --locked -p memobits-cli --bin mb -p memobits-runner --bin mb-runtime --example web_descriptor
+web=crates/memobits-runner/web/platform
+python3 "$web/build.py" "$web/example" "$work/site"
+python3 "$web/build.py" "$web/probe" "$work/probe"
+node "$web/verify.cjs" "$work/site" "$work/probe"
+python3 crates/memobits-runner/platform/verify.py
+```
+
+The shell variables designate absolute paths for the saved CLIs and fresh
+output locations. Browser commands need Playwright on Node's module path.
+
+**R0 result.** Workspace 2,900 passed, light 1,607 passed. The single
+ignored workload passed separately on both profiles. Guide 425 on each.
+All 66 project checks, source runs, tests, builds, repeat comparisons
+and artifact runs succeeded. The 132 hashes are the reference.
+Single-file syntax passed on 66 projects. Standalone analysis and ownership
+each succeeded on five and returned 1 on 61 due to missing project context
+(including imports, Core names, generated types and embedded files).
+These are recorded as negative controls, not successful checks. All 66
+optimized Core binaries matched between `15e3d599` and `27dd83e1`.
+The two later reference revisions produced identical CLI bytes within
+each profile. Web platform and common native drivers passed on Chromium
+161.0.8219.4 and supported native engines. Physical hardware remains unverified.
