@@ -1,8 +1,11 @@
-//! A cached body must be independent of the declaration graph. Only local,
-//! primitive computations qualify. No expression addresses survive a revision.
+//! A standalone cached body must be independent of the declaration graph.
+//! Editor sessions can additionally compare two complete resolved revisions.
+//! No expression addresses survive a revision.
 use super::*;
 use memobits_ir::FunctionId;
 use memobits_syntax::Item;
+
+mod declarations;
 
 #[derive(Default)]
 pub struct BodyCache {
@@ -196,6 +199,7 @@ pub enum BodyEdit<T> {
     TextOnly,
     Local(T, usize),
     Ordinary(T, usize),
+    Declaration(T, usize),
 }
 
 /// Rebuild an editor revision after the caller has matched project and target.
@@ -208,14 +212,25 @@ pub fn check_body_edits<T>(
     program: &Program,
     verify: impl FnOnce(Program) -> Option<T>,
 ) -> Option<BodyEdit<T>> {
-    if let Some(changes) = local_changes(previous, current, program) {
-        if changes.is_empty() {
+    if let Some(edits) = in_place_changes(previous, current) {
+        if edits.is_empty() {
             return Some(BodyEdit::TextOnly);
         }
-        let (next, reused) = replace_functions(program, changes)?;
-        return Some(BodyEdit::Local(verify(next)?, reused));
+        if edits.iter().all(Change::local) {
+            let changes = lower_locals(&edits, program, false)?;
+            let (next, reused) = replace_functions(program, changes)?;
+            return Some(BodyEdit::Local(verify(next)?, reused));
+        }
+        if let Some(plan) = declarations::Plan::new(current, &edits) {
+            let (next, reused) = if plan.isolated {
+                plan.replace(&edits, program)?
+            } else {
+                body_candidate(project, previous, current, program, Some(&plan))?
+            };
+            return Some(BodyEdit::Declaration(verify(next)?, reused));
+        }
     }
-    let (next, reused) = body_candidate(project, previous, current, program)?;
+    let (next, reused) = body_candidate(project, previous, current, program, None)?;
     Some(BodyEdit::Ordinary(verify(next)?, reused))
 }
 
@@ -262,17 +277,33 @@ pub fn relower_local_changes(
     current: &Resolution,
     program: &Program,
 ) -> Option<(Program, usize)> {
-    let changes = local_changes(previous, current, program)?;
+    let edits = in_place_changes(previous, current)?;
+    if !edits.iter().all(Change::local) {
+        return None;
+    }
+    let changes = lower_locals(&edits, program, false)?;
     let (next, reused) = replace_functions(program, changes)?;
     next.validate().ok()?;
     Some((next, reused))
 }
 
-fn local_changes(
-    previous: &Resolution,
-    current: &Resolution,
-    program: &Program,
-) -> Option<Vec<(usize, Function)>> {
+#[derive(Clone, Copy)]
+struct Change<'a> {
+    module: &'a str,
+    before: &'a Item,
+    after: &'a Item,
+}
+
+impl Change<'_> {
+    fn local(&self) -> bool {
+        eligible(self.before) && eligible(self.after) && header(self.before) == header(self.after)
+    }
+}
+
+fn in_place_changes<'a>(
+    previous: &'a Resolution,
+    current: &'a Resolution,
+) -> Option<Vec<Change<'a>>> {
     let Resolution {
         package,
         module_packages,
@@ -319,18 +350,30 @@ fn local_changes(
             if before == after {
                 continue;
             }
-            if before.span != after.span
-                || !eligible(before)
-                || !eligible(after)
-                || header(before)? != header(after)?
-            {
+            if before.span != after.span {
                 return None;
             }
-            let ItemKind::Function { name, .. } = &before.kind else {
-                return None;
-            };
-            edits.push((module, after, name.as_str()));
+            edits.push(Change {
+                module,
+                before,
+                after,
+            });
         }
+    }
+    Some(edits)
+}
+
+fn lower_locals(
+    changes: &[Change<'_>],
+    program: &Program,
+    signatures: bool,
+) -> Option<Vec<(usize, Function)>> {
+    let mut edits = Vec::with_capacity(changes.len());
+    for change in changes {
+        let ItemKind::Function { name, .. } = &change.after.kind else {
+            return None;
+        };
+        edits.push((change.module, change.after, name.as_str()));
     }
     // A single edit only needs one scan. Build a shared index for a batch,
     // rejecting ambiguous anchors rather than choosing one by hash order.
@@ -379,7 +422,7 @@ fn local_changes(
             let original = &program.functions[index];
             if function.span != original.span
                 || function.path != original.path
-                || function.signature != original.signature
+                || (!signatures && function.signature != original.signature)
             {
                 return None;
             }
@@ -427,7 +470,7 @@ pub fn relower_body_edits(
     current: &Resolution,
     program: &Program,
 ) -> Option<(Program, usize)> {
-    let (next, reused) = body_candidate(project, previous, current, program)?;
+    let (next, reused) = body_candidate(project, previous, current, program, None)?;
     next.validate().ok()?;
     Some((next, reused))
 }
@@ -437,6 +480,7 @@ fn body_candidate(
     previous: &Resolution,
     current: &Resolution,
     program: &Program,
+    plan: Option<&declarations::Plan>,
 ) -> Option<(Program, usize)> {
     if previous.package != current.package
         || previous.module_packages != current.module_packages
@@ -473,6 +517,7 @@ fn body_candidate(
                 } = &b.kind
                 {
                     if header(b).is_some()
+                        && !plan.is_some_and(|p| p.dirty.contains(&b.span))
                         && !origins.contains(body.span)
                         && !default_result
                             .as_ref()
@@ -483,7 +528,7 @@ fn body_candidate(
                 }
                 continue;
             }
-            if header(a)? != header(b)? {
+            if !plan.is_some_and(|p| p.dirty.contains(&b.span)) && header(a)? != header(b)? {
                 return None;
             }
             edited = true;
@@ -503,13 +548,19 @@ fn body_candidate(
         let old = program.functions.get(id.0 as usize)?;
         (!registers_functions(old, &generated)).then(|| old.clone())
     })?;
-    if next.types != program.types
+    if next.types.len() != program.types.len()
+        || !next.types.iter().zip(&program.types).all(|(a, b)| {
+            a == b
+                || (a.path == b.path
+                    && a.span == b.span
+                    && plan.is_some_and(|p| p.records.contains(&a.span)))
+        })
         || next.functions.len() != program.functions.len()
-        || !next
-            .functions
-            .iter()
-            .zip(&program.functions)
-            .all(|(a, b)| a.signature == b.signature && a.path == b.path)
+        || !next.functions.iter().zip(&program.functions).all(|(a, b)| {
+            a.path == b.path
+                && (a.signature == b.signature
+                    || (a.span == b.span && plan.is_some_and(|p| p.signatures.contains(&a.span))))
+        })
     {
         return None;
     }

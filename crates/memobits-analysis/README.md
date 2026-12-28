@@ -47,7 +47,25 @@ the normal recovery path. The checker must still visit a function whose
 body or lazy default result first instantiated a type. `TypeOrigins`
 indexes the prior type table by source ID and byte offset to locate these
 producers without scanning the table for each function. A later use of the
-same type can still qualify. The standalone `relower_local_changes` and
+same type can still qualify.
+
+For [in-place declaration edits](src/lower/reuse/declarations.rs), the
+session compares the full resolution environment and symbol references.
+It admits private, owned scalar computations and non-generic records with
+scalar fields. Names, parameter modes, field visibility and source anchors
+must be stable. A change to a field can affect an inferred expression in
+a caller that never spells the record name. The checker follows resolved
+references through ordinary functions until the exposed signature contains
+only scalar types. It rechecks the affected declarations, including uses in
+untaken branches, and requires matching ordered IR tables outside the
+edited slots. An unsupported user such as a type alias, generic declaration
+or receiver method requests ordinary checking. A declaration without users
+can be lowered in isolation. A direct whole-record identity function also
+retains its typed body if the result never flows to another declaration.
+The verifier still considers the changed type definition when deciding
+whether to reuse structural and ownership checks.
+
+The standalone `relower_local_changes` and
 `relower_body_edits` functions still validate the assembled IR themselves.
 The declaration lookup skips non-function items and checks the next
 function's name and complete span. A mismatch falls back to the regular

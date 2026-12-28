@@ -119,7 +119,7 @@ heap settings and target changes.
 
 A [local computation](../memobits-analysis/src/lower/reuse.rs) has owned
 primitive parameters and results, local arithmetic, conditions or loops.
-The session tries three paths when the resolved revision changes.
+The session tries four paths when the resolved revision changes.
 
 1. If only such bodies changed in place, the session checks the exact
    declaration headers, locations and resolution metadata. It checks
@@ -127,7 +127,20 @@ The session tries three paths when the resolved revision changes.
    unambiguous source span and name, matching canonical path and unchanged
    signature for each slot. The session retains unchanged callers and
    generated functions. `reuse.local_edit` records this path.
-2. With unchanged module environments and declaration headers, ordinary
+2. `reuse.declaration_edit` records a checked, in-place change to a
+   private local computation's parameter or result types, or a private
+   record's scalar field types. Names, access, spans and the resolved
+   symbol and reference tables must match. The checker follows references
+   through function signatures to include inferred users. For example,
+   changing `Row.n` also rechecks `read(make()).n` when the record type
+   comes from a call. Isolated definitions can be lowered independently,
+   retaining generated helpers. A function that simply forwards the
+   entire record can also keep its typed body if unused. Otherwise
+   affected users and helper producers are checked again. The session
+   rejects unexpected table changes and falls back on unsupported
+   dependencies such as aliases, defaults, methods or generics. See the
+   [declaration regressions](tests/snapshot/declarations.rs).
+3. With unchanged module environments and declaration headers, ordinary
    body edits can retain unchanged callers and aggregate operations.
    Item locations must match for reuse. The new type table, function paths
    and signatures must match in order. Functions that register anonymous
@@ -142,12 +155,12 @@ The session tries three paths when the resolved revision changes.
    compiler checks closure creation, function constants, call operands
    and terminators for references to generated functions.
    `reuse.body_edit` records this path.
-3. On broader edits the session checks declarations again. It skips typing
+4. On broader edits the session checks declarations again. It skips typing
    and lowering unchanged local computations only when the entire item,
    spans and current signature match. Cached IR is independent of syntax
    addresses. The current declaration supplies the canonical path.
 
-`reuse.checked_bodies` counts reused functions. For both edit paths the
+`reuse.checked_bodies` counts reused functions. For each edit path the
 incremental verifier checks the assembled program structurally before
 checking ownership. A failed attempt retries normal checking and diagnostic
 recovery. The standalone lowering APIs still validate the entire program.

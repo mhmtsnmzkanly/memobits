@@ -19,7 +19,10 @@ scoped to their arm.
 `SymbolTable::references()` records the containing declaration, source span
 and target `SymbolId` for resolved top-level uses. Import aliases and public
 re-exports lead to the defining symbol. Local bindings shadow a global only
-after their initializer. Type analysis selects receiver methods and operators.
+after their initializer. Uses inside cast operands, target types and tuple
+elements also reach this index, including calls after an early return. This
+dependency walk does not enqueue imports or emit new resolver diagnostics.
+Type analysis selects receiver methods and operators.
 See the [resolver tests](tests/roots.rs).
 
 `memobits-project` and the CLI load the package graph. Complete public-signature

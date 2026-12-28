@@ -1086,3 +1086,6 @@ fn first_use_type_registration_rechecks_only_producing_bodies() {
         }
     }
 }
+
+#[path = "snapshot/declarations.rs"]
+mod declarations;

@@ -943,7 +943,9 @@ impl Checker<'_> {
                     self.block(body);
                     self.scopes.pop();
                 }
-                _ => {}
+                StatementKind::Return(None)
+                | StatementKind::Break(_)
+                | StatementKind::Continue(_) => {}
             }
         }
         if let Some(tail) = &block.tail {
@@ -1005,6 +1007,26 @@ impl Checker<'_> {
     fn expr(&mut self, expr: &Expr) {
         self.expr_in_context(expr, false);
     }
+
+    /// Type analysis owns diagnostics for cast operands and tuple elements.
+    /// Visit them for dependencies, including unreachable code, without
+    /// requesting new modules or changing the diagnostics of a cold check.
+    fn expression_references(&mut self, visit: impl FnOnce(&mut Self)) {
+        let diagnostics = self.diagnostics.len();
+        let unresolved = self.unresolved.len();
+        let qualified = self.qualified.len();
+        self.variant_scopes.push(BTreeSet::new());
+        visit(self);
+        self.variant_scopes.pop();
+        self.diagnostics.truncate(diagnostics);
+        self.unresolved.truncate(unresolved);
+        for (path, site, _) in self.qualified.drain(qualified..) {
+            if !site.shadowed {
+                self.references.push((site, path));
+            }
+        }
+    }
+
     fn expr_in_context(&mut self, expr: &Expr, callee_position: bool) {
         match &expr.kind {
             // The enclosing extension already resolves the target type.
@@ -1083,6 +1105,15 @@ impl Checker<'_> {
                     self.expr(element);
                 }
             }
+            ExprKind::Tuple(elements) => self.expression_references(|checker| {
+                for element in elements {
+                    checker.expr(&element.value);
+                }
+            }),
+            ExprKind::Cast { value, target } => self.expression_references(|checker| {
+                checker.expr(value);
+                checker.ty(target);
+            }),
             ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => self.expr(value),
             ExprKind::Index { base, index } => {
                 self.expr(base);
@@ -1190,7 +1221,12 @@ impl Checker<'_> {
                     self.scopes.pop();
                 }
             }
-            _ => {}
+            ExprKind::Number(_)
+            | ExprKind::TypedNumber { .. }
+            | ExprKind::StringLiteral(_)
+            | ExprKind::EmbeddedBytes(_)
+            | ExprKind::CharLiteral(_)
+            | ExprKind::Bool(_) => {}
         }
     }
 }

@@ -13,6 +13,8 @@ pub struct Reuse {
     pub semantic: bool,
     pub local_edit: bool,
     pub body_edit: bool,
+    /// A checked in-place change to a scalar signature or a record's fields.
+    pub declaration_edit: bool,
     pub checked_bodies: usize,
     pub structural_functions: usize,
     pub ownership_functions: usize,
@@ -119,6 +121,11 @@ impl Session {
                     Some(BodyEdit::Ordinary(checked, count)) => {
                         self.reuse.checked_bodies = count;
                         self.reuse.body_edit = true;
+                        Ok(checked)
+                    }
+                    Some(BodyEdit::Declaration(checked, count)) => {
+                        self.reuse.checked_bodies = count;
+                        self.reuse.declaration_edit = true;
                         Ok(checked)
                     }
                     None => {
