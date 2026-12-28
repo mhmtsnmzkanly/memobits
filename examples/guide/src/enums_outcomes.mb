@@ -1412,3 +1412,7 @@ test fn match_borrowed_nested_boxes() {
     assert(result == 42);
     assert((match value.borrow() { Some(n) => n, None => 0 }) == 42);
 }
+
+// examples/apps/cargo-index uses portable::result_map_error and with_context
+// to report a byte offset and the enclosing record number. ContextError keeps
+// private frames. Map it to a public error before exporting a Component result.

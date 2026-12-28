@@ -5,111 +5,203 @@ pub interface HashPolicy<K> {
     fn same(borrow self, left: borrow K, right: borrow K) -> bool;
 }
 
-type BucketItem<K, V> { hash: u32, key: K, value: V }
+// Each chain stores a dense row index plus one. Zero is the empty link.
+// No empty key, optional owner or per-bucket allocation is needed.
+type BucketItem<K, V> { hash: u32, next: u32, key: K, value: V }
 
 pub type Table<K, V, P>
     where P: HashPolicy<K> {
-    bins: List<List<BucketItem<K, V>>>,
-    count: u32,
+    heads: List<u32>,
+    rows: List<BucketItem<K, V>>,
     policy: P,
 } extend {
-    pub fn len(borrow self) -> u32 { self.count }
-    pub fn buckets(borrow self) -> u32 { self.bins.len() }
-    fn position(borrow self, key: borrow K, hash: u32) -> u32? {
-        let b := hash % self.bins.len();
-        loop i in 0..self.bins[b].len() {
+    pub fn len(borrow self) -> u32 { self.rows.len() }
+    pub fn buckets(borrow self) -> u32 { self.heads.len() }
+    pub fn capacity(borrow self) -> u32 {
+        let slots := self.rows.capacity();
+        if slots < self.heads.len() { slots } else { self.heads.len() }
+    }
+    fn lookup(borrow self, key: borrow K, hash: u32) -> u32 {
+        var link := self.heads[hash % self.heads.len()];
+        loop if link != 0 {
+            let i := link - 1;
             if self
-                .bins[b][i]
+                .rows[i]
                 .hash == hash
                 && self
                 .policy
-                .same(self.bins[b][i].key.borrow(), key) of HashPolicy<K> {
-                return Some(i);
+                .same(self.rows[i].key.borrow(), key) of HashPolicy<K> {
+                return link;
             }
+            link = self.rows[i].next;
         }
-        None
+        0
     }
     pub fn contains(borrow self, key: borrow K) -> bool {
         let h := self.policy.hash(key) of HashPolicy<K>;
-        self.position(key, h).is_some()
+        self.lookup(key, h) != 0
     }
     pub fn read<R>(borrow self, key: borrow K, reader: borrow fn(borrow V) -> R) -> R? {
         let h := self.policy.hash(key) of HashPolicy<K>;
-        let i := try self.position(key, h) else { return None; };
-        let b := h % self.bins.len();
-        Some(reader(self.bins[b][i].value.borrow()))
+        let hit := self.lookup(key, h);
+        if hit == 0 { return None; }
+        let i := hit - 1;
+        Some(reader(self.rows[i].value.borrow()))
     }
     pub fn update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R? {
         let h := self.policy.hash(key) of HashPolicy<K>;
-        let i := try self.position(key, h) else { return None; };
-        let b := h % self.bins.len();
-        Some(writer(self.bins[b][i].value.share()))
+        let hit := self.lookup(key, h);
+        if hit == 0 { return None; }
+        let i := hit - 1;
+        Some(writer(self.rows[i].value.share()))
     }
-    // Reserve all target chains, including the pending insertion, before
-    // moving any owner. Hash policy code cannot run during the transfer.
-    fn grow(share self, pending: u32) -> bool {
-        let old := self.bins.len();
-        if old > 2147483647u32 { return false; }
-        let size := old * 2;
-        var next: List<List<BucketItem<K, V>>> = [];
-        var sizes: List<u32> = [];
-        if !next.try_reserve(size) || !sizes.try_reserve(size) { return false; }
-        loop i in 0..size { sizes.push(0); }
-        sizes[pending % size] = 1;
-        loop b in 0..old {
-            loop i in 0..self.bins[b].len() {
-                let dest := self.bins[b][i].hash % size;
-                sizes[dest] += 1;
-            }
+
+    // Rebuild from cached hashes. Nothing here calls a policy or allocates.
+    fn reindex(share self, buckets: u32) {
+        self.heads.clear();
+        loop b in 0..buckets { self.heads.push(0); }
+        loop i in 0..self.rows.len() {
+            let b := self.rows[i].hash % self.heads.len();
+            self.rows[i].next = self.heads[b];
+            self.heads[b] = i + 1;
         }
-        loop b in 0..size {
-            var bin: List<BucketItem<K, V>> = [];
-            if !bin.try_reserve(sizes[b]) { return false; }
-            next.push(bin);
+    }
+    // Allocate the prospective directory before touching live rows. The row
+    // reservation is the last fallible step, even for a single long chain.
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        if additional > u32::MAX - self.rows.len() { return false; }
+        let needed := self.rows.len() + additional;
+        if needed <= self.heads.len() {
+            if needed <= self.rows.capacity() { return true; }
+            // On first use try the requested initial size, but a sparse
+            // table can still start with fewer rows in a small fixed heap.
+            if needed < self
+                .heads
+                .len()
+                && self
+                .rows
+                .capacity() == 0
+                && self
+                .rows
+                .try_reserve(self.heads.len()) { return true; }
+            return self.rows.try_reserve(additional);
         }
-        loop b in 0..old {
-            loop if self.bins[b].len() > 0 {
-                let last := self.bins[b].len() - 1;
-                let entry := self.bins[b].remove(last);
-                let dest := entry.hash % size;
-                next[dest].push(entry);
-            }
+        let old := self.heads.len();
+        if old > u32::MAX / 2 { return false; }
+        var size := old * 2;
+        if needed > size { size = needed; }
+        var next: List<u32> = [];
+        if !next.try_reserve(size) || !self.rows.try_reserve(size - self.rows.len()) {
+            return false;
         }
-        self.bins = next;
+        self.heads = next;
+        self.reindex(size);
         true
+    }
+    fn insert_reserved(share self, h: u32, key: K, value: V) {
+        let b := h % self.heads.len();
+        let next := self.heads[b];
+        self.rows.push(BucketItem<K, V> { hash: h, next, key, value });
+        self.heads[b] = self.rows.len();
     }
     pub fn try_insert(share self, key: K, value: V) -> (K, V)? {
         let h := self.policy.hash(key.borrow()) of HashPolicy<K>;
-        if self.position(key.borrow(), h).is_some() { return Some((key, value)); }
-        if self.count == self.bins.len() {
-            if !self.grow(h) { return Some((key, value)); }
-        } else {
-            let b := h % self.bins.len();
-            if !self.bins[b].try_reserve(1) { return Some((key, value)); }
+        if self.lookup(key.borrow(), h) != 0 { return Some((key, value)); }
+        let n := self.rows.len();
+        if (n == self.heads.len() || n == self.rows.capacity()) && !self.try_reserve(1) {
+            return Some((key, value));
         }
-        let b := h % self.bins.len();
-        self.bins[b].push(BucketItem<K, V> { hash: h, key, value });
-        self.count += 1;
+        self.insert_reserved(h, key, value);
         None
+    }
+
+    // Replace the unique incoming link to row i, either in the directory
+    // or in another live row. Such a link exists for every indexed row.
+    fn relink(share self, i: u32, replacement: u32) {
+        let b := self.rows[i].hash % self.heads.len();
+        var link := self.heads[b];
+        if link == i + 1 {
+            self.heads[b] = replacement;
+            return;
+        }
+        loop if self.rows[link - 1].next != i + 1 { link = self.rows[link - 1].next; }
+        self.rows[link - 1].next = replacement;
     }
     pub fn take(share self, key: borrow K) -> (K, V)? {
         let h := self.policy.hash(key) of HashPolicy<K>;
-        let i := try self.position(key, h) else { return None; };
-        let b := h % self.bins.len();
-        let BucketItem { hash: _, key: stored, value } := self.bins[b].remove(i);
-        self.count -= 1;
+        let hit := self.lookup(key, h);
+        if hit == 0 { return None; }
+        let i := hit - 1;
+        let last := self.rows.len() - 1;
+        let next := self.rows[i].next;
+        self.relink(i, next);
+        // Unlink first. The moved row may be the removed row's predecessor
+        // or successor, even if every entry hashes to the same bucket.
+        if i != last {
+            self.relink(last, i + 1);
+            swap(self.rows[i], self.rows[last]);
+        }
+        let BucketItem { hash: _hash, next: _next, key: stored, value } := self.rows.remove(last);
         Some((stored, value))
+    }
+
+    pub fn visit(borrow self, action: share fn(borrow K, borrow V) -> bool) -> bool {
+        loop i in 0..self.rows.len() {
+            if !action(self.rows[i].key.borrow(), self.rows[i].value.borrow()) { return false; }
+        }
+        true
+    }
+    pub fn retain(share self, keep: borrow fn(borrow K, borrow V) -> bool) -> u32 {
+        let n := self.heads.len();
+        let old := self.rows.len();
+        var write := 0u32;
+        loop i in 0..old {
+            if keep(self.rows[i].key.borrow(), self.rows[i].value.borrow()) {
+                if write != i { swap(self.rows[write], self.rows[i]); }
+                write += 1;
+            }
+        }
+        if write != old {
+            loop if self.rows.len() > write { self.rows.pop(); }
+            self.reindex(n);
+        }
+        old - write
+    }
+    pub fn clear(share self) {
+        let n := self.heads.len();
+        self.rows.clear();
+        self.reindex(n);
+    }
+
+    // Reserve for the worst case. The destination policy decides identity
+    // even if the two policies hold different seeds. Duplicates stay in src.
+    pub fn try_append(share self, src: share Table<K, V, P>) -> bool {
+        if !self.try_reserve(src.rows.len()) { return false; }
+        let old := src.rows.len();
+        // Descend so a retained row moved out of the tail is never visited
+        // twice. Source lookups resume only after rebuilding its links.
+        loop i in 0..old reversed {
+            let h := self.policy.hash(src.rows[i].key.borrow()) of HashPolicy<K>;
+            if self.lookup(src.rows[i].key.borrow(), h) == 0 {
+                let last := src.rows.len() - 1;
+                if i != last { swap(src.rows[i], src.rows[last]); }
+                let BucketItem { hash: _hash, next: _next, key, value } := src.rows.remove(last);
+                self.insert_reserved(h, key, value);
+            }
+        }
+        if src.rows.len() != old {
+            let n := src.heads.len();
+            src.reindex(n);
+        }
+        true
     }
 }
 
 pub fn table<K, V, P>(size: u32, policy: P) -> Table<K, V, P>? where P: HashPolicy<K> {
-    var bins: List<List<BucketItem<K, V>>> = [];
-    if size == 0 || !bins.try_reserve(size) { return None; }
-    loop i in 0..size {
-        let bin: List<BucketItem<K, V>> = [];
-        bins.push(bin);
-    }
-    Some(Table<K, V, P> { bins, count: 0, policy })
+    var heads: List<u32> = [];
+    if size == 0 || !heads.try_reserve(size) { return None; }
+    loop i in 0..size { heads.push(0); }
+    Some(Table<K, V, P> { heads, rows: [], policy })
 }
 
 pub type U32Policy {}
@@ -137,6 +229,21 @@ test fn rehash() {
 pub type KeyedSet<K, P> where P: HashPolicy<K> { entries: Table<K, bool, P> } extend {
     pub fn len(borrow self) -> u32 { self.entries.len() }
     pub fn contains(borrow self, key: borrow K) -> bool { self.entries.contains(key) }
+    pub fn capacity(borrow self) -> u32 { self.entries.capacity() }
+    pub fn try_reserve(share self, additional: u32) -> bool { self.entries.try_reserve(additional) }
+    pub fn visit(borrow self, action: share fn(borrow K) -> bool) -> bool {
+        loop i in 0..self.entries.len() {
+            if !action(self.entries.rows[i].key.borrow()) { return false; }
+        }
+        true
+    }
+    pub fn retain(share self, keep: borrow fn(borrow K) -> bool) -> u32 {
+        self.entries.retain(fn(k, v) => keep(k))
+    }
+    pub fn clear(share self) { self.entries.clear(); }
+    pub fn try_append(share self, src: share KeyedSet<K, P>) -> bool {
+        self.entries.try_append(src.entries.share())
+    }
     pub fn try_insert(share self, key: K) -> K? {
         let (refused, _) := try self.entries.try_insert(key, true) else { return None; };
         Some(refused)
@@ -196,4 +303,161 @@ test fn collisions_and_owned_keys_survive_growth() {
     assert(s.len() == 2);
     assert(s.contains("é!"));
     assert((s.take("é!") ?? "").len() == 3);
+}
+
+type Parcel { owner: string, labels: List<string> }
+
+fn parcel(name: string) -> Parcel {
+    Parcel { owner: name, labels: ["bin".concat("-1")] }
+}
+
+test fn reserve_visit_and_retain_mixed_owners() {
+    let made: Table<string, Parcel, ConstantPolicy>? = table(1, ConstantPolicy {});
+    var t := try made else { assert(false); return; };
+    assert(t.try_reserve(24));
+    let capacity := t.capacity();
+    assert(capacity >= 24);
+    assert(t.try_insert("o".concat("ne"), parcel("fir".concat("st"))).is_none());
+    assert(t.try_insert("t".concat("wo"), parcel("second")).is_none());
+    assert(t.try_insert("th".concat("ree"), parcel("third")).is_none());
+    assert(!t.try_reserve(u32::MAX));
+    assert(t.capacity() == capacity);
+    var calls := 0u32;
+    assert(!t.visit(fn(k, v) => {
+        assert(k.len() >= 3);
+        assert(v.labels[0].starts_with("bin"));
+        calls += 1;
+        calls < 2
+    }));
+    assert(calls == 2);
+    assert(t.retain(fn(k, v) => k.len() == 3 && v.owner.len() == 5) == 2);
+    assert(t.contains("one"));
+    assert(!t.contains("two"));
+    assert(t.len() == 1);
+    let (key, value) := try t.take("one") else { assert(false); return; };
+    assert(key.starts_with("one"));
+    assert(value.owner.starts_with("first"));
+    assert(t.try_insert("new", parcel("latest")).is_none());
+    t.clear();
+    assert(t.capacity() == capacity);
+    assert(t.len() == 0);
+    assert(!t.contains("new"));
+    assert(t.visit(fn(k, v) => false));
+    assert(t.try_insert("again", parcel("retry")).is_none());
+}
+
+type Seed { value: u32 }
+
+extend Seed of HashPolicy<string> {
+    fn hash(borrow self, key: borrow string) -> u32 { self.value ^ key.len() }
+    fn same(borrow self, a: borrow string, b: borrow string) -> bool { equal(a, b) }
+}
+
+test fn append_keeps_duplicates_at_source_and_rehashes_with_destination_policy() {
+    let left: Table<string, Parcel, Seed>? = table(1, Seed { value: 37 });
+    let right: Table<string, Parcel, Seed>? = table(1, Seed { value: 9 });
+    var src := try left else { assert(false); return; };
+    var dst := try right else { assert(false); return; };
+    assert(src.try_insert("a".concat("1"), parcel("source")).is_none());
+    assert(src.try_insert("a".concat("2"), parcel("two")).is_none());
+    assert(src.try_insert("a".concat("3"), parcel("three")).is_none());
+    assert(dst.try_insert("a".concat("1"), parcel("dest")).is_none());
+    assert(dst.try_append(src.share()));
+    assert(src.len() == 1);
+    assert(dst.len() == 3);
+    assert(src.contains("a1"));
+    assert(!src.contains("a2"));
+    assert(!src.contains("a3"));
+    assert(dst.contains("a1"));
+    assert(dst.contains("a2"));
+    assert(dst.contains("a3"));
+    let (_, old) := try dst.take("a1") else { assert(false); return; };
+    assert(old.owner.starts_with("dest"));
+    assert(dst.try_append(src.share()));
+    assert(src.len() == 0);
+    let (key, moved) := try dst.take("a1") else { assert(false); return; };
+    assert(key.starts_with("a1"));
+    assert(moved.owner.starts_with("source"));
+    assert(moved.labels[0].len() == 5);
+}
+
+test fn visits_and_retains_owned_set_keys() {
+    let a: KeyedSet<string, TextPolicy>? = keyed_set(7, TextPolicy {});
+    let b: KeyedSet<string, TextPolicy>? = keyed_set(1, TextPolicy {});
+    var left := try a else { assert(false); return; };
+    var right := try b else { assert(false); return; };
+    assert(left.try_insert("pin".concat("e")).is_none());
+    assert(right.try_insert("pin".concat("e")).is_none());
+    assert(right.try_insert("oa".concat("k")).is_none());
+    assert(left.try_append(right.share()));
+    assert(right.len() == 1);
+    assert(right.contains("pine"));
+    var bytes := 0u32;
+    assert(left.visit(fn(key) => {
+        bytes += key.len();
+        true
+    }));
+    assert(bytes == 7);
+    assert(left.retain(fn(key) => key.len() == 3) == 1);
+    assert(left.contains("oak"));
+    assert(!left.contains("pine"));
+    assert(left.retain(fn(key) => false) == 1);
+    assert(left.len() == 0);
+}
+
+type Crowded {}
+
+extend Crowded of HashPolicy<u32> {
+    fn hash(borrow self, key: borrow u32) -> u32 { u32::MAX }
+    fn same(borrow self, a: borrow u32, b: borrow u32) -> bool { a.copy() == b.copy() }
+}
+
+test fn colliding_chain_matches_a_small_reference_after_unordered_deletions() {
+    let made: Table<u32, u32, Crowded>? = table(3, Crowded {});
+    var t := try made else { assert(false); return; };
+    var live: array<bool, 32> = [false; 32];
+    var count := 0u32;
+    loop step in 0..512u32 {
+        let k := (step * 13 + step / 7) % 32;
+        if step % 3 == 1 {
+            let pair := t.take(k.borrow());
+            assert(pair.is_some() == live[k]);
+            if let Some(removed) := pair {
+                assert(removed.0 == k);
+                assert(removed.1 == k + 100);
+                count -= 1;
+                live[k] = false;
+            }
+        } else {
+            let refused := t.try_insert(k, k + 100);
+            assert(refused.is_some() == live[k]);
+            if !live[k] {
+                count += 1;
+                live[k] = true;
+            }
+        }
+        assert(t.len() == count);
+        if step % 11 == 0 {
+            loop j in 0..32u32 { assert(t.contains(j.borrow()) == live[j]); }
+        }
+    }
+    loop j in 0..32u32 { assert(t.contains(j.borrow()) == live[j]); }
+}
+
+test fn reserve_checks_directory_size_and_entry_count_before_growth() {
+    let invalid: Table<u32, u32, U32Policy>? = table(u32::MAX, U32Policy {});
+    assert(invalid.is_none());
+    let made: Table<u32, u32, U32Policy>? = table(3, U32Policy {});
+    var t := try made else { assert(false); return; };
+    assert(t.capacity() == 0);
+    assert(t.try_reserve(0));
+    assert(t.capacity() == 0);
+    assert(!t.try_reserve(u32::MAX));
+    assert(t.buckets() == 3);
+    assert(t.try_insert(0, 42).is_none());
+    assert(!t.try_reserve(u32::MAX));
+    assert(t.len() == 1);
+    assert(t.retain(fn(k, v) => true) == 0);
+    let key := 0u32;
+    assert((t.read(key.borrow(), fn(v: borrow u32) => v.copy()) ?? 0) == 42);
 }

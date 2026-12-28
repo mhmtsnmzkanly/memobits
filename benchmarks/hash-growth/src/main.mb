@@ -32,16 +32,120 @@ fn main() -> i32 ! Error {
     custom();
     let made: Table<u32, u32, U32Policy>? = portable::table(1024, U32Policy {});
     var t := try made else { return Err(Error { code: 1 }); };
-    loop i in 0..1024u32 {
-        if t.try_insert(i, i).is_some() { return Err(Error { code: 2 }); }
+    // The old implementation refused item 1,025. Keep that minimum
+    // while allowing a denser implementation to use the remaining space.
+    loop i in 0..4096u32 {
+        let buckets := t.buckets();
+        if let Some(pair) := t.try_insert(i, i + 42) {
+            assert(i >= 1024);
+            assert(pair.0 == i);
+            assert(pair.1 == i + 42);
+            assert(t.len() == i);
+            assert(t.buckets() == buckets);
+            assert(!t.contains(i.borrow()));
+            loop j in 0..i {
+                let prior := try t.take(j.borrow()) else { return Err(Error { code: 4 }); };
+                assert(prior.0 == j);
+                assert(prior.1 == j + 42);
+            }
+            assert(t.len() == 0);
+            assert(t.try_insert(pair.0, pair.1).is_none());
+            let retry := try t.take(i.borrow()) else { return Err(Error { code: 5 }); };
+            return Ok((retry.1 - i) as i32);
+        }
     }
-    let (key, value) := try t.try_insert(1024, 42) else { return Err(Error { code: 3 }); };
-    assert(key == 1024);
-    assert(t.len() == 1024);
-    assert(t.buckets() == 1024);
+    Err(Error { code: 3 })
+}
+
+// A refused batch must not consume any entry, even if both key and value
+// own heap allocations. Keep each row large enough to fill the page quickly.
+type Parcel { tag: string, record: array<u32, 16> }
+fn parcel(tag: string) -> Parcel { Parcel { tag, record: [7; 16] } }
+
+test fn refused_append_keeps_both_tables_and_the_rejected_owners() {
+    let source: Table<Station, Parcel, Policy>? = portable::table(1, Policy {});
+    let target: Table<Station, Parcel, Policy>? = portable::table(32, Policy {});
+    var src := try source else { assert(false); return; };
+    var dst := try target else { assert(false); return; };
+    assert(src.try_insert(station(u32::MAX), parcel("safe".concat("ly"))).is_none());
+    let rejected := station(7000);
+    let data := parcel("sea".concat("led"));
     loop i in 0..1024u32 {
-        let pair := try t.take(i.borrow()) else { return Err(Error { code: 4 }); };
-        assert(pair.1 == i);
+        let key := Station { name: "berth", id: i };
+        if dst.try_insert(key, parcel("kept")).is_some() {
+            let capacity := dst.capacity();
+            let (owner, value) := try dst.try_insert(rejected, data) else {
+                assert(false);
+                return;
+            };
+            assert(owner.name.starts_with("Pier A"));
+            assert(owner.id == 7000);
+            assert(value.tag.starts_with("sealed"));
+            assert(value.record[15] == 7);
+            loop attempt in 0..16 {
+                assert(!dst.try_append(src.share()));
+                assert(src.len() == 1);
+                assert(dst.len() == i);
+                assert(dst.capacity() == capacity);
+            }
+            let query := Station { name: "", id: 0 };
+            assert(dst.contains(query.borrow()));
+            dst.clear();
+            assert(dst.try_append(src.share()));
+            assert(src.len() == 0);
+            let moved := Station { name: "", id: u32::MAX };
+            let (saved, cargo) := try dst.take(moved.borrow()) else {
+                assert(false);
+                return;
+            };
+            assert(saved.name.starts_with("Pier A"));
+            assert(cargo.tag.starts_with("safely"));
+            assert(cargo.record[0] == 7);
+            return;
+        }
     }
-    Ok(value as i32)
+    assert(false);
+}
+
+// The same workload compiles against the earlier source library. Alternate
+// the manifest entry between churn and collisions for a paired comparison.
+pub fn churn() -> i32 {
+    let made: Table<u32, u32, U32Policy>? = portable::table(1, U32Policy {});
+    var t := try made else { return -1; };
+    loop cycle in 0..16u32 {
+        loop i in 0..512u32 {
+            if t.try_insert(i, i + cycle).is_some() { return -2; }
+        }
+        loop i in 0..512u32 {
+            if !t.contains(i.borrow()) { return -3; }
+        }
+        loop i in 0..512u32 {
+            let key := (i * 211u32) % 512;
+            let pair := try t.take(key.borrow()) else { return -4; };
+            if pair.1 != key + cycle { return -5; }
+        }
+    }
+    42
+}
+
+pub fn collisions() -> i32 {
+    loop cycle in 0..8u32 { custom(); }
+    42
+}
+
+test fn repeated_insert_lookup_and_take() {
+    assert(churn() == 42);
+    assert(collisions() == 42);
+}
+
+test fn sparse_table_can_start_when_the_whole_row_array_does_not_fit() {
+    let made: Table<Station, Parcel, Policy>? = portable::table(1024, Policy {});
+    var t := try made else { assert(false); return; };
+    assert(!t.try_reserve(1024));
+    assert(t.capacity() == 0);
+    assert(t.try_insert(station(7), parcel("on".concat("e"))).is_none());
+    assert(t.len() == 1);
+    let query := Station { name: "", id: 7 };
+    let (_, value) := try t.take(query.borrow()) else { assert(false); return; };
+    assert(value.tag.starts_with("one"));
 }

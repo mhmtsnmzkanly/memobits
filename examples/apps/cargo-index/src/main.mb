@@ -1,0 +1,99 @@
+// Import a batch of port stock adjustments. A failed batch never escapes.
+use portable;
+use portable::{BinaryBuffer, BinaryCursor, BinaryError, ContextError, Table, TextPolicy};
+
+fn record(out: share BinaryBuffer, name: borrow string, delta: i64) -> bool {
+    out.write_utf8(name) && out.write_var_i64(delta)
+}
+
+fn bad_frame(error: BinaryError) -> ContextError {
+    portable::context_error(error.code, "wire", error.offset)
+}
+
+fn read_record(
+    cursor: share BinaryCursor,
+    bytes: borrow List<u8>,
+    totals: share Table<string, i64, TextPolicy>,
+) -> u32 ! ContextError {
+    let start := cursor.position();
+    let label := portable::result_map_error(cursor.read_utf8(bytes, 96), bad_frame)?;
+    let amount := portable::result_map_error(cursor.read_var_i64(bytes), bad_frame)?;
+    let key := try uc::try_turkic_fold(label.borrow()) else {
+        return Err(portable::context_error(5, "key", start));
+    };
+    let before := totals.read(key.borrow(), fn(x: borrow i64) => x.copy()) ?? 0i64;
+    let after := try before.checked_add(amount) else {
+        return Err(portable::context_error(10, "sum", start));
+    };
+    if after < 0 { return Err(portable::context_error(11, "stock", start)); }
+    totals.take(key.borrow());
+    if totals.try_insert(key, after).is_some() {
+        return Err(portable::context_error(5, "index", start));
+    }
+    Ok(cursor.position())
+}
+
+fn import_batch(bytes: borrow List<u8>) -> Table<string, i64, TextPolicy> ! ContextError {
+    let made: Table<string, i64, TextPolicy>? = portable::table(2, TextPolicy {});
+    var totals := try made else { return Err(portable::context_error(5, "table", 0)); };
+    var cursor := portable::binary_cursor();
+    var row := 0u32;
+    loop if cursor.remaining(bytes) > 0 {
+        let result := read_record(cursor.share(), bytes, totals.share());
+        let end := portable::with_context(result, "record", row)?;
+        assert(end == cursor.position());
+        row += 1;
+    }
+    Ok(totals)
+}
+
+fn main() -> i32 {
+    var out := portable::binary_buffer(1024);
+    if !record(out.share(), "İZMİR", 58) { return 1; }
+    if !record(out.share(), "IĞDIR", 6) { return 2; }
+    if !record(out.share(), "izmir", -16) { return 3; }
+    let bytes := out.finish();
+    let totals := try import_batch(bytes.borrow()) else { return 4; };
+    let key := "izmir";
+    let result := totals.read(key.borrow(), fn(n: borrow i64) => n.copy()) ?? -1i64;
+    let second := "ığdır";
+    assert((totals.read(second.borrow(), fn(n: borrow i64) => n.copy()) ?? 0i64) == 6);
+    assert(totals.len() == 2);
+    result as i32
+}
+
+test fn stock_uses_explicit_turkic_folding() { assert(main() == 42); }
+
+test fn truncated_batch_preserves_wire_and_row_locations() {
+    var out := portable::binary_buffer(80);
+    assert(record(out.share(), "port", 25));
+    assert(out.write_utf8("İzmir"));
+    assert(out.write_u8(128));
+    let bytes := out.finish();
+    match import_batch(bytes.borrow()) {
+        Err(e) => {
+            assert(e.code == 1);
+            assert(e.origin.offset == bytes.len());
+            assert(e.depth() == 2);
+            var row := 9u32;
+            assert(e.visit(fn(name, pos) => {
+                if name.starts_with("record") { row = pos; }
+                true
+            }));
+            assert(row == 1);
+        }
+        Ok(_) => assert(false),
+    }
+}
+
+test fn bad_stock_and_overflow_discard_the_batch() {
+    var out := portable::binary_buffer(80);
+    assert(record(out.share(), "port", i64::MAX));
+    assert(record(out.share(), "PORT", 1));
+    let bytes := out.finish();
+    assert(match import_batch(bytes.borrow()) { Err(e) => e.code == 10, Ok(_) => false });
+    var bad := portable::binary_buffer(16);
+    assert(record(bad.share(), "port", -1));
+    let invalid := bad.finish();
+    assert(match import_batch(invalid.borrow()) { Err(e) => e.code == 11, Ok(_) => false });
+}

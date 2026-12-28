@@ -54,7 +54,8 @@ pub enum InstructionKind {
         strings: [Operand; 2],
     },
     /// Append a borrowed String to a String reached through an exclusive loan.
-    /// Returns no value; allocation failure is handled at the instruction span.
+    /// A Bool output reports success without trapping on allocation refusal.
+    /// With no output, allocation failure traps at the instruction span.
     AppendString {
         owner: Operand,
         suffix: Operand,

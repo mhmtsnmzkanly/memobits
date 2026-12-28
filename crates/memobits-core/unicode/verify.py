@@ -26,6 +26,44 @@ def rows(name):
 strings = bytearray()
 checks = bytearray()
 clusters = bytearray()
+cases = bytearray()
+
+
+def sequence(field):
+    return "".join(chr(int(c, 16)) for c in field.split())
+
+
+def add_case(*texts):
+    for text in texts:
+        start = len(strings)
+        strings.extend(text.encode())
+        cases.extend(struct.pack("<2I", start, len(strings)))
+
+
+# Derive expectations directly from UCD rows without consulting the packed
+# lookup tables. Include unchanged outputs on the other three operations.
+maps = [{}, {}, {}, {}]
+for line in rows("UnicodeData.txt"):
+    fields = line.split(";")
+    for column, target in [(13, maps[0]), (12, maps[1])]:
+        if fields[column]:
+            target[sequence(fields[0])] = sequence(fields[column])
+for line in rows("SpecialCasing.txt"):
+    c, lower, _, upper, condition, *_ = line.split(";")
+    if not condition.strip():
+        maps[0][sequence(c)] = sequence(lower)
+        maps[1][sequence(c)] = sequence(upper)
+for line in rows("CaseFolding.txt"):
+    c, status, value, *_ = line.split(";")
+    if status.strip() in ("C", "F"):
+        maps[2][sequence(c)] = sequence(value)
+    elif status.strip() == "T":
+        maps[3][sequence(c)] = sequence(value)
+maps[3] = maps[2] | maps[3]
+for c in sorted(set().union(*maps)):
+    add_case(c, *(m.get(c, c) for m in maps))
+add_case("AΣ", "aς", "AΣ", "aσ", "aσ")
+add_case("AΣ’B", "aσ’b", "AΣ’B", "aσ’b", "aσ’b")
 for line in rows("NormalizationTest.txt"):
     forms = []
     for field in line.split(";")[:5]:
@@ -56,6 +94,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (project / "strings.txt").write_bytes(strings)
     (project / "checks.bin").write_bytes(checks)
     (project / "clusters.bin").write_bytes(clusters)
+    (project / "cases.bin").write_bytes(cases)
     (project / "src/main.mb").write_text((root / "src/unicode.mb").read_text() + """
 fn verify(text: borrow string, checks: EmbeddedBytes, at: u32, got: string) -> bool {
     let Some(expected) := text.view(word(checks, at), word(checks, at + 1)) else { return false; };
@@ -66,6 +105,19 @@ fn main() -> u32 {
     let text := embed_text("strings.txt");
     let checks := embed_bytes("checks.bin");
     let clusters := embed_bytes("clusters.bin");
+    let cases := embed_bytes("cases.bin");
+    loop i in 0..cases.len() / 40 {
+        let base := i * 10;
+        let Some(c) := text.view(word(cases, base), word(cases, base + 1)) else { return 3; };
+        let lo := try try_lowercase(c) else { return 4; };
+        let up := try try_uppercase(c) else { return 5; };
+        let fold := try try_case_fold(c) else { return 6; };
+        let tr := try try_turkic_fold(c) else { return 7; };
+        if !verify(text.borrow(), cases, base + 2, lo) { return 5000000 + i; }
+        if !verify(text.borrow(), cases, base + 4, up) { return 6000000 + i; }
+        if !verify(text.borrow(), cases, base + 6, fold) { return 7000000 + i; }
+        if !verify(text.borrow(), cases, base + 8, tr) { return 8000000 + i; }
+    }
     loop i in 0..clusters.len() / 16 {
         let base := i * 4;
         let Some(row) := text.view(word(clusters, base), word(clusters, base + 1)) else { return 1; };
@@ -91,3 +143,4 @@ const code = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.mai
 if (code !== 0) throw Error('conformance failure ' + code);
 """, wasm], check=True)
     print(f"{len(clusters)//16} cluster spans, {len(checks)//10} normalization assertions")
+    print(f"{len(cases)//10} case assertions")

@@ -1,0 +1,44 @@
+// One fixed heap page. Hold successively smaller blocks until even a short
+// token cannot grow. The writer can retry after all the blocks are released.
+use portable;
+use portable::{JsonReader, JsonWriter, JsonEvent};
+
+fn under_pressure(
+    reader: share JsonReader,
+    writer: share JsonWriter,
+    out: share List<u8>,
+    amount: u32,
+) -> i32 {
+    if amount == 0 {
+        var i := 0u32;
+        match reader.read("\"abcd\"", i.share()) {
+            Ok(_) => { return 101; }
+            Err(e) => { if e.code != 6 { return 102; } }
+        }
+        match writer.write(JsonEvent::Text, "abcd", out) {
+            Ok(_) => { return 103; }
+            Err(e) => { if e.code != 6 { return 104; } }
+        }
+        return 42;
+    }
+    var keep: List<u8> = [];
+    keep.try_reserve(amount);
+    let before := keep.capacity();
+    let answer := under_pressure(reader, writer, out, amount / 2);
+    assert(keep.capacity() == before);
+    answer
+}
+
+fn main() -> i32 {
+    var reader := portable::json_reader(3, 128);
+    var writer := portable::json_writer(3, 128);
+    var sink: List<u8> = [];
+    let result := under_pressure(reader.share(), writer.share(), sink.share(), 32768);
+    if result != 42 { return result; }
+    assert(reader.finish().is_err());
+    assert(sink.len() == 0);
+    assert(writer.write(JsonEvent::Text, "abcd", sink.share()).is_ok());
+    assert(writer.finish().is_ok());
+    assert(sink.len() == 6);
+    42
+}

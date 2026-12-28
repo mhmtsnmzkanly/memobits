@@ -87,3 +87,57 @@ for code in sorted(mappings):
     index.append((code, *offsets))
 emit("index.bin", index)
 emit("pool.bin", [(x,) for x in pool])
+
+# Unconditional full case conversions and default full case folding.
+# Default lowercasing handles Final_Sigma using the original text at run time.
+lower, upper, folding = {}, {}, {}
+for fields in records("UnicodeData.txt"):
+    code = int(fields[0], 16)
+    for column, mapping in [(13, lower), (12, upper)]:
+        if fields[column]:
+            mapping[code] = [int(fields[column], 16)]
+for code, lo, _, up, condition, *_ in records("SpecialCasing.txt"):
+    if not condition:
+        for sequence, mapping in [(lo, lower), (up, upper)]:
+            mapping[int(code, 16)] = [int(v, 16) for v in sequence.split()]
+for code, status, mapping, *_ in records("CaseFolding.txt"):
+    if status in ("C", "F"):
+        folding[int(code, 16)] = [int(v, 16) for v in mapping.split()]
+
+flags = bytearray(0x110000)
+for field, kind, *_ in records("DerivedCoreProperties.txt"):
+    if kind in ("Cased", "Case_Ignorable"):
+        for code in span(field):
+            flags[code] |= 1 if kind == "Cased" else 2
+
+case_ranges = []
+start = 0
+for value, group in itertools.groupby(flags):
+    stop = start + sum(1 for _ in group)
+    if value:
+        case_ranges.append((start, stop, value))
+    start = stop
+emit("case-properties.bin", case_ranges)
+
+# Store mapped UTF-8 once. A nonzero word encodes byte offset and length.
+payload = bytearray()
+positions = {}
+index = []
+for code in sorted(lower.keys() | upper.keys() | folding.keys()):
+    offsets = []
+    for table in (lower, upper, folding):
+        seq = table.get(code, [code])
+        if seq == [code]:
+            offsets.append(0)
+            continue
+        encoded = "".join(chr(c) for c in seq).encode()
+        if encoded not in positions:
+            if not 0 < len(encoded) < 16 or len(payload) >= 1 << 28:
+                raise ValueError("case mapping exceeds packed index")
+            positions[encoded] = (len(payload) << 4) | len(encoded)
+            payload.extend(encoded)
+        offsets.append(positions[encoded])
+    if any(offsets):
+        index.append((code, *offsets))
+emit("case-index.bin", index)
+(DATA / "case-strings.txt").write_bytes(payload)

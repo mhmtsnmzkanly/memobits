@@ -102,6 +102,7 @@ Interactive examples read standard input. The results below use empty input
 | [markdown](apps/markdown/README.md) | Markdown to HTML converter with block and inline ASTs, HTML escaping, AST transforms, and strict error reporting | `Result: Ok(i32(0))` |
 | [regex-dfa](apps/regex-dfa/README.md) | Interactive minimized DFA and bounded ASCII NFA with leftmost-longest search | `Result: i32(0)` |
 | [reading-parser](apps/reading-parser/README.md) | Bounded UTF-8 sensor batch parser with checked decimal arithmetic | `Result: i32(42)` |
+| [stream-report](apps/stream-report/README.md) | Incremental JSON, UTC intervals and an exact rounded mean | `Result: i32(42)` |
 | [semver-resolver](apps/semver-resolver/README.md) | SemVer parser, constraint matcher and dependency resolver | `Result: Ok(i32(0))` |
 | [text-io](apps/text-io/README.md) | UTF-8 echo using the scalar console API (interactive) | `Result: i32(0)` |
 | [utf8-validator](apps/utf8-validator/README.md) | Unicode scalar validation with byte offsets | `Result: Ok(i32(0))` |
@@ -112,6 +113,7 @@ Interactive examples read standard input. The results below use empty input
 |---|---|---|
 | [btree-tx](apps/btree-tx/README.md) | B+Tree index in one flat `u64` arena with an undo log: `BEGIN`, `INSERT`, `SELECT`, `ROLLBACK`, `COMMIT` (interactive) | `Result: i32(0)` |
 | [batch-summary](apps/batch-summary/README.md) | Sensor packet processing using checked byte slices | `Result: i32(42)` |
+| [cargo-index](apps/cargo-index/README.md) | Binary stock records, Unicode key folding, a hash table and typed error locations | `Result: i32(42)` |
 | [event-replay](apps/event-replay/README.md) | Deterministic account event replay | `Result: i32(42)` |
 | [fs-tree](apps/fs-tree/README.md) | In-memory POSIX-style directory tree with `du` (disk usage) and `find` (glob, type, size, depth, and boolean predicate queries) | `Result: Ok(i32(0))` |
 | [generic-scheduler](apps/generic-scheduler/README.md) | Discrete-event build scheduler over a generic `Heap<T> where T: Ranked`, `Ring<T, const N>`, and `fold` / `map` / `sort_by_rank` | `Result: Ok(i32(0))` |

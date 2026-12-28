@@ -2127,6 +2127,7 @@ impl<'a> Builder<'a> {
         expr: &Expr,
         base: &Expr,
         suffix: &Expr,
+        fallible: bool,
     ) -> Option<Operand> {
         let PathTarget::Local(_) = self.path(base) else {
             unreachable!("checked push_str receiver")
@@ -2141,17 +2142,17 @@ impl<'a> Builder<'a> {
         // A heap String call result is staged so the suffix is released here.
         let suffix = self.stage_fresh_call(suffix, &Type::String, suffix_span);
         let right = self.borrow(suffix, Access::Borrow)?;
-        self.emit(
+        let appended = self.emit(
             expr.span,
             InstructionKind::AppendString {
                 owner: exclusive,
                 suffix: right,
             },
-            None,
+            fallible.then_some(Type::Primitive(Primitive::Bool)),
         );
         self.end_owned_locals(scope_start, expr.span);
         self.owned_locals.truncate(scope_start);
-        self.unit(expr.span)
+        appended.or_else(|| self.unit(expr.span))
     }
 
     // A named tail already has storage. In particular, discarding a block
@@ -5769,8 +5770,13 @@ impl<'a> Builder<'a> {
                                 );
                                 return self.unit(expr.span);
                             }
-                            BuiltinMethod::StringPushStr => {
-                                return self.lower_string_push_str(expr, base, &arguments[0]);
+                            BuiltinMethod::StringPushStr | BuiltinMethod::StringTryPushStr => {
+                                return self.lower_string_push_str(
+                                    expr,
+                                    base,
+                                    &arguments[0],
+                                    method == BuiltinMethod::StringTryPushStr,
+                                );
                             }
                             BuiltinMethod::ListLen
                             | BuiltinMethod::ListGet

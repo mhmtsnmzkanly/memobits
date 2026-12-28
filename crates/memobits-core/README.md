@@ -33,9 +33,13 @@ The CLI tests keep frozen pre-migration packages for compatibility checks.
 ## Portable algorithms
 
 The [portable package](portable/README.md) is an optional source dependency.
-It specializes generic algorithms through ordinary calls and provides text,
-JSON and outcome helpers. Its exports are qualified by the chosen dependency
-alias. The Rust crate does not read files from this package.
+It specializes algorithms through ordinary calls and provides policy-based
+hash tables, incremental JSON, binary cursors, integer text, typed error
+context, geometry, statistics and UTC calculations. Qualify exports with
+the chosen dependency alias. Add the separate [Unicode package](unicode/README.md)
+for clusters, normalization, full case conversion and folding. See the
+[Core integration checks](../../docs/development/core.md) for fixed-heap and
+host coverage. The Rust crate reads neither source package at runtime.
 
 [Float operations](src/float.rs) lower to width-specific Wasm instructions
 and produce either the input type or a boolean. They do not use the integer

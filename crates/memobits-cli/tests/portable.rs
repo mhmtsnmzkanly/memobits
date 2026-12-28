@@ -138,7 +138,7 @@ fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
 
 #[test]
 fn portable_package_tests_run_in_cli() {
-    check_package("portable", 29);
+    check_package("portable", 63);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn task_tree_drives_typed_children_on_one_page() {
 
 #[test]
 fn unicode_package_and_fixed_client() {
-    check_package("unicode", 2);
+    check_package("unicode", 3);
     check_fixed_probe("unicode-client");
 }
 

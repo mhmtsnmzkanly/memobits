@@ -342,7 +342,7 @@ releasing a recursive structure is iterative (a million-node list drops without 
 the call stack; building one with recursive user code is still bounded by the stack).
 Built-in String/List methods (`len`, `get`, `contains`, `index_of`, `push`, `pop`,
 `clear`, `byte_at`, ...) act on the value inside a named box (writes need a `var` box or
-a `share` parameter); `push_str`/`concat` do not, and `Box` has no `[prelude]` mapping.
+a `share` parameter); `push_str`/`try_push_str`/`concat` do not, and `Box` has no `[prelude]` mapping.
 See [recursive release](../../docs/compiler/architecture.md#recursive-owner-release) and the [tree example](../../examples/apps/tree/README.md).
 Owned closures (H5): an anonymous function with captures written where an owned `fn(...)`
 value is expected (function result, annotated `let`/`var`, struct field, enum payload,
@@ -499,6 +499,10 @@ direct share parameter can also be forwarded to another internal function.
 `text.push_str(suffix)` borrows a String suffix, appends it to a mutable
 whole local or direct `share String` parameter, and returns unit. It uses
 checked capacity growth and reuses available capacity.
+`text.try_push_str(suffix)` takes the same exclusive receiver and borrowed
+suffix. It returns true on success and false on overflow or allocation
+refusal, preserving the old text on failure. Neither operation permits
+overlap between the receiver and the suffix.
 An application can return owned text directly. For example,
 `pub fn main() -> string { "世界" }` prints `Result: String("世界")`.
 This applies to Wasmi and Wasmtime. Some nested heap uses and share aliases
@@ -723,7 +727,7 @@ stack is an LE900 compile error; exhausting the stack at run time reports RE008.
 memory. Core provides `List<T>` and `Box<T>` without imports. Existing
 `use alloc::List;` and `use alloc::Box;` imports work in both modes.
 With `allocator = "fixed"`, List storage, Box payloads, captured closure environments,
-heap-producing String operations (`concat`, `push_str`, `slice`, `to_utf8_string`)
+heap-producing String operations (`concat`, `push_str`, `try_push_str`, `slice`, `to_utf8_string`)
 and runtime interpolation share a reusable pool. Set `fixed_heap_pages` to
 choose its size in 64 KiB pages. If omitted, the compiler estimates known
 requests. Literal capacities can be forwarded through immutable parameters in

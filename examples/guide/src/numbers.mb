@@ -724,3 +724,8 @@ test fn float_math_receivers_and_ties() {
     assert((-2.5f64).nearest() == -2.0f64);
     assert((-3.5f32).nearest() == -4.0f32);
 }
+
+// The portable source package provides Vec2, Mat2 and RunningStats.
+// examples/apps/stream-report imports it with use portable; and computes
+// a running mean and UTC elapsed time without reading a system clock.
+// The wire parser accepts whole seconds or exactly three fractional digits.

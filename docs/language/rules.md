@@ -314,6 +314,12 @@ type.
   UTF-8 before producing a `string` (`view_str` or `view_str_checked`).
   The checked form writes status and a range-relative error offset into a
   shared `Utf8Error` record.
+- `text.push_str(suffix)` and `text.try_push_str(suffix)` require a whole
+  mutable local or a direct `share string` parameter. They borrow the
+  suffix and require exclusive access to the receiver throughout argument
+  evaluation. Both append complete UTF-8. `push_str` returns Unit and traps
+  on failed growth. `try_push_str` returns true on success or false on
+  overflow or allocation refusal, leaving the original string unchanged.
 - String interpolation evaluates each placeholder expression once, left
   to right. For example, `"{point.x + 1:04} {label.len()}"` pads the first
   result to four bytes. A top-level colon introduces formatting. Qualified

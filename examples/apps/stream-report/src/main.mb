@@ -1,0 +1,250 @@
+use portable;
+use portable::{JsonError, JsonEvent, JsonReader, RunningStats};
+
+// One tank at the quay. Readings may present the fields in any order.
+const FEED: string = `[
+    {"sensor":"Kıyı","at":"2024-02-29T23:59:59.750Z","pct":40},
+    {"pct":44,"at":"2024-03-01T00:00:00Z","sensor":"K\u0131y\u0131"}
+]`;
+
+const SUMMARY: string = `{"sensor":"Kıyı","samples":2,"mean_pct":42,"peak_pct":44,"elapsed_ms":250}`;
+
+type Phase [Start, Rows, Fields, Sensor, At, Percent, Complete]
+
+type Report {
+    phase: Phase,
+    named: bool,
+    time: i64?,
+    percent: i64?,
+    first: i64,
+    last: i64,
+    total: i64,
+    stats: RunningStats,
+} extend {
+    fn commit(share self) -> bool {
+        if !self.named { return false; }
+        let stamp := try self.time else { return false; };
+        let value := try self.percent else { return false; };
+        if self.stats.count() == 0 {
+            self.first = stamp;
+        } else if stamp <= self.last { return false; }
+        if !self.stats.try_push(value as f64) { return false; }
+        // Count fits u32 and each observation is in 0..=100.
+        self.total += value;
+        self.last = stamp;
+        self.phase = Phase::Rows;
+        true
+    }
+
+    fn accept(share self, event: JsonEvent, reader: share JsonReader) -> bool {
+        match self.phase {
+            Start => {
+                if event != JsonEvent::ArrayStart { return false; }
+                self.phase = Phase::Rows;
+            }
+            Rows => {
+                if event == JsonEvent::ArrayEnd && self.stats.count() > 0 {
+                    self.phase = Phase::Complete;
+                    return true;
+                }
+                if event != JsonEvent::ObjectStart { return false; }
+                self.named = false;
+                self.time = None;
+                self.percent = None;
+                self.phase = Phase::Fields;
+            }
+            Fields => {
+                if event == JsonEvent::ObjectEnd { return self.commit(); }
+                if event != JsonEvent::Key { return false; }
+                if reader.equals("sensor") && !self.named {
+                    self.phase = Phase::Sensor;
+                } else if reader.equals("at") && self.time.is_none() {
+                    self.phase = Phase::At;
+                } else if reader.equals("pct") && self.percent.is_none() {
+                    self.phase = Phase::Percent;
+                } else { return false; }
+            }
+            Sensor => {
+                if event != JsonEvent::Text || !reader.equals("Kıyı") { return false; }
+                self.named = true;
+                self.phase = Phase::Fields;
+            }
+            At => {
+                if event != JsonEvent::Text { return false; }
+                let bytes := try reader.take_token() else { return false; };
+                let stamp := try portable::utf8_bytes(bytes.borrow(), 0, bytes.len()) else {
+                    return false;
+                };
+                let date := try portable::parse_utc(stamp.borrow()) else { return false; };
+                self.time = date.unix_ms();
+                if self.time.is_none() { return false; }
+                self.phase = Phase::Fields;
+            }
+            Percent => {
+                let value := try reader.integer() else { return false; };
+                if value < 0 || value > 100 { return false; }
+                self.percent = Some(value);
+                self.phase = Phase::Fields;
+            }
+            Complete => return false,
+        }
+        true
+    }
+
+    // Called only for a finished, nonempty batch.
+    fn write(borrow self, out: share List<u8>) -> u32 ! JsonError {
+        var writer := portable::json_writer(1, 128);
+        // Keep exact halfway cases independent of floating-point update order.
+        let count := self.stats.count() as i64;
+        let whole := self.total / count;
+        let twice := (self.total % count) * 2;
+        let round_up := twice > count || (twice == count && whole % 2 == 1);
+        writer.write(JsonEvent::ObjectStart, "", out)?;
+        writer.write(JsonEvent::Key, "sensor", out)?;
+        writer.write(JsonEvent::Text, "Kıyı", out)?;
+        writer.write(JsonEvent::Key, "samples", out)?;
+        writer.write_integer(self.stats.count() as i64, out)?;
+        writer.write(JsonEvent::Key, "mean_pct", out)?;
+        writer.write_integer(if round_up { whole + 1 } else { whole }, out)?;
+        writer.write(JsonEvent::Key, "peak_pct", out)?;
+        writer.write_integer((self.stats.maximum() ?? 0.0) as i64, out)?;
+        writer.write(JsonEvent::Key, "elapsed_ms", out)?;
+        writer.write_integer(self.last - self.first, out)?;
+        writer.write(JsonEvent::ObjectEnd, "", out)?;
+        writer.finish()
+    }
+}
+
+fn summarize(input: borrow string, chunk_size: u32) -> string? {
+    if chunk_size == 0 || chunk_size > 64 { return None; }
+    var reader := portable::json_reader(2, 24);
+    var report := Report {
+        phase: Phase::Start,
+        named: false,
+        time: None,
+        percent: None,
+        first: 0,
+        last: 0,
+        total: 0,
+        stats: portable::running_stats(),
+    };
+    // The embedded input stands in for a device. Reuse one receive buffer
+    // and drain all events before overwriting its contents.
+    var chunk: List<u8> = [];
+    if !chunk.try_reserve(chunk_size) { return None; }
+    var position := 0u32;
+    loop if position < input.len() {
+        chunk.clear();
+        loop if position < input.len() && chunk.len() < chunk_size {
+            chunk.push(input.byte_at(position) ?? 0u8);
+            position += 1;
+        }
+        var cursor := 0u32;
+        loop {
+            let event := try reader
+                .read_bytes(chunk.borrow(), cursor.share()) else { return None; };
+            if event == JsonEvent::NeedInput { break; }
+            if !report.accept(event, reader.share()) { return None; }
+        }
+    }
+    let end := try reader.finish() else { return None; };
+    if end != JsonEvent::Done || report.phase != Phase::Complete { return None; }
+    var bytes: List<u8> = [];
+    let length := try report.write(bytes.share()) else { return None; };
+    let summary := try portable::utf8_bytes(bytes.borrow(), 0, length) else { return None; };
+    Some(summary)
+}
+
+fn main() -> i32 {
+    let report := try summarize(FEED, 7) else { return 1; };
+    if portable::equal(report.borrow(), SUMMARY) { 42 } else { 2 }
+}
+
+test fn byte_boundaries_preserve_the_same_report() {
+    // With one byte per read the station name, escape, dates and numbers
+    // each cross chunk boundaries. Repeat across the full chunk range.
+    loop width in 1u32..65 {
+        let report := try summarize(FEED, width) else { assert(false); return; };
+        assert(portable::equal(report.borrow(), SUMMARY));
+    }
+    assert(summarize(FEED, 0).is_none());
+    assert(summarize(FEED, 65).is_none());
+}
+
+test fn endpoints_and_fractional_mean() {
+    let feed := `[
+        {"sensor":"Kıyı","at":"1969-12-31T23:59:59Z","pct":0},
+        {"sensor":"Kıyı","at":"1970-01-01T00:00:00Z","pct":100},
+        {"sensor":"Kıyı","at":"1970-01-01T00:00:01Z","pct":25}
+    ]`;
+    let report := try summarize(feed.borrow(), 3) else { assert(false); return; };
+    assert(
+        portable::equal(
+            report.borrow(),
+            `{"sensor":"Kıyı","samples":3,"mean_pct":42,"peak_pct":100,"elapsed_ms":2000}`,
+        ),
+    );
+}
+
+test fn require_one_value_for_every_known_field() {
+    assert(summarize("[]", 3).is_none());
+    assert(summarize(`[{"pct":1,"at":"2024-01-01T00:00:00Z"}]`, 3).is_none());
+    assert(summarize(`[{"sensor":"Kıyı","pct":1}]`, 3).is_none());
+    assert(summarize(`[{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z"}]`, 3).is_none());
+    assert(
+        summarize(`[{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":2,"p\u0063t":5}]`, 3)
+            .is_none(),
+    );
+    assert(
+        summarize(`[{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":2,"tag":5}]`, 3).is_none(),
+    );
+    assert(summarize(`[{"sensor":"East","at":"2024-01-01T00:00:00Z","pct":1}]`, 3).is_none());
+}
+
+test fn reject_invalid_readings_and_timestamps() {
+    let bad: List<string> = [
+        "null",
+        "true",
+        "\"42\"",
+        "1.5",
+        "4e1",
+        "-1",
+        "101",
+        "9223372036854775808",
+    ];
+    loop value in bad {
+        var packet := `[{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":`;
+        packet.push_str(value);
+        packet.push_str(`}]`);
+        assert(summarize(packet.borrow(), 1).is_none());
+    }
+    assert(summarize(`[{"sensor":"Kıyı","at":"2023-02-29T00:00:00Z","pct":1}]`, 3).is_none());
+    let backwards := `[
+        {"sensor":"Kıyı","at":"2024-01-01T00:00:01Z","pct":12},
+        {"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":1}
+    ]`;
+    assert(summarize(backwards.borrow(), 7).is_none());
+}
+
+test fn incomplete_or_trailing_data_never_publishes_a_report() {
+    assert(summarize(`[{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":8}`, 5).is_none());
+    assert(summarize(`[{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":8}] 0`, 5).is_none());
+    assert(summarize(`{"sensor":"Kıyı","at":"2024-01-01T00:00:00Z","pct":8}`, 5).is_none());
+}
+
+test fn exact_percentage_ties_round_to_even() {
+    let feed := `[
+        {"sensor":"Kıyı","at":"2024-01-01T23:59:56Z","pct":79},
+        {"sensor":"Kıyı","at":"2024-01-01T23:59:57Z","pct":29},
+        {"sensor":"Kıyı","at":"2024-01-01T23:59:58Z","pct":1},
+        {"sensor":"Kıyı","at":"2024-01-01T23:59:59Z","pct":17}
+    ]`;
+    let report := try summarize(feed.borrow(), 7) else { assert(false); return; };
+    assert(report.find(`"mean_pct":32,`).is_some());
+    let down := `[
+        {"sensor":"Kıyı","at":"2024-01-01T23:59:56Z","pct":54},
+        {"sensor":"Kıyı","at":"2024-01-01T23:59:57Z","pct":7}
+    ]`;
+    let second := try summarize(down.borrow(), 7) else { assert(false); return; };
+    assert(second.find(`"mean_pct":30,`).is_some());
+}

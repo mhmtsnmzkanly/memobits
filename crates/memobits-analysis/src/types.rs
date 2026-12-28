@@ -5056,6 +5056,7 @@ impl Checker {
         &mut self,
         expression: &Expr,
         base: &Expr,
+        name: &str,
         arguments: &[Expr],
         receiver_hint: Option<Ty>,
     ) -> Ty {
@@ -5074,11 +5075,11 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                format!("push_str() requires a mutable whole String local or a direct share String parameter{}", root_note(base)),
+                format!("{name}() requires a mutable whole String local or a direct share String parameter{}", root_note(base)),
             );
         }
         if arguments.len() != 1 {
-            self.error(10, expression.span, "push_str() expects 1 argument");
+            self.error(10, expression.span, format!("{name}() expects 1 argument"));
             for argument in arguments {
                 self.expr(argument, None);
             }
@@ -5089,6 +5090,7 @@ impl Checker {
         self.ensure(&suffix, &Ty::String, arguments[0].span);
         match suffix {
             Ty::Error | Ty::Never => suffix,
+            _ if name == "try_push_str" => BOOL,
             _ => UNIT,
         }
     }
@@ -10298,9 +10300,19 @@ impl Checker {
                             receiver_hint.clone(),
                         );
                     }
-                    if name == "push_str" {
-                        *builtin_method = Some(BuiltinMethod::StringPushStr);
-                        return self.string_push_str(expr, base, arguments, receiver_hint.clone());
+                    if matches!(name.as_str(), "push_str" | "try_push_str") {
+                        *builtin_method = Some(if name == "try_push_str" {
+                            BuiltinMethod::StringTryPushStr
+                        } else {
+                            BuiltinMethod::StringPushStr
+                        });
+                        return self.string_push_str(
+                            expr,
+                            base,
+                            name,
+                            arguments,
+                            receiver_hint.clone(),
+                        );
                     }
                     if let Some(op) = StrOp::resolve(name) {
                         if op.searches() || op == StrOp::View {

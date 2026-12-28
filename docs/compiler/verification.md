@@ -23,8 +23,12 @@ with a symlinked temporary directory on Unix to exercise path aliases.
 Keep the resource containment check against the canonical root.
 
 For the [portable source package](../../crates/memobits-core/portable/README.md), run
-`cargo test --locked -p memobits-cli --test portable`. This runs the package tests
-and a fixed-heap workload with owned records. Check the [isolated Web SDK](../../crates/memobits-runner/web/README.md#isolated-execution)
+`cargo test --locked -p memobits-cli --test portable --test portable_v3`.
+This covers the package tests, owned records and one-page refusal and
+cleanup. Run `bash docs/compiler/tools/v3-matrix.sh` with a default debug
+build and Playwright for [source and standalone checks](../development/core.md).
+Use the [Unicode verifier](../../crates/memobits-core/unicode/README.md)
+for full data conformance. Check the [isolated Web SDK](../../crates/memobits-runner/web/README.md#isolated-execution)
 separately with Chromium for deadlines, import checks and memory budgets.
 
 The [documented examples test](../../crates/memobits-cli/tests/examples_documented.rs)

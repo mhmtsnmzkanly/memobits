@@ -1,11 +1,23 @@
-# Portable collections, text, JSON and outcomes
+# Portable Core source package
 
-This local source package provides independent algorithms over `List<T>`.
+This local source package provides host-independent algorithms and types.
 Import it from a project manifest with `type = "source"`, a relative `path`
 to this directory and `import = []`. Call exported functions through the
 dependency alias, such as `portable::stable_sort`. The
 [collection report](../../../examples/apps/collection-report/README.md) shows
-the complete setup.
+the complete setup. Add `use portable;` to activate exported methods.
+Use selective imports such as `use portable::{JsonEvent, ContextError};`
+when a named type is needed. Rebuild the compiler before using this source
+revision. It uses the Core `string.try_push_str` operation.
+
+| Need | API and contract |
+| --- | --- |
+| Incremental JSON, partial tokens and output backpressure | [JsonReader and JsonWriter](../../../docs/development/json-stream.md) |
+| Binary records and atomic field operations | [BinaryBuffer, BinaryCursor and BinaryError](../byte-io.md#portable-variable-length-records) |
+| Typed error conversion and location chains | [Outcome helpers](#error-context-and-recovery) |
+| Scoped table traversal and bulk moves | [Table, KeyedSet, HashMap and HashSet](#hash-policies) |
+| Vectors, matrices, geometry, running statistics, UTC and durations | [Math and time](../../../docs/development/math-time.md) |
+| Full case conversions and folding | [Separate Unicode package](../unicode/README.md) |
 
 From the repository root, run
 
@@ -47,7 +59,22 @@ and values above the i32 maximum. `quoted_string` decodes a JSON string
 including Unicode escapes and paired surrogates. `quote` encodes a string,
 escaping control characters. Scanners return the first unconsumed byte
 offset. The caller must check the delimiter or end of input for a complete
-token. These functions do not parse arbitrary JSON documents.
+token. For full document grammar and bounded incremental reads, use
+`json_reader(depth, token_bytes)`. `json_writer(depth, buffer_bytes)`
+writes complete events and permits a retry after flushing output. See the
+[streaming sensor report](../../../examples/apps/stream-report/README.md).
+
+`parse_i64(text, radix)` accepts an optional sign followed by ASCII digits
+in bases 2 to 36, accepting either letter case. It requires the entire
+input, including the last byte, to match. Prefixes and whitespace fail.
+`format_i64(n, radix)` emits lowercase digits with no prefix. Both support
+i64::MIN. DecimalError code 1 is a missing or invalid digit, 2 is overflow,
+3 is a bad radix and 4 is output allocation refusal. Offsets are byte
+indices, or zero for errors unrelated to the input text. Use
+`try_join(parts, separator, limit)` for a byte budget. It drops a partial
+result and returns None on a limit or allocation failure.
+
+## Error context and recovery
 
 `option_map` and `option_then` transfer an optional payload to a callback.
 `option_to_result` supplies an error for a missing value. Its error argument is
@@ -55,6 +82,24 @@ evaluated eagerly and released when the value is present.
 `result_to_option` releases an error on failure. `result_map`,
 `result_then` and `result_map_error` transform or chain results while
 preserving the other branch. All these functions consume their input.
+`option_or_else(value, missing)` constructs an error only on None.
+`result_recover(value, recover)` calls the recovery function only on Err
+and allows a new error type while preserving the success type.
+
+Construct a `ContextError` with `context_error(code, context, offset)`
+or map an existing error with `result_map_error`. The first location is an
+inline `ErrorFrame` at `origin`. `with_context(result, context, offset)`
+appends a location only on failure. Its arguments evaluate eagerly.
+`depth()` includes the origin. `visit` lends each name and passes its
+offset starting at the origin, stopping on false. Each layer defines its
+unit, such as an input byte or a record number. If a frame cannot fit,
+`is_truncated()` becomes true and the original error and complete leading
+frames survive. No later frame can hide the gap.
+
+[Cargo Index](../../../examples/apps/cargo-index/src/main.mb) shows conversion
+and chaining. ContextError has private storage. Keep it inside the application
+and use `result_map_error` to convert it to a public error before exporting
+a Component result. Conversion to a code-only Error discards the context.
 
 ## 1. Initialized storage
 
@@ -95,7 +140,7 @@ Ordinary unchecked dynamic loans still conflict under BE005.
 
 ## 4. Generic records and interfaces
 
-HashMap.take consumes a complete Entry using a [generic record pattern](src/hash.mb).
+`Table.take` consumes a complete BucketItem using a [generic record pattern](src/keyed.mb).
 The type checker recovers its actual arguments from the owner. A different
 declaration with the same fields fails. PriorityQueue dispatches through
 the caller's Ranked implementation. Interface signatures still follow
@@ -144,7 +189,7 @@ the reverse conversion. Both walk the string once without an intermediate
 buffer. End is valid. Mid-surrogate, mid-UTF-8 and out-of-range offsets
 return None. [Tests](src/text.mb) include combining marks and an emoji.
 Offsets count code units, with no normalization or grapheme segmentation.
-For extended clusters and normalization, import the [Unicode package](../unicode/README.md).
+For extended clusters, normalization and case conversion, import the [Unicode package](../unicode/README.md).
 
 ## Untagged storage
 
@@ -169,16 +214,26 @@ TextPolicy compares exact UTF-8 bytes. U32Policy preserves full integer
 identity. Both are deterministic and provide no collision attack resistance.
 HashMap and HashSet keep their u32 signatures.
 
-Before exceeding one item per bucket on average, the table doubles the
-bucket count. It counts destination sizes from cached hashes and reserves
-all chains before moving owners. This temporarily holds both directories
-and a u32 histogram. A duplicate or allocation refusal returns the original
-key and value. Take also returns both owners. No iteration order is promised.
+The directory holds one row index per bucket. A contiguous List stores the
+owners, cached hashes and next links. Automatic growth at load one normally
+doubles the directory. Removal can move the last row. No iteration order
+is promised. A duplicate or allocation refusal returns the original key
+and value to the Table caller.
+
+`capacity()` counts rows supported without another allocation.
+`try_reserve(additional)` checks for overflow and prepares growth before
+publishing a new directory. `visit` lends each entry and stops on false.
+`retain` releases rejected entries and returns the removal count.
+`clear` retains storage. `try_append(src.share())` reserves for the worst
+case, then moves missing keys using the destination policy. Duplicates
+remain in the source. Reservation failure leaves both tables unchanged.
+See [contracts, collision costs and measurements](../../../docs/development/hash-table.md).
 
 Run `mb run --project benchmarks/hash-growth/project.toml` to exercise
-[owned record keys](../../../benchmarks/hash-growth/src/main.mb), forced
-collisions and a refused resize with 1,024 live pairs on a one-page heap.
-Every original pair remains retrievable. The expected result is Ok(42).
+[owned keys and forced collisions](../../../benchmarks/hash-growth/src/main.mb).
+With 1,024 starting buckets the fixed one-page test holds at least 1,024
+live pairs, observes refusal and retrieves every accepted pair. The expected
+result is Ok(42).
 
 ## Sparse storage
 

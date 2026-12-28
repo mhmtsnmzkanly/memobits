@@ -13,7 +13,22 @@ or run a client from this checkout.
 - `nfc`, `nfd`, `nfkc`, `nfkd` return owned strings following
   [Unicode normalization](https://www.unicode.org/reports/tr15/).
   Compatibility forms may erase distinctions. Equality and hashing of
-  existing keys still use exact bytes. No case folding or collation.
+  existing keys still use exact bytes.
+- `try_uppercase(text)` and `try_lowercase(text)` implement default full
+  mappings, including expansions and contextual Greek final sigma. For
+  example, `"Straße"` becomes `"STRASSE"` and `"ΟΣ"` becomes `"ος"`.
+  See [SpecialCasing](https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt).
+- `try_case_fold(text)` applies full default folding for caseless comparison.
+  `try_turkic_fold(text)` substitutes the T mappings from
+  [CaseFolding](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt).
+  The [cargo index](../../../examples/apps/cargo-index/src/main.mb) folds
+  stored keys and uses already folded query literals. Choose the same policy on both sides.
+  These functions do no normalization, locale selection or collation.
+- The four casing functions return `string?`. On allocation refusal they
+  discard the partial result and return `None`. They append borrowed UTF-8
+  spans into a single growable result. The checked-in case index, property
+  ranges and string pool total 65,178 bytes. Static data and heap
+  allocations have separate costs.
 - Cluster traversal uses bounded scalar state. Normalization buffers the
   decomposed scalars, reorders long combining runs with extra linear scratch,
   then builds the output. Expansion can exhaust a fixed heap and trap.
@@ -27,7 +42,7 @@ From this directory use Python 3, Node and a built mb. The files come from
 
 ```sh
 ucd=$(mktemp -d)
-for f in UnicodeData.txt DerivedNormalizationProps.txt DerivedCoreProperties.txt NormalizationTest.txt auxiliary/GraphemeBreakProperty.txt auxiliary/GraphemeBreakTest.txt emoji/emoji-data.txt; do
+for f in UnicodeData.txt CaseFolding.txt SpecialCasing.txt DerivedNormalizationProps.txt DerivedCoreProperties.txt NormalizationTest.txt auxiliary/GraphemeBreakProperty.txt auxiliary/GraphemeBreakTest.txt emoji/emoji-data.txt; do
     curl -fsSL "https://www.unicode.org/Public/17.0.0/ucd/$f" -o "$ucd/${f##*/}"
 done
 python3 generate.py "$ucd"
@@ -36,5 +51,5 @@ mb test --project project.toml
 ```
 
 Both scripts verify the input digests. The conformance guest checks 1,391
-cluster spans and 400,680 normalization results in a temporary Core Wasm
-module. Routine workspace tests use the checked-in tables offline.
+cluster spans, 400,680 normalization results and 12,156 case results in a
+temporary Core Wasm module. Routine workspace tests use the checked-in tables offline.

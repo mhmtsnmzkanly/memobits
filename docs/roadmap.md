@@ -196,6 +196,7 @@ entry counts. Compare compilation cost as well as execution before changing defa
   cover both engines and memory policies. Retain linear Core maps and their
   owner-returning refusal contract.
 - [x] J4 · Compare [shared algorithms and application protocols](compiler/core.md#shared-algorithms) with direct loops, including refusal and callback ordering.
+- [x] J5 · [V3 Core integration](development/core.md) covers streaming formats, fallible growth, dense hash storage, Unicode, errors, math and UTC.
 
 ### Host capabilities
 

@@ -32,3 +32,8 @@ test fn stable_sort_preserves_order_for_equal_values() {
 // benchmarks/portable-collections. Its manifest imports the portable source
 // package. Run mb run --project benchmarks/portable-collections/project.toml.
 // The application supplies the clock and checks one fixed heap page.
+
+// examples/apps/cargo-index imports portable and uc from local source packages.
+// The importer folds keys explicitly before inserting into Table. See
+// benchmarks/hash-growth for visit, retain and try_append. A visitor borrows
+// each pair, so it cannot mutate the table or keep a reference after the call.

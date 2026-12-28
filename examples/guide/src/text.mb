@@ -1038,3 +1038,20 @@ test fn checked_byte_view_reports_and_resets_status() {
     assert(validation.code == 0);
     assert(validation.offset.is_none());
 }
+
+fn append_checked(label: share string, suffix: borrow string) -> bool {
+    label.try_push_str(suffix)
+}
+
+test fn try_append_utf8_text() {
+    var tag := "A";
+    assert(append_checked(tag.share(), "π"));
+    assert(tag.try_push_str(""));
+    assert(tag.len() == 3);
+    assert(tag.starts_with("Aπ"));
+}
+
+// examples/apps/stream-report shows the portable JSON reader and writer
+// over bounded chunks. examples/apps/cargo-index imports a second source
+// package, uc, for Unicode 17 Turkic folding. Exact string equality and
+// hashing never perform implicit folding or normalization.

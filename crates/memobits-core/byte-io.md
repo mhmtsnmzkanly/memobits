@@ -73,3 +73,63 @@ returns false and leaves the destination unchanged if the range does not fit.
 `view.matches(source.borrow(), other.borrow(), offset)` compares the range
 with bytes starting at the given offset in another fixed array.
 An out-of-bounds range returns false.
+
+## Portable variable-length records
+
+The [portable package](portable/README.md) complements the fixed cursors.
+See the [Cargo index manifest](../../examples/apps/cargo-index/project.toml)
+and [complete reader](../../examples/apps/cargo-index/src/main.mb). Import the dependency with `use portable;` so its
+methods are in scope. The [implementation and tests](portable/src/binary.mb)
+use an owned List and borrow the source only for each call.
+
+```text
+var output := portable::binary_buffer(64);
+assert(output.write_utf8("İzmir"));
+assert(output.write_var_i64(-16));
+let packet := output.finish();
+var cursor := portable::binary_cursor();
+let name := try cursor.read_utf8(packet.borrow(), 32) else { return 1; };
+let delta := try cursor.read_var_i64(packet.borrow()) else { return 2; };
+assert(cursor.remaining(packet.borrow()) == 0);
+```
+
+A `BinaryBuffer` has a caller-supplied byte limit. `len` and `remaining`
+refer to this limit. Capacity rounding, allocator metadata and input data
+also need memory. `try_reserve(n)` requests room for n more bytes. Each
+write reserves its complete encoding before it changes the output and
+returns false on overflow, limit excess or allocation refusal. Earlier
+writes remain committed. `clear()` retains capacity for reuse and
+`finish()` transfers the entire List.
+
+A `BinaryCursor` starts at zero. Use `position()`, `remaining(data)`
+and `seek(data, at)` to inspect and change the offset. A seek beyond
+the end fails without moving. Reads accept a fresh `borrow List<u8>`.
+Switching inputs preserves the position and every operation rechecks bounds.
+A failed read keeps the cursor and destination contents unchanged.
+
+| Buffer write | Cursor read | Encoding |
+| --- | --- | --- |
+| `write_u8` | `read_u8` | Single byte |
+| `write_u16_le`, `write_u32_le`, `write_u64_le` | Corresponding `read_u16_le`, `read_u32_le`, `read_u64_le` | Fixed width, least significant byte first. Replace `_le` with `_be` for big endian. |
+| `write_var_u64` | `read_var_u64` | Shortest unsigned base-128 encoding, low group first and continuation in bit seven. At most ten bytes. |
+| `write_var_i64` | `read_var_i64` | ZigZag followed by the same unsigned encoding. The first four codes map to 0, −1, 1 and −2. |
+| `write_bytes(bytes)` | `read_bytes(data, count, out)` | Raw bytes without a prefix. Reads append to the caller's List. |
+| `write_utf8(text)` | `read_utf8(data, limit)` | Unsigned variable-length byte count, then exactly that many UTF-8 bytes. The limit applies to the field, excluding the prefix. |
+
+Reads return a value or `BinaryError`. Its `offset` counts bytes from
+the start of the supplied List. `utf8_bytes(data, start, end)` also
+decodes an independent half-open range. It uses a 256-byte scratch array
+and the existing UTF-8 validator, then appends complete chunks to the result.
+A failed append drops the partial output.
+
+| Code | Meaning | Offset |
+| --- | --- | --- |
+| 1 | Truncation or invalid range | Input length |
+| 2 | Unsigned integer overflow | Tenth byte |
+| 3 | Redundant high zero group | Last byte |
+| 4 | String longer than its limit | Length prefix |
+| 5 | Allocation refused | Start of the failed read or UTF-8 chunk |
+| 6 | Invalid UTF-8 | Invalid byte or first missing byte |
+
+There is no implicit schema, padding, version negotiation or host I/O.
+An application defines record order and handles trailing bytes.

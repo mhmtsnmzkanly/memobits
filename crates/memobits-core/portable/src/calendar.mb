@@ -1,0 +1,346 @@
+// All times are caller-supplied. A day is exactly 86400000 milliseconds.
+const DAY_MS: i64 = 86400000;
+const EPOCH_DAY: i64 = 719468;
+
+pub type Duration { pub milliseconds: i64 } extend {
+    pub fn checked_add(borrow self, other: borrow Duration) -> Duration? {
+        let sum := self.milliseconds.checked_add(other.milliseconds)?;
+        Some(duration_ms(sum))
+    }
+    pub fn checked_sub(borrow self, other: borrow Duration) -> Duration? {
+        let difference := self.milliseconds.checked_sub(other.milliseconds)?;
+        Some(duration_ms(difference))
+    }
+    pub fn checked_mul(borrow self, factor: i64) -> Duration? {
+        let product := self.milliseconds.checked_mul(factor)?;
+        Some(duration_ms(product))
+    }
+
+    // Discard a fractional second toward zero, even for a negative duration.
+    pub fn whole_seconds(borrow self) -> i64 { self.milliseconds / 1000 }
+}
+
+pub fn duration_ms(milliseconds: i64) -> Duration { Duration { milliseconds } }
+
+pub fn duration_seconds(seconds: i64) -> Duration? {
+    let millis := seconds.checked_mul(1000)?;
+    Some(duration_ms(millis))
+}
+
+pub fn is_leap_year(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+pub fn days_in_month(year: i32, month: i32) -> i32? {
+    if month < 1 || month > 12 { return None; }
+    if month == 2 { return Some(if is_leap_year(year) { 29 } else { 28 }); }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return Some(30); }
+    Some(31)
+}
+
+// Positive divisors only. Unlike truncating division, -1 ms belongs to day -1.
+fn floor_div(n: i64, divisor: i64) -> i64 {
+    let q := n / divisor;
+    if n % divisor < 0 { q - 1 } else { q }
+}
+
+// March starts the year for the conversion. February's leap day comes last.
+// All callers have an i32 year or a year derived from an i64 millisecond count.
+fn march_start(y: i64) -> i64 {
+    y * 365 + floor_div(y, 4) - floor_div(y, 100) + floor_div(y, 400)
+}
+
+pub type DateTime {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+    pub millisecond: i32,
+} extend {
+    pub fn is_valid(borrow self) -> bool {
+        let limit := days_in_month(self.year, self.month) ?? 0;
+        if self.day < 1 || self.day > limit { return false; }
+        if self.hour < 0 || self.hour >= 24 { return false; }
+        if self.minute < 0 || self.minute >= 60 { return false; }
+        if self.second < 0 || self.second >= 60 { return false; }
+        self.millisecond >= 0 && self.millisecond < 1000
+    }
+
+    // Validated first, so only the conversion to milliseconds can overflow.
+    fn epoch_day(borrow self) -> i64 {
+        let y := if self.month < 3 { (self.year as i64) - 1 } else { self.year as i64 };
+        let m := if self.month < 3 { self.month + 9 } else { self.month - 3 };
+        march_start(y) + (((153 * m + 2) / 5 + self.day - 1) as i64) - EPOCH_DAY
+    }
+
+    // Monday is 1 and Sunday is 7. The epoch began on a Thursday.
+    pub fn weekday(borrow self) -> i32? {
+        if !self.is_valid() { return None; }
+        let shifted := self.epoch_day() + 3;
+        Some((((shifted % 7 + 7) % 7) as i32) + 1)
+    }
+
+    pub fn unix_ms(borrow self) -> i64? {
+        if !self.is_valid() { return None; }
+        let days := self.epoch_day();
+        let time := (
+            ((self.hour * 60 + self.minute) * 60 + self.second) * 1000 + self.millisecond
+        ) as i64;
+        if days < 0 {
+            // Midnight at the start of the first representable day is below
+            // i64::MIN. Count back from the next midnight instead.
+            let next := (days + 1).checked_mul(DAY_MS)?;
+            return next.checked_sub(DAY_MS - time);
+        }
+        let start := days.checked_mul(DAY_MS)?;
+        start.checked_add(time)
+    }
+
+    pub fn checked_add(borrow self, delta: borrow Duration) -> DateTime? {
+        let stamp := self.unix_ms()?;
+        let next := stamp.checked_add(delta.milliseconds)?;
+        Some(from_unix_ms(next))
+    }
+
+    pub fn checked_sub(borrow self, delta: borrow Duration) -> DateTime? {
+        let stamp := self.unix_ms()?;
+        let next := stamp.checked_sub(delta.milliseconds)?;
+        Some(from_unix_ms(next))
+    }
+
+    // A negative result means this time precedes the argument.
+    pub fn duration_since(borrow self, earlier: borrow DateTime) -> Duration? {
+        let end := self.unix_ms()?;
+        let start := earlier.unix_ms()?;
+        let difference := end.checked_sub(start)?;
+        Some(duration_ms(difference))
+    }
+
+    // Always write milliseconds. Leave the destination untouched on refusal.
+    pub fn write_utc(borrow self, out: share array<u8, 24>) -> bool {
+        if self.year < 0 || self.year > 9999 || !self.is_valid() { return false; }
+        write_digits(out, 0, 4, self.year);
+        out[4] = 45;
+        write_digits(out, 5, 2, self.month);
+        out[7] = 45;
+        write_digits(out, 8, 2, self.day);
+        out[10] = 84;
+        write_digits(out, 11, 2, self.hour);
+        out[13] = 58;
+        write_digits(out, 14, 2, self.minute);
+        out[16] = 58;
+        write_digits(out, 17, 2, self.second);
+        out[19] = 46;
+        write_digits(out, 20, 3, self.millisecond);
+        out[23] = 90;
+        true
+    }
+}
+
+pub fn from_unix_ms(stamp: i64) -> DateTime {
+    let day := floor_div(stamp, DAY_MS) + EPOCH_DAY;
+    // A Gregorian cycle contains 146097 days. Its average year gives
+    // an estimate within one year of the exact March boundary.
+    var y := floor_div(day * 400, 146097);
+    if day < march_start(y) { y -= 1; }
+    if day >= march_start(y + 1) { y += 1; }
+    let offset := (day - march_start(y)) as i32;
+    let m := (5 * offset + 2) / 153;
+    let month := if m < 10 { m + 3 } else { m - 9 };
+    let year := if m < 10 { y as i32 } else { (y + 1) as i32 };
+    let time := ((stamp % DAY_MS + DAY_MS) % DAY_MS) as i32;
+    let day_of_month := offset - (153 * m + 2) / 5 + 1;
+    DateTime {
+        year, month, day: day_of_month, hour: time / 3600000, minute: time / 60000 % 60, second: time / 1000 % 60, millisecond: time % 1000,
+    }
+}
+
+fn write_digits(out: share array<u8, 24>, start: u32, width: u32, number: i32) {
+    var n := number;
+    loop i in 0..width reversed {
+        out[start + i] = (48 + n % 10) as u8;
+        n /= 10;
+    }
+}
+
+fn read_digits(text: borrow string, start: u32, width: u32) -> i32? {
+    var n := 0;
+    loop i in 0..width {
+        let byte := text.byte_at(start + i) ?? 0u8;
+        if byte < 48 || byte > 57 { return None; }
+        n = n * 10 + (byte as i32) - 48;
+    }
+    Some(n)
+}
+
+// Accept exactly YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS.mmmZ.
+pub fn parse_utc(text: borrow string) -> DateTime? {
+    let n := text.len();
+    if n != 20 && n != 24 { return None; }
+    if (text.byte_at(4) ?? 0u8) != 45
+        || (text.byte_at(7) ?? 0u8) != 45
+        || (text.byte_at(10) ?? 0u8) != 84
+        || (text.byte_at(13) ?? 0u8) != 58
+        || (text.byte_at(16) ?? 0u8) != 58
+        || (text.byte_at(n - 1) ?? 0u8) != 90 {
+        return None;
+    }
+    var millisecond := 0;
+    if n == 24 {
+        if (text.byte_at(19) ?? 0u8) != 46 { return None; }
+        millisecond = read_digits(text, 20, 3)?;
+    }
+    let date := DateTime {
+        year: read_digits(text, 0, 4)?,
+        month: read_digits(text, 5, 2)?,
+        day: read_digits(text, 8, 2)?,
+        hour: read_digits(text, 11, 2)?,
+        minute: read_digits(text, 14, 2)?,
+        second: read_digits(text, 17, 2)?,
+        millisecond,
+    };
+    if !date.is_valid() { return None; }
+    Some(date)
+}
+
+test fn gregorian_centuries_and_invalid_fields() {
+    assert((days_in_month(1900, 2) ?? 0) == 28);
+    assert((days_in_month(2000, 2) ?? 0) == 29);
+    assert((days_in_month(2100, 2) ?? 0) == 28);
+    assert((days_in_month(0, 2) ?? 0) == 29);
+    assert((days_in_month(-400, 2) ?? 0) == 29);
+    assert(days_in_month(1970, -1).is_none());
+    assert(days_in_month(2024, 13).is_none());
+    var value := from_unix_ms(0);
+    assert(value.is_valid());
+    assert((value.weekday() ?? 0) == 4);
+    value.millisecond = 1000;
+    assert(!value.is_valid());
+    value.millisecond = 0;
+    value.day = 0;
+    assert(value.unix_ms().is_none());
+    value.day = 1;
+    value.year = i32::MIN;
+    assert(value.is_valid());
+    assert(value.unix_ms().is_none());
+    value.year = i32::MAX;
+    assert(value.unix_ms().is_none());
+}
+
+test fn utc_millisecond_boundaries() {
+    let prior := from_unix_ms(-1);
+    assert(prior.year == 1969);
+    assert(prior.month == 12);
+    assert(prior.day == 31);
+    assert(prior.hour == 23);
+    assert(prior.minute == 59);
+    assert(prior.second == 59);
+    assert(prior.millisecond == 999);
+    assert((prior.unix_ms() ?? 0) == -1);
+    var first := from_unix_ms(i64::MIN);
+    assert(first.year == -292275055);
+    assert(first.month == 5);
+    assert(first.day == 16);
+    assert(first.millisecond == 192);
+    assert((first.unix_ms() ?? 0) == i64::MIN);
+    var last := from_unix_ms(i64::MAX);
+    assert(last.year == 292278994);
+    assert(last.month == 8);
+    assert(last.day == 17);
+    assert(last.millisecond == 807);
+    assert((last.unix_ms() ?? 0) == i64::MAX);
+    assert(last.duration_since(first.borrow()).is_none());
+    assert(first.duration_since(last.borrow()).is_none());
+    let step := duration_ms(1);
+    assert(last.checked_add(step.borrow()).is_none());
+    assert(first.checked_sub(step.borrow()).is_none());
+    first.millisecond -= 1;
+    last.millisecond += 1;
+    assert(first.unix_ms().is_none());
+    assert(last.unix_ms().is_none());
+}
+
+test fn duration_arithmetic_and_midnight() {
+    let first := duration_ms(i64::MIN);
+    let last := duration_ms(i64::MAX);
+    let step := duration_ms(1);
+    assert(first.checked_sub(step.borrow()).is_none());
+    assert(last.checked_add(step.borrow()).is_none());
+    assert(first.checked_mul(-1).is_none());
+    assert(duration_seconds(i64::MIN).is_none());
+    assert(duration_seconds(i64::MAX).is_none());
+    let before := duration_ms(-1999);
+    assert(before.whole_seconds() == -1);
+    let compensated := try first.checked_add(last.borrow()) else { assert(false); return; };
+    assert(compensated.milliseconds == -1);
+    let doubled := try compensated.checked_sub(step.borrow()) else { assert(false); return; };
+    let adjusted := try doubled.checked_mul(-21) else { assert(false); return; };
+    assert(adjusted.milliseconds == 42);
+    let seconds := try duration_seconds(86400) else { assert(false); return; };
+    let march := from_unix_ms(951868800000);
+    assert(march.year == 2000);
+    assert(march.month == 3);
+    assert(march.day == 1);
+    assert((march.weekday() ?? 0) == 3);
+    let leap := try march.checked_sub(seconds.borrow()) else { assert(false); return; };
+    assert(leap.day == 29);
+    let delta := try leap.duration_since(march.borrow()) else { assert(false); return; };
+    assert(delta.milliseconds == -86400000);
+    let restored := try leap.checked_add(seconds.borrow()) else { assert(false); return; };
+    assert((restored.unix_ms() ?? 0) == 951868800000);
+}
+
+test fn utc_text_is_strict_and_refusals_do_not_write() {
+    let full := try parse_utc("2000-02-29T23:59:59.999Z") else { assert(false); return; };
+    assert((full.unix_ms() ?? 0) == 951868799999);
+    let zero := try parse_utc("0000-01-01T00:00:00Z") else { assert(false); return; };
+    assert((zero.unix_ms() ?? 0) == -62167219200000);
+    assert((zero.weekday() ?? 0) == 6);
+    assert(parse_utc("2023-02-29T00:00:00Z").is_none());
+    assert(parse_utc("2024-04-31T00:00:00Z").is_none());
+    assert(parse_utc("2024-01-01T24:00:00Z").is_none());
+    assert(parse_utc("2024-01-01T12:60:00Z").is_none());
+    assert(parse_utc("2024-01-01T00:00:60Z").is_none());
+    assert(parse_utc("2024-01-01T00:00:00.12Z").is_none());
+    assert(parse_utc("2024-01-01T00:00:00.00xZ").is_none());
+    assert(parse_utc("2024-01-01T00:00:00+00:00").is_none());
+    assert(parse_utc("2024-01/01T00:00:00Z").is_none());
+    assert(parse_utc("2024-01-01T00:00:00x").is_none());
+    assert(parse_utc("20é-01-01T00:00:00Z").is_none());
+    var out: array<u8, 24> = [42; 24];
+    var bad := from_unix_ms(i64::MIN);
+    assert(!bad.write_utc(out.share()));
+    bad.year = 2000;
+    bad.day = 32;
+    assert(!bad.write_utc(out.share()));
+    loop byte in out { assert(byte == 42); }
+    assert(zero.write_utc(out.share()));
+    let expected := "0000-01-01T00:00:00.000Z";
+    loop i, byte in out { assert(byte == (expected.byte_at(i) ?? 0u8)); }
+    assert(full.write_utc(out.share()));
+    let Some(text) := out.view_str(0, 24) else { assert(false); return; };
+    let again := try parse_utc(text) else { assert(false); return; };
+    assert((again.unix_ms() ?? 0) == 951868799999);
+}
+
+test fn era_boundaries_keep_the_epoch_and_weekday() {
+    // The same month and day repeat after 400 years, or 20871 whole weeks.
+    loop i in 0..801 {
+        let year := i - 400;
+        let march := DateTime {
+            year, month: 3, day: 1, hour: 0, minute: 0, second: 0, millisecond: 0
+        };
+        let stamp := try march.unix_ms() else { assert(false); return; };
+        let next := from_unix_ms(stamp + 12622780800000i64);
+        assert(next.year == year + 400);
+        assert(next.month == 3);
+        assert(next.day == 1);
+        assert((next.weekday() ?? 0) == (march.weekday() ?? 8));
+        let feb := from_unix_ms(stamp - 86400000);
+        assert(feb.year == year);
+        assert(feb.month == 2);
+        assert(feb.day == (days_in_month(year, 2) ?? 0));
+    }
+}

@@ -46,12 +46,15 @@ informed the duplicate policy. `lower_bound` returns an insertion index,
 while `binary_search` returns the first equal position or absence.
 [Rust ties-to-even rounding](https://doc.rust-lang.org/std/primitive.f64.html#method.round_ties_even)
 is a reference for `nearest`. The [JSON specification](https://www.rfc-editor.org/rfc/rfc8259)
-defines whitespace and escapes. The package supplies token primitives only.
+defines whitespace and escapes. The [streaming API](../development/json-stream.md)
+adds complete-document validation and bounded output to the token helpers.
+[Core applications](../development/core.md) combine that API with typed
+binary fields, key policies, UTC and recoverable errors.
 
-Traversal is scoped to calls. Stateful borrowing iterators, full Unicode case
-mapping, a general JSON document model and a binary schema
-framework remain open. Dynamic lists and returned strings use the existing
-allocator and can trap on exhaustion. Fixed array transfers need no heap.
+Traversal is scoped to calls. Stateful borrowing iterators, a general JSON
+document tree and a binary schema framework remain open. Infallible List
+and string operations can trap on exhaustion. Use `try_push_str` for
+recoverable text growth. Fixed array transfers need no heap.
 See the [fixed heap workload](../../crates/memobits-cli/tests/fixtures/portable/owned_stress.mb)
 for repeated consumption and cleanup of records with owned strings.
 
@@ -86,6 +89,7 @@ a new serialization framework.
 ### Unicode source package
 
 [Unicode 17](../../crates/memobits-core/unicode/README.md) supplies
-`next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc` and `nfkd` as an
-opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
+`next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc`, `nfkd`,
+`try_lowercase`, `try_uppercase`, `try_case_fold` and `try_turkic_fold`
+as an opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
 uses byte offsets and explicit normalization. Built-in comparisons are unchanged.

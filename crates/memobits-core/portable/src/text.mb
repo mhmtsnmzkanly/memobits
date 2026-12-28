@@ -119,3 +119,81 @@ test fn browser_offsets_respect_scalar_boundaries() {
     assert(byte_to_utf16(text.borrow(), 4294967295u32).is_none());
     assert((utf16_to_byte("", 0) ?? 1) == 0);
 }
+
+// Exact signed integer parsing in bases 2 through 36. Offsets count bytes.
+pub fn parse_i64(text: borrow string, radix: u32) -> i64 ! DecimalError {
+    if radix < 2 || radix > 36 { return Err(DecimalError { code: 3, offset: 0 }); }
+    let sign := text.byte_at(0) ?? 0u8;
+    let negative := sign == 45;
+    let start := if negative || sign == 43 { 1u32 } else { 0u32 };
+    if start == text.len() { return Err(DecimalError { code: 1, offset: start }); }
+    // Accumulate negatives directly so that MIN never needs a positive counterpart.
+    var n := 0i64;
+    loop i in start..text.len() {
+        let b := (text.byte_at(i) ?? 0u8) as u32;
+        let digit := if b >= 48 && b <= 57 { b - 48 } else if b >= 65 && b <= 90 {
+            b - 55
+        } else if b >= 97 && b <= 122 { b - 87 } else { 36u32 };
+        if digit >= radix { return Err(DecimalError { code: 1, offset: i }); }
+        let shifted := try n.checked_mul(radix as i64) else {
+            return Err(DecimalError { code: 2, offset: i });
+        };
+        let delta := if negative { -(digit as i64) } else { digit as i64 };
+        n = try shifted
+            .checked_add(delta) else { return Err(DecimalError { code: 2, offset: i }); };
+    }
+    Ok(n)
+}
+
+pub fn format_i64(value: i64, radix: u32) -> string ! DecimalError {
+    if radix < 2 || radix > 36 { return Err(DecimalError { code: 3, offset: 0 }); }
+    var data: array<u8, 65> = [0; 65];
+    var pos := 65u32;
+    var n := if value < 0 { 0u64.wrapping_sub(value as u64) } else { value as u64 };
+    loop {
+        let digit := (n % (radix as u64)) as u8;
+        pos -= 1;
+        data[pos] = if digit < 10 { digit + 48 } else { digit + 87 };
+        n = n / (radix as u64);
+        if n == 0 { break; }
+    }
+    if value < 0 { pos -= 1; data[pos] = 45; }
+    let Some(view) := data.view_str(pos, 65) else {
+        return Err(DecimalError { code: 1, offset: pos });
+    };
+    var out := "";
+    if !out.try_push_str(view) { return Err(DecimalError { code: 4, offset: 0 }); }
+    Ok(out)
+}
+
+pub fn try_join(parts: borrow List<string>, separator: borrow string, limit: u32) -> string? {
+    var out := "";
+    loop i in 0..parts.len() {
+        if i > 0 {
+            if separator.len() > limit - out.len() || !out.try_push_str(separator) { return None; }
+        }
+        if parts[i].len() > limit - out.len() || !out.try_push_str(parts[i].borrow()) {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+test fn signed_radices_and_bounded_join() {
+    loop radix in 2u32..37 {
+        let text := try format_i64(i64::MIN, radix) else { assert(false); return; };
+        let n := try parse_i64(text.borrow(), radix) else { assert(false); return; };
+        assert(n == i64::MIN);
+    }
+    assert(match parse_i64("+7FFFFFFFFFFFFFFF", 16) { Ok(v) => v == i64::MAX, Err(_) => false });
+    assert(match parse_i64("9223372036854775808", 10) { Err(e) => e.offset == 18, Ok(_) => false });
+    assert(parse_i64("-9223372036854775809", 10).is_err());
+    assert(parse_i64("-", 10).is_err());
+    assert(parse_i64("0x2a", 16).is_err());
+    assert(format_i64(0, 1).is_err());
+    assert(match format_i64(42, 16) { Ok(v) => equal(v.borrow(), "2a"), Err(_) => false });
+    let names: List<string> = ["α", "π"];
+    assert(try_join(names.borrow(), "/", 4).is_none());
+    let joined := try try_join(names.borrow(), "/", 5) else { assert(false); return; };
+    assert(equal(joined.borrow(), "α/π"));
+}

@@ -42,6 +42,7 @@ pub enum BuiltinMethod {
     ListTryReserve,
     ListShrink,
     StringPushStr,
+    StringTryPushStr,
 }
 
 impl BuiltinMethod {
@@ -76,6 +77,7 @@ impl BuiltinMethod {
             Self::ListTryReserve => "try_reserve",
             Self::ListShrink => "shrink",
             Self::StringPushStr => "push_str",
+            Self::StringTryPushStr => "try_push_str",
         }
     }
 

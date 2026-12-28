@@ -240,3 +240,109 @@ test fn long_ordering_run_is_stable() {
     assert(result.starts_with("q̣̣̣"));
     assert(result.ends_with("́́́"));
 }
+
+// Rows contain the scalar and three packed UTF-8 ranges in the static pool.
+fn case_mapping(code: u32, column: u32) -> u32 {
+    let data := embed_bytes("data/case-index.bin");
+    var lo := 0u32;
+    var hi := data.len() / 16;
+    loop if lo < hi {
+        let mid := (lo + hi) / 2;
+        let key := word(data, mid * 4);
+        if key == code { return word(data, mid * 4 + column); }
+        if key < code { lo = mid + 1; } else { hi = mid; }
+    }
+    0
+}
+
+fn case_flags(code: u32) -> u32 {
+    let data := embed_bytes("data/case-properties.bin");
+    var lo := 0u32;
+    var hi := data.len() / 12;
+    loop if lo < hi {
+        let mid := (lo + hi) / 2;
+        if code < word(data, mid * 3) {
+            hi = mid;
+        } else if code >= word(data, mid * 3 + 1) {
+            lo = mid + 1;
+        } else {
+            return word(data, mid * 3 + 2);
+        }
+    }
+    0
+}
+
+fn cased_after(text: borrow string, start: u32) -> bool {
+    var at := start;
+    loop if at < text.len() {
+        let step := try text.next_scalar(at) else { return false; };
+        let flags := case_flags(step.0);
+        if flags < 2 { return flags == 1; }
+        at = step.1;
+    }
+    false
+}
+
+fn convert_case(text: borrow string, column: u32, turkic: bool) -> string? {
+    let pool := embed_text("data/case-strings.txt");
+    var out := "";
+    var pos := 0u32;
+    var start := 0u32;
+    var preceded := false;
+    loop if pos < text.len() {
+        let step := try text.next_scalar(pos) else { return None; };
+        let code := step.0;
+        let final_sigma := column == 1 && code == 0x3A3 && preceded && !cased_after(text, step.1);
+        if column == 1 {
+            let flags := case_flags(code);
+            if flags < 2 { preceded = flags == 1; }
+        }
+        let mapping := case_mapping(code, column);
+        if mapping != 0 || final_sigma {
+            if start < pos {
+                let Some(same) := text.view(start, pos) else { return None; };
+                if !out.try_push_str(same) { return None; }
+            }
+            if final_sigma {
+                if !out.try_push_str("ς") { return None; }
+            } else if turkic && code == 73 {
+                if !out.try_push_str("ı") { return None; }
+            } else if turkic && code == 304 {
+                if !out.try_push_str("i") { return None; }
+            } else {
+                let offset := mapping >> 4u32;
+                let end := offset + (mapping & 15u32);
+                let Some(piece) := pool.view(offset, end) else { return None; };
+                if !out.try_push_str(piece) { return None; }
+            }
+            start = step.1;
+        }
+        pos = step.1;
+    }
+    if start < pos {
+        let Some(last) := text.view(start, pos) else { return None; };
+        if !out.try_push_str(last) { return None; }
+    }
+    Some(out)
+}
+
+pub fn try_lowercase(text: borrow string) -> string? { convert_case(text, 1, false) }
+pub fn try_uppercase(text: borrow string) -> string? { convert_case(text, 2, false) }
+pub fn try_case_fold(text: borrow string) -> string? { convert_case(text, 3, false) }
+pub fn try_turkic_fold(text: borrow string) -> string? { convert_case(text, 3, true) }
+
+test fn unicode_case_expands_and_handles_context() {
+    let upper := try try_uppercase("Straße ﬃ") else { assert(false); return; };
+    assert(upper.len() == 11);
+    assert(upper.starts_with("STRASSE FFI"));
+    let lower := try try_lowercase("Σ ΟΣ ΟΣ'Α Ο'Σ́") else { assert(false); return; };
+    assert(lower.len() == 23);
+    assert(lower.starts_with("σ ος οσ'α ο'ς́"));
+    let fold := try try_case_fold("ΣςİIß😀") else { assert(false); return; };
+    assert(fold.len() == 14);
+    assert(fold.starts_with("σσi̇iss😀"));
+    let tr := try try_turkic_fold("İSTANBUL IĞDIR") else { assert(false); return; };
+    assert(tr.len() == 17);
+    assert(tr.starts_with("istanbul ığdır"));
+    assert(try_uppercase("").is_some());
+}

@@ -1,0 +1,52 @@
+use portable;
+use portable::{BinaryBuffer, ContextError};
+
+// Exhaust common allocation classes with live blocks and then unwind.
+fn pressure(text: share string, output: share BinaryBuffer, size: u32) -> i32 {
+    if size == 0 {
+        loop i in 0..128 {
+            if text.try_push_str("more") { return 1; }
+            if output.write_utf8("é") { return 2; }
+        }
+        if !text.try_push_str("") { return 3; }
+        if portable::format_i64(42, 16).is_ok() { return 4; }
+        assert(uc::try_uppercase("ß").is_none());
+        assert(uc::try_lowercase("ΟΣ").is_none());
+        assert(uc::try_case_fold("Straße").is_none());
+        assert(uc::try_turkic_fold("İ").is_none());
+        assert(uc::try_uppercase("").is_some());
+        let value: i32 ! ContextError = Err(portable::context_error(12, "root", 21));
+        match portable::with_context(value, "caller", 42) {
+            Ok(_) => { return 5; }
+            Err(e) => {
+                if !e.is_truncated() || e.depth() != 1 { return 6; }
+                if e.origin.offset != 21 || e.code != 12 { return 7; }
+            }
+        }
+        return 42;
+    }
+    var hold: List<u8> = [];
+    hold.try_reserve(size);
+    let before := hold.capacity();
+    let n := pressure(text, output, size / 2);
+    assert(hold.capacity() == before);
+    n
+}
+
+fn main() -> i32 {
+    loop i in 0..32 {
+        var text := "seed";
+        var output := portable::binary_buffer(u32::MAX);
+        let n := pressure(text.share(), output.share(), 32768);
+        if n != 42 { return n; }
+        assert(text.len() == 4);
+        assert(text.starts_with("seed"));
+        assert(output.len() == 0);
+        assert(text.try_push_str("é"));
+        assert(output.write_utf8(text.borrow()));
+        assert(output.len() == 7);
+        let folded := try uc::try_turkic_fold("İ") else { return 8; };
+        assert(portable::equal(folded.borrow(), "i"));
+    }
+    42
+}

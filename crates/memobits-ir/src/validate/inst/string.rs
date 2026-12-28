@@ -22,7 +22,7 @@ pub(super) fn validate(
                 || !matches!(suffix_ty, Some(Type::Reference { access: Access::Borrow, inner }) if *inner == Type::String)
                 || owner.mode != UseMode::Read
                 || suffix.mode != UseMode::Read
-                || instruction.output.is_some()
+                || (instruction.output.is_some() && out != Some(&Type::Primitive(Primitive::Bool)))
             {
                 push(
                     errors,

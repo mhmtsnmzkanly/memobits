@@ -55,3 +55,95 @@ test fn owned_outcomes_transfer_and_compose() {
     let chained := option_then(named, fn(s: string) -> u32? { Some(s.len()) });
     assert((chained ?? 0) == 2);
 }
+
+// The first location is inline, so even an exhausted heap can report an error.
+// Further frames are stored from the immediate caller outwards.
+pub type ErrorFrame { pub context: string, pub offset: u32 }
+
+pub type ContextError: Error {
+    pub origin: ErrorFrame,
+    names: List<string>,
+    offsets: List<u32>,
+    truncated: bool,
+} extend {
+    pub fn depth(borrow self) -> u32 { self.names.len() + 1 }
+    pub fn is_truncated(borrow self) -> bool { self.truncated }
+    pub fn visit(borrow self, show: share fn(borrow string, u32) -> bool) -> bool {
+        if !show(self.origin.context.borrow(), self.origin.offset) { return false; }
+        loop i in 0..self.names.len() {
+            if !show(self.names[i].borrow(), self.offsets[i]) { return false; }
+        }
+        true
+    }
+}
+
+pub fn context_error(code: u32, context: string, offset: u32) -> ContextError {
+    ContextError {
+        code, origin: ErrorFrame { context, offset }, names: [], offsets: [], truncated: false,
+    }
+}
+
+pub fn with_context<T>(value: T ! ContextError, context: string, offset: u32) -> T ! ContextError {
+    match value {
+        Ok(item) => Ok(item),
+        Err(cause) => {
+            var error := cause;
+            if !error.truncated {
+                // Only publish complete frames. After a refusal keep the
+                // original error and the contiguous prefix closest to it.
+                if error.names.try_reserve(1) && error.offsets.try_reserve(1) {
+                    error.names.push(context);
+                    error.offsets.push(offset);
+                } else {
+                    error.truncated = true;
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+pub fn option_or_else<T, E>(value: T?, missing: borrow fn() -> E) -> T ! E {
+    match value { Some(item) => Ok(item), None => Err(missing()) }
+}
+
+pub fn result_recover<T, E, F>(value: T ! E, recover: borrow fn(E) -> T ! F) -> T ! F {
+    match value { Ok(item) => Ok(item), Err(error) => recover(error) }
+}
+
+fn missing_label() -> MessageError { MessageError { code: 7, detail: "no".concat(" label") } }
+
+fn convert_label(error: MessageError) -> ContextError {
+    let MessageError { code, detail } := error;
+    context_error(code, detail, 3)
+}
+
+fn recover_label(error: MessageError) -> string ! Error {
+    let MessageError { code, detail } := error;
+    if code == 7 { return Ok(detail); }
+    Err(Error { code })
+}
+
+test fn frame_order_and_lazy_recovery() {
+    let missing: string? = None;
+    let cause := result_map_error(option_or_else(missing, missing_label), convert_label);
+    let annotated := with_context(cause, "f".concat("ile"), 12);
+    match annotated {
+        Ok(_) => assert(false),
+        Err(e) => {
+            assert(e.code == 7);
+            assert(e.depth() == 2);
+            assert(!e.is_truncated());
+            assert(e.origin.context.len() == 8);
+            var trace := 0u32;
+            assert(e.visit(fn(label, offset) => { trace = trace * 100 + offset; label.len() > 0 }));
+            assert(trace == 312);
+        }
+    }
+    let another: string? = None;
+    let restored := result_recover(option_or_else(another, missing_label), recover_label);
+    assert(match restored { Ok(s) => s.len() == 8, Err(_) => false });
+    let present: string? = Some("a".concat("b"));
+    let original := option_or_else(present, fn() -> Error { assert(false); Error { code: 0 } });
+    assert(match original { Ok(s) => s.len() == 2, Err(_) => false });
+}

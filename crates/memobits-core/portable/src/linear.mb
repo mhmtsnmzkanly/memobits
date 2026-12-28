@@ -1,0 +1,354 @@
+// Two-dimensional Cartesian coordinates. Operations borrow both inputs.
+pub type Vec2 { pub x: f64, pub y: f64 } extend {
+    pub fn plus(borrow self, rhs: borrow Vec2) -> Vec2 {
+        vec2(self.x + rhs.x, self.y + rhs.y)
+    }
+
+    pub fn minus(borrow self, rhs: borrow Vec2) -> Vec2 {
+        vec2(self.x - rhs.x, self.y - rhs.y)
+    }
+
+    pub fn scaled(borrow self, factor: f64) -> Vec2 {
+        vec2(self.x * factor, self.y * factor)
+    }
+
+    pub fn dot(borrow self, rhs: borrow Vec2) -> f64 {
+        self.x * rhs.x + self.y * rhs.y
+    }
+
+    // Signed area of the parallelogram in a right-handed coordinate system.
+    pub fn cross(borrow self, rhs: borrow Vec2) -> f64 {
+        self.x * rhs.y - self.y * rhs.x
+    }
+
+    pub fn is_finite(borrow self) -> bool { self.x.is_finite() && self.y.is_finite() }
+
+    pub fn length(borrow self) -> f64 { magnitude(self.x, self.y) }
+
+    pub fn distance(borrow self, rhs: borrow Vec2) -> f64 {
+        magnitude(self.x - rhs.x, self.y - rhs.y)
+    }
+
+    pub fn normalized(borrow self) -> Vec2? {
+        if !self.is_finite() { return None; }
+        let scale := largest_abs(self.x, self.y);
+        if scale == 0.0 { return None; }
+        let x := self.x / scale;
+        let y := self.y / scale;
+        let norm := (x * x + y * y).sqrt();
+        Some(vec2(x / norm, y / norm))
+    }
+}
+
+pub fn vec2(x: f64, y: f64) -> Vec2 { Vec2 { x, y } }
+
+fn largest_abs(x: f64, y: f64) -> f64 {
+    if x.abs() > y.abs() { x.abs() } else { y.abs() }
+}
+
+// Scale before squaring to avoid intermediate overflow and underflow.
+fn magnitude(x: f64, y: f64) -> f64 {
+    if !x.is_finite() || !y.is_finite() { return x.abs() + y.abs(); }
+    let scale := largest_abs(x, y);
+    if scale == 0.0 { return 0.0; }
+    let a := x / scale;
+    let b := y / scale;
+    scale * (a * a + b * b).sqrt()
+}
+
+// Clamp the projection to the closed segment. A point segment selects its endpoint.
+pub fn closest_on_segment(point: borrow Vec2, start: borrow Vec2, end: borrow Vec2) -> Vec2? {
+    if !point.is_finite() || !start.is_finite() || !end.is_finite() { return None; }
+    let direction := end.minus(start);
+    if !direction.is_finite() { return None; }
+    let scale := largest_abs(direction.x, direction.y);
+    if scale == 0.0 { return Some(vec2(start.x, start.y)); }
+    let dx := direction.x / scale;
+    let dy := direction.y / scale;
+    let along := (point.x - start.x) * dx + (point.y - start.y) * dy;
+    if !along.is_finite() { return None; }
+    if along <= 0.0 { return Some(vec2(start.x, start.y)); }
+    let fraction := (along / scale) / (dx * dx + dy * dy);
+    if fraction >= 1.0 { return Some(vec2(end.x, end.y)); }
+    let hit := vec2(start.x + fraction * direction.x, start.y + fraction * direction.y);
+    if !hit.is_finite() { return None; }
+    Some(hit)
+}
+
+fn inverse_entry(value: f64, det: f64, scale: f64) -> f64 {
+    // Opposite scales compensate. Form their product first to avoid a
+    // spurious infinity or zero in the intermediate quotient.
+    if (det.abs() < 1.0) != (scale < 1.0) { return value / (det * scale); }
+    value / det / scale
+}
+
+// Row-major matrix acting on column vectors.
+pub type Mat2 { pub a: f64, pub b: f64, pub c: f64, pub d: f64 } extend {
+    pub fn is_finite(borrow self) -> bool {
+        self.a.is_finite() && self.b.is_finite() && self.c.is_finite() && self.d.is_finite()
+    }
+
+    pub fn apply(borrow self, value: borrow Vec2) -> Vec2 {
+        let x := self.a * value.x + self.b * value.y;
+        let y := self.c * value.x + self.d * value.y;
+        vec2(x, y)
+    }
+
+    // Composition applies rhs first.
+    pub fn compose(borrow self, rhs: borrow Mat2) -> Mat2 {
+        mat2(
+            self.a * rhs.a + self.b * rhs.c,
+            self.a * rhs.b + self.b * rhs.d,
+            self.c * rhs.a + self.d * rhs.c,
+            self.c * rhs.b + self.d * rhs.d,
+        )
+    }
+
+    pub fn transpose(borrow self) -> Mat2 { mat2(self.a, self.c, self.b, self.d) }
+
+    pub fn determinant(borrow self) -> f64 { self.a * self.d - self.b * self.c }
+
+    // Normalize each row independently. The inverse then needs column scaling.
+    pub fn inverse(borrow self) -> Mat2? {
+        if !self.is_finite() { return None; }
+        let top := largest_abs(self.a, self.b);
+        let bottom := largest_abs(self.c, self.d);
+        if top == 0.0 || bottom == 0.0 { return None; }
+        let aa := self.a / top;
+        let bb := self.b / top;
+        let cc := self.c / bottom;
+        let dd := self.d / bottom;
+        let det := aa * dd - bb * cc;
+        if det == 0.0 { return None; }
+        let result := mat2(
+            inverse_entry(dd, det, top),
+            inverse_entry(-bb, det, bottom),
+            inverse_entry(-cc, det, top),
+            inverse_entry(aa, det, bottom),
+        );
+        if !result.is_finite() { return None; }
+        Some(result)
+    }
+}
+
+pub fn mat2(a: f64, b: f64, c: f64, d: f64) -> Mat2 { Mat2 { a, b, c, d } }
+
+// Welford's online second central moment. Check all patches before committing.
+pub type RunningStats {
+    n: u32,
+    average: f64,
+    m2: f64,
+    low: f64,
+    high: f64,
+} extend {
+    pub fn count(borrow self) -> u32 { self.n }
+
+    pub fn mean(borrow self) -> f64? {
+        if self.n == 0 { return None; }
+        Some(self.average)
+    }
+
+    pub fn minimum(borrow self) -> f64? {
+        if self.n == 0 { return None; }
+        Some(self.low)
+    }
+
+    pub fn maximum(borrow self) -> f64? {
+        if self.n == 0 { return None; }
+        Some(self.high)
+    }
+
+    pub fn population_variance(borrow self) -> f64? {
+        if self.n == 0 { return None; }
+        Some(self.m2 / (self.n as f64))
+    }
+
+    pub fn sample_variance(borrow self) -> f64? {
+        if self.n < 2 { return None; }
+        Some(self.m2 / ((self.n - 1) as f64))
+    }
+
+    pub fn try_push(share self, sample: f64) -> bool {
+        if !sample.is_finite() || self.n == u32::MAX { return false; }
+        let n := self.n + 1;
+        let delta := sample - self.average;
+        let average := self.average + delta / (n as f64);
+        let m2 := self.m2 + delta * (sample - average);
+        if !average.is_finite() || !m2.is_finite() || m2 < 0.0 { return false; }
+        if self.n == 0 || sample < self.low { self.low = sample; }
+        if self.n == 0 || sample > self.high { self.high = sample; }
+        self.average = average;
+        self.m2 = m2;
+        self.n = n;
+        true
+    }
+
+    // Merge independently collected batches without replaying their samples.
+    pub fn try_merge(share self, batch: borrow RunningStats) -> bool {
+        if batch.n == 0 { return true; }
+        let n := try self.n.checked_add(batch.n) else { return false; };
+        let delta := batch.average - self.average;
+        let weight := (batch.n as f64) / (n as f64);
+        let average := self.average + delta * weight;
+        let spread := delta * (weight * (self.n as f64)) * delta;
+        let m2 := self.m2 + batch.m2 + spread;
+        if !average.is_finite() || !m2.is_finite() || m2 < 0.0 { return false; }
+        if self.n == 0 || batch.low < self.low { self.low = batch.low; }
+        if self.n == 0 || batch.high > self.high { self.high = batch.high; }
+        self.average = average;
+        self.m2 = m2;
+        self.n = n;
+        true
+    }
+}
+
+pub fn running_stats() -> RunningStats {
+    RunningStats { n: 0, average: 0.0, m2: 0.0, low: 0.0, high: 0.0 }
+}
+
+test fn vector_measurements_and_normalization() {
+    let a := vec2(3.0, 4.0);
+    let b := vec2(-4.0, 3.0);
+    assert(a.dot(b.borrow()) == 0.0);
+    assert(a.cross(b.borrow()) == 25.0);
+    assert(a.length() == 5.0);
+    let unit := try a.normalized() else { assert(false); return; };
+    assert((unit.x - 0.6).abs() < 1e-15);
+    assert((unit.y - 0.8).abs() < 1e-15);
+    let half := b.scaled(0.5);
+    let sum := a.plus(half.borrow());
+    assert(sum.x == 1.0);
+    assert(sum.y == 5.5);
+    assert(a.distance(sum.borrow()) == 2.5);
+    let zero := vec2(0.0, 0.0);
+    assert(zero.normalized().is_none());
+    let tiny := vec2(3e-200, 4e-200);
+    assert(tiny.length() > 4e-200);
+    let huge := vec2(3e200, 4e200);
+    assert(huge.length().is_finite());
+    let bad := vec2((-1.0).sqrt(), 0.0);
+    assert(bad.normalized().is_none());
+    assert(bad.length().is_nan());
+}
+
+test fn closest_segment_handles_clipping_and_degenerate_edges() {
+    let origin := vec2(0.0, 0.0);
+    let end := vec2(4.0, 4.0);
+    let pt := vec2(2.0, 4.0);
+    let hit := try closest_on_segment(pt.borrow(), origin.borrow(), end.borrow()) else {
+        assert(false);
+        return;
+    };
+    assert(hit.x == 3.0);
+    assert(hit.y == 3.0);
+    let before := vec2(-10.0, 2.0);
+    let first := try closest_on_segment(before.borrow(), origin.borrow(), end.borrow()) else {
+        assert(false);
+        return;
+    };
+    assert(first.x == 0.0);
+    let after := vec2(10.0, 2.0);
+    let last := try closest_on_segment(after.borrow(), origin.borrow(), end.borrow()) else {
+        assert(false);
+        return;
+    };
+    assert(last.y == 4.0);
+    let same := try closest_on_segment(pt.borrow(), end.borrow(), end.borrow()) else {
+        assert(false);
+        return;
+    };
+    assert(same.x == 4.0);
+    let bad := vec2((-1.0).sqrt(), 0.0);
+    assert(closest_on_segment(bad.borrow(), origin.borrow(), end.borrow()).is_none());
+}
+
+test fn matrix_order_and_inverse() {
+    let scale := mat2(2.0, 0.0, 0.0, 4.0);
+    let turn := mat2(0.0, -1.0, 1.0, 0.0);
+    let inverse_turn := turn.transpose();
+    let both := turn.compose(scale.borrow());
+    assert(both.determinant() == 8.0);
+    let pt := vec2(1.5, 2.0);
+    let mapped := both.apply(pt.borrow());
+    assert(mapped.x == -8.0);
+    assert(mapped.y == 3.0);
+    let straight := inverse_turn.apply(mapped.borrow());
+    assert(straight.x == 3.0);
+    assert(straight.y == 8.0);
+    let inverse := try both.inverse() else { assert(false); return; };
+    let restored := inverse.apply(mapped.borrow());
+    assert(restored.x == pt.x);
+    assert(restored.y == pt.y);
+    let singular := mat2(2.0, 1.0, 4.0, 2.0);
+    assert(singular.inverse().is_none());
+    let empty := mat2(0.0, 0.0, 1.0, 0.0);
+    assert(empty.inverse().is_none());
+    let huge := mat2(1e200, 0.0, 0.0, 1e200);
+    let small := try huge.inverse() else { assert(false); return; };
+    assert((small.a * 1e200 - 1.0).abs() < 1e-15);
+    let unequal := mat2(1e200, 1e200, 1e-200, 2e-200);
+    let reverted := try unequal.inverse() else { assert(false); return; };
+    let identity := reverted.compose(unequal.borrow());
+    assert((identity.a - 1.0).abs() < 1e-15);
+    assert(identity.b.abs() < 1e-15);
+    assert(identity.c.abs() < 1e-15);
+    assert((identity.d - 1.0).abs() < 1e-15);
+    let bad := mat2((-1.0).sqrt(), 1.0, 2.0, 0.0);
+    assert(bad.inverse().is_none());
+}
+
+test fn streaming_statistics_merge_and_empty_policy() {
+    var a := running_stats();
+    var b := running_stats();
+    assert(a.try_merge(b.borrow()));
+    assert(a.count() == 0);
+    assert(a.mean().is_none());
+    assert(a.minimum().is_none());
+    assert(a.maximum().is_none());
+    assert(a.sample_variance().is_none());
+    assert(a.population_variance().is_none());
+    assert(b.try_push(1000000001.0));
+    assert(b.sample_variance().is_none());
+    assert((b.population_variance() ?? -1.0) == 0.0);
+    assert(a.try_merge(b.borrow()));
+    var rest := running_stats();
+    assert(rest.try_push(1000000002.0));
+    assert(rest.try_push(1000000003.0));
+    assert(rest.try_push(1000000004.0));
+    assert(a.try_merge(rest.borrow()));
+    assert(a.count() == 4);
+    assert((a.minimum() ?? 0.0) == 1000000001.0);
+    assert((a.maximum() ?? 0.0) == 1000000004.0);
+    assert((a.mean() ?? 0.0) == 1000000002.5);
+    assert((a.population_variance() ?? 0.0) == 1.25);
+    assert(((a.sample_variance() ?? 0.0) - 5.0 / 3.0).abs() < 1e-14);
+    assert(rest.count() == 3);
+}
+
+test fn refused_stats_updates_do_not_mutate() {
+    var stats := running_stats();
+    assert(stats.try_push(42.0));
+    assert(!stats.try_push((-1.0).sqrt()));
+    assert(!stats.try_push(1e300));
+    var other := running_stats();
+    assert(other.try_push(-1e300));
+    assert(!stats.try_merge(other.borrow()));
+    assert(stats.count() == 1);
+    assert((stats.mean() ?? 0.0) == 42.0);
+    assert((stats.minimum() ?? 0.0) == 42.0);
+    assert((stats.maximum() ?? 0.0) == 42.0);
+    assert((stats.population_variance() ?? -1.0) == 0.0);
+    var full := RunningStats { n: u32::MAX, average: 1.0, m2: 0.0, low: 1.0, high: 1.0 };
+    assert(!full.try_push(1.0));
+    assert(!full.try_merge(stats.borrow()));
+    assert(full.count() == u32::MAX);
+    assert((full.mean() ?? 0.0) == 1.0);
+}
+
+test fn inverse_rescales_before_a_large_intermediate_division() {
+    let m := mat2(1e308, 0.0, 1e308, 0.25);
+    let result := try m.inverse() else { assert(false); return; };
+    assert(result.a > 0.0);
+    assert((result.c + 4.0).abs() < 1e-12);
+    assert((result.d - 4.0).abs() < 1e-12);
+}

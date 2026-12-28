@@ -5,3 +5,5 @@
 examples/apps/embedded-config/assets/config.json text eol=lf
 examples/apps/embedded-image/assets/pixel.png binary
 examples/guide/assets/title.txt text eol=lf
+# Packed Unicode ranges index exact byte offsets in this UTF-8 pool.
+crates/memobits-core/unicode/data/case-strings.txt binary

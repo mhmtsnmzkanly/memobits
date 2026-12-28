@@ -209,3 +209,8 @@ test fn byte_view_copies_and_compares_fixed_buffers() {
     assert(destination[1] == 1);
     assert(destination[2] == 2);
 }
+
+// For a growable packet with a hard byte budget, see examples/apps/cargo-index.
+// Its manifest imports the portable source package. BinaryBuffer writes complete
+// fields and BinaryCursor reports byte offsets without advancing on an error.
+// Variable integers use shortest unsigned encodings and ZigZag for signed values.

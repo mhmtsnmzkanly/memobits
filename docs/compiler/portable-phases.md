@@ -30,13 +30,13 @@ the Chromium page and Worker held 18 total pages with one fixed heap page.
 | Area | Working behavior | Boundary |
 | --- | --- | --- |
 | 1. Storage | [Checked optional slots](../../crates/memobits-core/portable/src/storage.mb) initialize after successful reserve and move owners out once. | Uses existing fallible List allocation. [DenseSlots](../../crates/memobits-core/portable/README.md#untagged-storage) uses an untagged live prefix. [SparseSlots](../../crates/memobits-core/portable/README.md#sparse-storage) uses one occupancy bit per logical index plus group descriptors. |
-| 2. Collections | [Bounded ring, hash buckets and heap](../../crates/memobits-core/portable/README.md#2-opt-in-collections) support owner-preserving refusal. | Explicit ring growth is linear. [Policy-based hash tables](../../crates/memobits-core/portable/README.md#hash-policies) double before exceeding load one. The embedded Queue still shifts. |
+| 2. Collections | [Bounded ring, hash buckets and heap](../../crates/memobits-core/portable/README.md#2-opt-in-collections) support owner-preserving refusal. | Explicit ring growth is linear. [Policy-based hash tables](../../crates/memobits-core/portable/README.md#hash-policies) reserve dense rows and bucket space before exceeding load one. The embedded Queue still shifts. |
 | 3. Loans | [Pair updates](../../crates/memobits-core/portable/README.md#3-checked-pair-access) and [List conflict paths](../../crates/memobits-cli/tests/loan_diagnostics_cli.rs) preserve exclusive access. | No arbitrary dynamic disjointness inference or escaping loans. |
 | 4. Generics | [Owned generic record patterns](../../examples/guide/src/generics.mb) match declaration identity. Ranked dispatch works from a source dependency. | Method Self and [generic compound places](../../examples/guide/src/operators.mb) use ordinary conformance and loan checks. |
 | 5. Traversal | [Streaming and reusable output](../../crates/memobits-core/portable/src/algorithms.mb) support early termination and reuse. | No general lazy iterator protocol. |
 | 6. Tasks | [Agenda](../../crates/memobits-core/portable/src/events.mb) orders, cancels and drives [nested tasks](../../benchmarks/task-tree/src/main.mb) within a callback budget. | A host must provide time and wakeups. [Async functions](../language/rules.md#owned-asynchronous-tasks) use explicit polls without stack suspension or parallel execution. |
-| 7. Errors | Bounded append checks before transfer. Fallible fold propagates errors. | Infallible allocation can still trap. There is no recovery from arbitrary traps. |
-| 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | [Optional Unicode 17](../../crates/memobits-core/unicode/README.md) covers grapheme boundaries and four normalization forms. |
+| 7. Errors | Bounded append checks before transfer. Fallible fold propagates errors. Context preserves an inline origin when adding a frame fails. | Infallible allocation can still trap. There is no recovery from arbitrary traps. |
+| 8. Text | [Offset conversion](../../crates/memobits-core/portable/src/text.mb) checks UTF-8 and UTF-16 boundaries. | [Optional Unicode 17](../../crates/memobits-core/unicode/README.md) covers grapheme boundaries, four normalization forms, case conversion and folding. `try_push_str` handles refused growth. |
 | 9. Compiler | [Editor snapshots](../language/lsp.md#revision-lifetime) reuse identical saves and parse tokens in one pass. | [Incremental sessions](../../crates/memobits-compiler/README.md#incremental-sessions) reuse parses, identical checked revisions, [checked bodies](../../crates/memobits-compiler/README.md#function-body-reuse), unchanged ownership analyses and emitted functions. CLI builds can reuse matching checked bodies and artifacts across processes with a [trusted disk cache](../../crates/memobits-compiler/README.md#wasm-body-cache). |
 | 10. ABI | [Dense row transport](../language/component-model-contract.md#dense-row-transport) copies compatible layouts in bulk. | No new wire version, stable ABI promise, zero-copy ownership transfer or relaxed depth limits. |
 
@@ -60,6 +60,6 @@ cargo test --locked --workspace --no-fail-fast
 cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
 ```
 
-The portable package has 29 tests. The cross-engine probe also runs as
+The portable package has 63 tests. See the [V3 checks](../development/core.md) for the extended corpus. The cross-engine probe also runs as
 `portable_collection_imports_survive_fixed_heap_refusal` in the CLI suite.
 Browser verification needs the separate Playwright command in the probe.

@@ -1,0 +1,318 @@
+// Variable-size binary records. Each write reserves the entire encoding.
+// Errors identify the first missing or invalid byte in the input.
+pub type BinaryError: Error { pub offset: u32 }
+
+fn failure(code: u32, offset: u32) -> BinaryError { BinaryError { code, offset } }
+
+fn width(n: u64) -> u32 {
+    var v := n;
+    var count := 1u32;
+    loop if v >= 128 { count += 1; v = v >> 7u32; }
+    count
+}
+
+pub type BinaryBuffer { data: List<u8>, limit: u32 } extend {
+    pub fn len(borrow self) -> u32 { self.data.len() }
+    pub fn remaining(borrow self) -> u32 { self.limit - self.data.len() }
+    pub fn clear(share self) { self.data.clear(); }
+    pub fn finish(self) -> List<u8> {
+        let BinaryBuffer { data, limit: _ } := self;
+        data
+    }
+    pub fn try_reserve(share self, count: u32) -> bool {
+        count <= self.remaining() && self.data.try_reserve(count)
+    }
+    pub fn write_u8(share self, n: u8) -> bool {
+        if !self.try_reserve(1) { return false; }
+        self.data.push(n);
+        true
+    }
+    fn fixed(share self, n: u64, count: u32, le: bool) -> bool {
+        if !self.try_reserve(count) { return false; }
+        loop i in 0..count {
+            let j := if le { i } else { count - 1 - i };
+            self.data.push((n >> (8u32 * j)) as u8);
+        }
+        true
+    }
+    pub fn write_u16_le(share self, n: u16) -> bool { self.fixed(n as u64, 2, true) }
+    pub fn write_u16_be(share self, n: u16) -> bool { self.fixed(n as u64, 2, false) }
+    pub fn write_u32_le(share self, n: u32) -> bool { self.fixed(n as u64, 4, true) }
+    pub fn write_u32_be(share self, n: u32) -> bool { self.fixed(n as u64, 4, false) }
+    pub fn write_u64_le(share self, n: u64) -> bool { self.fixed(n, 8, true) }
+    pub fn write_u64_be(share self, n: u64) -> bool { self.fixed(n, 8, false) }
+
+    fn append_var(share self, n: u64) {
+        var v := n;
+        loop if v >= 128 {
+            self.data.push((v as u8) | 128u8);
+            v = v >> 7u32;
+        }
+        self.data.push(v as u8);
+    }
+    pub fn write_var_u64(share self, n: u64) -> bool {
+        if !self.try_reserve(width(n)) { return false; }
+        self.append_var(n);
+        true
+    }
+    pub fn write_var_i64(share self, n: i64) -> bool {
+        self.write_var_u64(((n as u64) << 1u32) ^ ((n >> 63u32) as u64))
+    }
+    pub fn write_bytes(share self, bytes: borrow List<u8>) -> bool {
+        if !self.try_reserve(bytes.len()) { return false; }
+        loop i in 0..bytes.len() { self.data.push(bytes[i]); }
+        true
+    }
+    pub fn write_utf8(share self, text: borrow string) -> bool {
+        let len := text.len();
+        let total := try len.checked_add(width(len as u64)) else { return false; };
+        if !self.try_reserve(total) { return false; }
+        self.append_var(len as u64);
+        loop i in 0..len { self.data.push(text.byte_at(i) ?? 0u8); }
+        true
+    }
+}
+
+pub fn binary_buffer(limit: u32) -> BinaryBuffer { BinaryBuffer { data: [], limit } }
+
+// Read against a fresh borrow on each operation. Never retain an input address.
+pub type BinaryCursor { pos: u32 } extend {
+    pub fn position(borrow self) -> u32 { self.pos }
+    pub fn seek(share self, data: borrow List<u8>, at: u32) -> bool {
+        if at > data.len() { return false; }
+        self.pos = at;
+        true
+    }
+    pub fn remaining(borrow self, data: borrow List<u8>) -> u32 {
+        if self.pos >= data.len() { return 0; }
+        data.len() - self.pos
+    }
+    fn fixed(share self, data: borrow List<u8>, count: u32, le: bool) -> u64 ! BinaryError {
+        if count > self.remaining(data) { return Err(failure(1, data.len())); }
+        var total := 0u64;
+        loop i in 0..count {
+            let j := if le { i } else { count - 1 - i };
+            total = total | ((data[self.pos + i] as u64) << (8u32 * j));
+        }
+        self.pos += count;
+        Ok(total)
+    }
+    pub fn read_u8(share self, data: borrow List<u8>) -> u8 ! BinaryError {
+        Ok(self.fixed(data, 1, true)? as u8)
+    }
+    pub fn read_u16_le(share self, data: borrow List<u8>) -> u16 ! BinaryError {
+        Ok(self.fixed(data, 2, true)? as u16)
+    }
+    pub fn read_u16_be(share self, data: borrow List<u8>) -> u16 ! BinaryError {
+        Ok(self.fixed(data, 2, false)? as u16)
+    }
+    pub fn read_u32_le(share self, data: borrow List<u8>) -> u32 ! BinaryError {
+        Ok(self.fixed(data, 4, true)? as u32)
+    }
+    pub fn read_u32_be(share self, data: borrow List<u8>) -> u32 ! BinaryError {
+        Ok(self.fixed(data, 4, false)? as u32)
+    }
+    pub fn read_u64_le(share self, data: borrow List<u8>) -> u64 ! BinaryError {
+        self.fixed(data, 8, true)
+    }
+    pub fn read_u64_be(share self, data: borrow List<u8>) -> u64 ! BinaryError {
+        self.fixed(data, 8, false)
+    }
+    pub fn read_bytes(
+        share self,
+        data: borrow List<u8>,
+        count: u32,
+        out: share List<u8>,
+    ) -> u32 ! BinaryError {
+        if self.pos > data.len() || count > self.remaining(data) {
+            return Err(failure(1, data.len()));
+        }
+        if !out.try_reserve(count) { return Err(failure(5, self.pos)); }
+        loop i in 0..count { out.push(data[self.pos + i]); }
+        self.pos += count;
+        Ok(count)
+    }
+    pub fn read_var_u64(share self, data: borrow List<u8>) -> u64 ! BinaryError {
+        var bits := 0u64;
+        var i := self.pos;
+        loop k in 0u32..10 {
+            if i >= data.len() { return Err(failure(1, data.len())); }
+            let b := data[i];
+            if k == 9 && b > 1 { return Err(failure(2, i)); }
+            bits = bits | (((b & 127u8) as u64) << (k * 7));
+            if b < 128 {
+                if k > 0 && b == 0 { return Err(failure(3, i)); }
+                self.pos = i + 1;
+                return Ok(bits);
+            }
+            i += 1;
+        }
+        Err(failure(2, i))
+    }
+    pub fn read_var_i64(share self, data: borrow List<u8>) -> i64 ! BinaryError {
+        let bits := self.read_var_u64(data)?;
+        Ok(((bits >> 1u32) as i64) ^ (0i64 - ((bits & 1u64) as i64)))
+    }
+    pub fn read_utf8(share self, data: borrow List<u8>, limit: u32) -> string ! BinaryError {
+        // A local cursor commits only after validating and allocating the entire field.
+        var next := BinaryCursor { pos: self.pos };
+        let size := next.read_var_u64(data)?;
+        if size > limit as u64 { return Err(failure(4, self.pos)); }
+        if size > next.remaining(data) as u64 { return Err(failure(1, data.len())); }
+        let end := next.pos + (size as u32);
+        let result := utf8_bytes(data, next.pos, end)?;
+        self.pos = end;
+        Ok(result)
+    }
+}
+
+pub fn binary_cursor() -> BinaryCursor { BinaryCursor { pos: 0 } }
+
+// Decode a bounded range without holding a second copy of the input.
+pub fn utf8_bytes(data: borrow List<u8>, start: u32, end: u32) -> string ! BinaryError {
+    if start > end || end > data.len() { return Err(failure(1, data.len())); }
+    var result := "";
+    var i := start;
+    var scratch: array<u8, 256> = [0; 256];
+    var error := Utf8Error { code: 0, offset: None };
+    loop if i < end {
+        var count := end - i;
+        if count > 256 {
+            count = 256;
+            // A scalar can straddle the boundary by at most three bytes.
+            // Four continuations in a row cannot belong to one scalar.
+            // In that case validate the original chunk, including its last
+            // complete scalar, before reporting any excess continuation.
+            var split := count;
+            loop if split > 252 && (data[i + split] & 192u8) == 128u8 { split -= 1; }
+            if split > 252 { count = split; }
+        }
+        loop j in 0..count { scratch[j] = data[i + j]; }
+        let Some(chunk) := scratch.view_str_checked(0, count, error.share()) else {
+            return Err(failure(6, i + ((error.offset ?? 0) as u32)));
+        };
+        if !result.try_push_str(chunk) { return Err(failure(5, i)); }
+        i += count;
+    }
+    Ok(result)
+}
+
+test fn packet_golden_bytes_and_checked_widths() {
+    var out := binary_buffer(22);
+    assert(out.write_u8(42));
+    assert(out.write_u16_be(0x1234));
+    assert(out.write_u32_le(0xDEADBEEF));
+    assert(out.write_var_u64(300));
+    assert(out.write_u64_be(u64::MAX));
+    assert(out.write_utf8("😀"));
+    assert(out.remaining() == 0);
+    assert(!out.write_utf8(""));
+    assert(!out.try_reserve(u32::MAX));
+    let packet := out.finish();
+    assert(packet[1] == 0x12);
+    assert(packet[3] == 0xEF);
+    assert(packet[7] == 0xAC);
+    assert(packet[8] == 2);
+    var c := binary_cursor();
+    assert(match c.read_u8(packet.borrow()) { Ok(n) => n == 42, Err(_) => false });
+    assert(match c.read_u16_be(packet.borrow()) { Ok(n) => n == 0x1234, Err(_) => false });
+    assert(match c.read_u32_le(packet.borrow()) { Ok(n) => n == 0xDEADBEEF, Err(_) => false });
+    assert(match c.read_var_u64(packet.borrow()) { Ok(n) => n == 300, Err(_) => false });
+    assert(match c.read_u64_be(packet.borrow()) { Ok(n) => n == u64::MAX, Err(_) => false });
+    assert(c.read_utf8(packet.borrow(), 3).is_err());
+    assert(c.position() == 17);
+    assert(match c.read_utf8(packet.borrow(), 4) { Ok(s) => s.starts_with("😀"), Err(_) => false });
+    assert(c.position() == 22);
+    assert(c.read_u8(packet.borrow()).is_err());
+    assert(c.position() == 22);
+}
+
+test fn varint_boundaries_and_atomic_read_failure() {
+    var b := binary_buffer(32);
+    assert(b.write_var_i64(i64::MIN));
+    assert(b.write_var_i64(i64::MAX));
+    assert(b.write_var_u64(u64::MAX));
+    assert(b.write_var_i64(-1));
+    assert(b.write_var_i64(0));
+    let data := b.finish();
+    var r := binary_cursor();
+    assert(match r.read_var_i64(data.borrow()) { Ok(n) => n == i64::MIN, Err(_) => false });
+    assert(match r.read_var_i64(data.borrow()) { Ok(n) => n == i64::MAX, Err(_) => false });
+    assert(match r.read_var_u64(data.borrow()) { Ok(n) => n == u64::MAX, Err(_) => false });
+    assert(match r.read_var_i64(data.borrow()) { Ok(n) => n == -1, Err(_) => false });
+    assert(match r.read_var_i64(data.borrow()) { Ok(n) => n == 0, Err(_) => false });
+    let short: List<u8> = [128];
+    assert(!r.seek(short.borrow(), 2));
+    assert(r.read_var_u64(short.borrow()).is_err());
+    assert(r.seek(short.borrow(), 0));
+    assert(r.read_var_u64(short.borrow()).is_err());
+    let long: List<u8> = [128, 0];
+    assert(match r.read_var_u64(long.borrow()) { Err(e) => e.code == 3, Ok(_) => false });
+    let high: List<u8> = [255, 255, 255, 255, 255, 255, 255, 255, 255, 2];
+    assert(match r.read_var_u64(high.borrow()) { Err(e) => e.offset == 9, Ok(_) => false });
+    let invalid: List<u8> = [2, 194, 0];
+    assert(match r.read_utf8(invalid.borrow(), 4) { Err(e) => e.offset == 2, Ok(_) => false });
+    assert(r.position() == 0);
+}
+
+test fn bounded_utf8_and_bulk_operations() {
+    var input := "";
+    loop i in 0..253 { input.push_str("x"); }
+    input.push_str("😀€");
+    var b := binary_buffer(300);
+    assert(b.write_utf8(input.borrow()));
+    let data := b.finish();
+    var reader := binary_cursor();
+    let bytes := data.borrow();
+    assert(match reader.read_utf8(bytes, 260) {
+        Ok(text) => text.len() == 260 && text.ends_with("😀€"),
+        Err(_) => false,
+    });
+    var output: List<u8> = [17];
+    assert(reader.read_bytes(bytes, 1, output.share()).is_err());
+    assert(output.len() == 1);
+    assert(reader.seek(bytes, 2));
+    assert(reader.read_bytes(bytes, 260, output.share()).is_ok());
+    assert(output.len() == 261);
+    assert(utf8_bytes(output.borrow(), 255, 261).is_err());
+    assert(utf8_bytes(output.borrow(), 2, 1).is_err());
+    var copy := binary_buffer(261);
+    assert(copy.write_bytes(output.borrow()));
+    assert(!copy.write_bytes(output.borrow()));
+    copy.clear();
+    assert(copy.write_u64_le(0x0123456789ABCDEF));
+    assert(copy.write_u16_le(0x1234));
+    assert(copy.write_u32_be(0x80818283));
+    let raw := copy.finish();
+    var c := binary_cursor();
+    assert(raw[0] == 0xEF);
+    assert(raw[8] == 0x34);
+    assert(raw[10] == 0x80);
+    assert(match c.read_u64_le(raw.borrow()) { Ok(n) => n == 0x0123456789ABCDEF, Err(_) => false });
+    assert(match c.read_u16_le(raw.borrow()) { Ok(n) => n == 0x1234, Err(_) => false });
+    assert(match c.read_u32_be(raw.borrow()) { Ok(n) => n == 0x80818283, Err(_) => false });
+}
+
+test fn extra_continuation_after_exact_chunk_boundary() {
+    var bad: List<u8> = [];
+    loop i in 0..252 { bad.push(65); }
+    bad.push(240);
+    bad.push(159);
+    bad.push(152);
+    bad.push(128);
+    bad.push(128);
+    assert(match utf8_bytes(bad.borrow(), 0, 257) {
+        Err(e) => e.code == 6 && e.offset == 256,
+        Ok(_) => false,
+    });
+    var writer := binary_buffer(259);
+    assert(writer.write_var_u64(257));
+    assert(writer.write_bytes(bad.borrow()));
+    let packet := writer.finish();
+    var cursor := binary_cursor();
+    assert(match cursor.read_utf8(packet.borrow(), 257) {
+        Err(e) => e.code == 6 && e.offset == 258,
+        Ok(_) => false,
+    });
+    assert(cursor.position() == 0);
+}

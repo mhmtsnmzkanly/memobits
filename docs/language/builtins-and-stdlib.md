@@ -71,6 +71,7 @@ escapes literally without interpolation (escape a backtick as `` `` ``).
 | `slice(start: u32, end: u32) -> string?` | `borrow self` | `core` | Allocates an owned copy of valid half-open UTF-8 byte range `[start, end)`, or returns `None` on invalid bounds or non-boundary offsets. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
 | `concat(suffix: borrow string) -> string` | `borrow self` | `core` | Allocates a new owned `string` joining `self` and `suffix`. Use a whole local, a direct slot of a record, tuple, array, List, Box or enum, a supported field assignment, a standalone statement, an immediate read-only method, or an owned or explicitly borrowed direct call argument. Does not forward through `Box`. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
 | `push_str(suffix: borrow string) -> Unit` | `share self` | `core` | Appends `suffix` in place with geometric growth. Receiver must be a `var` whole `string` local or direct `share string` parameter (does not forward through `Box`). Fixed-memory growth uses the configured pool and traps if a larger block cannot fit. |
+| `try_push_str(suffix: borrow string) -> bool` | `share self` | `core` | Same receiver and alias rules as `push_str`. Returns true after appending, including an empty suffix. Overflow or allocation refusal returns false and preserves the old text. |
 
 ### Scalar iteration and string interpolation
 
@@ -190,6 +191,10 @@ The [portable source package](../../crates/memobits-core/portable/README.md)
 provides algorithms that specialize at the caller. Add an internal source
 dependency as in the [collection report](../../examples/apps/collection-report/project.toml).
 Its exported names require the dependency alias.
+A `use portable;` declaration activates methods when that alias is
+`portable`. See [Core applications](../development/core.md) for bounded
+JSON, binary records, policy-based tables, typed context, integer text,
+geometry, statistics and UTC.
 
 ### Integer-keyed map scoped access
 
@@ -217,7 +222,7 @@ owned strings and checked integer updates.
   unboxing), user methods, and built-in `string`/`List` methods (`len`, `get`,
   `contains`, `index_of`, `push`, `pop`, `clear`, `insert`, `remove`, `byte_at`,
   `scalar_at`, `capacity`, `reserve`, `shrink`, etc.) act through the box automatically. Read-only built-in methods also work on temporary `Box` call results,
-  except `view`, which requires a stable named owner. `push_str` and `concat`
+  except `view`, which requires a stable named owner. `push_str`, `try_push_str` and `concat`
   do not currently forward through a `Box`.
 - **Deref coercion**: `b.borrow()` / `b.share()` passed where `borrow T` /
   `share T` is expected lends the boxed `T`.
@@ -626,6 +631,7 @@ Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
 ### Unicode source package
 
 [Unicode 17](../../crates/memobits-core/unicode/README.md) supplies
-`next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc` and `nfkd` as an
-opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
+`next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc`, `nfkd`,
+`try_lowercase`, `try_uppercase`, `try_case_fold` and `try_turkic_fold`
+as an opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
 uses byte offsets and explicit normalization. Built-in comparisons are unchanged.

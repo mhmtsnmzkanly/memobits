@@ -15,10 +15,10 @@ See [Core receiver coverage](core-receivers.md) for receiver forms and regressio
 | Conversions | Explicit `as`, `byte.to_u32()` on a `u8` and `char::from_u32`. | Define failure for out-of-range input and lossy float conversion before adding more fallible forms. |
 | Comparison | Primitive operators, `core::ops` interfaces and source key equality. | Sorting needs an ordering contract. A partial order alone does not resolve unordered float pairs. |
 | UTF-8 | Byte-array validation, copying and views, byte offsets and character boundaries. The checked view writes status and range-relative offsets into a shared record. | Keep invalid offsets distinct from allocation failure. Preserve zero-copy loans. See the [checked view guide](../../examples/guide/src/text.mb). |
-| Characters | Scalar literals, conversion, string iteration and scalar reads. | Unicode case conversion may expand a single scalar. Tables would affect artifact size. |
+| Characters | Scalar literals, conversion, string iteration and scalar reads. | [Unicode](../../crates/memobits-core/unicode/README.md) offers opt-in full case conversion and folding. A single scalar can expand. |
 | Text | [String methods](#string-operations) include `starts_with`, `ends_with`, `split_next`, `view` and `slice`. | State empty-pattern and boundary semantics for each new operation. |
 | Formatting | [Interpolation](../../examples/guide/src/text.mb) accepts expressions and format specifications. | A formatter writing into a fixed buffer needs a truncation or failure policy and UTF-8 boundary checks. |
-| String builder | `push_str`, `concat` and interpolation already construct owned text. | Measure repeated growth and peak pages before adding another owner type. Compare a caller-provided buffer. |
+| String builder | `try_push_str` handles refused growth while `push_str`, `concat` and interpolation can trap. | Measure repeated growth and peak pages before adding another owner type. Compare a caller-provided buffer. |
 
 ## Traversal, outcomes and storage
 
@@ -32,8 +32,8 @@ relative endpoints and `is_empty` recognizes coincident endpoints.
 | Slices | UTF-8 string views and [byte windows](../../crates/memobits-core/byte-io.md) with checked offsets. | General slices need lifetime, mutation and overlap rules. The view borrows the array on each operation. |
 | Ranges | [Range values and loops](../../examples/guide/src/numbers.mb), inclusive bounds, steps and reversal. | Preserve endpoint and overflow rules when composing traversals. |
 | Iterators | `loop`, List comprehensions and [ordered visits](../../crates/memobits-core/collections.md). | Compare scoped callbacks with stateful cursors before permitting a loan to escape a step. |
-| Option | `T?`, matching, propagation, lazy `??`, `is_some` and `is_none`. | Portable map and chaining functions consume the option. An error argument is eager. |
-| Result | `T ! E`, optional success, `try`, propagation and predicates. | Portable combinators map a payload or error and chain successes. Unselected callbacks do not run. |
+| Option | `T?`, matching, propagation, lazy `??`, `is_some` and `is_none`. | Portable map and chaining functions consume the option. `option_to_result` evaluates the error eagerly. `option_or_else` builds it only on absence. |
+| Result | `T ! E`, optional success, `try`, propagation and predicates. | Portable combinators convert errors, attach locations and chain successes or recover failures. Unselected callbacks do not run. |
 | Memory | [Fixed pools and growable storage](#mem-01-acceptance-review), fallible List operations, `Box` and explicit ownership. | Measure refusal, retained pages and release order on the same instance. Keep raw allocation private. |
 
 ## Algorithms and data structures
@@ -47,7 +47,7 @@ exercises owned values, comparison callbacks and stable ordering.
 
 | Family | Available now | Decision before expansion |
 | --- | --- | --- |
-| Hashing | Linear equality maps and sets, plus an [application table](../../examples/apps/lru-cache/src/hashmap.mb). | The [B13 measurements](#hashing-demand-decision) leave general hashing conditional on workload size, collision policy and iteration order. |
+| Hashing | Linear equality maps and sets, plus an [application table](../../examples/apps/lru-cache/src/hashmap.mb). | Use the [portable hash tables](../development/hash-table.md) for an explicit key policy and unordered bulk operations. |
 | Search | String `find`, `contains` and `index_of` on numeric or bool arrays and non-Unit primitive Lists, key lookup. | The portable package provides lower bounds and first-equal binary search on sorted lists. |
 | Sorting | The portable package provides in-place stable insertion sort and consuming stable merge. | Compare stable and in-place costs, comparator access and movement of owners. |
 | Deque | FIFO Queue and a [bounded application ring](../../examples/apps/generic-scheduler/src/ring.mb). The Queue retains List storage after [measurement](queue-measurements.md) and a [segmented storage trial](segmented-storage.md). | A general deque needs contracts for both ends, empty behavior and ownership on capacity refusal. |
@@ -84,10 +84,11 @@ capacity and error handling before registration.
 
 Keep the Core equality map linear. [Index measurements](research.md#index-measurements)
 show a benefit at larger sizes with distributed keys, higher costs under
-collisions and different tradeoffs at five keys. A distinct indexed API
-needs a caller that can supply both hashing and refusal semantics.
+collisions and different tradeoffs at five keys. [Cargo index](../../examples/apps/cargo-index/README.md)
+uses a separate source table with a directory, dense entries and explicit
+refusal. This preserves the embedded map contract.
 
-With such a caller, benchmark a separate index over dense entries
+For a future open-addressing alternative, benchmark a separate index over dense entries
 against the same application traces. Require stable hashes over the key
 equivalence class, so equal keys always hash alike. Resolve collisions
 with full key equality. Bound probing to one traversal of the slots.
@@ -196,8 +197,11 @@ defines Wasm32 address, UTF-8 byte length and allocation header fields.
 `concat`, `push_str`, `slice`, `to_utf8_string` and runtime string
 interpolation allocate from the guest heap in both memory modes. With
 `allocator = "fixed"`, they use the fixed reusable pool and trap on
-exhaustion; they do not emit `memory.grow`. The host interface and memory
-limits are unchanged.
+exhaustion. Fixed allocations never grow linear memory. `try_push_str`
+returns the existing append helper's success flag instead of trapping.
+The checker records which result is required. IR validation requires a
+boolean destination when present. Both calls use the same sizing bound.
+The host interface and memory limits are unchanged.
 
 The [fixed pool estimator](../../crates/memobits-wasm/src/fixed_string_sizes.rs)
 uses UTF-8 byte ranges for known text. For an append or concatenation it
@@ -290,6 +294,10 @@ pair to the caller. All current maps and sets use linear scans. The
 - [Guide](../../examples/guide/src/numbers.mb) exercises the public syntax.
 
 ## Portable application contracts
+
+See the [V3 application checks](../development/core.md) for streaming JSON,
+binary data, contextual errors, case conversion, grouped table operations,
+UTC and statistics. The following earlier probes retain their local codecs.
 
 The [portable tests](../../crates/memobits-cli/tests/portable.rs) build
 isolated callers of the same source modules as the applications. They run

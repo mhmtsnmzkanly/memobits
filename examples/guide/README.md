@@ -14,6 +14,12 @@ as both UTF-8 and raw bytes. Keep the assets directory alongside the manifest.
 See the [portable host examples](../../docs/compiler/embedded-hosts.md) for
 the same compiled artifact running in a browser and Worker.
 
+The guide uses `try_push_str` in [text](src/text.mb). For source packages
+outside this standalone project, see [Cargo index](../apps/cargo-index/README.md)
+for binary data, Unicode and error chaining, [Stream report](../apps/stream-report/README.md)
+for incremental JSON, UTC and statistics, and the [Core walkthrough](../../docs/development/core.md)
+for setup, further operations and memory limits.
+
 For timers, streamed CSV and HTTP plus storage on the same Core binary, see
 [the native and browser event guide](../../crates/memobits-runner/platform/README.md).
 Its separate integration tests require the platform SDK and loopback services.
@@ -89,7 +95,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 431 passed; 0 failed; 0 filtered out
+test result: ok. 432 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

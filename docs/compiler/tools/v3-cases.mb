@@ -1,0 +1,88 @@
+// Host-free checks for operations outside the application happy paths.
+use portable;
+use portable::{Table, TextPolicy, JsonEvent, ContextError};
+
+fn main() -> i32 {
+    let left: Table<string, u32, TextPolicy>? = portable::table(2, TextPolicy {});
+    let right: Table<string, u32, TextPolicy>? = portable::table(2, TextPolicy {});
+    var a := try left else { return 1; };
+    var b := try right else { return 2; };
+    assert(a.try_reserve(8));
+    assert(a.try_insert("A", 40).is_none());
+    assert(b.try_insert("A", 1).is_none());
+    assert(b.try_insert("X", 1).is_none());
+    assert(b.try_insert("B", 2).is_none());
+    assert(a.try_append(b.share()));
+    assert(a.retain(fn(k, v) => v.copy() > 1) == 1);
+    assert(b.len() == 1);
+    var total := 0u32;
+    assert(a.visit(fn(k, v) => { total += v.copy(); true }));
+    assert(total == 42);
+    let cap := a.capacity();
+    a.clear();
+    assert(a.capacity() == cap);
+    assert(!a.try_reserve(u32::MAX));
+    let point := portable::vec2(3.0, 4.0);
+    let m := portable::mat2(1e308, 0.0, 1e308, 0.25);
+    let inverse := try m.inverse() else { return 3; };
+    assert((inverse.d - 4.0).abs() < 1e-12);
+    assert(point.length() == 5.0);
+    let start := portable::vec2(0.0, 1.0);
+    let end := portable::vec2(1.0, 1.0);
+    let on_line := try portable::closest_on_segment(
+        point.borrow(),
+        start.borrow(),
+        end.borrow(),
+    ) else { return 4; };
+    assert(on_line.x == 1.0);
+    let date := portable::from_unix_ms(-1i64);
+    let day := portable::duration_ms(1);
+    let epoch := try date.checked_add(day.borrow()) else { return 5; };
+    assert((epoch.unix_ms() ?? 1) == 0);
+    let folded := try uc::try_case_fold("Straße") else { return 6; };
+    assert(portable::equal(folded.borrow(), "strasse"));
+    let lower := try uc::try_lowercase("ΟΣ") else { return 7; };
+    assert(portable::equal(lower.borrow(), "ος"));
+    let upper := try uc::try_uppercase("ﬃ") else { return 8; };
+    assert(portable::equal(upper.borrow(), "FFI"));
+    let names: List<string> = [upper, lower];
+    let joined := try portable::try_join(names.borrow(), "/", 8) else { return 9; };
+    assert(joined.len() == 8);
+    let number := try portable::format_i64(i64::MIN, 36) else { return 10; };
+    let parsed := try portable::parse_i64(number.borrow(), 36) else { return 11; };
+    assert(parsed == i64::MIN);
+    let err: i32 ! ContextError = Err(portable::context_error(1, "read", 19));
+    let annotated := portable::with_context(err, "batch", 4);
+    let recovered := portable::result_recover(annotated, fn(e: ContextError) -> i32 ! Error {
+        if e.depth() == 2 { return Ok(42); }
+        Err(Error { code: 1 })
+    });
+    let answer := try recovered else { return 12; };
+    var writer := portable::binary_buffer(32);
+    assert(writer.write_u16_be(0x0420));
+    assert(writer.write_u64_le(u64::MAX));
+    assert(writer.write_var_i64(i64::MIN));
+    let raw := writer.finish();
+    var reader := portable::binary_cursor();
+    let tag := try reader.read_u16_be(raw.borrow()) else { return 13; };
+    assert(tag == 0x0420);
+    let n := try reader.read_u64_le(raw.borrow()) else { return 14; };
+    assert(n == u64::MAX);
+    let signed := try reader.read_var_i64(raw.borrow()) else { return 15; };
+    assert(signed == i64::MIN);
+    assert(reader.read_u8(raw.borrow()).is_err());
+    var json := portable::json_reader(1, 8);
+    var sink := portable::json_writer(1, 16);
+    var data: List<u8> = [];
+    var i := 0u32;
+    loop {
+        let event := try json.read("[42]", i.share()) else { return 16; };
+        if event == JsonEvent::NeedInput { break; }
+        if sink.relay(json.borrow(), data.share()).is_err() { return 17; }
+    }
+    assert(json.finish().is_ok());
+    assert(sink.finish().is_ok());
+    assert(data.len() == 4);
+    assert(data[1] == 52);
+    answer
+}

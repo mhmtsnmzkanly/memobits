@@ -165,6 +165,12 @@ Use `view.slice(1, 3)` for a checked relative subrange and `view.is_empty()`
 for a zero-length test. For [embedded files](static-resources.md), write
 `let logo := embed_bytes("assets/pixel.png");` and read `logo.byte_at(0)`.
 Use `EmbeddedByteView::all(logo).copy_to(logo, out.share(), 0)` for a fixed byte array. Check the returned boolean before consuming the destination.
+Use `text.try_push_str(suffix)` on a `var` string or direct `share string`
+parameter to handle failed growth without changing the text. `push_str`
+traps if growth fails. Both require a separate borrowed suffix.
+The [portable package](../../crates/memobits-core/portable/README.md) adds
+bounded JSON and binary operations, hash tables, error context and UTC.
+
 Use `embed_text("assets/config.json")` for compile-time UTF-8 validation.
 
 ## Command line

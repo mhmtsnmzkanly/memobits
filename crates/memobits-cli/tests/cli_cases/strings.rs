@@ -313,9 +313,12 @@ fn string_push_str_rejects_aliases_and_read_only_receivers() {
             "direct share String parameter",
         ),
     ] {
-        f.write("text.mb", format!("fn main() {{ {body} }}"));
-        let diagnostic = err(f.run(&["ownership", "text.mb"]), code);
-        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+        for method in ["push_str", "try_push_str"] {
+            let body = body.replace("push_str", method);
+            f.write("text.mb", format!("fn main() {{ {body} }}"));
+            let diagnostic = err(f.run(&["ownership", "text.mb"]), code);
+            assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+        }
     }
 }
 

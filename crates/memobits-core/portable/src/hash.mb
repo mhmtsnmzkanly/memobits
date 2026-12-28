@@ -1,10 +1,22 @@
 use keyed;
-use keyed::{Table, table, U32Policy};
+use keyed::{Table, table, U32Policy, KeyedSet, keyed_set};
 
 // Compatibility facade for the unsigned-key API.
 pub type HashMap<V> { entries: Table<u32, V, U32Policy> } extend {
     pub fn len(borrow self) -> u32 { self.entries.len() }
     pub fn buckets(borrow self) -> u32 { self.entries.buckets() }
+    pub fn capacity(borrow self) -> u32 { self.entries.capacity() }
+    pub fn try_reserve(share self, additional: u32) -> bool { self.entries.try_reserve(additional) }
+    pub fn visit(borrow self, action: share fn(borrow u32, borrow V) -> bool) -> bool {
+        self.entries.visit(action)
+    }
+    pub fn retain(share self, keep: borrow fn(borrow u32, borrow V) -> bool) -> u32 {
+        self.entries.retain(keep)
+    }
+    pub fn clear(share self) { self.entries.clear(); }
+    pub fn try_append(share self, src: share HashMap<V>) -> bool {
+        self.entries.try_append(src.entries.share())
+    }
     pub fn contains(borrow self, key: u32) -> bool { self.entries.contains(key.borrow()) }
     pub fn read<R>(borrow self, key: u32, reader: borrow fn(borrow V) -> R) -> R? {
         self.entries.read(key.borrow(), reader)
@@ -28,17 +40,28 @@ pub fn hash_map<V>(size: u32) -> HashMap<V>? {
     Some(HashMap<V> { entries })
 }
 
-pub type HashSet { map: HashMap<bool> } extend {
-    pub fn len(borrow self) -> u32 { self.map.len() }
-    pub fn contains(borrow self, key: u32) -> bool { self.map.contains(key) }
-    pub fn try_insert(share self, key: u32) -> bool { self.map.try_insert(key, true).is_none() }
-    pub fn remove(share self, key: u32) -> bool { self.map.take(key) ?? false }
+pub type HashSet { entries: KeyedSet<u32, U32Policy> } extend {
+    pub fn len(borrow self) -> u32 { self.entries.len() }
+    pub fn contains(borrow self, key: u32) -> bool { self.entries.contains(key.borrow()) }
+    pub fn try_insert(share self, key: u32) -> bool { self.entries.try_insert(key).is_none() }
+    pub fn remove(share self, key: u32) -> bool { self.entries.take(key.borrow()).is_some() }
+    pub fn capacity(borrow self) -> u32 { self.entries.capacity() }
+    pub fn try_reserve(share self, additional: u32) -> bool { self.entries.try_reserve(additional) }
+    pub fn visit(borrow self, action: share fn(borrow u32) -> bool) -> bool {
+        self.entries.visit(action)
+    }
+    pub fn retain(share self, keep: borrow fn(borrow u32) -> bool) -> u32 {
+        self.entries.retain(keep)
+    }
+    pub fn clear(share self) { self.entries.clear(); }
+    pub fn try_append(share self, src: share HashSet) -> bool {
+        self.entries.try_append(src.entries.share())
+    }
 }
 
 pub fn hash_set(size: u32) -> HashSet? {
-    let created: HashMap<bool>? = hash_map(size);
-    let map := try created else { return None; };
-    Some(HashSet { map })
+    let entries := try keyed_set<u32, U32Policy>(size, U32Policy {}) else { return None; };
+    Some(HashSet { entries })
 }
 
 fn extend_label(value: share string) -> u32 {
@@ -66,4 +89,46 @@ test fn colliding_keys_keep_distinct_owners() {
     assert(s.contains(9));
     assert(s.remove(9));
     assert(s.len() == 0);
+}
+
+test fn integer_facades_lend_keys_and_transfer_only_absent_entries() {
+    var a := try hash_set(8) else { assert(false); return; };
+    var b := try hash_set(2) else { assert(false); return; };
+    assert(a.try_reserve(8));
+    assert(a.capacity() >= 8);
+    assert(a.try_insert(1));
+    assert(b.try_insert(1));
+    assert(b.try_insert(2));
+    assert(a.try_append(b.share()));
+    assert(b.contains(1));
+    assert(b.len() == 1);
+    var sum := 0u32;
+    assert(a.visit(fn(k) => {
+        sum += k.copy();
+        true
+    }));
+    assert(sum == 3);
+    assert(a.retain(fn(k) => k.copy() == 2) == 1);
+    assert(a.contains(2));
+    a.clear();
+    assert(a.len() == 0);
+    var left := try hash_map<string>(1) else { assert(false); return; };
+    var right := try hash_map<string>(2) else { assert(false); return; };
+    assert(left.try_reserve(4));
+    assert(left.capacity() >= 4);
+    assert(left.try_insert(0, "a".concat("b")).is_none());
+    assert(right.try_insert(1, "c".concat("d")).is_none());
+    assert(left.try_append(right.share()));
+    assert(right.len() == 0);
+    var bytes := 0u32;
+    assert(left.visit(fn(k, v) => {
+        bytes += v.len();
+        true
+    }));
+    assert(bytes == 4);
+    assert(left.retain(fn(k, v) => k.copy() == 1 && v.len() == 2) == 1);
+    assert(left.contains(1));
+    assert(!left.contains(0));
+    left.clear();
+    assert(left.len() == 0);
 }

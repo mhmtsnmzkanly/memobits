@@ -1,6 +1,7 @@
 # Local development review after R9
 
-The subsequent [Beta tooling review](beta.md) and [V2 ownership review](owners.md)
+The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md)
+and [V3 Core review](core.md)
 track readiness for a first stable release and the current compiler checks.
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.

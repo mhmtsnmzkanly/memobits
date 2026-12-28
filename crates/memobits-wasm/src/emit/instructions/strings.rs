@@ -141,12 +141,16 @@ pub(super) fn compile(
             body.instruction(&WasmInstruction::Call(
                 string_append_index.ok_or("missing String append helper")?,
             ));
-            body.instruction(&WasmInstruction::I32Eqz);
-            trap_if(
-                body,
-                traps.site(instruction.span),
-                TrapReason::HeapAllocation,
-            );
+            if let Some(success) = output {
+                body.instructions().local_set(success);
+            } else {
+                body.instruction(&WasmInstruction::I32Eqz);
+                trap_if(
+                    body,
+                    traps.site(instruction.span),
+                    TrapReason::HeapAllocation,
+                );
+            }
         }
         InstructionKind::ValidateUtf8 {
             source,

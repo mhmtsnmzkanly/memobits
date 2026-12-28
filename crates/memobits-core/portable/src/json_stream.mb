@@ -1,0 +1,1046 @@
+// Incremental, non-recursive JSON. Positions count bytes in the original
+// stream. Reader errors are sticky. Writer errors allow retrying a token.
+pub type JsonError: Error { pub offset: u32 }
+
+pub type JsonEvent [
+    NeedInput,
+    Done,
+    ObjectStart,
+    ObjectEnd,
+    ArrayStart,
+    ArrayEnd,
+    Key,
+    Text,
+    Number,
+    True,
+    False,
+    Null,
+]
+
+const {
+    SYNTAX: u32 = 1,
+    TRUNCATED: u32 = 2,
+    UNICODE: u32 = 3,
+    DEPTH: u32 = 4,
+    LIMIT: u32 = 5,
+    MEMORY: u32 = 6,
+    STATE: u32 = 7,
+    OVERFLOW: u32 = 8,
+};
+
+// Top of the stack describes what can follow. Open containers already
+// count as a value in the parent. No call frame lives across an event.
+type Slot [
+    Root,
+    Complete,
+    ArrayFirst,
+    ArrayNext,
+    ArrayAfter,
+    ObjectFirst,
+    ObjectNext,
+    Colon,
+    ObjectValue,
+    ObjectAfter,
+]
+
+fn value_slot(slot: Slot) -> bool {
+    slot == Slot::Root
+        || slot == Slot::ArrayFirst
+        || slot == Slot::ArrayNext
+        || slot == Slot::ObjectValue
+}
+
+fn key_slot(slot: Slot) -> bool {
+    slot == Slot::ObjectFirst || slot == Slot::ObjectNext
+}
+
+fn closing(slot: Slot, event: JsonEvent) -> bool {
+    if event == JsonEvent::ObjectEnd {
+        return slot == Slot::ObjectFirst || slot == Slot::ObjectAfter;
+    }
+    event == JsonEvent::ArrayEnd && (slot == Slot::ArrayFirst || slot == Slot::ArrayAfter)
+}
+
+type Frames { stack: List<Slot>, root: Slot, limit: u32 } extend {
+    fn top(borrow self) -> Slot {
+        let n := self.stack.len();
+        if n == 0 { self.root } else { self.stack[n - 1] }
+    }
+
+    fn change(share self, slot: Slot) {
+        let n := self.stack.len();
+        if n == 0 { self.root = slot; } else { self.stack[n - 1] = slot; }
+    }
+
+    fn prepare(share self, event: JsonEvent) -> u32 {
+        if event != JsonEvent::ObjectStart && event != JsonEvent::ArrayStart { return 0; }
+        if self.stack.len() >= self.limit { return DEPTH; }
+        if !self.stack.try_reserve(1) { return MEMORY; }
+        0
+    }
+
+    fn accept(share self, event: JsonEvent) {
+        if event == JsonEvent::ObjectEnd || event == JsonEvent::ArrayEnd {
+            self.stack.pop();
+            return;
+        }
+        if event == JsonEvent::Key {
+            self.change(Slot::Colon);
+            return;
+        }
+        let slot := self.top();
+        if slot == Slot::Root {
+            self.root = Slot::Complete;
+        } else if slot == Slot::ObjectValue {
+            self.change(Slot::ObjectAfter);
+        } else {
+            self.change(Slot::ArrayAfter);
+        }
+        if event == JsonEvent::ObjectStart { self.stack.push(Slot::ObjectFirst); }
+        if event == JsonEvent::ArrayStart { self.stack.push(Slot::ArrayFirst); }
+    }
+}
+
+fn frames(limit: u32) -> Frames { Frames { stack: [], root: Slot::Root, limit } }
+
+type NumberState [Start, Minus, Zero, Digits, Point, Fraction, Exp, Sign, Power, Invalid]
+
+fn number_step(state: NumberState, b: u32) -> NumberState {
+    if b >= 48 && b <= 57 {
+        if state == NumberState::Start || state == NumberState::Minus {
+            return if b == 48 { NumberState::Zero } else { NumberState::Digits };
+        }
+        if state == NumberState::Digits { return NumberState::Digits; }
+        if state == NumberState::Point || state == NumberState::Fraction {
+            return NumberState::Fraction;
+        }
+        if state == NumberState::Exp || state == NumberState::Sign || state == NumberState::Power {
+            return NumberState::Power;
+        }
+    }
+    if state == NumberState::Start && b == 45 { return NumberState::Minus; }
+    if state == NumberState::Exp && (b == 43 || b == 45) { return NumberState::Sign; }
+    let integral := state == NumberState::Zero || state == NumberState::Digits;
+    if integral && b == 46 { return NumberState::Point; }
+    if (integral || state == NumberState::Fraction) && (b == 69 || b == 101) {
+        return NumberState::Exp;
+    }
+    NumberState::Invalid
+}
+
+fn number_complete(state: NumberState) -> bool {
+    state == NumberState::Digits
+        || state == NumberState::Zero
+        || state == NumberState::Fraction
+        || state == NumberState::Power
+}
+
+fn space(b: u32) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+type Mode [Grammar, Number, Literal, Text, Escape, Hex, LowSlash, LowU, Continuation]
+
+pub type JsonReader {
+    path: Frames,
+    token: List<u8>,
+    limit: u32,
+    offset: u32,
+    failure: u32,
+    finished: bool,
+    mode: Mode,
+    kind: JsonEvent,
+    current: JsonEvent,
+    number: NumberState,
+    scalar: u32,
+    high: u32,
+    left: u32,
+    lo: u32,
+    hi: u32,
+} extend {
+    fn token_ready(borrow self) -> bool {
+        self
+            .current == JsonEvent::Key
+            || self
+            .current == JsonEvent::Text
+            || self
+            .current == JsonEvent::Number
+    }
+
+    pub fn len(borrow self) -> u32 { if self.token_ready() { self.token.len() } else { 0 } }
+
+    pub fn byte_at(borrow self, index: u32) -> u8? {
+        if index >= self.len() { return None; }
+        Some(self.token[index])
+    }
+
+    // Transfer a complete token without copying. The next read obtains its
+    // own storage, and a previously taken event cannot be relayed again.
+    pub fn take_token(share self) -> List<u8>? {
+        if !self.token_ready() { return None; }
+        let empty: List<u8> = [];
+        let token := replace(self.token, empty);
+        self.current = JsonEvent::NeedInput;
+        Some(token)
+    }
+
+    pub fn equals(borrow self, text: borrow string) -> bool {
+        if !self.token_ready() || self.len() != text.len() { return false; }
+        loop i in 0..self.len() {
+            if self.token[i] != (text.byte_at(i) ?? 0u8) { return false; }
+        }
+        true
+    }
+
+    // Accumulate negatively for negative numbers so i64::MIN is expressible.
+    pub fn integer(borrow self) -> i64? {
+        if self.current != JsonEvent::Number { return None; }
+        if self.len() == 0 { return None; }
+        let minus := self.token[0] == 45u8;
+        var value := 0i64;
+        let start := if minus { 1u32 } else { 0u32 };
+        loop i in start..self.len() {
+            let b := self.token[i] as i64;
+            if b < 48 || b > 57 { return None; }
+            let scaled := try value.checked_mul(10) else { return None; };
+            let d := if minus { 48i64 - b } else { b - 48 };
+            value = try scaled.checked_add(d) else { return None; };
+        }
+        Some(value)
+    }
+
+    fn put(share self, byte: u32) {
+        if self.failure != 0 { return; }
+        if self.token.len() == self.limit {
+            self.failure = LIMIT;
+        } else if self.token.try_push(byte as u8).is_some() {
+            self.failure = MEMORY;
+        }
+    }
+
+    fn encode(share self, code: u32) {
+        if code < 128 {
+            self.put(code);
+            return;
+        }
+        if code < 2048 {
+            self.put(192 + code / 64);
+        } else {
+            if code < 65536 {
+                self.put(224 + code / 4096);
+            } else {
+                self.put(240 + code / 262144);
+                self.put(128 + code / 4096 % 64);
+            }
+            self.put(128 + code / 64 % 64);
+        }
+        self.put(128 + code % 64);
+    }
+
+    fn hex(share self, b: u32) {
+        let digit := if b >= 48 && b <= 57 { b - 48 } else if b >= 65 && b <= 70 {
+            b - 55
+        } else if b >= 97 && b <= 102 { b - 87 } else {
+            self.failure = SYNTAX;
+            return;
+        };
+        self.scalar = self.scalar * 16 + digit;
+        self.left -= 1;
+        if self.left > 0 { return; }
+        let code := self.scalar;
+        self.mode = Mode::Text;
+        if self.high != 0 {
+            if code < 0xDC00 || code > 0xDFFF {
+                self.failure = UNICODE;
+                return;
+            }
+            let combined := 65536 + (self.high - 0xD800) * 1024 + (code - 0xDC00);
+            self.high = 0;
+            self.encode(combined);
+        } else if code >= 0xD800 && code <= 0xDBFF {
+            self.high = code;
+            self.mode = Mode::LowSlash;
+        } else if code >= 0xDC00 && code <= 0xDFFF {
+            self.failure = UNICODE;
+        } else {
+            self.encode(code);
+        }
+    }
+
+    fn escape(share self, b: u32) {
+        if b == 117 {
+            self.scalar = 0;
+            self.left = 4;
+            self.mode = Mode::Hex;
+            return;
+        }
+        self.mode = Mode::Text;
+        if self.high != 0 {
+            self.failure = UNICODE;
+            return;
+        }
+        let code := match b {
+            34 | 47 | 92 => b,
+            98 => 8u32,
+            102 => 12u32,
+            110 => 10u32,
+            114 => 13u32,
+            116 => 9u32,
+            _ => { self.failure = SYNTAX; return; }
+        };
+        self.put(code);
+    }
+
+    // Restrict the first continuation byte to reject overlong sequences,
+    // encoded surrogates and code points beyond U+10FFFF immediately.
+    fn utf8(share self, b: u32) {
+        if self.mode == Mode::Continuation {
+            if b < self.lo || b > self.hi {
+                self.failure = UNICODE;
+                return;
+            }
+            self.left -= 1;
+            self.lo = 128;
+            self.hi = 191;
+            if self.left == 0 { self.mode = Mode::Text; }
+        } else {
+            if b < 194 || b > 244 {
+                self.failure = UNICODE;
+                return;
+            }
+            self.left = if b < 224 { 1u32 } else if b < 240 { 2u32 } else { 3u32 };
+            self.lo = if b == 224 { 160u32 } else if b == 240 { 144u32 } else { 128u32 };
+            self.hi = if b == 237 { 159u32 } else if b == 244 { 143u32 } else { 191u32 };
+            self.mode = Mode::Continuation;
+        }
+        self.put(b);
+    }
+
+    fn emit(share self, kind: JsonEvent) -> JsonEvent {
+        self.mode = Mode::Grammar;
+        self.current = kind;
+        self.path.accept(kind);
+        kind
+    }
+
+    fn reject(share self, reason: u32) -> JsonEvent {
+        self.failure = reason;
+        JsonEvent::NeedInput
+    }
+
+    fn grammar(share self, b: u32) -> JsonEvent {
+        if space(b) { return JsonEvent::NeedInput; }
+        let slot := self.path.top();
+        if b == 93 || b == 125 {
+            let kind := if b == 93 { JsonEvent::ArrayEnd } else { JsonEvent::ObjectEnd };
+            if !closing(slot, kind) { return self.reject(SYNTAX); }
+            return self.emit(kind);
+        }
+        if slot == Slot::Colon {
+            if b != 58 { return self.reject(SYNTAX); }
+            self.path.change(Slot::ObjectValue);
+        } else if slot == Slot::ArrayAfter || slot == Slot::ObjectAfter {
+            if b != 44 { return self.reject(SYNTAX); }
+            self.path.change(if slot == Slot::ArrayAfter { Slot::ArrayNext } else {
+                Slot::ObjectNext
+            });
+        } else if b == 34 && (key_slot(slot) || value_slot(slot)) {
+            self.mode = Mode::Text;
+            self.kind = if key_slot(slot) { JsonEvent::Key } else { JsonEvent::Text };
+            self.token.clear();
+        } else if !value_slot(slot) {
+            return self.reject(SYNTAX);
+        } else if b == 91 || b == 123 {
+            let kind := if b == 91 { JsonEvent::ArrayStart } else { JsonEvent::ObjectStart };
+            let reason := self.path.prepare(kind);
+            if reason != 0 { return self.reject(reason); }
+            return self.emit(kind);
+        } else if b == 116 || b == 102 || b == 110 {
+            self.mode = Mode::Literal;
+            self.kind = if b == 116 { JsonEvent::True } else if b == 102 { JsonEvent::False } else {
+                JsonEvent::Null
+            };
+            self.left = 1;
+        } else {
+            let next := number_step(NumberState::Start, b);
+            if next == NumberState::Invalid { return self.reject(SYNTAX); }
+            self.mode = Mode::Number;
+            self.number = next;
+            self.token.clear();
+            self.put(b);
+        }
+        JsonEvent::NeedInput
+    }
+
+    fn step(share self, b: u32) -> JsonEvent {
+        let mode := self.mode;
+        if mode == Mode::Grammar { return self.grammar(b); }
+        if mode == Mode::Number {
+            if space(b) || b == 44 || b == 93 || b == 125 {
+                if !number_complete(self.number) { return self.reject(SYNTAX); }
+                return self.emit(JsonEvent::Number);
+            }
+            let next := number_step(self.number, b);
+            if next == NumberState::Invalid { return self.reject(SYNTAX); }
+            self.number = next;
+            self.put(b);
+        } else if mode == Mode::Literal {
+            let word := if self
+                .kind == JsonEvent::True { "true" } else if self
+                .kind == JsonEvent::False { "false" } else { "null" };
+            if b != (word.byte_at(self.left) ?? 0u8) as u32 { return self.reject(SYNTAX); }
+            self.left += 1;
+            if self.left == word.len() {
+                let result := self.kind;
+                return self.emit(result);
+            }
+        } else if mode == Mode::Continuation {
+            self.utf8(b);
+        } else if mode == Mode::LowSlash {
+            if b != 92 { return self.reject(UNICODE); }
+            self.mode = Mode::LowU;
+        } else if mode == Mode::Escape || mode == Mode::LowU {
+            self.escape(b);
+        } else if mode == Mode::Hex {
+            self.hex(b);
+        } else if b == 34 {
+            let result := self.kind;
+            return self.emit(result);
+        } else if b == 92 {
+            self.mode = Mode::Escape;
+        } else if b < 32 {
+            return self.reject(SYNTAX);
+        } else if b < 128 {
+            self.put(b);
+        } else {
+            self.utf8(b);
+        }
+        JsonEvent::NeedInput
+    }
+
+    fn consume(share self, b: u8, cursor: share u32) -> JsonEvent ! JsonError {
+        if self.offset == u32::MAX { self.failure = OVERFLOW; }
+        if self.failure != 0 { return Err(JsonError { code: self.failure, offset: self.offset }); }
+        let kind := self.step(b as u32);
+        if self.failure != 0 { return Err(JsonError { code: self.failure, offset: self.offset }); }
+        // A completed number leaves its delimiter for the next operation.
+        if kind != JsonEvent::Number {
+            self.offset += 1;
+            cursor += 1;
+        }
+        Ok(kind)
+    }
+
+    pub fn read(share self, chunk: borrow string, cursor: share u32) -> JsonEvent ! JsonError {
+        if self.failure != 0 { return Err(JsonError { code: self.failure, offset: self.offset }); }
+        self.current = JsonEvent::NeedInput;
+        if self.finished || cursor > chunk.len() {
+            return Err(JsonError { code: STATE, offset: self.offset });
+        }
+        loop if cursor < chunk.len() {
+            let byte := chunk.byte_at(cursor) ?? 0u8;
+            let kind := self.consume(byte, cursor)?;
+            if kind != JsonEvent::NeedInput { return Ok(kind); }
+        }
+        Ok(JsonEvent::NeedInput)
+    }
+
+    pub fn read_bytes(
+        share self,
+        chunk: borrow List<u8>,
+        cursor: share u32,
+    ) -> JsonEvent ! JsonError {
+        if self.failure != 0 { return Err(JsonError { code: self.failure, offset: self.offset }); }
+        self.current = JsonEvent::NeedInput;
+        if self.finished || cursor > chunk.len() {
+            return Err(JsonError { code: STATE, offset: self.offset });
+        }
+        loop if cursor < chunk.len() {
+            let byte := chunk[cursor + 0u32];
+            let kind := self.consume(byte, cursor)?;
+            if kind != JsonEvent::NeedInput { return Ok(kind); }
+        }
+        Ok(JsonEvent::NeedInput)
+    }
+
+    pub fn finish(share self) -> JsonEvent ! JsonError {
+        self.current = JsonEvent::NeedInput;
+        self.finished = true;
+        if self.failure != 0 { return Err(JsonError { code: self.failure, offset: self.offset }); }
+        if self
+            .mode == Mode::Number
+            && number_complete(self.number)
+            && self
+            .path
+            .top() == Slot::Root {
+            let kind := self.emit(JsonEvent::Number);
+            return Ok(kind);
+        }
+        if self.mode != Mode::Grammar || self.path.top() != Slot::Complete {
+            self.failure = TRUNCATED;
+            return Err(JsonError { code: TRUNCATED, offset: self.offset });
+        }
+        Ok(JsonEvent::Done)
+    }
+}
+
+pub fn json_reader(max_depth: u32, max_token_bytes: u32) -> JsonReader {
+    JsonReader {
+        path: frames(max_depth),
+        token: [],
+        limit: max_token_bytes,
+        offset: 0,
+        failure: 0,
+        finished: false,
+        mode: Mode::Grammar,
+        kind: JsonEvent::NeedInput,
+        current: JsonEvent::NeedInput,
+        number: NumberState::Start,
+        scalar: 0,
+        high: 0,
+        left: 0,
+        lo: 0,
+        hi: 0,
+    }
+}
+
+test fn number_tail_produces_event_before_done() {
+    var reader := json_reader(4, 16);
+    var i := 0u32;
+    let next := try reader.read("42", i.share()) else { assert(false); return; };
+    assert(next == JsonEvent::NeedInput);
+    assert(i == 2);
+    let n := try reader.finish() else { assert(false); return; };
+    assert(n == JsonEvent::Number);
+    assert((reader.integer() ?? 0) == 42);
+    let end := try reader.finish() else { assert(false); return; };
+    assert(end == JsonEvent::Done);
+}
+
+// The writer appends one complete event at a time. The caller owns the byte
+// sink and may flush and clear it between events.
+pub type JsonWriter {
+    path: Frames,
+    limit: u32,
+    offset: u32,
+    finished: bool,
+} extend {
+    // Validate the event, then acquire room for its punctuation and payload
+    // before touching either the visible bytes or the grammar state.
+    fn prepare(share self, kind: JsonEvent, size: u32, out: share List<u8>) -> u32 ! JsonError {
+        let pos := self.offset;
+        if self.finished { return Err(JsonError { code: STATE, offset: pos }); }
+        let slot := self.path.top();
+        var prefix := 0u8;
+        if kind == JsonEvent::ArrayEnd || kind == JsonEvent::ObjectEnd {
+            if !closing(slot, kind) { return Err(JsonError { code: SYNTAX, offset: pos }); }
+        } else if kind == JsonEvent::Key {
+            if slot == Slot::ObjectAfter { prefix = 44; } else if slot != Slot::ObjectFirst {
+                return Err(JsonError { code: SYNTAX, offset: pos });
+            }
+        } else if slot == Slot::Colon {
+            prefix = 58;
+        } else if slot == Slot::ArrayAfter {
+            prefix = 44;
+        } else if !value_slot(slot) {
+            return Err(JsonError { code: SYNTAX, offset: pos });
+        }
+        let extra := if prefix != 0 { 1u32 } else { 0u32 };
+        let count := try size.checked_add(extra) else {
+            return Err(JsonError { code: OVERFLOW, offset: pos });
+        };
+        let end := try pos.checked_add(count) else {
+            return Err(JsonError { code: OVERFLOW, offset: pos });
+        };
+        if out.len() > self.limit || count > self.limit - out.len() {
+            return Err(JsonError { code: LIMIT, offset: pos });
+        }
+        let reason := self.path.prepare(kind);
+        if reason != 0 { return Err(JsonError { code: reason, offset: pos }); }
+        if !out.try_reserve(count) { return Err(JsonError { code: MEMORY, offset: pos }); }
+        if prefix != 0 { out.push(prefix); }
+        if slot == Slot::Colon { self.path.change(Slot::ObjectValue); }
+        self.path.accept(kind);
+        self.offset = end;
+        Ok(count)
+    }
+
+    fn fixed(
+        share self,
+        kind: JsonEvent,
+        text: borrow string,
+        out: share List<u8>,
+    ) -> u32 ! JsonError {
+        let count := self.prepare(kind, text.len(), out)?;
+        loop i in 0..text.len() { out.push(text.byte_at(i) ?? 0u8); }
+        Ok(count)
+    }
+
+    fn emit(
+        share self,
+        kind: JsonEvent,
+        text: borrow string,
+        token: borrow List<u8>,
+        relay: bool,
+        out: share List<u8>,
+    ) -> u32 ! JsonError {
+        let pos := self.offset;
+        if self.finished || kind == JsonEvent::NeedInput || kind == JsonEvent::Done {
+            return Err(JsonError { code: STATE, offset: pos });
+        }
+        let n := if relay { token.len() } else { text.len() };
+        if kind == JsonEvent::Key || kind == JsonEvent::Text {
+            var size := 2u32;
+            loop i in 0..n {
+                let b := if relay { token[i] } else { text.byte_at(i) ?? 0u8 };
+                let width := if b < 32u8 { 6u32 } else if b == 34u8 || b == 92u8 { 2u32 } else {
+                    1u32
+                };
+                size = try size.checked_add(width) else {
+                    return Err(JsonError { code: OVERFLOW, offset: pos });
+                };
+            }
+            let count := self.prepare(kind, size, out)?;
+            out.push(34);
+            loop i in 0..n {
+                let b := if relay { token[i] } else { text.byte_at(i) ?? 0u8 };
+                if b < 32u8 {
+                    out.push(92);
+                    out.push(117);
+                    out.push(48);
+                    out.push(48);
+                    let hex := "0123456789abcdef";
+                    out.push(hex.byte_at((b as u32) / 16) ?? 0u8);
+                    out.push(hex.byte_at((b as u32) % 16) ?? 0u8);
+                } else {
+                    if b == 34u8 || b == 92u8 { out.push(92); }
+                    out.push(b);
+                }
+            }
+            out.push(34);
+            return Ok(count);
+        }
+        if kind == JsonEvent::Number {
+            // Raw numbers are the only user text that bypasses quoting.
+            if !relay {
+                var state := NumberState::Start;
+                loop i in 0..n {
+                    state = number_step(state, (text.byte_at(i) ?? 0u8) as u32);
+                    if state == NumberState::Invalid {
+                        return Err(JsonError { code: SYNTAX, offset: pos });
+                    }
+                }
+                if !number_complete(state) { return Err(JsonError { code: SYNTAX, offset: pos }); }
+            }
+            let count := self.prepare(kind, n, out)?;
+            loop i in 0..n {
+                let byte := if relay { token[i] } else { text.byte_at(i) ?? 0u8 };
+                out.push(byte);
+            }
+            return Ok(count);
+        }
+        if !relay && n != 0 { return Err(JsonError { code: STATE, offset: pos }); }
+        let bytes := match kind {
+            JsonEvent::ArrayStart => "[",
+            JsonEvent::ArrayEnd => "]",
+            JsonEvent::ObjectStart => "{{",
+            JsonEvent::ObjectEnd => "}}",
+            JsonEvent::True => "true",
+            JsonEvent::False => "false",
+            JsonEvent::Null => "null",
+            _ => { return Err(JsonError { code: STATE, offset: pos }); }
+        };
+        self.fixed(kind, bytes.borrow(), out)
+    }
+
+    pub fn write(
+        share self,
+        kind: JsonEvent,
+        value: borrow string,
+        out: share List<u8>,
+    ) -> u32 ! JsonError {
+        let empty: List<u8> = [];
+        self.emit(kind, value, empty.borrow(), false, out)
+    }
+
+    pub fn relay(share self, reader: borrow JsonReader, out: share List<u8>) -> u32 ! JsonError {
+        self.emit(reader.current, "", reader.token.borrow(), true, out)
+    }
+
+    pub fn write_integer(share self, value: i64, out: share List<u8>) -> u32 ! JsonError {
+        var n := value;
+        var digits := 1u32;
+        loop if n >= 10 || n <= -10 {
+            n /= 10;
+            digits += 1;
+        }
+        let width := if value < 0 { digits + 1 } else { digits };
+        let count := self.prepare(JsonEvent::Number, width, out)?;
+        if value < 0 { out.push(45); }
+        let start := out.len();
+        loop i in 0..digits { out.push(48); }
+        n = value;
+        loop i in 0..digits {
+            let rem := n % 10;
+            let code := if rem < 0 { 48i64 - rem } else { 48i64 + rem };
+            out[start + (digits - 1 - i)] = code as u8;
+            n /= 10;
+        }
+        Ok(count)
+    }
+
+    pub fn finish(share self) -> u32 ! JsonError {
+        if self.path.top() != Slot::Complete {
+            return Err(JsonError { code: TRUNCATED, offset: self.offset });
+        }
+        self.finished = true;
+        Ok(self.offset)
+    }
+}
+
+pub fn json_writer(max_depth: u32, max_buffer_bytes: u32) -> JsonWriter {
+    JsonWriter { path: frames(max_depth), limit: max_buffer_bytes, offset: 0, finished: false }
+}
+
+test fn writer_flushes_and_retries_a_complete_event() {
+    var w := json_writer(3, 4);
+    var out: List<u8> = [];
+    assert(w.write(JsonEvent::ArrayStart, "", out.share()).is_ok());
+    assert(w.write_integer(42, out.share()).is_ok());
+    assert(w.write_integer(3, out.share()).is_err());
+    assert(out.len() == 3);
+    out.clear();
+    assert(w.write_integer(3, out.share()).is_ok());
+    assert(w.write(JsonEvent::ArrayEnd, "", out.share()).is_ok());
+    assert(out.len() == 3);
+    assert(out[0] == 44u8);
+    assert(out[1] == 51u8);
+    assert(out[2] == 93u8);
+    let total := try w.finish() else { assert(false); return; };
+    assert(total == 6);
+    assert(w.write_integer(4, out.share()).is_err());
+}
+
+fn checked_document(input: borrow string, depth: u32, limit: u32) -> u32 ! JsonError {
+    var r := json_reader(depth, limit);
+    var i := 0u32;
+    var events := 0u32;
+    loop {
+        let event := r.read(input, i.share())?;
+        if event == JsonEvent::NeedInput { break; }
+        events += 1;
+    }
+    if r.finish()? == JsonEvent::Number { events += 1; }
+    Ok(events)
+}
+
+fn fails(input: borrow string, code: u32, offset: u32) -> bool {
+    match checked_document(input, 2, 24) {
+        Err(e) => e.code == code && e.offset == offset,
+        Ok(_) => false,
+    }
+}
+
+test fn grammar_reports_the_first_illegal_byte() {
+    assert(fails("", TRUNCATED, 0));
+    assert(fails("  \t\r\n", TRUNCATED, 5));
+    assert(fails("{{", TRUNCATED, 1));
+    assert(fails("[1", TRUNCATED, 2));
+    assert(fails("{{\"x\":", TRUNCATED, 5));
+    assert(fails("{{\"x\"1}}", SYNTAX, 4));
+    assert(fails("{{x:1}}", SYNTAX, 1));
+    assert(fails("{{\"x\":1,}}", SYNTAX, 7));
+    assert(fails("{{\"x\":}}", SYNTAX, 5));
+    assert(fails("[,]", SYNTAX, 1));
+    assert(fails("[1,]", SYNTAX, 3));
+    assert(fails("[true false]", SYNTAX, 6));
+    assert(fails("[}}", SYNTAX, 1));
+    assert(fails("{{]", SYNTAX, 1));
+    assert(fails("1 2", SYNTAX, 2));
+    assert(fails("{{}}[]", SYNTAX, 2));
+    assert(fails("truex", SYNTAX, 4));
+    assert(fails("NAN", SYNTAX, 0));
+    assert(fails("nUll", SYNTAX, 1));
+    assert(fails("fals", TRUNCATED, 4));
+    assert(fails("[[[", DEPTH, 2));
+    assert(fails("\"é\n\"", SYNTAX, 3));
+    assert(fails("\"\\x\"", SYNTAX, 2));
+    assert(fails("\"\\u12G4\"", SYNTAX, 5));
+    assert(fails("\"\\udc00\"", UNICODE, 6));
+    assert(fails("\"\\ud800\"", UNICODE, 7));
+    assert(fails("\"\\ud800\\u0000\"", UNICODE, 12));
+    assert(fails("\"\\ud800\\n\"", UNICODE, 8));
+    assert(fails("\"\\ud800\\u12", TRUNCATED, 11));
+    assert(fails("\"1234567890123456789012345\"", LIMIT, 25));
+}
+
+test fn valid_numbers_preserve_spelling_and_convert_only_exact_integer_lexemes() {
+    assert(fails("+0", SYNTAX, 0));
+    assert(fails("01", SYNTAX, 1));
+    assert(fails("-00", SYNTAX, 2));
+    assert(fails(".1", SYNTAX, 0));
+    assert(fails("0.e", SYNTAX, 2));
+    assert(fails("1e ", SYNTAX, 2));
+    assert(fails("-1e+", TRUNCATED, 4));
+    assert(fails("2.", TRUNCATED, 2));
+    assert(fails("-", TRUNCATED, 1));
+    assert(fails("0x10", SYNTAX, 1));
+    let text := "[-9223372036854775808,9223372036854775807,9223372036854775808,-9223372036854775809,-0,-0.10E+08,2e-4,1e1234567890]";
+    var r := json_reader(1, 20);
+    var i := 0u32;
+    var n := 0u32;
+    loop {
+        let kind := try r.read(text.borrow(), i.share()) else { assert(false); return; };
+        if kind == JsonEvent::NeedInput { break; }
+        if kind == JsonEvent::Number {
+            if n == 0 { assert((r.integer() ?? 0) == i64::MIN); }
+            if n == 1 { assert((r.integer() ?? 0) == i64::MAX); }
+            if n == 4 { assert((r.integer() ?? 1) == 0); }
+            if n == 5 { assert(r.equals("-0.10E+08")); }
+            if n == 2 || n == 3 || n > 4 { assert(r.integer().is_none()); }
+            n += 1;
+        }
+    }
+    assert(n == 8);
+    assert(r.finish().is_ok());
+}
+
+fn same(bytes: borrow List<u8>, expected: borrow string) -> bool {
+    if bytes.len() != expected.len() { return false; }
+    loop i in 0..bytes.len() {
+        if bytes[i] != (expected.byte_at(i) ?? 0u8) { return false; }
+    }
+    true
+}
+
+// Pass exactly one byte to the parser in each chunk. Every UTF-8 sequence,
+// surrogate escape, literal, delimiter and exponent boundary is exercised.
+fn transform(input: borrow string, out: share List<u8>) -> u32 ! JsonError {
+    var r := json_reader(2, 64);
+    var w := json_writer(2, 256);
+    var chunk: List<u8> = [0];
+    loop j in 0..input.len() {
+        chunk[0] = input.byte_at(j) ?? 0u8;
+        var cursor := 0u32;
+        loop {
+            let event := r.read_bytes(chunk.borrow(), cursor.share())?;
+            if event == JsonEvent::NeedInput { break; }
+            w.relay(r.borrow(), out)?;
+        }
+    }
+    if r.finish()? == JsonEvent::Number { w.relay(r.borrow(), out)?; }
+    w.finish()
+}
+
+test fn relay_one_byte_chunks_escapes_unicode_and_all_values() {
+    let input := " \n {{ \"é\" : [ true, false, null, -1.5e+2, \"\\ud83d\\uDE42é𐀀\\u20ac\\u00E9\\u007e\\b\\f\\r\\t\\n\\\"\\\\\\/\" ], \"\":{{}} }} ";
+    let expected := "{{\"é\":[true,false,null,-1.5e+2,\"🙂é𐀀€é~\\u0008\\u000c\\u000d\\u0009\\u000a\\\"\\\\/\"],\"\":{{}}}}";
+    var output: List<u8> = [];
+    let len := try transform(input.borrow(), output.share()) else { assert(false); return; };
+    assert(len == expected.len());
+    assert(same(output.borrow(), expected.borrow()));
+    output.clear();
+    assert(transform("105", output.share()).is_ok());
+    assert(same(output.borrow(), "105"));
+}
+
+test fn byte_chunks_reject_non_scalar_utf8_and_missing_continuations() {
+    let invalid: List<List<u8>> = [
+        [34, 128],
+        [34, 192, 128],
+        [34, 224, 159, 191],
+        [34, 237, 160, 128],
+        [34, 240, 143, 191, 191],
+        [34, 244, 144, 128, 128],
+        [34, 245],
+        [34, 194, 34],
+        [34, 226, 128, 32],
+    ];
+    loop bytes in invalid {
+        var r := json_reader(0, 8);
+        var i := 0u32;
+        match r.read_bytes(bytes, i.share()) {
+            Err(e) => {
+                assert(e.code == UNICODE);
+                assert(e.offset == i);
+            }
+            Ok(_) => assert(false),
+        }
+        assert(r.finish().is_err());
+    }
+    let end: List<u8> = [34, 240, 159];
+    var reader := json_reader(0, 8);
+    var index := 0u32;
+    assert(reader.read_bytes(end.borrow(), index.share()).is_ok());
+    assert(reader.finish().is_err());
+}
+
+test fn empty_chunks_and_owned_tokens_do_not_expose_partial_text() {
+    var r := json_reader(1, 4);
+    var i := 0u32;
+    assert(r.read("", i.share()).is_ok());
+    assert(i == 0);
+    let begin := try r.read("{{\"x", i.share()) else { assert(false); return; };
+    assert(begin == JsonEvent::ObjectStart);
+    let pending := try r.read("{{\"x", i.share()) else { assert(false); return; };
+    assert(pending == JsonEvent::NeedInput);
+    assert(r.byte_at(0).is_none());
+    assert(r.take_token().is_none());
+    i = 0;
+    let more := "y\":0}}";
+    let event := try r.read(more.borrow(), i.share()) else { assert(false); return; };
+    assert(event == JsonEvent::Key);
+    assert(r.equals("xy"));
+    assert(r.len() == 2);
+    assert((r.byte_at(1) ?? 0) == 121u8);
+    let key := try r.take_token() else { assert(false); return; };
+    assert(r.take_token().is_none());
+    var w := json_writer(1, 10);
+    var out: List<u8> = [];
+    assert(w.relay(r.borrow(), out.share()).is_err());
+    let number := try r.read(more.borrow(), i.share()) else { assert(false); return; };
+    assert(number == JsonEvent::Number);
+    assert(r.equals("0"));
+    assert(i == 4);
+    let end := try r.read(more.borrow(), i.share()) else { assert(false); return; };
+    assert(end == JsonEvent::ObjectEnd);
+    assert(r.finish().is_ok());
+    assert(r.read("", i.share()).is_err());
+    assert(same(key.borrow(), "xy"));
+}
+
+test fn writer_validates_lexemes_and_delimiters_before_committing() {
+    var w := json_writer(2, 128);
+    var out: List<u8> = [];
+    assert(w.finish().is_err());
+    assert(w.write(JsonEvent::Key, "x", out.share()).is_err());
+    assert(w.write(JsonEvent::NeedInput, "", out.share()).is_err());
+    assert(w.write(JsonEvent::True, "1", out.share()).is_err());
+    assert(w.write(JsonEvent::ObjectStart, "", out.share()).is_ok());
+    assert(w.write_integer(10, out.share()).is_err());
+    assert(w.write(JsonEvent::ArrayEnd, "", out.share()).is_err());
+    assert(w.write(JsonEvent::Key, "\"\n", out.share()).is_ok());
+    assert(w.write(JsonEvent::ObjectEnd, "", out.share()).is_err());
+    assert(w.write(JsonEvent::Key, "x", out.share()).is_err());
+    assert(w.write(JsonEvent::ArrayStart, "", out.share()).is_ok());
+    assert(w.write(JsonEvent::ObjectStart, "", out.share()).is_err());
+    assert(w.write(JsonEvent::Text, "é\\🙂", out.share()).is_ok());
+    assert(w.write(JsonEvent::Number, "1,2", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, "012", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, " ", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, "-.5", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, "1.", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, "1e", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, "", out.share()).is_err());
+    assert(w.write(JsonEvent::Number, "5e-20", out.share()).is_ok());
+    assert(w.write_integer(i64::MIN, out.share()).is_ok());
+    assert(w.write_integer(i64::MAX, out.share()).is_ok());
+    assert(w.write_integer(0, out.share()).is_ok());
+    assert(w.write(JsonEvent::ArrayEnd, "", out.share()).is_ok());
+    assert(w.write(JsonEvent::ObjectEnd, "", out.share()).is_ok());
+    assert(w.write_integer(0, out.share()).is_err());
+    let n := try w.finish() else { assert(false); return; };
+    assert(match w.write(JsonEvent::Number, "x", out.share()) {
+        Err(e) => e.code == STATE && e.offset == n,
+        Ok(_) => false,
+    });
+    assert(n == out.len());
+    assert(
+        same(
+            out.borrow(),
+            "{{\"\\\"\\u000a\":[\"é\\\\🙂\",5e-20,-9223372036854775808,9223372036854775807,0]}}",
+        ),
+    );
+}
+
+test fn resource_limits_are_checked_and_report_byte_offsets() {
+    assert(checked_document("\"\"", 0, 0).is_ok());
+    assert(checked_document("null", 0, 0).is_ok());
+    assert(checked_document("[]", 0, 0).is_err());
+    assert(checked_document("0", 0, 0).is_err());
+    assert(checked_document("\"\\ud83d\\ude42\"", 0, 4).is_ok());
+    assert(checked_document("\"\\ud83d\\ude42\"", 0, 3).is_err());
+    var r := json_reader(2, 2);
+    var i := 4u32;
+    assert(r.read("x", i.share()).is_err());
+    i = 0;
+    assert(r.read(" \"é", i.share()).is_ok());
+    i = 0;
+    match r.read("x\"", i.share()) {
+        Err(e) => {
+            assert(e.code == LIMIT);
+            assert(e.offset == 4);
+        }
+        Ok(_) => assert(false),
+    }
+    assert(i == 0);
+    assert(r.read("", i.share()).is_err());
+    assert(r.finish().is_err());
+    var w := json_writer(1, 4);
+    var bytes: List<u8> = [1, 2, 3, 4, 5];
+    assert(w.write(JsonEvent::ArrayStart, "", bytes.share()).is_err());
+    assert(bytes.len() == 5);
+    bytes.clear();
+    assert(w.write(JsonEvent::ObjectStart, "", bytes.share()).is_ok());
+    bytes.clear();
+    match w.write(JsonEvent::Key, "abc", bytes.share()) {
+        Err(e) => {
+            assert(e.code == LIMIT);
+            assert(e.offset == 1);
+        }
+        Ok(_) => assert(false),
+    }
+    assert(bytes.len() == 0);
+    assert(w.write(JsonEvent::ObjectEnd, "", bytes.share()).is_ok());
+    assert(w.finish().is_ok());
+}
+
+// Exercise offset limits without generating four GiB of input.
+test fn document_size_cannot_wrap_positions() {
+    var r := json_reader(1, 2);
+    r.offset = u32::MAX - 1;
+    var i := 0u32;
+    match r.read("12", i.share()) {
+        Err(e) => {
+            assert(e.code == OVERFLOW);
+            assert(e.offset == u32::MAX);
+        }
+        Ok(_) => assert(false),
+    }
+    assert(i == 1);
+    var w := json_writer(1, u32::MAX);
+    w.offset = u32::MAX - 1;
+    var out: List<u8> = [];
+    assert(w.write_integer(12, out.share()).is_err());
+    assert(out.len() == 0);
+    assert(w.write_integer(1, out.share()).is_ok());
+    let n := try w.finish() else { assert(false); return; };
+    assert(n == u32::MAX);
+}
+
+test fn arrays_longer_than_the_buffer_use_bounded_storage() {
+    var r := json_reader(1, 1);
+    var w := json_writer(1, 2);
+    var sink: List<u8> = [];
+    var i := 0u32;
+    assert(r.read("[", i.share()).is_ok());
+    assert(w.relay(r.borrow(), sink.share()).is_ok());
+    sink.clear();
+    loop j in 0..4096 {
+        let chunk := if j == 4095 { "0]" } else { "0," };
+        i = 0;
+        let value := try r.read(chunk.borrow(), i.share()) else { assert(false); return; };
+        assert(value == JsonEvent::Number);
+        assert(w.relay(r.borrow(), sink.share()).is_ok());
+        assert(sink.len() <= 2);
+        sink.clear();
+        let next := try r.read(chunk.borrow(), i.share()) else { assert(false); return; };
+        if j == 4095 {
+            assert(next == JsonEvent::ArrayEnd);
+            assert(w.relay(r.borrow(), sink.share()).is_ok());
+        } else {
+            assert(next == JsonEvent::NeedInput);
+        }
+    }
+    assert(r.finish().is_ok());
+    let len := try w.finish() else { assert(false); return; };
+    assert(len == 8193);
+}
