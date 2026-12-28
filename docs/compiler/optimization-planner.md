@@ -59,6 +59,20 @@ configured fixed-heap requirements. The cache separates the automatic flag
 and compiler build identity from manual selections, and stores semantic
 evidence before rewrites and Wasm bodies after rewrites.
 
+### Verification between passes
+
+Manual and automatic passes borrow the original fully checked input.
+[Structural reuse](../../crates/memobits-ir/README.md#incremental-validation)
+requires exact function and dependency equality. The same match permits
+skipping move, loan and dominance checks. Every function changed relative
+to that input is checked again after each pass, including a function
+modified by an earlier pass. Failed candidates cannot supply proofs.
+Final Wasm emission independently checks structure and ownership.
+Disk plan hits never supply validation evidence. See the
+[release comparison](../../benchmarks/optimizer/verification.md).
+
+### Rules
+
 | Rule | Required evidence | Decline example |
 | --- | --- | --- |
 | Fold | Same integer kind, literal inputs and a defined checked result | Division by zero or overflow |

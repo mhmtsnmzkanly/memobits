@@ -94,7 +94,9 @@ write access to the build cache can supply executable artifacts.
 - A changed function gets a new fingerprint before another lookup.
   Inlining inspects current callees. Inlining and pruning invalidate
   all current lookup slots. All modified revisions must pass structural,
-  dominance, ownership and declaration checks before emission.
+  dominance, ownership and declaration checks before emission. Only the
+  [in-memory verifier](optimization-planner.md#verification-between-passes)
+  can reuse those checks within a pass pipeline.
 - Unused entries retire on completion. The plan payload has an 8 MiB
   limit within the existing 64 MiB trusted file. Incompatible generations
   and damaged records fall back to recomputation. The 250,000 IR-unit
