@@ -23,7 +23,10 @@ corruption. This workflow does not sign binaries or publish a GitHub release.
 The [package check](scripts/package-tools.py) unpacks each ZIP in a fresh
 temporary directory, checks the tool pair's JSON version reports against the
 expected target, revision and profile, checks the SDK and library starter,
-then runs a CLI starter test and its Core artifact. The Web notebook checks
+then runs a CLI starter test and its Core artifact. The extracted pair
+checks a local lock before an edit, after the edit and after restoring the
+source. It attributes the starter profile to its entry function. The ZIP
+includes the task group and all three session modules. The Web notebook checks
 include an import-free test, a byte comparison between the direct and
 packaged Core builds and a descriptor digest comparison. This check does not
 run a browser.
@@ -45,7 +48,9 @@ the default ZIP. Tag runs require it. Manual runs can turn off the
 verifies the ZIP checksum and builds Notebook with the extracted SDK.
 The [preview check](scripts/preview-notebook.cjs) saves and reloads a UTF-8 note through `mb serve`. The [shell test](../crates/memobits-runner/web/platform/shell.cjs) checks
 installability, redirect denial, UTF-8 limits, persistence, failed writes
-and mobile layout in Chromium. The [installation runner](../benchmarks/development/verify/README.md)
+and mobile layout in Chromium. The [task group probe](../benchmarks/async-session/group.cjs) drives
+the extracted SDK in a page and dedicated Workers, including a stalled
+guest and its independently completing sibling. The [installation runner](../benchmarks/development/verify/README.md)
 then builds Inventory with the same SDK, compares its Core Wasm digest and
 results on Wasmi, Wasmtime, Chromium page and Worker, and exercises local
 rollback. The browser fixtures use loopback. Cross-release upgrades and

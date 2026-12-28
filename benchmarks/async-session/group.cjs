@@ -164,7 +164,10 @@ async function check({good, stuck}) {
             if (!/^(benchmarks\/async-session\/group|crates\/memobits-runner\/web\/(task-group|list-session|worker-session|state-worker))\.mjs$/.test(name)) {
                 return route.abort();
             }
-            return route.fulfill({contentType: "text/javascript", path: name});
+            const sdk = process.argv[4];
+            const source = sdk && name.startsWith("crates/memobits-runner/web/")
+                ? path.join(sdk, path.basename(name)) : name;
+            return route.fulfill({contentType: "text/javascript", path: source});
         });
         await page.goto("http://localhost/");
         await page.evaluate(check, {good: [...fs.readFileSync(process.argv[2])], stuck: [...fs.readFileSync(stuck)]});

@@ -14,6 +14,7 @@ import zipfile
 WEB = Path(__file__).resolve().parents[2] / "crates/memobits-runner/web"
 SDK = Path("share/memobits/web")
 TOOLS = ("mb", "mb-runtime")
+SESSIONS = ("task-group.mjs", "list-session.mjs", "worker-session.mjs", "state-worker.mjs")
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -34,7 +35,7 @@ def files(binaries):
     for name in TOOLS:
         yield binaries / (name + EXE), Path(name + EXE), 0o755
     for pattern in (
-        "host.mjs", "isolated-limits.mjs", "platform/*.mb", "platform/*.mjs",
+        "host.mjs", "isolated-limits.mjs", *SESSIONS, "platform/*.mb", "platform/*.mjs",
         "platform/imports.toml", "platform/build.py", "platform/index.html",
         "platform/offline.js", "platform/example/src/main.mb", "platform/example/policy.json",
     ):
@@ -84,11 +85,33 @@ def verify(path, work, args):
     require(re.fullmatch(r"[a-zA-Z0-9_.-]+", build["target"]), "invalid target triple")
 
     require("key files present" in run(mb, work, "doctor"), "SDK discovery failed")
+    for name in SESSIONS:
+        require((install / SDK / name).read_bytes() == (WEB / name).read_bytes(),
+                f"session SDK file changed during packaging: {name}")
     run(mb, work, "init", "--lib", "library")
     run(mb, work / "library", "check", "--lib")
     run(mb, work / "library", "build", "--core", "--lib", "--output", "answer.wasm")
     run(mb, work, "init", "sample")
-    run(mb, work / "sample", "check")
+    sample = work / "sample"
+    run(mb, sample, "check")
+    lock = sample / "memobits.lock"
+    require(json.loads(run(mb, sample, "lock", "--diff"))["status"] == "missing"
+            and not lock.exists(), "lock review modified the starter")
+    run(mb, sample, "lock")
+    saved = lock.read_bytes()
+    run(mb, sample, "lock", "--check")
+    run(mb, sample, "build", "--locked", "--profile-generate", "trial.prof")
+    counters = json.loads(run(mb, sample, "build", "--locked", "--profile-report", "trial.prof"))
+    require(any(row["name"] == "main" and row["calls"] == "1" for row in counters["functions"]),
+            "new profile cannot be attributed to the starter")
+    original = (sample / "src/main.mb").read_bytes()
+    (sample / "src/main.mb").write_bytes(original + b"\n// local upgrade\n")
+    change = json.loads(run(mb, sample, "lock", "--diff"))
+    require(change["status"] == "changed" and change["packages"] and lock.read_bytes() == saved,
+            "local input change was missed or the lock was modified")
+    (sample / "src/main.mb").write_bytes(original)
+    require(json.loads(run(mb, sample, "lock", "--diff"))["status"] == "unchanged",
+            "restoring inputs did not restore the locked graph")
     require("1 passed" in run(mb, work / "sample", "test"), "missing starter test")
     run(mb, work / "sample", "build", "--core", "--output", "sample.wasm")
     result = run(runtime, work / "sample", "run", "sample.wasm")

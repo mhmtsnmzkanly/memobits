@@ -14,6 +14,8 @@ unzip -q "$archive" -d "$work/tools"
   ./tools/mb build --web --project notebook --output site
 )
 MEMOBITS_MB="$work/tools/mb" python3 -B crates/memobits-runner/web/platform/preview_test.py
+"$work/tools/mb" build --lib --core --session --project benchmarks/async-session/project.toml --output "$work/tasks.wasm"
+node benchmarks/async-session/group.cjs "$work/tasks.wasm" "$work/tools/mb" "$work/tools/share/memobits/web"
 node .github/scripts/preview-notebook.cjs "$work/tools/mb" "$work/site"
 node crates/memobits-runner/web/platform/shell.cjs "$work/site"
 python3 -B benchmarks/development/verify/run.py --bin "$work/tools" --mode default --browser --compat
