@@ -109,6 +109,10 @@ fn optimizer_workloads_keep_results_across_engines() {
             "ReuseScalar",
         ),
         (
+            include_str!("../../../benchmarks/optimizer/stereo.mb"),
+            "ReuseScalar",
+        ),
+        (
             include_str!("../../../benchmarks/optimizer/loop.mb"),
             "HoistInvariant",
         ),

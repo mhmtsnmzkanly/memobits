@@ -19,9 +19,22 @@ or checked trap. Changes to this lowering require review of both rules.
 ## Reuse within one block
 
 The [repeated computation pass](../../crates/memobits-compiler/src/passes/repeated.rs)
-indexes earlier results by operation and ordered parameter IDs. Each duplicate
-becomes a read of the first result, retaining the duplicate's output ID and
-span. Its preceding capture remains in place. A fresh table for each block
+indexes earlier results by operation and parameter IDs. For equality,
+inequality, saturating addition and saturating multiplication, the lookup key
+orders the two IDs. Ordered comparisons swap their direction with the inputs,
+so `x < y` matches `y > x` and stays distinct from `y >= x`. Saturating
+subtraction always keeps the original order. Only lookup keys change.
+The planner scores each additional match with the existing `ReuseScalar`
+cost and verification gates.
+
+The [stereo kernel](../../benchmarks/optimizer/stereo.mb) mixes two byte
+channels with a common clamped sum and separate directional differences.
+It checks asymmetric inputs and a sweep over all complementary byte pairs.
+The [optimizer workload test](../../crates/memobits-cli/tests/optimizer.rs)
+requires the rule to apply and checks the source and optimized output.
+
+Each duplicate becomes a read of the first result, retaining its own
+output ID and span. Its preceding capture remains in place. A fresh table for each block
 keeps the definition before every replacement in the same dynamic execution.
 No expression is propagated across a join.
 

@@ -1,0 +1,22 @@
+// Mix two byte channels, attenuating the quieter side by the difference.
+fn mix(left: u8, right: u8) -> (u8, u8) {
+    let a := left.saturating_add(right).saturating_sub(right.saturating_sub(left));
+    let b := right.saturating_add(left).saturating_sub(left.saturating_sub(right));
+    (a, b)
+}
+
+fn main() -> i32 ! Error {
+    let loud := mix(200u8, 100u8);
+    assert(loud.0 == 255u8);
+    assert(loud.1 == 155u8);
+    let quiet := mix(0u8, 42u8);
+    assert(quiet.0 == 0u8);
+    assert(quiet.1 == 42u8);
+    var total := 0;
+    loop i in 0..256 {
+        let frame := mix(i as u8, (255 - i) as u8);
+        total += (frame.0 as i32) + (frame.1 as i32);
+    }
+    assert(total == 97792);
+    Ok(42)
+}

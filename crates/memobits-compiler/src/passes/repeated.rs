@@ -70,6 +70,21 @@ pub(super) fn expression(
     {
         return None;
     }
+    // Normalize only the lookup key. Preserve capture order and every
+    // original operand (including spans) for the first evaluation.
+    if x.0 > y.0 {
+        use memobits_core::Math;
+        let reversed = match op {
+            Less => Greater,
+            Greater => Less,
+            LessEqual => GreaterEqual,
+            GreaterEqual => LessEqual,
+            Equal | NotEqual | Saturating(Math::Add | Math::Mul) => op,
+            // Saturating subtraction is directional even for unsigned types.
+            _ => return Some((op, x, y)),
+        };
+        return Some((reversed, y, x));
+    }
     Some((op, x, y))
 }
 
@@ -202,4 +217,39 @@ fn incoming_binding_with_an_initialization_is_not_stable() {
     );
     super::verify(&p).unwrap();
     assert!(!applicable(&p));
+}
+
+#[test]
+fn reversed_parameters_share_only_equivalent_operations() {
+    for (first, second) in [
+        ("x < y", "y > x"),
+        ("y < x", "x > y"),
+        ("x <= y", "y >= x"),
+        ("x >= y", "y <= x"),
+        ("y == x", "x == y"),
+        ("x != y", "y != x"),
+        ("y.saturating_add(x)", "x.saturating_add(y)"),
+        ("x.saturating_mul(y)", "y.saturating_mul(x)"),
+        ("y.saturating_sub(x)", "y.saturating_sub(x)"),
+    ] {
+        for ty in ["u8", "i16", "u32", "i32"] {
+            let source = format!("fn pair(x:{ty}, y:{ty})->bool {{ ({first}) == ({second}) }}");
+            let mut p = lower(&source);
+            assert_eq!(count(&p.functions), 1, "{source}");
+            apply(&mut p);
+            super::verify(&p).unwrap();
+            assert!(!applicable(&p), "{source}");
+        }
+    }
+    for source in [
+        "fn sub(x:u8,y:u8)->bool { x.saturating_sub(y) == y.saturating_sub(x) }",
+        "fn sub(x:i32,y:i32)->bool { y.saturating_sub(x) == x.saturating_sub(y) }",
+        "fn strict(x:i32,y:i32)->bool { (x <= y) == (y > x) }",
+        "fn wide(x:u64,y:u64)->bool { x.saturating_add(y) == y.saturating_add(x) }",
+        "fn checked(x:i32,y:i32)->bool { x + y == y + x }",
+        "fn mixed(x:u32,y:u32)->bool { x.saturating_mul(y) == y.saturating_add(x) }",
+        "fn floating(x:f32,y:f32)->bool { (x < y) == (y > x) }",
+    ] {
+        assert!(!applicable(&lower(source)), "{source}");
+    }
 }
