@@ -1,6 +1,7 @@
 use crate::NumberLiteral;
 use memobits_diagnostics::{Diagnostic, Span};
 
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Node<T> {
     pub span: Span,
@@ -15,10 +16,12 @@ impl ExprKind {
 }
 pub type Statement = Node<StatementKind>;
 pub type Item = Node<ItemKind>;
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Module {
     pub items: Vec<Item>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum ItemKind {
     Function {
@@ -82,28 +85,33 @@ pub enum ItemKind {
         value: Expr,
     },
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct UseMember {
     pub name: String,
     pub alias: Option<String>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct GenericParameter {
     pub span: Span,
     pub name: String,
     pub kind: GenericParameterKind,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum GenericParameterKind {
     Type,
     Const(Type),
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct WhereBound {
     pub span: Span,
     pub parameter: String,
     pub interface: Type,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct InterfaceMethod {
     pub span: Span,
@@ -125,18 +133,21 @@ pub struct InterfaceMethod {
     pub default_result: Option<Expr>,
     pub body: Option<Block>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct AssociatedTypeBinding {
     pub span: Span,
     pub name: String,
     pub ty: Option<Type>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Type {
     pub span: Span,
     pub path: Vec<String>,
     pub arguments: Vec<TypeArgument>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum TypeArgument {
     Type(Type),
@@ -152,11 +163,13 @@ pub enum TypeArgument {
     },
     Integer(IntegerLiteral),
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct IntegerLiteral {
     pub span: Span,
     pub raw: String,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum TypeDefinition {
     Alias(Type),
@@ -164,6 +177,7 @@ pub enum TypeDefinition {
     Struct(Vec<Field>),
     Enum(Vec<Variant>),
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Field {
     pub span: Span,
@@ -174,18 +188,21 @@ pub struct Field {
     /// Resolver-generated initializer for literals whose type is learned later.
     pub default_helper: Option<String>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Variant {
     pub span: Span,
     pub name: String,
     pub payload: Vec<Type>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Access {
     Owned,
     Borrow,
     Share,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Parameter {
     pub span: Span,
@@ -195,12 +212,14 @@ pub struct Parameter {
     pub ty: Type,
     pub default: Option<Expr>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Block {
     pub span: Span,
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum StatementKind {
     /// `let Type { field, field: alias } := value;` (or `var`). Every field is
@@ -261,6 +280,7 @@ pub enum StatementKind {
     Break(usize),
     Continue(usize),
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum ExprKind {
     Array(Vec<Expr>),
@@ -288,7 +308,10 @@ pub enum ExprKind {
     ConstArray(Box<Expr>),
     StringLiteral(String),
     /// Compiler-expanded immutable project resource.
-    EmbeddedBytes(std::sync::Arc<[u8]>),
+    EmbeddedBytes(
+        #[cfg_attr(feature = "syntax-cache", serde(with = "expanded_resource"))]
+        std::sync::Arc<[u8]>,
+    ),
     CharLiteral(char),
     Bool(bool),
     /// A string literal with at least one `{name}` placeholder. Parts keep
@@ -353,8 +376,26 @@ pub enum ExprKind {
     /// anonymous function. An expression body is a block with only a tail.
     Function(Box<AnonymousFunction>),
 }
+// Expanded data is never a parser result. Reject its payload explicitly:
+// skipping a variant would change enum indexes in the binary decoder.
+#[cfg(feature = "syntax-cache")]
+mod expanded_resource {
+    use std::sync::Arc;
+
+    pub fn serialize<S: serde::Serializer>(_: &Arc<[u8]>, _: S) -> Result<S::Ok, S::Error> {
+        Err(serde::ser::Error::custom(
+            "expanded resource in syntax tree",
+        ))
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(_: D) -> Result<Arc<[u8]>, D::Error> {
+        Err(serde::de::Error::custom("expanded resource in syntax tree"))
+    }
+}
+
 /// An anonymous function expression. Parameter and result types may be
 /// omitted where an expected function type supplies them.
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct AnonymousFunction {
     pub parameters: Vec<AnonymousParameter>,
@@ -364,6 +405,7 @@ pub struct AnonymousFunction {
     /// Written `=> expr`: the result type may be inferred from the expression.
     pub expression: bool,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct AnonymousParameter {
     pub span: Span,
@@ -372,6 +414,7 @@ pub struct AnonymousParameter {
     pub access: Access,
     pub ty: Option<Type>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum InterpolationPart {
     /// Literal text, never empty.
@@ -397,6 +440,7 @@ impl InterpolationPart {
     }
 }
 
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationAlignment {
     Left,
@@ -406,6 +450,7 @@ pub enum InterpolationAlignment {
 
 /// Fixed-width byte padding for an interpolated value. The supported fill is
 /// space or ASCII zero, so width is exact in UTF-8 bytes for every value type.
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InterpolationFormat {
     pub width: u16,
@@ -416,6 +461,7 @@ pub struct InterpolationFormat {
     pub precision: Option<u16>,
 }
 
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterpolationRadix {
     Decimal,
@@ -424,6 +470,7 @@ pub enum InterpolationRadix {
     HexLower,
     HexUpper,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct MatchArm {
     /// The failure arm of a binding with `else` must leave the scope.
@@ -437,11 +484,13 @@ pub struct MatchArm {
     pub guard: Option<Expr>,
     pub body: Expr,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct Pattern {
     pub span: Span,
     pub kind: PatternKind,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum PatternKind {
     /// `_`: matches any value.
@@ -494,30 +543,35 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
 }
 /// One `field` or `field: alias` entry of a destructuring pattern.
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct FieldPattern {
     pub span: Span,
     pub field: String,
     pub binding: String,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct StructPatternField {
     pub span: Span,
     pub field: String,
     pub pattern: Pattern,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct TupleBinding {
     pub span: Span,
     pub binding: String,
     pub nested: Option<Vec<TupleBinding>>,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct FieldInit {
     pub span: Span,
     pub name: String,
     pub value: Expr,
 }
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub struct TupleElement {
     pub span: Span,

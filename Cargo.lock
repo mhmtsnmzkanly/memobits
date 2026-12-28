@@ -1158,6 +1158,8 @@ dependencies = [
  "memobits-diagnostics",
  "memobits-project",
  "memobits-syntax",
+ "postcard",
+ "sha2",
 ]
 
 [[package]]
@@ -1204,6 +1206,7 @@ version = "0.1.0"
 dependencies = [
  "memobits-core",
  "memobits-diagnostics",
+ "serde",
 ]
 
 [[package]]

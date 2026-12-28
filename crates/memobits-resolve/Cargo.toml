@@ -3,8 +3,13 @@ name = "memobits-resolve"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+syntax-cache = ["memobits-syntax/syntax-cache", "dep:postcard", "dep:sha2"]
+
 [dependencies]
 memobits-core = { path = "../memobits-core" }
 memobits-project = { path = "../memobits-project" }
 memobits-syntax = { path = "../memobits-syntax" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
+postcard = { version = "1.2", default-features = false, features = ["use-std"], optional = true }
+sha2 = { version = "0.10.9", optional = true }

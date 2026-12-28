@@ -14,6 +14,7 @@ use std::{fmt, ops::Deref};
 /// type suffix (such as `u32` or `f64`), and, when the source spelling differs
 /// (radix prefix, `_` separators, suffix), the text as written, so diagnostics
 /// can echo what the user typed.
+#[cfg_attr(feature = "syntax-cache", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NumberLiteral {
     /// Decimal digits (or the float text) without separators or suffix.
@@ -22,6 +23,36 @@ pub struct NumberLiteral {
     pub suffix: Option<&'static str>,
     /// The source spelling, only when it differs from `canonical`.
     pub written: Option<String>,
+}
+
+// Restore the lexer's static spellings without retaining snapshot bytes.
+#[cfg(feature = "syntax-cache")]
+impl<'de> serde::Deserialize<'de> for NumberLiteral {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct CachedNumber<'a> {
+            canonical: String,
+            #[serde(borrow)]
+            suffix: Option<&'a str>,
+            written: Option<String>,
+        }
+
+        let number = CachedNumber::deserialize(decoder)?;
+        let suffix = number
+            .suffix
+            .map(|suffix| {
+                parse_int_suffix(suffix)
+                    .or_else(|| parse_float_suffix(suffix))
+                    .filter(|canonical| *canonical == suffix)
+                    .ok_or_else(|| <D::Error as serde::de::Error>::custom("invalid number suffix"))
+            })
+            .transpose()?;
+        Ok(Self {
+            canonical: number.canonical,
+            suffix,
+            written: number.written,
+        })
+    }
 }
 
 impl NumberLiteral {

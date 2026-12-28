@@ -14,6 +14,10 @@ mod field_defaults;
 pub use field_defaults::default_initializer;
 pub use field_defaults::PREFIX as FIELD_DEFAULT_PREFIX;
 mod loader;
+#[cfg(feature = "syntax-cache")]
+mod module_cache;
+#[cfg(feature = "syntax-cache")]
+pub use module_cache::ModuleCache;
 mod names;
 mod permissions;
 pub use permissions::{operation_name, RAW_CONSOLE};
@@ -552,8 +556,19 @@ impl ParseCache {
         self.entries.retain(|id, _| self.visited.contains(id));
         result
     }
+}
 
-    fn parse(&mut self, source: SourceId, text: &str) -> memobits_syntax::ParseResult {
+trait ParseSource {
+    fn parse(
+        &mut self,
+        source: SourceId,
+        text: &str,
+        from_disk: bool,
+    ) -> memobits_syntax::ParseResult;
+}
+
+impl ParseSource for ParseCache {
+    fn parse(&mut self, source: SourceId, text: &str, _: bool) -> memobits_syntax::ParseResult {
         self.visited.insert(source.0);
         let entry = self.entries.entry(source.0).or_default();
         let (parsed, exact) = entry.update(source, text);
@@ -567,7 +582,7 @@ fn resolve_with_packages(
     target: Target,
     packages: Option<&PackageCompilation>,
     source_overrides: &BTreeMap<std::path::PathBuf, String>,
-    mut cache: Option<&mut ParseCache>,
+    mut cache: Option<&mut dyn ParseSource>,
 ) -> Resolution {
     let mut result = Resolution {
         package: project.manifest.package.name.clone(),

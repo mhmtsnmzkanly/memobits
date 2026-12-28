@@ -57,7 +57,7 @@ impl<'a> SourceLoader<'a> {
     pub(crate) fn load(
         &self,
         module: &str,
-        cache: Option<&mut crate::ParseCache>,
+        cache: Option<&mut (dyn crate::ParseSource + '_)>,
     ) -> Result<LoadedModule, Diagnostic> {
         let candidate = self.project.modules.iter().find(|m| m.name == module);
         let id = SourceId(
@@ -124,19 +124,21 @@ impl<'a> SourceLoader<'a> {
         } else if let Some(lib) = library::lookup(module) {
             memobits_syntax::core_module(id, lib)
         } else {
-            let text = if let Some(source) = virtual_source(module) {
-                source.to_owned()
+            let (text, from_disk) = if let Some(source) = virtual_source(module) {
+                (source.to_owned(), false)
             } else if let Some(source) = self
                 .packages
                 .and_then(|packages| packages.binary_module_sources.get(module))
             {
-                source.clone()
+                (source.clone(), false)
             } else if let Some(candidate) = candidate {
                 if let Some(text) = self.overrides.get(&candidate.path) {
-                    text.clone()
+                    (text.clone(), false)
                 } else {
-                    std::fs::read_to_string(&candidate.path)
-                        .map_err(|e| error(4, format!("{}: {e}", candidate.path.display()), None))?
+                    let text = std::fs::read_to_string(&candidate.path).map_err(|e| {
+                        error(4, format!("{}: {e}", candidate.path.display()), None)
+                    })?;
+                    (text, true)
                 }
             } else {
                 return Err(error(
@@ -147,7 +149,7 @@ impl<'a> SourceLoader<'a> {
             };
 
             let parsed = match cache {
-                Some(cache) => cache.parse(id, &text),
+                Some(cache) => cache.parse(id, &text, from_disk),
                 None => memobits_syntax::parse(id, &text),
             };
             (text, parsed)

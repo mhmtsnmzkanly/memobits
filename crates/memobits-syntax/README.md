@@ -4,6 +4,14 @@ Source-spanned lexer and parser for Memobits source.
 `parse(SourceId, text)` returns a module and diagnostics. A nonempty diagnostic
 list means the recovered AST must not be treated as successfully compiled code.
 
+The optional `syntax-cache` feature lets the
+[resolver](../memobits-resolve/README.md#parse-reuse) serialize successful
+parser output for a matching compiler build. The private encoding preserves
+source spans, loop labels and numeric spellings. Resource expansion happens
+later, so the encoding rejects embedded byte payloads. The
+[round-trip tests](../memobits-resolve/src/module_cache.rs) compare the
+trees for every module in the runnable guide and portable Core package.
+
 Implemented syntax: functions, parameter access modes, basic named types,
 field/enum/alias declarations, path imports with aliases, explicit and inferred
 bindings, assignments, numeric/boolean expressions, calls, field access, blocks,

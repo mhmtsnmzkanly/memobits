@@ -1,0 +1,277 @@
+//! Single-generation storage for successful file parses. The caller validates
+//! the compiler identity and checksum before restoring this private format.
+use crate::{resolve_with_packages, ParseSource, Resolution, Target};
+use memobits_diagnostics::SourceId;
+use memobits_project::PackageCompilation;
+use memobits_syntax::{parse, ParseResult};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+const HEADER: usize = 4 + 4 + 32; // Source ID, encoded length, SHA-256 of the current text.
+const MAX_MODULES: usize = 4096;
+const MAX_BYTES: usize = 6 << 20;
+
+/// A file's raw syntax depends only on the parser, its exact text and the
+/// source ID assigned to its spans. Paths, namespaces and target-specific
+/// filtering are applied anew by the loader. No overlays, synthetic modules,
+/// expanded resources, warnings or errors are persisted.
+///
+/// Like source parsing and resolution, encoding and decoding walk nested
+/// syntax recursively. Use the compiler worker stack for deep programs.
+#[derive(Default)]
+pub struct ModuleCache {
+    entries: BTreeMap<u32, Entry>,
+    size: usize,
+    hits: usize,
+}
+
+struct Entry {
+    digest: [u8; 32],
+    tree: Box<[u8]>,
+}
+
+impl ModuleCache {
+    pub fn hits(&self) -> usize {
+        self.hits
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Revisit every current input. Keep only reachable, eligible parses for
+    /// the next build. Moving an encoded entry never clones the syntax tree.
+    pub fn resolve(
+        &mut self,
+        compilation: &PackageCompilation,
+        target: Target,
+        sources: &BTreeMap<PathBuf, String>,
+    ) -> Resolution {
+        let mut build = Build {
+            previous: std::mem::take(self),
+            next: self,
+        };
+        resolve_with_packages(
+            &compilation.project,
+            target,
+            Some(compilation),
+            sources,
+            Some(&mut build),
+        )
+    }
+
+    /// Serialize at most 6 MiB for the caller's private compiler-specific cache.
+    pub fn trusted_snapshot(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.size);
+        for (id, entry) in &self.entries {
+            bytes.extend(id.to_le_bytes());
+            bytes.extend((entry.tree.len() as u32).to_le_bytes());
+            bytes.extend(entry.digest);
+            bytes.extend_from_slice(&entry.tree);
+        }
+        bytes
+    }
+
+    /// Restore only a trusted, checksum-verified snapshot from this compiler.
+    /// Check framing here and defer decoding until both identity inputs match.
+    pub fn from_trusted_snapshot(mut bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_BYTES {
+            return None;
+        }
+        let mut cache = Self::default();
+        while !bytes.is_empty() {
+            let (header, rest) = bytes.split_at_checked(HEADER)?;
+            let id = u32::from_le_bytes(header[..4].try_into().ok()?);
+            let size = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+            if size == 0 || cache.entries.len() == MAX_MODULES || cache.entries.contains_key(&id) {
+                return None;
+            }
+            let (tree, tail) = rest.split_at_checked(size)?;
+            cache.insert(
+                id,
+                Entry {
+                    digest: header[8..].try_into().ok()?,
+                    tree: tree.into(),
+                },
+            );
+            bytes = tail;
+        }
+        Some(cache)
+    }
+
+    fn insert(&mut self, id: u32, entry: Entry) {
+        self.size += HEADER + entry.tree.len();
+        self.entries.insert(id, entry);
+    }
+}
+
+struct Build<'a> {
+    previous: ModuleCache,
+    next: &'a mut ModuleCache,
+}
+
+impl ParseSource for Build<'_> {
+    fn parse(&mut self, source: SourceId, text: &str, from_disk: bool) -> ParseResult {
+        let room = MAX_BYTES.saturating_sub(self.next.size + HEADER);
+        if !from_disk || text.len() > MAX_BYTES || room == 0 || self.next.len() == MAX_MODULES {
+            return parse(source, text);
+        }
+        let digest: [u8; 32] = Sha256::digest(text).into();
+        if let Some(entry) = self.previous.entries.remove(&source.0) {
+            if entry.digest == digest {
+                if let Ok(((module, loop_labels), [])) = postcard::take_from_bytes(&entry.tree) {
+                    self.next.hits += 1;
+                    if entry.tree.len() <= room {
+                        self.next.insert(source.0, entry);
+                    }
+                    return ParseResult {
+                        module,
+                        loop_labels,
+                        diagnostics: Vec::new(),
+                        warnings: Vec::new(),
+                    };
+                }
+            }
+        }
+
+        let result = parse(source, text);
+        if result.diagnostics.is_empty() && result.warnings.is_empty() {
+            let writer = Bounded {
+                bytes: Vec::new(),
+                limit: room,
+            };
+            if let Ok(data) = postcard::to_io(&(&result.module, &result.loop_labels), writer) {
+                self.next.insert(
+                    source.0,
+                    Entry {
+                        digest,
+                        tree: data.bytes.into_boxed_slice(),
+                    },
+                );
+            }
+        }
+        result
+    }
+}
+
+struct Bounded {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.limit - self.bytes.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guide_and_portable_modules_round_trip_with_labels_and_spans() {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(|| {
+                let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+                for path in ["../../examples/guide", "../memobits-core/portable"] {
+                    let project = memobits_project::Project::load(root.join(path), None).unwrap();
+                    assert!(!project.modules.is_empty());
+                    for (i, module) in project.modules.iter().enumerate() {
+                        let source = SourceId(i as u32);
+                        let text = std::fs::read_to_string(&module.path).unwrap();
+                        let mut first = ModuleCache::default();
+                        let raw = Build {
+                            previous: ModuleCache::default(),
+                            next: &mut first,
+                        }
+                        .parse(source, &text, true);
+                        assert!(raw.diagnostics.is_empty(), "{:?}", raw.diagnostics);
+                        let mut second = ModuleCache::default();
+                        let restored = Build {
+                            previous: ModuleCache::from_trusted_snapshot(&first.trusted_snapshot())
+                                .unwrap(),
+                            next: &mut second,
+                        }
+                        .parse(source, &text, true);
+                        assert_eq!(second.hits(), 1, "{}", module.path.display());
+                        assert_eq!(restored.module, raw.module);
+                        assert_eq!(restored.loop_labels, raw.loop_labels);
+                        assert_eq!(restored.warnings, raw.warnings);
+                        assert_eq!(restored.diagnostics, raw.diagnostics);
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn rejecting_expanded_bytes_preserves_following_expression_tags() {
+        use memobits_syntax::ExprKind;
+        let expanded = ExprKind::EmbeddedBytes(std::sync::Arc::from([1, 2, 3]));
+        assert!(postcard::to_allocvec(&expanded).is_err());
+        for expr in [
+            ExprKind::CharLiteral('λ'),
+            ExprKind::Bool(false),
+            ExprKind::Interpolation(vec![]),
+            ExprKind::Path(vec!["name".into()]),
+        ] {
+            let bytes = postcard::to_allocvec(&expr).unwrap();
+            let (decoded, tail) = postcard::take_from_bytes::<ExprKind>(&bytes).unwrap();
+            assert!(tail.is_empty());
+            assert_eq!(decoded, expr);
+        }
+    }
+
+    #[test]
+    fn bad_framing_is_rejected_and_an_invalid_tree_is_a_miss() {
+        let mut bytes = vec![0; HEADER];
+        assert!(ModuleCache::from_trusted_snapshot(&bytes).is_none());
+        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+        bytes[8..].copy_from_slice(&Sha256::digest([]));
+        assert!(ModuleCache::from_trusted_snapshot(&bytes).is_none());
+        bytes.push(0xff);
+        assert!(ModuleCache::from_trusted_snapshot(&bytes.repeat(2)).is_none());
+        assert!(ModuleCache::from_trusted_snapshot(&vec![0; MAX_BYTES + 1]).is_none());
+        let mut next = ModuleCache::default();
+        let mut build = Build {
+            previous: ModuleCache::from_trusted_snapshot(&bytes).unwrap(),
+            next: &mut next,
+        };
+        let result = build.parse(SourceId(0), "", true);
+        assert!(result.diagnostics.is_empty());
+        assert_eq!((next.hits(), next.len()), (0, 1));
+    }
+
+    #[test]
+    fn exhausted_budget_does_not_publish_a_partial_tree() {
+        let mut next = ModuleCache {
+            size: MAX_BYTES - HEADER - 1,
+            ..Default::default()
+        };
+        let mut build = Build {
+            previous: ModuleCache::default(),
+            next: &mut next,
+        };
+        let result = build.parse(SourceId(0), "", true);
+        assert!(result.diagnostics.is_empty());
+        assert!(next.is_empty());
+    }
+}

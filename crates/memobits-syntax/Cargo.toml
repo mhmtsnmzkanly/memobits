@@ -5,7 +5,9 @@ edition = "2021"
 
 [features]
 editor-timings = []
+syntax-cache = ["dep:serde", "memobits-diagnostics/serde"]
 
 [dependencies]
 memobits-core = { path = "../memobits-core" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
+serde = { version = "1", features = ["derive"], optional = true }

@@ -1076,3 +1076,117 @@ fn core_selection_respects_bindings_and_loads_only_referenced_modules() {
         assert_eq!(ids.len(), app.modules.len());
     }
 }
+
+#[cfg(feature = "syntax-cache")]
+mod module_cache {
+    use super::*;
+    use memobits_project::{PackageCompilation, PackageGraph};
+    use memobits_resolve::{resolve_packages_with_source_overrides, ModuleCache};
+    use std::collections::BTreeMap;
+
+    fn compilation(f: &Fixture) -> PackageCompilation {
+        PackageGraph::load(Project::load(&f.0, None).unwrap())
+            .unwrap()
+            .compilation()
+    }
+
+    fn check(
+        cache: &mut ModuleCache,
+        compilation: &PackageCompilation,
+        target: Target,
+        expected: (usize, usize),
+    ) {
+        *cache = ModuleCache::from_trusted_snapshot(&cache.trusted_snapshot()).unwrap();
+        let sources = BTreeMap::new();
+        let actual = cache.resolve(compilation, target, &sources);
+        assert!(actual.diagnostics.is_empty(), "{:?}", actual.diagnostics);
+        assert!(actual == resolve_packages_with_source_overrides(compilation, target, &sources));
+        assert_eq!((cache.hits(), cache.len()), expected);
+    }
+
+    #[test]
+    fn reuse_precedes_test_filtering_and_depends_on_the_current_source_id() {
+        let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }
+            test fn literals() { assert(0xFF_u8 == 255u8); assert(1.5f == 1.5f32); assert('λ' == 'λ'); }");
+        fs::write(f.0.join("src/unreachable.mb"), "").unwrap();
+        let project = compilation(&f);
+        let mut cache = ModuleCache::default();
+        check(&mut cache, &project, Target::Application, (0, 2));
+        check(&mut cache, &project, Target::Test, (2, 3));
+        check(&mut cache, &project, Target::Library, (1, 1));
+        check(&mut cache, &project, Target::Application, (1, 2));
+        // A new, unreachable file sorts before both loaded modules.
+        fs::write(f.0.join("src/a.mb"), "").unwrap();
+        let reordered = compilation(&f);
+        check(&mut cache, &reordered, Target::Application, (0, 2));
+        fs::write(
+            f.0.join("src/main.mb"),
+            "use self::math::add; fn main() -> i32 { add(1, 3) }",
+        )
+        .unwrap();
+        check(&mut cache, &reordered, Target::Application, (1, 2));
+    }
+
+    #[test]
+    fn overlays_and_read_failures_never_replay_disk_trees() {
+        let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }");
+        let project = compilation(&f);
+        let path = f.0.join("src/math.mb").canonicalize().unwrap();
+        let mut cache = ModuleCache::default();
+        check(&mut cache, &project, Target::Application, (0, 2));
+        let overlays = BTreeMap::from([(path.clone(), "fn other() {}".to_owned())]);
+        let actual = cache.resolve(&project, Target::Application, &overlays);
+        assert!(!actual.diagnostics.is_empty());
+        assert!(
+            actual
+                == resolve_packages_with_source_overrides(&project, Target::Application, &overlays)
+        );
+        assert_eq!((cache.hits(), cache.len()), (1, 1));
+        check(&mut cache, &project, Target::Application, (1, 2));
+        fs::remove_file(path).unwrap();
+        let actual = cache.resolve(&project, Target::Application, &BTreeMap::new());
+        assert!(!actual.diagnostics.is_empty());
+        assert!(actual == memobits_resolve::resolve_packages(&project, Target::Application));
+        assert_eq!((cache.hits(), cache.len()), (1, 1));
+    }
+
+    #[test]
+    fn long_binary_and_postfix_chains_in_filtered_tests_obey_the_parser_limit() {
+        // Use the CLI's stack size as in the syntax nesting tests.
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(|| {
+                for (base, step) in [("1", " + 1"), ("f", "()")] {
+                    let source = |depth| {
+                        format!(
+                            "pub fn add(a: i32, b: i32) -> i32 {{ a + b }}
+                    test fn deep() {{ {base}{}; }}",
+                            step.repeat(depth)
+                        )
+                    };
+                    let f = Fixture::new(&source(memobits_syntax::MAX_NESTING - 8));
+                    let project = compilation(&f);
+                    let mut cache = ModuleCache::default();
+                    check(&mut cache, &project, Target::Application, (0, 2));
+                    check(&mut cache, &project, Target::Application, (2, 2));
+                    fs::write(
+                        f.0.join("src/math.mb"),
+                        source(2 * memobits_syntax::MAX_NESTING),
+                    )
+                    .unwrap();
+                    let error = cache.resolve(&project, Target::Application, &BTreeMap::new());
+                    assert!(error
+                        .diagnostics
+                        .iter()
+                        .any(|d| d.message.contains("syntax nesting is too deep")));
+                    assert!(
+                        error == memobits_resolve::resolve_packages(&project, Target::Application)
+                    );
+                    assert_eq!((cache.hits(), cache.len()), (1, 1));
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
