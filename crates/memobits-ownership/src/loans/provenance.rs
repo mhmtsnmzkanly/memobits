@@ -237,6 +237,11 @@ fn merge_info(infos: &mut HashMap<LoanKey, LoanInfo>, key: LoanKey, info: LoanIn
 }
 
 fn join_provenance(target: &mut Provenance, incoming: &Provenance) -> bool {
+    // Most scalar slots have no provenance. Avoid constructing three tree
+    // iterators for every such slot on every control-flow edge.
+    if incoming.roots.is_empty() && incoming.loans.is_empty() && incoming.own.is_empty() {
+        return false;
+    }
     // Joins only add members. An unchanged length therefore means the
     // corresponding set is unchanged.
     let lengths = (target.roots.len(), target.loans.len(), target.own.len());
@@ -246,6 +251,24 @@ fn join_provenance(target: &mut Provenance, incoming: &Provenance) -> bool {
     lengths != (target.roots.len(), target.loans.len(), target.own.len())
 }
 
+// Planning reads the entire incoming state but cannot write it. Exchange
+// keeps the displaced value so replay can inspect either instruction boundary.
+pub(super) enum Update {
+    None,
+    Replace(usize, Provenance),
+    Swap(usize, usize),
+}
+
+impl Update {
+    pub(super) fn exchange(&mut self, state: &mut [Provenance]) {
+        match self {
+            Self::None => {}
+            Self::Replace(index, value) => std::mem::swap(&mut state[*index], value),
+            Self::Swap(left, right) => state.swap(*left, *right),
+        }
+    }
+}
+
 pub(super) fn transfer_provenance(
     program: &Program,
     function: &Function,
@@ -253,7 +276,18 @@ pub(super) fn transfer_provenance(
     state: &mut [Provenance],
     infos: Option<&mut HashMap<LoanKey, LoanInfo>>,
     consts: &[Option<u128>],
-) -> bool {
+) {
+    plan_update(program, function, instruction, state, infos, consts).exchange(state);
+}
+
+pub(super) fn plan_update(
+    program: &Program,
+    function: &Function,
+    instruction: &Instruction,
+    state: &[Provenance],
+    infos: Option<&mut HashMap<LoanKey, LoanInfo>>,
+    consts: &[Option<u128>],
+) -> Update {
     let Some(output) = instruction.output else {
         // A record update exchanges a field with a staging local. If the
         // field carries the record's one borrowed Option, its source loan
@@ -281,19 +315,15 @@ pub(super) fn transfer_provenance(
                 holders.next().is_none().then_some(holder)
             };
             if let (Some(a), Some(b)) = (owner(left), owner(right)) {
-                let changed = state[a] != state[b];
-                state.swap(a, b);
-                return changed;
+                return Update::Swap(a, b);
             }
         }
         if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
             let target_index = target.0 as usize;
             let new = operand_provenance(function, state, value);
-            let changed = state[target_index] != new;
-            state[target_index] = new;
-            return changed;
+            return Update::Replace(target_index, new);
         }
-        return false;
+        return Update::None;
     };
     let output_index = function.locals.len() + output.0 as usize;
     let new = match &instruction.kind {
@@ -308,7 +338,7 @@ pub(super) fn transfer_provenance(
             let key = LoanKey::Site(loan.0);
             // Only fixed-point propagation collects metadata. Replay reads
             // the converged table and needs just the resulting state.
-            let info_changed = infos.is_some_and(|infos| {
+            if let Some(infos) = infos {
                 merge_info(
                     infos,
                     key,
@@ -319,8 +349,8 @@ pub(super) fn transfer_provenance(
                         direct: false,
                         origin: instruction.span,
                     },
-                )
-            });
+                );
+            }
             // Borrowing a closure value (to pass it to a `borrow fn`/`share fn`
             // parameter) keeps the closure's own capture loans alive with it.
             // (An owned function value is a wrapper struct that holds the
@@ -343,12 +373,7 @@ pub(super) fn transfer_provenance(
                 new.loans.extend(held.loans);
                 new.own.extend(held.own);
             }
-            if let Some(slot) = state.get_mut(output_index) {
-                let state_changed = *slot != new;
-                *slot = new;
-                return state_changed || info_changed;
-            }
-            return info_changed;
+            new
         }
         InstructionKind::Capture(operand) => operand_provenance(function, state, operand),
         InstructionKind::Copy { source } if is_function(&function.values[output.0 as usize]) => {
@@ -424,11 +449,11 @@ pub(super) fn transfer_provenance(
         }
         _ => Provenance::default(),
     };
-    let changed = state.get(output_index).is_some_and(|old| old != &new);
-    if let Some(slot) = state.get_mut(output_index) {
-        *slot = new;
+    if output_index < state.len() {
+        Update::Replace(output_index, new)
+    } else {
+        Update::None
     }
-    changed
 }
 
 pub(super) fn provenance(
@@ -574,6 +599,41 @@ mod tests {
     use memobits_ir::*;
 
     #[test]
+    fn reversible_updates_match_cloned_instruction_boundaries() {
+        let owner = |id| Provenance {
+            roots: BTreeSet::from([Place::whole(Root::Local(id))]),
+            loans: BTreeSet::from([LoanKey::Parameter(id), LoanKey::Site(id)]),
+            own: BTreeSet::from([LoanKey::Site(id)]),
+        };
+        let mut state = vec![owner(0), owner(1), Provenance::default()];
+        for mut update in [
+            Update::Replace(2, owner(2)),
+            Update::Swap(0, 2),
+            Update::None,
+            Update::Replace(1, Provenance::default()),
+            Update::Swap(2, 2),
+            Update::Replace(0, owner(3)),
+        ] {
+            let before = state.clone();
+            let mut expected = before.clone();
+            match &update {
+                Update::None => {}
+                Update::Replace(index, value) => expected[*index] = value.clone(),
+                Update::Swap(a, b) => {
+                    expected[*a] = before[*b].clone();
+                    expected[*b] = before[*a].clone();
+                }
+            }
+            update.exchange(&mut state);
+            assert_eq!(state, expected);
+            update.exchange(&mut state);
+            assert_eq!(state, before);
+            update.exchange(&mut state);
+            assert_eq!(state, expected);
+        }
+    }
+
+    #[test]
     fn joins_report_each_independent_set_change() {
         let mut target = Provenance::default();
         let mut incoming = Provenance::default();
@@ -581,11 +641,17 @@ mod tests {
         assert!(join_provenance(&mut target, &incoming));
         assert!(!join_provenance(&mut target, &incoming));
 
+        incoming.roots.clear();
         incoming.loans.insert(LoanKey::Site(2));
         assert!(join_provenance(&mut target, &incoming));
+        incoming.loans.clear();
         incoming.own.insert(LoanKey::Site(2));
         assert!(join_provenance(&mut target, &incoming));
         assert!(!join_provenance(&mut target, &incoming));
+        incoming.roots.insert(Place::whole(Root::Local(1)));
+        incoming.loans.insert(LoanKey::Site(2));
+        assert_eq!(target, incoming);
+        assert!(!join_provenance(&mut target, &Provenance::default()));
         assert_eq!(target, incoming);
     }
 
@@ -681,7 +747,41 @@ mod tests {
             entry: BlockId(0),
         };
         let reachable = super::super::liveness::reachable(&function);
-        let (inputs, _) = provenance(&Program::default(), &function, &reachable);
+        let program = Program::default();
+        let (inputs, infos) = provenance(&program, &function, &reachable);
+        let mut state = inputs[0].clone();
+        let consts = constants(&function);
+        for (index, instruction) in function.blocks[0].instructions.iter().enumerate() {
+            // Each borrow creates one independent loan rooted at its owner.
+            let before = state.clone();
+            let mut expected = before.clone();
+            let key = LoanKey::Site(index as u32);
+            let info = &infos[&key];
+            assert_eq!(
+                info.roots,
+                BTreeSet::from([Place::whole(Root::Local(index as u32))])
+            );
+            assert!(info.parents.is_empty());
+            assert_eq!(info.access, Access::Borrow);
+            assert_eq!(info.origin, instruction.span);
+            assert!(!info.direct);
+            expected[function.locals.len() + index] = Provenance {
+                roots: BTreeSet::from([Place::whole(Root::Local(index as u32))]),
+                loans: BTreeSet::from([key]),
+                own: BTreeSet::from([key]),
+            };
+            let mut update = plan_update(&program, &function, instruction, &state, None, &consts);
+            update.exchange(&mut state);
+            let live = vec![true; state.len()];
+            assert_eq!(
+                active_loans(&state, &live, &infos),
+                active_loans(&expected, &live, &infos)
+            );
+            update.exchange(&mut state);
+            assert_eq!(state, before);
+            update.exchange(&mut state);
+            assert_eq!(state, expected);
+        }
         let expected = BTreeSet::from([Place::whole(Root::Local(0)), Place::whole(Root::Local(1))]);
         // The entry supplies distinct roots. The self-edge swaps them, so
         // both parameters acquire both roots at the fixed point.

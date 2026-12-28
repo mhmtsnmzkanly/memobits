@@ -148,3 +148,61 @@ explicitly rebuilt before collecting the matched runs.
 **R2 local gate.** Workspace 2909 passed, light 1611 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R3 · Fresh compilation
+
+[Paired driver](../../benchmarks/optimizer/paired.py), Linux CPU 2,
+release, three excluded warmups per side, alternating order in two
+independent series. Run from the repository root with absolute CLI paths.
+The old compiler is `15e3d599`, the comparison is `f5761c92`. A clean
+rebuild of the old source was byte-identical. The driver compares
+artifacts and streams, checks decisions outside timing and runs synthetic
+Core outputs. These measurements include GNU time and fresh process startup
+with warm system caches. They do not measure guest execution.
+
+```sh
+python3 benchmarks/optimizer/paired.py "$OLD" "$NEW" --cpu 2 --mode auto --samples 31 --control "$REBUILT_OLD"
+python3 benchmarks/optimizer/paired.py "$OLD" "$NEW" --cpu 2 --samples 10 --project bigint --project no-rule --project rewrite --run-core
+```
+
+Bigint also regressed in check (+7.1/+5.8%), plain Core (+4.9/+6.4%)
+and Component (+6.2/+5.6%). In separate instrumented builds the ten
+post-warmup Bigint trials had identical loan call and allocation counts
+(74, 424309). Inclusive loan median grew from 33.86 to 37.51 ms, main
+from 54.28 to 58.10 ms. The new baseline comparison ran zero times.
+Each probe emitted the same bytes as its uninstrumented counterpart
+on Bigint, Guide and Mini Games. Times overlap. Wrapped memcpy/memmove
+counts exclude inlined copies.
+
+Disassembly showed calls into tree iterators on empty provenance in
+the new build. Restoring just the old ownership entry file in a disposable
+build brought Bigint within 0.6% of the reference in both orders. Compiling
+only that crate as a single codegen unit also removed the excess (15 samples
+per order). Neither experiment changes the shipping build settings or
+disables incremental checks.
+
+The isolated empty-union guard recovered most of the loss. Bigint was
+still 0.9/1.5% above the historical reference. Reversible loan replay
+also removes an entire vector clone per instruction. Tests compare incoming
+and outgoing states with cloned snapshots, check loan metadata and self-edge
+delivery, and count cloned slots. Assignment and field exchange remain
+covered by the CLI loan and record update suites.
+
+Final wall median changes against `15e3d599` (31 samples per order,
+old-first/new-first warmups, both orders alternate). CPU medians also fell
+in all fourteen comparisons. Median peak RSS changes ranged from −0.83%
+to zero. These are host compiler results.
+
+| Project | Original regression | With replay |
+|---|---:|---:|
+| stock-ledger | +2.28% / +3.55% | -8.26% / -6.61% |
+| event-replay | +2.76% / +0.85% | -9.62% / -9.98% |
+| nbody | +7.51% / +5.97% | -21.00% / -20.65% |
+| bigint | +5.61% / +5.24% | -15.22% / -14.21% |
+| mini-games | +2.90% / +5.02% | -13.68% / -13.61% |
+| xor-mlp | +3.63% / -0.12% | -9.02% / -8.57% |
+| guide | +1.22% / +2.04% | -3.72% / -4.09% |
+
+**R3 local gate.** Workspace 2910 passed, light 1611 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

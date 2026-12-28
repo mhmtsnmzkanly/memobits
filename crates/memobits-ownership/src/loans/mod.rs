@@ -13,9 +13,7 @@ use diagnostics::{diagnostic, Explain, Pending};
 use liveness::{block_liveness, is_reference, liveness, reachable};
 use memobits_diagnostics::{Diagnostic, Span};
 use memobits_ir::{Function, InstructionKind, Program};
-use provenance::{
-    active_loans, constants, intermediate_addresses, provenance, transfer_provenance,
-};
+use provenance::{active_loans, constants, intermediate_addresses, plan_update, provenance};
 use std::collections::HashMap;
 
 /// Check reference lifetimes and aliasing over valid IR.
@@ -123,18 +121,10 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
             active_loans(&state, &boundaries[0], &infos)
         };
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
-            #[cfg(test)]
-            metrics::record(|m| m.cloned_state_entries += state.len());
-            let mut after_state = state.clone();
-            transfer_provenance(
-                program,
-                function,
-                instruction,
-                &mut after_state,
-                None,
-                &consts,
-            );
-            let after = active_loans(&after_state, &boundaries[instruction_index + 1], &infos);
+            let mut update = plan_update(program, function, instruction, &state, None, &consts);
+            update.exchange(&mut state);
+            let after = active_loans(&state, &boundaries[instruction_index + 1], &infos);
+            update.exchange(&mut state);
             let first = diagnostics.len();
             check_instruction(
                 &context,
@@ -146,7 +136,7 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
             );
             explain.attach(&mut diagnostics[first..], block_index, instruction_index);
             // Conflict diagnostics need the incoming state until this point.
-            state = after_state;
+            update.exchange(&mut state);
             // The next instruction has the same state and liveness boundary.
             before = after;
         }
@@ -269,7 +259,8 @@ mod tests {
         let counts = super::metrics::take();
         assert_eq!(counts.live_slots, 2);
         assert_eq!(counts.convergence_rounds, 1);
-        assert!(counts.cloned_state_entries > 0);
+        // One block input clone per fixed-point round and one for replay.
+        assert_eq!(counts.cloned_state_entries, 6);
         // One initial boundary, two post-instruction boundaries and the terminator.
         assert_eq!(counts.active_scan_slots, 12);
     }

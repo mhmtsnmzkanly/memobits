@@ -84,8 +84,13 @@ Run tests with `cargo test --offline -p memobits-ownership`.
 by CLI and backend gates. It validates the input once, then gives both
 workers the same immutable checked program. The standalone entry points
 still validate independently. Only fixed-point propagation collects loan
-metadata. Diagnostic replay computes the next state once, checks conflicts
-against the converged table, and reuses that state for the next instruction.
+metadata. Diagnostic replay computes one reversible change per instruction.
+A change replaces one slot, swaps two slots or leaves the state unchanged.
+Replay observes the outgoing loans, restores the incoming state for conflict
+checks against the converged table, then commits the change. The full state
+is cloned at block entry. Joining an empty set of roots, loans and direct
+loans leaves a slot unchanged. First delivery to a successor still schedules
+that block, even when all slots are empty.
 
 Reference availability covers locals, temporary handles,
 and block arguments; joins require availability on every incoming path. Edge
