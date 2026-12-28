@@ -147,3 +147,5 @@ is reported separately as a single observation. Browser and native
 harnesses read the same bytes. The page passes compiled modules to a
 Worker. All calls check the result and stable memory size. Page counts
 do not measure peak live heap, allocator traffic or host engine memory.
+
+The [R8 verification](../../docs/compiler/remediation.md#r8--guest-policy-and-capacity-decisions) isolates dispatch and repeats the browser controls on a later compiler.

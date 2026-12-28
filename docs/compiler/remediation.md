@@ -379,3 +379,54 @@ python3 docs/compiler/refactor/semantic-latency.py "$MB" --sizes 10 100 300 --op
 **R7 local gate.** Workspace 2934 passed, light 1629 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R8 · Guest policy and capacity decisions
+
+On `f689f1d5`, all 101 release and guest commands passed. Diagnostic
+policy switches and heap exports were built in separate disposable
+sources. The endpoints of the policy experiment matched ordinary
+binaries. The [release workloads](../../benchmarks/optimizer/release.md)
+use distinct setup and execution measurements. Below are median warm
+nanoseconds per call, before / after, with three warmups, 21 native
+samples and 11 Chromium samples. Hot compares profile use with the
+ordinary optimized build.
+
+| Workload | Wasmi | Wasmtime | Chromium page | Chromium Worker |
+|---|---:|---:|---:|---:|
+| Dense switch | 30398 / 34134 | 14948 / 14828 | 4346 / 4761 | 4346 / 4761 |
+| Async | 7091893 / 7040485 | 2853483 / 2896403 | 918750 / 968750 | 943750 / 1012500 |
+| Hot | 24266 / 20769 | 1162 / 1162 | 1685 / 1563 | 1514 / 1514 |
+
+Dispatch alone reproduced the dense page change (4346 / 4834) and
+async page change (918750 / 975000). Reversing order reversed the
+difference. Identical page controls were flat. Fallthrough, descriptor
+and IR controls did not reproduce those two losses. Do not promote
+the opt-in policy to the default. Profile training also costs a separate
+process. The Wasmi gain did not transfer to the Worker.
+
+For a growable 8192-element u32 cycle, the [queue comparison](../../benchmarks/queue-compare.mjs)
+gave these Chromium medians (11 samples). A separate scanner counted
+Wasm memory.copy bytes. It excludes scalar writes, fills and manual
+loops. Retained blocks include headers. Live counts are post-call,
+not peak. All 16 instrumented cases ended with zero live blocks.
+
+| Implementation | ms | Bulk bytes | Retained blocks | Retained bytes | Pages |
+|---|---:|---:|---:|---:|---:|
+| Core | 8.6 | 1208509528 | 11 | 99440 | 18 |
+| Ring | 0.7 | 1114192 | 14 | 131176 | 19 |
+| Two stacks | 1.1 | 1525912 | 12 | 148600 | 19 |
+| Segments | 1.2 | 6808756 | 261 | 72976 | 18 |
+
+In the 20000-element fixture, Core and stacks fit five heap pages.
+The ring needed seven. Segments fit five with explicit sizing but failed
+automatic sizing, as did the ring. Keep current representations and
+explicit capacity guidance. No new fallback or allocator guarantee.
+The release suite also checked numeric and generated differential cases,
+async cancellation and polling, portable collections and UTF boundaries.
+All seven [Unicode inputs](../../crates/memobits-core/unicode/README.md)
+matched pinned digests. Full conformance covered 400680 normalization
+assertions and 1391 cluster spans, separately from offline package tests.
+
+**R8 local gate.** Workspace 2934 passed, light 1629 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.
