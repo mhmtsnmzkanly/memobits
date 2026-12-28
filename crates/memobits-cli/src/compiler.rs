@@ -642,6 +642,7 @@ fn build_test_exports(
 pub(super) fn compile_tests(
     compilation: &PackageCompilation,
     bundle_external: bool,
+    strip: bool,
 ) -> CliResult<(Vec<u8>, usize)> {
     let project = &compilation.project;
     super::artifacts::validate_fixed_dependencies(
@@ -657,8 +658,13 @@ pub(super) fn compile_tests(
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project, &program, &exports)?;
-    let mut bytes =
-        compile_with_locations(&program, &exports, &options, &resolution, true, false, &[])?;
+    let mut bytes = compile_core(
+        &program,
+        memobits_compiler::Output::Library(&exports),
+        &options,
+        &resolution,
+        strip,
+    )?;
     for dep in compilation
         .binary_artifacts
         .iter()
@@ -675,7 +681,6 @@ pub(super) fn compile_tests(
     Ok((bytes, exports.len()))
 }
 
-/// Resolve a trap-site span to a position with its source line.
 /// `src/math/vector.mb` for module `math::vector` read from `<root>/src/...`:
 /// the source directory's own name plus the module path, without the builder's
 /// directories above it.
@@ -701,10 +706,17 @@ fn relative_source_path(path: &std::path::Path, module_name: &str) -> String {
     }
 }
 
-fn locate(
-    span: Span,
-    resolution: &memobits_resolve::Resolution,
-) -> memobits_runtime::SourceLocation {
+/// Scan each referenced source in byte order, even for out-of-order cached
+/// spans. Keep the original location IDs and allocate by site count, so a
+/// large source with few sites needs no per-line index.
+fn trap_table(
+    spans: &[Span],
+    modules: &BTreeMap<String, memobits_resolve::SourceModule>,
+) -> memobits_runtime::TrapTable {
+    let mut sites = std::collections::HashMap::new();
+    for (slot, span) in spans.iter().enumerate() {
+        sites.entry(span.source).or_insert_with(Vec::new).push(slot);
+    }
     let blank = memobits_runtime::SourceLocation {
         file: String::new(),
         line: 0,
@@ -712,64 +724,63 @@ fn locate(
         width: 1,
         text: String::new(),
     };
-    let Some((module_name, module)) = resolution
-        .modules
-        .iter()
-        .find(|(_, module)| module.id == span.source)
-    else {
-        return blank;
-    };
-    let text = &module.text;
-    if span.start > span.end
-        || span.end > text.len()
-        || !text.is_char_boundary(span.start)
-        || !text.is_char_boundary(span.end)
-    {
-        return blank;
+    let mut locations = vec![blank; spans.len()];
+    for (name, module) in modules {
+        let Some(mut slots) = sites.remove(&module.id) else {
+            continue;
+        };
+        slots.sort_unstable_by_key(|&slot| spans[slot].start);
+        let file = relative_source_path(&module.path, name);
+        let text = &module.text;
+        let (mut line, mut cursor) = (1, 0);
+        for slot in slots {
+            let span = spans[slot];
+            if text.get(span.start..span.end).is_none() {
+                continue;
+            }
+            line += text[cursor..span.start]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count();
+            cursor = span.start;
+            let line_start = text[..cursor].rfind('\n').map_or(0, |n| n + 1);
+            let line_end = text[cursor..].find('\n').map_or(text.len(), |n| cursor + n);
+            locations[slot] = memobits_runtime::SourceLocation {
+                file: file.clone(),
+                line: line as u32,
+                column: (text[line_start..cursor].chars().count() + 1) as u32,
+                width: text[cursor..span.end.min(line_end)].chars().count().max(1) as u32,
+                text: text[line_start..line_end].trim_end_matches('\r').to_owned(),
+            };
+        }
     }
-    let line_start = text[..span.start].rfind('\n').map_or(0, |n| n + 1);
-    let line_end = text[span.start..]
-        .find('\n')
-        .map_or(text.len(), |n| span.start + n);
-    memobits_runtime::SourceLocation {
-        // The source-root-relative path: an artifact must not carry the
-        // builder's directory names.
-        file: relative_source_path(&module.path, module_name),
-        line: (text[..span.start].bytes().filter(|&b| b == b'\n').count() + 1) as u32,
-        column: (text[line_start..span.start].chars().count() + 1) as u32,
-        width: text[span.start..span.end.min(line_end)]
-            .chars()
-            .count()
-            .max(1) as u32,
-        text: text[line_start..line_end].trim_end_matches('\r').to_owned(),
-    }
+    memobits_runtime::TrapTable { locations }
 }
 
-/// Compile and attach the trap location table as the `memobits.traps` custom
-/// section, so source runs and built artifacts report trap locations alike.
-pub(super) fn compile_with_locations(
+pub(super) fn compile_core(
     program: &Program,
-    exports: &BTreeMap<String, FunctionId>,
+    output: memobits_compiler::Output<'_>,
     options: &memobits_wasm::CompileOptions,
     resolution: &memobits_resolve::Resolution,
-    library: bool,
-    component: bool,
-    passes: &[memobits_compiler::passes::Pass],
+    strip: bool,
 ) -> CliResult<Vec<u8>> {
-    let output = if library {
-        memobits_compiler::Output::Library(exports)
-    } else {
-        memobits_compiler::Output::Application(exports["main"])
-    };
     emit_with_locations(
         program,
         output,
         options,
         resolution,
-        component,
-        EmissionPolicy::Manual(passes),
+        EmissionTarget {
+            component: false,
+            strip,
+        },
+        EmissionPolicy::Manual(&[]),
         None,
     )
+}
+
+pub(super) struct EmissionTarget {
+    pub component: bool,
+    pub strip: bool,
 }
 
 pub(super) enum EmissionPolicy<'a> {
@@ -786,10 +797,11 @@ pub(super) fn emit_with_locations(
     output: memobits_compiler::Output<'_>,
     options: &memobits_wasm::CompileOptions,
     resolution: &memobits_resolve::Resolution,
-    component: bool,
+    target: EmissionTarget,
     policy: EmissionPolicy<'_>,
     cache: Option<&mut memobits_wasm::BodyCache>,
 ) -> CliResult<Vec<u8>> {
+    let EmissionTarget { component, strip } = target;
     let compiled = match policy {
         EmissionPolicy::Manual(passes) => memobits_compiler::passes::emit_cached(
             program, output, options, component, passes, cache,
@@ -821,15 +833,75 @@ pub(super) fn emit_with_locations(
         }),
     }
     .map_err(|diagnostics| source_error(diagnostics, resolution))?;
-    if compiled.trap_sites.is_empty() {
+    if strip || compiled.trap_sites.is_empty() {
         return Ok(compiled.bytes);
     }
-    let table = memobits_runtime::TrapTable {
-        locations: compiled
-            .trap_sites
-            .iter()
-            .map(|span| locate(*span, resolution))
-            .collect(),
-    };
+    let table = trap_table(&compiled.trap_sites, &resolution.modules);
     Ok(memobits_runtime::with_trap_table(&compiled.bytes, &table))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memobits_diagnostics::SourceId;
+    use memobits_runtime::SourceLocation;
+
+    #[test]
+    fn trap_ids_survive_unordered_sparse_and_invalid_source_spans() {
+        let module = |id, path: &str, text: &str| memobits_resolve::SourceModule {
+            qualified_overrides: BTreeMap::new(),
+            id: SourceId(id),
+            path: path.into(),
+            text: text.into(),
+            syntax: memobits_syntax::Module { items: vec![] },
+        };
+        let modules = BTreeMap::from([
+            (
+                "app".into(),
+                module(90, "/build/src/app.mb", "α🌍!\r\n\nβγ\n"),
+            ),
+            (
+                "math::vector".into(),
+                module(4, "/build/lib/math/vector.mb", "abc\ndef"),
+            ),
+            ("shadow".into(), module(90, "shadow.mb", "ignored")),
+        ]);
+        let site = |id, start, end| Span {
+            source: SourceId(id),
+            start,
+            end,
+        };
+        let spans = [
+            site(90, 10, 14),
+            site(4, 1, 6),
+            site(90, 2, 6),
+            site(90, 9, 9),
+            site(90, 15, 15),
+            site(90, 10, 14),
+            site(90, 1, 6),
+            site(90, 0, 3),
+            site(90, 7, 2),
+            site(90, 0, 16),
+            site(99, 0, 0),
+        ];
+        let locations = trap_table(&spans, &modules).locations;
+        let location = |file: &str, line, column, width, text: &str| SourceLocation {
+            file: file.into(),
+            line,
+            column,
+            width,
+            text: text.into(),
+        };
+        let app = "src/app.mb";
+        assert_eq!(locations.len(), spans.len());
+        assert_eq!(locations[0], location(app, 3, 1, 2, "βγ"));
+        assert_eq!(locations[1], location("lib/math/vector.mb", 1, 2, 2, "abc"));
+        assert_eq!(locations[2], location(app, 1, 2, 1, "α🌍!"));
+        assert_eq!(locations[3], location(app, 2, 1, 1, ""));
+        assert_eq!(locations[4], location(app, 4, 1, 1, ""));
+        assert_eq!(locations[5], locations[0]);
+        for invalid in &locations[6..] {
+            assert_eq!(*invalid, location("", 0, 0, 1, ""));
+        }
+    }
 }

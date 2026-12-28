@@ -556,6 +556,10 @@ fn artifacts_carry_relative_trap_paths_and_strip_drops_them() {
     assert!(strip.status.success());
     let stripped = fs::read(f.0.join("stripped.wasm")).unwrap();
     assert!(stripped.len() < located.len());
+    assert_eq!(
+        stripped,
+        memobits_runtime::without_custom_section(&located, memobits_runtime::TRAP_SECTION)
+    );
     assert!(!String::from_utf8_lossy(&stripped).contains("memobits.traps"));
     let run = f.run(&["run", "stripped.wasm"]);
     assert!(String::from_utf8_lossy(&run.stderr).contains("trapped"));

@@ -2,7 +2,7 @@ use super::artifacts::{
     include_external_dependency_closures, validate_fixed_dependencies,
     write_build_artifact_set_atomically,
 };
-use super::compiler::{backend_options, build_exports, compile_with_locations, package_interface};
+use super::compiler::{backend_options, build_exports, compile_core, package_interface};
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
 use memobits_project::{
@@ -205,17 +205,18 @@ impl<'a> ExternalSourceBuilds<'a> {
             .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
         let exports = build_exports(project, &resolution, &program, true)?;
         let options = backend_options(project, &program, &exports)?;
-        let mut bytes =
-            compile_with_locations(&program, &exports, &options, &resolution, true, false, &[])?;
-        if project
+        let strip = project
             .manifest
             .host
             .as_ref()
-            .is_some_and(|target| target.strip)
-        {
-            bytes =
-                memobits_runtime::without_custom_section(&bytes, memobits_runtime::TRAP_SECTION);
-        }
+            .is_some_and(|target| target.strip);
+        let mut bytes = compile_core(
+            &program,
+            memobits_compiler::Output::Library(&exports),
+            &options,
+            &resolution,
+            strip,
+        )?;
         for dependency in compilation
             .binary_artifacts
             .iter()
@@ -255,12 +256,7 @@ impl<'a> ExternalSourceBuilds<'a> {
             .0
             .join(format!("source-package-{:04}.wasm", self.next_artifact));
         self.next_artifact += 1;
-        let external = compilation
-            .binary_artifacts
-            .into_iter()
-            .filter(|dependency| dependency.external)
-            .collect::<Vec<_>>();
-        write_build_artifact_set_atomically(&artifact_path, &bytes, &external)?;
+        write_build_artifact_set_atomically(&artifact_path, &bytes, &compilation.binary_artifacts)?;
         Ok(ExternalSourceArtifact {
             artifact_path,
             bytes,

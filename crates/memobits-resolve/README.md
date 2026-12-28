@@ -42,6 +42,11 @@ With the optional `syntax-cache` feature,
 processes. The caller must supply a trusted local snapshot and verify its
 compiler identity and checksum before loading it.
 
+`ModuleCache::trusted_snapshot_len()` gives the exact byte count before
+serialization. Use `append_trusted_snapshot(&mut bytes)` to extend an existing
+generation buffer with the same bytes as `trusted_snapshot()`. The caller owns
+the prefix, compiler identity, checksum and total generation budget.
+
 Each resolve reads current files and looks up the SHA-256 of their full
 text. Identical inputs share one encoded tree. Each use decodes a private
 copy. The original source ID stays with the encoded bytes even when a tree

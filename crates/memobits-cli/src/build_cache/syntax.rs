@@ -8,7 +8,8 @@ use std::{
 };
 
 pub(super) const HEADER: usize = MAGIC.len() + 56;
-const MAX_SYNTAX: usize = 8 * 1024 * 1024 + 4 + 64;
+const FRAMING: usize = 32 + 4 + 32; // Compiler, export length, checksum.
+const MAX_SYNTAX: usize = 8 * 1024 * 1024 + FRAMING;
 
 pub(crate) struct Inputs {
     pub(crate) exports: memobits_project::ExportCache,
@@ -22,6 +23,30 @@ pub(super) struct Generation {
     pub file: File,
     pub header: [u8; HEADER],
     pub rest: usize,
+}
+
+/// Keep trees in their original storage until the final generation is sized.
+pub(super) struct Snapshot<'a> {
+    compiler: Key,
+    exports: Vec<u8>,
+    modules: Option<&'a memobits_resolve::ModuleCache>,
+}
+
+impl Snapshot<'_> {
+    pub(super) fn len(&self) -> usize {
+        FRAMING + self.exports.len() + self.modules.map_or(0, |m| m.trusted_snapshot_len())
+    }
+
+    pub(super) fn append_to(self, output: &mut Vec<u8>) {
+        let start = output.len();
+        output.extend(self.compiler);
+        output.extend((self.exports.len() as u32).to_le_bytes());
+        output.extend(self.exports);
+        if let Some(modules) = self.modules {
+            modules.append_trusted_snapshot(output);
+        }
+        output.extend(Sha256::digest(&output[start..]));
+    }
 }
 
 impl Inputs {
@@ -70,7 +95,7 @@ impl Inputs {
     }
 
     fn restore(&mut self, data: &[u8]) {
-        if data.len() < 68 {
+        if data.len() < FRAMING {
             return;
         }
         let (payload, checksum) = data.split_at(data.len() - 32);
@@ -101,23 +126,66 @@ impl Inputs {
         }
     }
 
-    pub(super) fn snapshot(&self, budget: usize) -> Vec<u8> {
-        let mut data = Vec::new();
-        if budget < 68 || (self.exports.is_empty() && self.modules.is_empty()) {
-            return data;
+    pub(super) fn snapshot(&self, budget: usize) -> Option<Snapshot<'_>> {
+        if self.exports.is_empty() && self.modules.is_empty() {
+            return None;
         }
+        let payload = budget.min(MAX_SYNTAX).checked_sub(FRAMING)?;
         let exports = self.exports.trusted_snapshot();
-        if exports.len() + 68 > budget {
-            return data;
+        let room = payload.checked_sub(exports.len())?;
+        Some(Snapshot {
+            compiler: self.compiler,
+            exports,
+            modules: (self.modules.trusted_snapshot_len() <= room).then_some(&self.modules),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memobits_project::{PackageGraph, Project};
+
+    #[test]
+    fn syntax_budget_keeps_complete_sections_and_excludes_the_generation_prefix() {
+        let mut inputs = Inputs {
+            exports: Default::default(),
+            modules: Default::default(),
+            path: Default::default(),
+            compiler: [7; 32],
+            previous: None,
+        };
+        assert!(inputs.snapshot(MAX_SYNTAX).is_none());
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/topics/module-imports");
+        let project = Project::load(root, None).unwrap();
+        let graph = PackageGraph::load(project).unwrap();
+        let result = inputs.modules.resolve(
+            &graph.compilation(),
+            memobits_resolve::Target::Application,
+            &Default::default(),
+        );
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        let exports = inputs.exports.trusted_snapshot();
+        let modules = inputs.modules.trusted_snapshot();
+        assert!(!modules.is_empty());
+        let minimum = FRAMING + exports.len();
+        let full = minimum + modules.len();
+        assert!(inputs.snapshot(minimum - 1).is_none());
+        for budget in [minimum, full - 1, full] {
+            let frame = inputs.snapshot(budget).unwrap();
+            let mut expected = inputs.compiler.to_vec();
+            expected.extend((exports.len() as u32).to_le_bytes());
+            expected.extend_from_slice(&exports);
+            if budget == full {
+                expected.extend_from_slice(&modules);
+            }
+            expected.extend(Sha256::digest(&expected));
+            assert_eq!(frame.len(), expected.len());
+            let mut bytes = vec![1; HEADER];
+            frame.append_to(&mut bytes);
+            assert_eq!(&bytes[..HEADER], &[1; HEADER]);
+            assert_eq!(&bytes[HEADER..], expected);
         }
-        data.extend(self.compiler);
-        data.extend((exports.len() as u32).to_le_bytes());
-        data.extend(exports);
-        let modules = self.modules.trusted_snapshot();
-        if data.len() + modules.len() + 32 <= budget.min(MAX_SYNTAX) {
-            data.extend(modules);
-        }
-        data.extend(Sha256::digest(&data));
-        data
     }
 }

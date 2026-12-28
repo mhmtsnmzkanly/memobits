@@ -1,6 +1,6 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, take_project, take_value, FuelArgs};
 use super::artifacts::{include_external_dependency_closures, validate_fixed_dependencies};
-use super::compiler::{backend_options, build_exports, compile_with_locations};
+use super::compiler::{backend_options, build_exports, compile_core};
 use super::diagnostics::{print_warnings, project_error, runtime_error, source_error};
 use super::errors::{CliError, CliResult};
 use super::external_sources::PreparedGraph;
@@ -175,8 +175,13 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
         .result
         .as_ref();
     let options = backend_options(project, &program, &exports)?;
-    let mut bytes =
-        compile_with_locations(&program, &exports, &options, &resolution, false, false, &[])?;
+    let mut bytes = compile_core(
+        &program,
+        memobits_compiler::Output::Application(entry),
+        &options,
+        &resolution,
+        false,
+    )?;
     for dependency in compilation.binary_artifacts.iter() {
         bytes = memobits_package_abi::append_bundled_dependency(
             &bytes,

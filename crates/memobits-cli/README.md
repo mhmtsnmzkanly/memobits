@@ -204,7 +204,9 @@ checkouts or build archives. The checksum detects accidental damage only.
 A missing, oversized (over 64 MiB) or incompatible file causes a cold build.
 Corruption invalidates the affected section. Within the file limit, up to
 2 MiB can hold export indexes and 6 MiB can hold raw trees for up to
-4,096 distinct texts. Protect this directory like source code. Parsed literals
+4,096 distinct texts. The CLI sizes the syntax section before appending
+the encoded trees directly to the generation. If only the export indexes
+fit, it keeps those and omits the tree section. Protect this directory like source code. Parsed literals
 and names can be present. Up to 8 MiB can hold checked functions. With
 `--optimize`, up to another 8 MiB of payload can hold compiler-specific
 function-level optimization evidence. Use
@@ -736,8 +738,11 @@ import, `RE003` instantiation error, `RE004` missing export, `RE005` unsupported
 signature, `RE006` fuel exhaustion (raise the budget with `--fuel N` or use
 `--no-fuel-limit`), `RE007` guest trap, `RE008` stack overflow, and `RE009`
 invalid outcome entry adapter. A checked failure (integer overflow, division by zero, array index out of bounds, a false `assert`) is an RE007 that names the
-reason and shows the source line and column, for source runs and built artifacts
-alike; an artifact without the `memobits.traps` section reports the generic trap.
+reason and shows the source line and column for source runs and built artifacts
+alike. The CLI counts lines in byte order within each source and keeps the
+original trap IDs, including when reusing compiled functions. Columns and
+caret widths count Unicode scalars. `mb build --strip` skips creating the
+`memobits.traps` table. Such artifacts report the generic trap.
 
 `[host.cli].stack_size` (bytes, default 1048576, multiple of 16, 4096 to 268435456)
 sets the stack used by `mb build` and `mb run`. A function frame larger than the

@@ -115,7 +115,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
     let mut compilation = graph.compilation();
     super::artifacts::include_external_dependency_closures(&mut compilation.binary_artifacts)?;
     let project = &compilation.project;
-    let (bytes, _) = compile_tests(&compilation, true)?;
+    let (bytes, _) = compile_tests(&compilation, true, false)?;
     let target = crate::web_project::test_target(project, web, &bytes)?;
     let capabilities = grants.resolve(Some(&target), None)?;
     run_test_artifact(&bytes, filter, &run_options, &capabilities)

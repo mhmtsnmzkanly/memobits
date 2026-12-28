@@ -199,11 +199,11 @@ impl Store {
         program
     }
 
-    pub(super) fn artifact(&self) -> Option<(&[u8], usize)> {
-        let (bytes, exports, count) = self.hit.as_ref()?;
+    pub(super) fn take_artifact(&mut self) -> Option<(Vec<u8>, usize)> {
+        let (bytes, exports, count) = self.hit.take()?;
         self.syntax.report();
         eprintln!("Build cache hit. Wasm bodies reused: {count}/{count}");
-        Some((bytes, *exports))
+        Some((bytes, exports))
     }
 
     pub(super) fn commit(
@@ -218,17 +218,13 @@ impl Store {
                 eprintln!("Checked bodies reused: {}", index.reused);
             }
         }
-        eprintln!(
-            "Wasm bodies reused: {}/{}",
-            self.bodies.hits(),
-            self.bodies.len()
-        );
+        let body_count = self.bodies.len();
+        eprintln!("Wasm bodies reused: {}/{body_count}", self.bodies.hits());
         let Some(snapshot) = self.bodies.snapshot(self.syntax.compiler) else {
             return Ok(());
         };
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend(self.revision.exact);
-        bytes.extend((exports as u32).to_le_bytes());
+        // Do not retain decoded bodies while allocating the final generation.
+        drop(self.bodies);
         let Some(remaining) =
             BodyCache::MAX_BYTES.checked_sub(syntax::HEADER + 32 + snapshot.len())
         else {
@@ -239,27 +235,38 @@ impl Store {
         } else {
             &[]
         };
-        bytes.extend((artifact.len() as u32).to_le_bytes());
-        bytes.extend((self.bodies.len() as u32).to_le_bytes());
-        bytes.extend((snapshot.len() as u32).to_le_bytes());
         let plan = self
             .plans
             .map(|cache| cache.encode())
             .filter(|data| data.len() + 32 <= remaining - artifact.len());
         let plan_size = plan.as_ref().map_or(0, |p| p.len() + 32);
-        bytes.extend((plan_size as u32).to_le_bytes());
-        let syntax = self.syntax.snapshot(remaining - artifact.len() - plan_size);
-        bytes.extend((syntax.len() as u32).to_le_bytes());
-        debug_assert_eq!(bytes.len(), syntax::HEADER);
+        let syntax_budget = remaining - artifact.len() - plan_size;
+        let frame = self.syntax.snapshot(syntax_budget);
+        let syntax_size = frame.as_ref().map_or(0, syntax::Snapshot::len);
         // Reused records usually fill a similar budget on the next edit.
-        let prior =
-            (self.semantic.len() + 32).min(remaining - artifact.len() - plan_size - syntax.len());
-        bytes.reserve(syntax.len() + artifact.len() + 32 + snapshot.len() + plan_size + prior);
+        let prior = (self.semantic.len() + 32).min(syntax_budget - syntax_size);
+        let mut bytes = Vec::with_capacity(
+            syntax::HEADER + syntax_size + artifact.len() + 32 + snapshot.len() + plan_size + prior,
+        );
+        bytes.extend_from_slice(MAGIC);
+        bytes.extend(self.revision.exact);
+        bytes.extend((exports as u32).to_le_bytes());
+        bytes.extend((artifact.len() as u32).to_le_bytes());
+        bytes.extend((body_count as u32).to_le_bytes());
+        bytes.extend((snapshot.len() as u32).to_le_bytes());
+        bytes.extend((plan_size as u32).to_le_bytes());
+        bytes.extend((syntax_size as u32).to_le_bytes());
+        debug_assert_eq!(bytes.len(), syntax::HEADER);
         let checksum = Sha256::new()
             .chain_update(&bytes)
             .chain_update(artifact)
             .finalize();
-        bytes.extend(syntax);
+        if let Some(frame) = frame {
+            frame.append_to(&mut bytes);
+        }
+        drop(self.syntax.modules);
+        drop(self.syntax.exports);
+        debug_assert_eq!(bytes.len(), syntax::HEADER + syntax_size);
         bytes.extend_from_slice(artifact);
         bytes.extend(checksum);
         bytes.extend_from_slice(&snapshot);

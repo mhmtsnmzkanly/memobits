@@ -157,11 +157,14 @@ pub(super) fn write_build_artifact_set_atomically(
         &outputs,
         || {
             stage_file(&root_temp, wasm)?;
-            if !dependencies.is_empty() {
+            // Bundled dependencies are already in the artifact. Stage external
+            // files in link order directly from the loaded dependency graph.
+            let mut external = dependencies.iter().filter(|d| d.external).peekable();
+            if external.peek().is_some() {
                 fs::create_dir(&sidecar_temp)
                     .map_err(|error| CliError::file(sidecar_temp.display(), error))?;
-                let mut records = Vec::with_capacity(dependencies.len());
-                for (index, dependency) in dependencies.iter().enumerate() {
+                let mut records = Vec::new();
+                for (index, dependency) in external.enumerate() {
                     let interface =
                         memobits_package_abi::PackageInterface::from_wasm(&dependency.bytes)
                             .map_err(|error| CliError::export(error.to_string()))?;

@@ -95,14 +95,26 @@ impl ModuleCache {
 
     /// Serialize at most 6 MiB for the caller's private compiler-specific cache.
     pub fn trusted_snapshot(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(self.size);
+        let mut bytes = Vec::new();
+        self.append_trusted_snapshot(&mut bytes);
+        bytes
+    }
+
+    /// Exact byte count of the private snapshot, including entry headers.
+    pub fn trusted_snapshot_len(&self) -> usize {
+        self.size
+    }
+
+    /// Append the same bytes as `trusted_snapshot` to a cache generation.
+    /// The caller supplies compiler identification and integrity checks.
+    pub fn append_trusted_snapshot(&self, bytes: &mut Vec<u8>) {
+        bytes.reserve(self.size);
         for (digest, entry) in &self.entries {
             bytes.extend(entry.origin.0.to_le_bytes());
             bytes.extend((entry.tree.len() as u32).to_le_bytes());
             bytes.extend(digest);
             bytes.extend_from_slice(&entry.tree);
         }
-        bytes
     }
 
     /// Restore only a trusted, checksum-verified snapshot from this compiler.
@@ -215,6 +227,41 @@ impl Write for Bounded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appending_a_snapshot_preserves_the_prefix_and_exact_framing() {
+        let prefix = b"generation";
+        let mut output = prefix.to_vec();
+        let mut cache = ModuleCache::default();
+        cache.append_trusted_snapshot(&mut output);
+        assert_eq!(output.as_slice(), prefix);
+        assert_eq!(cache.trusted_snapshot_len(), 0);
+
+        let mut build = Build {
+            previous: ModuleCache::default(),
+            next: &mut cache,
+        };
+        assert!(build
+            .parse("one", SourceId(7), "", true)
+            .diagnostics
+            .is_empty());
+        assert!(build
+            .parse("two", SourceId(3), " ", true)
+            .diagnostics
+            .is_empty());
+        assert_eq!(cache.len(), 2);
+        let snapshot = cache.trusted_snapshot();
+        assert_eq!(cache.trusted_snapshot_len(), snapshot.len());
+        output.reserve_exact(snapshot.len());
+        let start = output.as_ptr();
+        cache.append_trusted_snapshot(&mut output);
+        assert_eq!(output.as_ptr(), start);
+        assert_eq!(&output[..prefix.len()], prefix);
+        assert_eq!(&output[prefix.len()..], snapshot);
+        let restored = ModuleCache::from_trusted_snapshot(&output[prefix.len()..]).unwrap();
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored.trusted_snapshot(), snapshot);
+    }
 
     #[test]
     fn guide_and_portable_modules_round_trip_with_labels_and_spans() {

@@ -388,7 +388,8 @@ pub(super) fn project_command(
     let project = &compilation.project;
     if tests {
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
-        let (bytes, count) = compile_tests(&compilation, false)?;
+        // Keep the unstripped byte count in `check --tests`.
+        let (bytes, count) = compile_tests(&compilation, false, strip && command != "check")?;
         let test_target = crate::web_project::test_target(project, web, &bytes)?;
         if command == "check" {
             let output = format!(
@@ -399,24 +400,13 @@ pub(super) fn project_command(
             return Ok(CommandOutcome::success(output));
         }
         let output_path = output.unwrap_or_else(|| default_test_output(project));
-        let bytes = if strip {
-            memobits_runtime::without_custom_section(&bytes, memobits_runtime::TRAP_SECTION)
-        } else {
-            bytes
-        };
         let bytes = super::publication::describe(
             &test_target,
             memobits_package_abi::artifact::Kind::Tests,
             &bytes,
             &compilation.binary_artifacts,
         )?;
-        let external: Vec<_> = compilation
-            .binary_artifacts
-            .iter()
-            .filter(|d| d.external)
-            .cloned()
-            .collect();
-        write_build_artifact_set_atomically(&output_path, &bytes, &external)?;
+        write_build_artifact_set_atomically(&output_path, &bytes, &compilation.binary_artifacts)?;
         let output = format!(
             "Built {}: {}, {} bytes\n",
             output_path.display(),
@@ -464,17 +454,12 @@ pub(super) fn project_command(
                 .clone()
                 .unwrap_or_else(|| default_build_output(project, library, component_output));
             let publish = |bytes: &[u8], export_count: usize| -> CliResult<CommandOutcome> {
-                let external_dependencies = if component_output {
-                    Vec::new()
+                let linked = if component_output {
+                    &[][..]
                 } else {
-                    compilation
-                        .binary_artifacts
-                        .iter()
-                        .filter(|d| d.external)
-                        .cloned()
-                        .collect()
+                    &compilation.binary_artifacts
                 };
-                write_build_artifact_set_atomically(&output_path, bytes, &external_dependencies)?;
+                write_build_artifact_set_atomically(&output_path, bytes, linked)?;
                 let output = format!(
                     "Built {}: {} export(s), {} bytes\n",
                     output_path.display(),
@@ -533,12 +518,14 @@ pub(super) fn project_command(
                     output_flags,
                     profile.as_ref().map(|p| p.digest),
                 );
-                let store = super::build_cache::Store::open(syntax, key, optimize)?;
-                if let Some((bytes, exports)) = store.artifact() {
+                let mut store = super::build_cache::Store::open(syntax, key, optimize)?;
+                if let Some((bytes, exports)) = store.take_artifact() {
+                    drop(store);
+                    drop(result);
                     if explain {
                         eprintln!("Optimization: exact artifact hit, no rules rerun");
                     }
-                    return publish(bytes, exports);
+                    return publish(&bytes, exports);
                 }
                 Some(store)
             } else {
@@ -608,7 +595,10 @@ pub(super) fn project_command(
                 roots,
                 &options,
                 &result,
-                component_output,
+                super::compiler::EmissionTarget {
+                    component: component_output,
+                    strip,
+                },
                 if optimize {
                     super::compiler::EmissionPolicy::Optimized {
                         explain,
@@ -622,13 +612,6 @@ pub(super) fn project_command(
             )?;
             let bytes = if session {
                 super::session::attach(bytes, &program, &exports)?
-            } else {
-                bytes
-            };
-            // `--strip` drops the trap location table; traps then report
-            // without a source location.
-            let bytes = if strip {
-                memobits_runtime::without_custom_section(&bytes, memobits_runtime::TRAP_SECTION)
             } else {
                 bytes
             };
@@ -692,7 +675,7 @@ pub(super) fn project_command(
                 // `check` covers the whole project: every module (reachable
                 // from the roots or not) and every test. `build` only
                 // compiles what the root reaches and ignores tests.
-                let (bytes, _) = compile_tests(&compilation, false)?;
+                let (bytes, _) = compile_tests(&compilation, false, false)?;
                 crate::web_project::test_target(project, web, &bytes)?;
             }
             if command == "check" {
@@ -718,9 +701,13 @@ pub(super) fn project_command(
                     &compilation.binary_artifacts
                 },
             )?;
+            // Cache encoding needs checked IR, publication only the finished
+            // artifact and its dependency graph. Release earlier stages here.
+            drop(result);
             if let Some(store) = cache {
                 store.commit(&bytes, export_count, &program)?;
             }
+            drop(program);
             return publish(&bytes, export_count);
         }
         if !result.diagnostics.is_empty() {
