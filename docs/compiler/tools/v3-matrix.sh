@@ -13,7 +13,7 @@ check() {
         return 1
     fi
 }
-cases=(cargo-index stream-report v3-cases json_pressure codec_pressure projection ring-reserve)
+cases=(cargo-index stream-report v3-cases json_pressure codec_pressure projection ring-reserve record-defaults)
 mkdir -p "$scratch/crates/memobits-core"
 cp -R crates/memobits-core/{unicode,portable} "$scratch/crates/memobits-core/"
 for name in "${cases[@]}"; do
@@ -23,7 +23,7 @@ for name in "${cases[@]}"; do
         cargo-index|stream-report)
             template=$name
             cp -R "examples/apps/$name/src" "$app/" ;;
-        projection|ring-reserve)
+        projection|ring-reserve|record-defaults)
             cp -R "benchmarks/development/$name/src" "$app/"
             cp "benchmarks/development/$name/project.toml" "$app/" ;;
         v3-cases)

@@ -1,0 +1,15 @@
+pub type Batch { pub sizes: List<u32>, pub header: u32 = 2 }
+
+fn payloads() -> List<u32> { [5, 11, 2, 19, 1] }
+
+// Preserve delivery order. Stop at the first packet that cannot fit.
+pub fn pack(budget: u32, batch: Batch = Batch { sizes: payloads() }) -> u32 {
+    var remaining := budget;
+    loop i in 0..batch.sizes.len() {
+        if remaining < batch.header { break; }
+        let size := batch.sizes[i];
+        if size > remaining - batch.header { break; }
+        remaining -= batch.header + size;
+    }
+    budget - remaining
+}
