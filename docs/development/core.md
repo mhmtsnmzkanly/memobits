@@ -124,3 +124,155 @@ the state error. For readings 79, 29, 1 and 17, the exact mean 31.5 must
 round to 32. The paired tie 30.5 must round to 30. A separate one-byte
 JSON differential run agreed with Python on 193 accepted and 287 rejected
 inputs within the shared grammar. This exploratory corpus was temporary.
+
+## Local results for `3d6febaf`
+
+The implementation ran on Ubuntu 24.04.5 x86-64, Ryzen 9 9950X, with
+Rust 1.99.0, Wasmi 2.0.0 and Wasmtime 38.0.4. Cargo commands ran one at
+a time with `--locked`, `CARGO_BUILD_JOBS=3`, `CARGO_INCREMENTAL=0`,
+`CARGO_PROFILE_TEST_DEBUG=0` and `CARGO_PROFILE_DEV_DEBUG=0`.
+Browser checks used Node 20.20.2, Playwright 1.66.1 and Chromium 161.0.8219.4.
+
+### Standalone workloads
+
+All five programs returned 42 on the source, both native Core engines,
+the separate Component and the same Core bytes in both browser contexts.
+Each browser context called the same instance 101 times, checked the
+digest and rejected a call after close. No program required an import.
+The browser adapter cannot inspect private guest heap usage. The
+[CLI regressions](../../crates/memobits-cli/tests/portable_v3.rs) also
+parse the memory declaration, verify fixed limits and rerun the two
+applications under growable memory.
+
+| Case | Core bytes | Core SHA-256 |
+| --- | ---: | --- |
+| cargo-index | 121,133 | `db9f9347556ff363c252ca919af2e96f787a35b579e7becb80e9ed50d9fc19d8` |
+| stream-report | 82,614 | `a3b35954d266c8ea6b36836815724adc8d32f8e3ca08c34e2e7bdcc38a230fa5` |
+| v3-cases | 206,928 | `acfb70034a3fa944c467294046e33bbbaeef1659054e6d355a80176158d8c5f0` |
+| json_pressure | 45,035 | `4611fd5b5cb1b4cc7b77b3460f87327c834ccc2ff7b6e190b2f533ab3a09867d` |
+| codec_pressure | 95,295 | `c8f00542bc40217ce53381f2f49a8edc0497498300d7c2c9df4a18a0d211ff77` |
+
+The Unicode verifier passed 1,391 grapheme spans, 400,680 normalization
+assertions and 12,156 casing assertions. Two standalone guide test builds
+matched at 1,012,234 bytes, SHA-256
+`fe3c8c56401d3292ac0005b0731dc2f2f74a8241d8ac3e14a98848bbc621d2f8`.
+All 432 tests passed on both files.
+
+### Regression and host checks
+
+All rows exited successfully on Linux. The two profiles overlap.
+The [local checks](../compiler/verification.md#local-and-ci-checks) use
+debug builds for the test suites. Clippy ran with `--all-targets -- -D warnings`.
+
+| Check | Result |
+| --- | --- |
+| Formatting, workspace check and Clippy | Passed |
+| Default workspace, `--no-fail-fast` | 2,981 passed, one ignored by default |
+| CLI and runner, `--no-default-features --no-fail-fast` | 1,654 passed, one ignored by default |
+| Extended fixed-memory workloads | One additional pass per profile |
+| Portable and Unicode source packages | 63 and 3 tests |
+| Cargo index and Stream report | 3 and 6 tests |
+| CLI smoke in both feature profiles | 432 guide tests per profile. Source and standalone Core runs returned `Ok(42)`. Wasmtime and Component ran with default features. Light rejected Component execution. |
+| [Host matrix](../compiler/tools/host-matrix.sh) | 57 commands passed, including shared guests, isolated workers, platform sessions and media probes. |
+
+The first full run exposed a missing dependency in the formatter test's
+temporary checkout. [The test](../../crates/memobits-cli/tests/s5_fmt.rs)
+now copies both packages including the embedded Unicode data. The table
+reports a complete rerun after that fix. The extended workload is run with
+`cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1`.
+For the light profile add `--no-default-features` before `--test`.
+
+For the host run build `web_descriptor` with the default tools, then run
+the script with an unused output directory. The environment needs the
+[host test prerequisites](hosts.md). The hardware check used a virtual
+display, software graphics and simulated camera and microphone. These
+results cover local Linux execution. Physical devices, other operating
+systems and remote CI were outside this run.
+
+```sh
+cargo build --locked -p memobits-cli --bin mb -p memobits-runner --bin mb-runtime --example web_descriptor
+bash docs/compiler/tools/host-matrix.sh "$PWD" target/debug "$(mktemp -d)/host"
+```
+
+### Release tools and compatibility
+
+Build `memobits-cli` and `memobits-runner` with `--locked --release` and
+set `MEMOBITS_REVISION` to the full implementation commit. Use the
+[installation runner](../../benchmarks/development/verify/README.md)
+and [ZIP verifier](../../.github/scripts/package-tools.py) for each profile.
+The default and light Linux ZIPs passed checksum, extraction, smoke and
+installation tests, covering 28 and 21 installation groups respectively.
+Inventory used the same Core SHA-256 in both,
+`07d6901079ef3a9044345cb81d96fef90a871cbfe3180f5089dfe28e2aef3484`.
+An installed preview restored a UTF-8 note in Chromium after a reload.
+The default release CLI reproduced all five Core digests above. The
+standalone examples from the hash, math, JSON and byte guides also
+returned 42 with their documented imports and setup.
+
+Use the [equivalence script](../compiler/tools/equivalence.sh) with the
+same 66 example projects from `8fd7beb3` at the same relative paths.
+Supply the absolute CLI path through `MBBIN` and point `ROOT` at the
+temporary tree containing `examples` and the two source packages under
+`crates/memobits-core`. Use a new output directory for each pass.
+
+| Release CLI | Source packages | Result relative to baseline |
+| --- | --- | --- |
+| `483e1a86` | V2 | 66 application and 66 test modules |
+| `3d6febaf` | V2 | Identical transcripts and all 132 digests |
+| `3d6febaf` | V3 | Identical transcripts, 128 identical digests |
+
+All project checks, source executions, test runs, builds, standalone
+executions and repeated test builds succeeded. The file-only `analyze`
+and `ownership` probes each retained the same 61 nonzero exits on entry
+files lacking project context. Both sets of modules kept their total
+sizes, 1,972,688 application bytes and 3,392,113 test bytes.
+
+All four changed files were rebuilt to their recorded digests. Comparing
+sections recursively, only Core code changed. Reading Parser changed one
+byte in its application and four in its test module. The test modules for
+Collection Report and Embedded Config changed five and three bytes.
+Every difference was the immediate of `i32.const` followed by `i32.store`,
+consistent with [type-indexed error identities](../../crates/memobits-wasm/src/layout.rs)
+and their [stores](../../crates/memobits-wasm/src/emit/instructions/places.rs).
+There was no change to imports, exports, memory declarations or custom
+sections. Recompute artifact digests when changing source dependencies.
+
+The [installation smoke tests](../../benchmarks/development/verify/run.py)
+and [rollback probes](../../benchmarks/development/verify/compatibility.py)
+also passed in both directions with the default tools. Each writer used
+its matching guide. The earlier writer built the 431-test source with the
+new reader and the new writer built the 432-test source with the earlier
+reader. These probes cover Core and Component execution, frozen inputs
+and internal, isolated, bundled and external dependency modes. They do
+not require the old compiler to understand the new built-in.
+
+### Compile cost
+
+The expanded source package has a real cost for existing clients.
+Each row below uses an unchanged V2 project. Run the two optimized
+compiler and source-package pairs from separate directories with the
+same relative paths. Time a fresh CLI process using GNU time for peak
+RSS and a monotonic wall timer around the process. Use two warmups
+per side and five measured ABBA rounds, ten builds per side, with a
+private cache per project and side for the cached series.
+
+```sh
+/usr/bin/time -f '%M' "$mb" build --core --project "examples/apps/$app/project.toml" --output app.wasm
+/usr/bin/time -f '%M' "$mb" build --core --project "examples/apps/$app/project.toml" --output app.wasm --cache-dir "cache-$app"
+```
+
+| Project | Core bytes, both | Uncached median ms V2 → V3 | Peak RSS KiB V2 → V3 | Exact cache hit median ms V2 → V3 |
+| --- | ---: | ---: | ---: | ---: |
+| Embedded Config | 8,692 | 87.29 → 151.05 | 19,840 → 20,536 | 44.03 → 101.89 |
+| Reading Parser | 7,140 | 50.93 → 112.39 | 15,360 → 17,724 | 46.13 → 106.42 |
+| Collection Report | 9,871 | 91.59 → 159.91 | 20,996 → 21,444 | 55.68 → 123.88 |
+
+The RSS column gives the largest uncached reading. Repeating with only
+the new compiler and switching the source package increased uncached
+medians by 61.20, 62.28 and 59.48 ms respectively. The expanded sources
+explain most of the change in this sample. A full body-cache hit still
+includes package resolution. The cache is opt-in and some timings were
+noisy, especially Collection Report. This is compilation overhead, separate
+from [guest hash performance](hash-table.md#verification-and-measurements).
+Future source-loading work should measure dependency and test-body costs
+individually and preserve diagnostics for invalid unused declarations.
