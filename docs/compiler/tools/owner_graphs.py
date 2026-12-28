@@ -2,6 +2,7 @@
 from pathlib import Path
 from statistics import median
 import argparse
+import csv
 import subprocess
 import tempfile
 import time
@@ -43,9 +44,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--samples", type=Path, help="write individual measured trials to a new CSV")
     args = parser.parse_args()
     binaries = [args.before.resolve(strict=True), args.after.resolve(strict=True)]
-    print("shape depth compiler median_ms peak_rss_kib core_bytes")
+    print("shape depth compiler median_ms min_ms max_ms peak_rss_kib core_bytes")
+    rows = []
     with tempfile.TemporaryDirectory() as temp:
         project = Path(temp)
         (project / "src").mkdir()
@@ -56,13 +59,23 @@ def main():
             for depth in depths:
                 (project / "src/main.mb").write_text(source(depth, kind))
                 samples = [[], []]
-                for index in [0, 1, 1, 0] * 3:
-                    samples[index].append(sample(binaries[index], kind, project))
+                for index in [0, 1] * 3:
+                    sample(binaries[index], kind, project)
+                for index in [0, 1, 1, 0] * 5:
+                    trial = sample(binaries[index], kind, project)
+                    samples[index].append(trial)
+                    rows.append((kind, depth, ("before", "after")[index], len(samples[index]), *trial))
                 for label, runs in zip(["before", "after"], samples):
                     elapsed, memory, size = zip(*runs)
                     if len(set(size)) != 1:
                         raise ValueError(f"unstable size for {kind} at depth {depth}")
-                    print(kind, depth, label, f"{median(elapsed):.2f}", max(memory), size[0])
+                    print(kind, depth, label, f"{median(elapsed):.2f}", f"{min(elapsed):.2f}",
+                          f"{max(elapsed):.2f}", max(memory), size[0], flush=True)
+    if args.samples:
+        with args.samples.open("x", newline="", encoding="utf-8") as out:
+            writer = csv.writer(out, lineterminator="\n")
+            writer.writerow(["shape", "depth", "compiler", "trial", "ms", "peak_rss_kib", "core_bytes"])
+            writer.writerows(rows)
 
 
 if __name__ == "__main__":
