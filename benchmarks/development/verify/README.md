@@ -72,7 +72,7 @@ it on each enabled Core engine. It also archives and verifies the guide
 Component with JSON and WIT. Archives are temporary. For an actual upgrade
 keep the prior installation, sources and complete artifact sets separately,
 following the [upgrade procedure](../../../docs/compatibility.md#upgrade-procedure).
-The rehearsal uses the selected binaries throughout. Cross-release execution
+By default the rehearsal uses the selected binaries throughout. Cross-release execution
 requires a separately identified prior toolchain.
 
 Run the repository tests as separate gates for package and entry metadata,
@@ -82,3 +82,11 @@ provider negotiation, bundles, standalone limits and Component host WIT.
 cargo test --locked -p memobits-package-abi -p memobits-entry-abi -p memobits-host -p memobits-runtime -p memobits-runner --lib --test standalone --no-fail-fast
 cargo test --locked -p memobits-cli --test wit_hosts
 ```
+
+For comparison with a second trusted installation of the same feature
+profile, add `--previous-bin /absolute/previous/bin` to a `--compat`
+command. The runner records both pairs of executable hashes. In fresh
+directories it tests prior writer → current runtime and current writer →
+prior runtime, including the frozen fixtures and all four package modes.
+The second installation must support the same CLI commands and source
+examples. The test does not establish long-term binary compatibility.

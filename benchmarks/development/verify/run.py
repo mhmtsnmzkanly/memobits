@@ -124,7 +124,11 @@ def main():
     parser.add_argument("--mode", choices=["default", "light"], required=True)
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--compat", action="store_true")
+    parser.add_argument("--previous-bin", type=Path,
+                        help="repeat with the previous writer and current reader, then reverse")
     options = parser.parse_args()
+    if options.previous_bin and not options.compat:
+        parser.error("--previous-bin requires --compat")
     options.bin = options.bin.resolve()
     report = dict(schema=1, mode=options.mode, system=platform.system(), machine=platform.machine(),
                   engines=["wasmi"] + (["wasmtime"] if options.mode == "default" else []),
@@ -145,6 +149,24 @@ def main():
             inventory(work, mb, runtime, options, report)
             if options.compat:
                 rehearse(work, mb, runtime, report)
+                if options.previous_bin:
+                    previous = work / "previous"
+                    previous.mkdir()
+                    for name in ["mb", "mb-runtime"]:
+                        path = Path(shutil.copy2(options.previous_bin / (name + EXE), previous))
+                        report["tools"]["previous-" + name] = digest(path)
+                    for label, writer, reader in [
+                        ("upgrade", previous / ("mb" + EXE), runtime),
+                        ("rollback", mb, previous / ("mb-runtime" + EXE))
+                    ]:
+                        folder = work / label
+                        folder.mkdir()
+                        row = {**report, "checks": []}
+                        smoke(folder, writer, reader, row)
+                        rehearse(folder, writer, reader, row)
+                        report[label] = row["checks"]
+                else:
+                    report["skipped"]["cross-build"] = "supply --previous-bin with a matching profile"
             else:
                 report["skipped"]["compatibility"] = "pass --compat for package rollback"
         report["status"] = "passed"
