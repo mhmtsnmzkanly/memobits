@@ -76,8 +76,21 @@ def inventory(work, mb, runtime, options, report):
     with serve(site, requested) as base:
         cfg = json.loads((APP / "policy.json").read_text())
         cfg.update(origins=[base.rstrip("/")], endpoints={"1": base + "stock.txt"}, idleMs=3000)
-        for case, result in [("stock", 42), ("stock-denied", -1)]:
-            if result == -1:
+        stock = site / "stock.txt"
+        good = stock.read_bytes()
+        report["inputs"] = {}
+        for case, result, payload in [
+            ("stock", 42, good), ("stock-zero", 131069, bytes(4)), ("stock-short", -2, good[:3]),
+            ("stock-unknown", -3, b"\xff\xff\x00\x00"),
+            ("stock-absent", -1, None), ("stock-denied", -1, good)
+        ]:
+            if payload is None:
+                stock.unlink()
+            else:
+                stock.write_bytes(payload)
+            report["inputs"][case] = digest(stock) if payload is not None else None
+            allowed = case != "stock-denied"
+            if not allowed:
                 cfg["grants"].remove("network")
             cfg["stopOnResult"] = result
             for engine in report["engines"]:
@@ -88,19 +101,19 @@ def inventory(work, mb, runtime, options, report):
                 policy.write_text(json.dumps(cfg))
                 run(runtime, "platform", wasm, "--policy", policy, "--engine", engine, cwd=work,
                     expected=f"Result: i32({result})")
-                require(requested.is_set() == (result == 42), f"unexpected HTTP effect: {case}")
+                require(requested.is_set() == allowed, f"unexpected HTTP effect: {case}")
                 conn = sqlite3.connect(db)
                 try:
                     row = conn.execute("SELECT value FROM mb_values WHERE key=7").fetchone()
-                    require(row == ((bytes([12, 0, 30, 0]),) if result == 42 else None),
+                    require(row == ((payload,) if result > 0 else None),
                             f"unexpected storage effect: {case}")
                 finally:
                     conn.close()
                 report["checks"].append(f"{engine}/{case}/{result}")
             if options.browser:
                 requested.clear()
-                run("node", NATIVE / "verify.cjs", case, base, report["inventory_wasm"], cwd=work)
-                require(requested.is_set() == (result == 42), f"unexpected browser HTTP effect: {case}")
+                run("node", NATIVE / "verify.cjs", case, base, report["inventory_wasm"], str(result), cwd=work)
+                require(requested.is_set() == allowed, f"unexpected browser HTTP effect: {case}")
                 report["checks"].append(f"page+worker/{case}/{result}")
             require(digest(wasm) == report["inventory_wasm"], "inventory Wasm changed")
 

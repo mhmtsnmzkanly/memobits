@@ -169,3 +169,8 @@ close. The counters do not measure browser heap, pending GPU work or physical
 devices. Empty input uses the packed-word guest on all four hosts. An empty
 CSV returns zero, also the startup result, so [controlled replay](csv-check.cjs)
 checks it without a native stop condition.
+
+For an offline stock chart sharing the portable decoder, see
+[Stock by aisle](../../../docs/development/application.md) and its
+[public policy](stock-ui/policy.json). The separate
+[host matrix](../../../docs/development/hosts.md) lists provider boundaries.

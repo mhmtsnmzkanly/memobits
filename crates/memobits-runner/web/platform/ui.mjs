@@ -242,7 +242,9 @@ export function install(ctx) {
                 if (d < 1 || d > 12) invalid();
                 el.style.display = "grid";
                 el.style.gridTemplateColumns = `repeat(${d}, minmax(0, 1fr))`;
-            } else invalid();
+            } else if (c === 9 && n.kind === "text") el.setAttribute("role", "status");
+            else if (c === 10 && n.kind === "button") n.lockOnClick = !!d;
+            else invalid();
             return 0;
         }
         if (op === 23) {
@@ -273,6 +275,10 @@ export function install(ctx) {
             specs.forEach(([name, k], i) => {
                 if (!(c & (1 << i))) return;
                 const handler = (ev) => {
+                    if (name === "click" && uiNode(id).lockOnClick) {
+                        if (el.disabled) return;
+                        el.disabled = true;
+                    }
                     if (name === "submit" || name === "drop") ev.preventDefault();
                     const p = ev.touches?.[0] || ev;
                     if (name === "drop" && !ev.dataTransfer?.types.includes("application/x-memobits-ui"))

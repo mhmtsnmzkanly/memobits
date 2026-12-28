@@ -1,0 +1,98 @@
+use stock;
+use wire;
+use web;
+use ui;
+use graphics;
+
+fn finish(message: borrow string) {
+    ui::update(4, message);
+    ui::attribute(5, 0, 0, "");
+}
+
+fn display(pair: borrow stock::Snapshot) {
+    let first := pair.first;
+    let second := pair.second;
+    let total := pair.total();
+    let summary := "Aisle A: {first} · Aisle B: {second} · Total: {total}";
+    ui::update(3, summary.borrow());
+    graphics::clear(6);
+    if total > 0 {
+        let width := first * 200 / total;
+        if width > 0 { graphics::fill(6, 0, 0, width, 24, graphics::Blue); }
+        if width < 200 { graphics::fill(6, width, 0, 200 - width, 24, graphics::Green); }
+        graphics::vertex(7, 0, -900, -800);
+        graphics::vertex(7, 1, 900, -800);
+        graphics::vertex(7, 2, width * 9 - 900, 800);
+        graphics::draw_mesh(7);
+    } else {
+        // A degenerate triangle would leave the previous frame intact.
+        graphics::close_webgl(7);
+        graphics::webgl(7, 1, 200, 48);
+    }
+}
+
+fn main() -> i32 {
+    let id := wire::id();
+    let kind := wire::kind();
+    if kind == 0 {
+        ui::box(1, 0);
+        ui::grid(1, 1);
+        ui::gap(1, 12);
+        ui::padding(1, 12);
+        ui::text(2, 1, "Stock by aisle");
+        ui::style(2, 12, 24);
+        ui::text(3, 1, "No stock displayed");
+        ui::text(4, 1, "Restoring saved stock");
+        ui::attribute(4, 9, 1, "");
+        ui::button(5, 1, "Refresh stock");
+        ui::attribute(5, 0, 1, "");
+        ui::attribute(5, 10, 1, "");
+        ui::on_click(5);
+        graphics::canvas(6, 1, 200, 24);
+        graphics::webgl(7, 1, 200, 48);
+        web::request(10).load(web::key(7), web::Format::Binary);
+        return 0;
+    }
+    if kind == 10 && id == 5 {
+        ui::update(4, "Fetching stock");
+        web::request(11).fetch(web::Method::Get, web::endpoint(1), 1500, web::Format::Binary, "");
+        return 0;
+    }
+    if kind == 41 && id == 7 {
+        graphics::close_webgl(7);
+        graphics::webgl(7, 1, 200, 48);
+        return 0;
+    }
+    if id < 10 || id > 13 { return 0; }
+    if id == 12 {
+        let saved := web::request(12).completion(web::Format::Text);
+        if saved == web::Reply::Ready {
+            web::request(13).load(web::key(7), web::Format::Binary);
+        } else if saved == web::Reply::Limited { finish("Storage limit reached"); }
+        else if saved == web::Reply::Denied { finish("Storage denied"); }
+        else { finish("Save failed"); }
+        return 0;
+    }
+    if id == 11 {
+        let reply := web::request(11).completion(web::Format::Binary);
+        if reply == web::Reply::Denied { finish("Refresh denied"); return 0; }
+        if reply != web::Reply::Ready { finish("Offline or unavailable · stock may be stale"); return 0; }
+    } else {
+        let loaded := web::request(id).stored(web::Format::Binary);
+        if loaded == web::Reply::Missing { finish("No saved stock"); return 0; }
+        if loaded == web::Reply::Denied { finish("Storage denied"); return 0; }
+        if loaded == web::Reply::Limited { finish("Storage limit reached"); return 0; }
+        if loaded != web::Reply::Ready { finish("Read failed"); return 0; }
+    }
+    if wire::len() != 4 { finish("Invalid snapshot length"); return 0; }
+    let pair := stock::decode(wire::byte(0), wire::byte(1), wire::byte(2), wire::byte(3));
+    if !pair.valid() { finish("Invalid stock count"); return 0; }
+    if id == 11 {
+        web::request(12).save_bytes(web::key(7));
+        return 0;
+    }
+    display(pair.borrow());
+    if id == 10 { finish("Saved stock · may be stale"); }
+    else { finish("Stock saved"); }
+    pair.total()
+}

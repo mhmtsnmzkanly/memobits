@@ -1,31 +1,37 @@
-use services;
+use web;
 use wire;
-use system;
+use stock;
 
-// A stock snapshot arrives as two little-endian u16 counts. Persist the
-// original bytes and read them back before reporting the sum.
 fn main() -> i32 {
     let id := wire::id();
-    let kind := wire::kind();
-    if kind == 0 {
-        system::timer(1, 10, 0);
+    if wire::kind() == 0 {
+        web::timer(1).once(10);
         return 0;
     }
-    if kind == 50 && id == 1 {
-        services::request(2, services::Get, 1, 3000, services::Binary, "");
+    if web::timer(1).tick() == web::Reply::Ready {
+        web::request(2).fetch(web::Method::Get, web::endpoint(1), 3000, web::Format::Binary, "");
         return 0;
     }
-    if kind != 2 || wire::status() != 0 { return -1; }
-    if id == 2 {
-        if !wire::is_binary() || wire::len() != 4 { return -2; }
-        services::put_event_bytes(3, 7);
+    if id == 3 && web::request(3).completion(web::Format::Text) == web::Reply::Ready {
+        web::request(4).load(web::key(7), web::Format::Binary);
+        return 0;
     }
-    if id == 3 { services::get(4, 7, services::Binary); }
-    if id == 4 {
-        if !wire::is_binary() || wire::len() != 4 { return -3; }
-        let first := wire::byte(0) + 256 * wire::byte(1);
-        let second := wire::byte(2) + 256 * wire::byte(3);
-        return first + second;
+    if id == 2 || id == 4 {
+        var result := web::request(2).completion(web::Format::Binary);
+        if id == 4 { result = web::request(4).stored(web::Format::Binary); }
+        if result == web::Reply::Missing && id == 4 { return -4; }
+        if result != web::Reply::Ready { return -1; }
+        if wire::len() != 4 { return -2; }
+        let pair := stock::decode(wire::byte(0), wire::byte(1), wire::byte(2), wire::byte(3));
+        if !pair.valid() { return -3; }
+        if id == 4 {
+            // Zero already means pending. The first value above the maximum
+            // v1 total is the terminal code for a valid empty warehouse.
+            if pair.total() == 0 { return 131069; }
+            return pair.total();
+        }
+        web::request(3).save_bytes(web::key(7));
+        return 0;
     }
-    0
+    -1
 }

@@ -49,7 +49,14 @@ fn main() -> i32 {
         match wire::event_text() {
             Ok(request) => {
                 let stock := `{"body":[],"method":"GET","path":"/stock"}`;
-                if request.len() == stock.len() && request.starts_with(stock.borrow()) {
+                let snapshot := `{"body":[],"method":"GET","path":"/stock/v1"}`;
+                if request.len() == snapshot.len() && request.starts_with(snapshot.borrow()) {
+                    // Fixed four-byte fixture for the offline inventory UI.
+                    wire::binary_begin(1222, 2, id - 1000, 200, 0, 0, 0);
+                    wire::binary_word(12, 2);
+                    wire::binary_word(30, 2);
+                    wire::binary_end();
+                } else if request.len() == stock.len() && request.starts_with(stock.borrow()) {
                     services::get(id + 1000, 7, services::Text);
                 } else { sockets::respond(2, id - 1000, 404, "Unknown request"); }
             }

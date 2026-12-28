@@ -19,7 +19,7 @@ const [mode, base, expected, count] = process.argv.slice(2);
             if (["/stock", "/stock.txt"].includes(new URL(request.url()).pathname))
                 requests.push(request.url());
         });
-        if (mode === "stock" || mode === "stock-denied" || mode === "stream" || mode === "csv") {
+        if (mode === "stock" || mode.startsWith("stock-") || mode === "stream" || mode === "csv") {
             await page.goto(base + "blank.html");
             for (const worker of [false, true]) {
                 const result = await page.evaluate(async ({worker, denied}) => {
@@ -55,9 +55,12 @@ const [mode, base, expected, count] = process.argv.slice(2);
                 assert.equal(result.stats.queued, 0);
                 assert.equal(result.stats.turns, result.results.length);
                 if (mode === "stock") assert.deepEqual(result.results, [0, 0, 0, 0, 42]);
+                else if (mode === "stock-zero") assert.deepEqual(result.results, [0, 0, 0, 0, 131069]);
                 else if (mode === "stock-denied") {
                     assert.deepEqual(result.results, [0, 0, -1]);
                     assert.deepEqual(requests, []);
+                } else if (mode.startsWith("stock-")) {
+                    assert.deepEqual(result.results, [0, 0, Number(count)]);
                 } else assert.equal(result.results.at(-1), Number(count));
                 console.log(worker ? "worker" : "page", result.digest, result.results);
             }

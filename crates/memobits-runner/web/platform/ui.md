@@ -40,7 +40,10 @@ percentages from -1 to -100. Grid values 0 to 11 select one to twelve
 columns and 12 selects responsive auto-fit. Colors and animation choices
 are fixed in ui.mjs. `attribute` supports disabled (0), checked (1),
 selected (2), form noValidate (3), accessible label (4),
-placeholder (5), submit button (6), draggable (7), and grid columns (8).
+placeholder (5), submit button (6), draggable (7), grid columns (8),
+a text status role (9) and locking a button on click (10). A locked
+button disables itself before queuing the click, even in Worker mode.
+Use attribute 0 to enable it again after the operation completes.
 Text is assigned through DOM text properties. Arbitrary markup, styles,
 URLs and scripts are unavailable.
 

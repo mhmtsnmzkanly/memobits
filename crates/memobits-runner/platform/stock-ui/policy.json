@@ -1,0 +1,8 @@
+{
+  "title": "Stock by aisle",
+  "pwa": true,
+  "grants": ["ui", "canvas", "webgl", "network", "storage"],
+  "origins": ["http://127.0.0.1:8141"],
+  "endpoints": {"1": "http://127.0.0.1:8141/stock/v1"},
+  "storage": {"namespace": "stock-v1", "keys": [7]}
+}

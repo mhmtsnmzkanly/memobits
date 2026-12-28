@@ -1,0 +1,27 @@
+// Stock v1 consists of two little-endian u16 counts. 65535 is reserved
+// for unknown stock and cannot be committed as a measured quantity.
+pub type Snapshot { pub first: i32, pub second: i32 }
+
+pub extend Snapshot {
+    pub fn valid(borrow self) -> bool {
+        self.first >= 0 && self.first < 65535 && self.second >= 0 && self.second < 65535
+    }
+    pub fn total(borrow self) -> i32 { self.first + self.second }
+}
+
+pub fn decode(a: i32, b: i32, c: i32, d: i32) -> Snapshot {
+    if a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255 {
+        return Snapshot { first: -1, second: -1 };
+    }
+    Snapshot { first: a + 256 * b, second: c + 256 * d }
+}
+
+test fn stock_v1() {
+    let pair := decode(12, 0, 30, 0);
+    assert(pair.valid());
+    assert(pair.total() == 42);
+    assert(decode(0, 1, 0, 2).total() == 768);
+    assert(decode(254, 255, 254, 255).total() == 131068);
+    assert(!decode(0, 0, 255, 255).valid());
+    assert(!decode(256, 0, 1, 0).valid());
+}
