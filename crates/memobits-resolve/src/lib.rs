@@ -588,6 +588,13 @@ impl ParseSource for ParseCache {
         text: &str,
         _: bool,
     ) -> memobits_syntax::ParseResult {
+        // The resolved revision already owns a complete tree. Avoid retaining
+        // a second raw tree for very large buffers, including on exact hits.
+        const MAX_CACHED_BYTES: usize = 1024 * 1024;
+        if text.len() >= MAX_CACHED_BYTES {
+            self.entries.remove(module);
+            return memobits_syntax::parse(source, text);
+        }
         // A new file can claim an earlier ID before its previous occupant is
         // visited. Keep each module's revision independent of traversal order.
         let entry = match self.entries.get_mut(module) {

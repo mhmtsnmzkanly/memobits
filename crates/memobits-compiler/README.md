@@ -88,7 +88,11 @@ emission. Inspect `session.reuse` after releasing the borrow.
   run again on a reused prefix so a later import can still affect earlier
   functions. Test filtering and resource expansion operate on fresh copies.
   Unreachable parse entries are evicted. Only whole hits count in `reuse.modules`.
-- The session keeps one resolved revision, including editor diagnostics.
+  At 1 MiB of UTF-8 source or larger, a module bypasses this in-memory
+  parse cache and evicts its previous entry. The resolved tree still
+  participates in semantic reuse. This threshold limits duplicate trees
+  per module. It does not bound total project memory or affect disk caches.
+- The session keeps the current resolved revision, including editor diagnostics.
   Target, project and complete resolution equality permit a semantic hit.
   After a successful check the session can also retain checked IR and
   matching output across a comment or whitespace edit. The resolved
@@ -101,7 +105,9 @@ emission. Inspect `session.reuse` after releasing the borrow.
   [invalidation rules](../memobits-ir/README.md#incremental-validation).
   `reuse.ownership_functions` counts skipped move and loan checks separately.
   Ownership can still match after a global heap or indirect target change.
-  A failed revision supplies no reusable snapshot to its successor.
+  During invalid edits the session also keeps the last verified revision.
+  It never exposes that earlier program or artifact to a failed request.
+  A successful repair can reuse verified evidence (`reuse.repaired`).
   The [dependency measurements](../../benchmarks/optimizer/dependencies.md)
   distinguish edits to bodies, helper signatures and nominal fields.
 - One emission can be retained for the same revision, export kind and
@@ -119,7 +125,7 @@ heap settings and target changes.
 
 A [local computation](../memobits-analysis/src/lower/reuse.rs) has owned
 primitive parameters and results, local arithmetic, conditions or loops.
-The session tries four paths when the resolved revision changes.
+The session tries the following paths when the resolved revision changes.
 
 1. If only such bodies changed in place, the session checks the exact
    declaration headers, locations and resolution metadata. It checks
@@ -128,18 +134,20 @@ The session tries four paths when the resolved revision changes.
    signature for each slot. The session retains unchanged callers and
    generated functions. `reuse.local_edit` records this path.
 2. `reuse.declaration_edit` records a checked, in-place change to a
-   private local computation's parameter or result types, or a private
+   public or private local computation's parameter or result types, or a
    record's scalar field types. Names, access, spans and the resolved
-   symbol and reference tables must match. Loaded top-level functions with
-   nonliteral parameter defaults require broader checking. The checker follows references
-   through function signatures to include inferred users. For example,
+   symbol and reference tables must match. The resolver marks declarations
+   with nonliteral parameter defaults and calls that expand them.
+   These owners are checked again. The checker follows references
+   through simple nominal aliases and function signatures to include
+   inferred users. For example,
    changing `Row.n` also rechecks `read(make()).n` when the record type
    comes from a call. Isolated definitions can be lowered independently,
    retaining generated helpers. A function that simply forwards the
    entire record can also keep its typed body if unused. Otherwise
    affected users and helper producers are checked again. The session
    rejects unexpected table changes and falls back on unsupported
-   dependencies such as aliases, defaults, methods or generics. See the
+   dependencies such as module prefix collisions, methods or generic users. See the
    [declaration regressions](tests/snapshot/declarations.rs).
 3. With unchanged module environments and declaration headers, ordinary
    body edits can retain unchanged callers and aggregate operations.
@@ -158,8 +166,10 @@ The session tries four paths when the resolved revision changes.
    `reuse.body_edit` records this path.
 4. On broader edits the session checks declarations again. It skips typing
    and lowering unchanged local computations only when the entire item,
-   spans and current signature match. Cached IR is independent of syntax
-   addresses. The current declaration supplies the canonical path.
+   spans and current signature match. It borrows from the previous verified
+   revision and rejects duplicate spans or a changed package, module or path.
+   Only selected IR functions are cloned into the new program. No syntax
+   addresses survive a check. The standalone `BodyCache` owns its entries.
 
 `reuse.checked_bodies` counts reused functions. For each edit path the
 incremental verifier checks the assembled program structurally before
@@ -170,8 +180,14 @@ the preceding lowering step had to rebuild the whole program. Changing a
 called signature, a referenced nominal definition or a propagated heap
 fact can invalidate an unchanged caller. Calls, closures, generic instantiations,
 aggregates and external data require the ordinary checker when edited.
-The cache retains syntax and IR for eligible bodies in memory. Source edits
-that shift locations can invalidate otherwise identical bodies.
+For comments or whitespace between declarations, the
+[relocation pass](src/incremental/relocate.rs) can translate byte spans in
+unchanged items. It can also rebuild one self-contained scalar body whose
+length changes at the same start offset. The session checks symbol identities,
+resolved syntax and item bytes before translating nested operands and trap
+locations. It reports moved functions in `reuse.relocated_functions` and
+invalidates the artifact. Generated helpers, shifted extension names,
+nonliteral parameter defaults and ambiguous ranges require broader checking.
 
 Run `cargo test --locked -p memobits-compiler --test snapshot measure_repeated_edits -- --nocapture`.
 With 256 unchanged numeric functions and 21 edits to the caller, three

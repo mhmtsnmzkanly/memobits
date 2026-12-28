@@ -61,6 +61,18 @@ omit `--profile-use`. An ordinary cache hit cannot bypass profile checks.
 The checksum detects corruption and does not authenticate a producer.
 Use locally generated profiles. Profile counts never provide safety proofs.
 
+## Inspect recorded calls
+
+`mb build --profile-report PATH` validates a local training profile against
+the same application revision, then prints a JSON object with a `functions`
+array. It does not execute the guest or publish a build. Each row includes
+the function's IR index, canonical package, module segments, name, source ID,
+start and end byte offsets, and the exact unsigned decimal string `calls`.
+Rows are ordered by descending count, with ties in IR order. Use the same
+project path and host selection as for training. A stale or damaged profile
+is an error. This report measures function entries only. It supplies no
+instruction timings, breakpoints or allocation samples.
+
 ## How decisions change
 
 For each of eight local rules, multiply each function's estimated saved

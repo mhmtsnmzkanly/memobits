@@ -196,3 +196,120 @@ fn copied_default_spans_and_changed_suffixes_require_fresh_lowering() {
         assert_eq!(session.reuse.relocated_functions, 0);
     }
 }
+
+#[test]
+fn raw_parse_limit_evicts_an_old_entry_without_changing_semantics() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    let limit = 1024 * 1024;
+    let prefix = "fn main()->i32 { 42 } // Δ";
+    for (index, (length, hits)) in [
+        (limit - 1, 0),
+        (limit - 1, 1),
+        (limit, 0),
+        (limit, 0),
+        (limit - 1, 0),
+        (limit - 1, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("{prefix}{}", "x".repeat(length - prefix.len()));
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let fresh = request().check();
+        let warm = session.check(request());
+        assert!(warm.resolution() == &fresh.resolution);
+        assert_eq!(warm.program().unwrap(), fresh.program.as_ref().unwrap());
+        assert_eq!(session.reuse.modules, hits);
+        assert_eq!(session.reuse.semantic, index > 0);
+    }
+}
+
+#[test]
+fn broad_edits_borrow_only_independent_bodies_from_the_verified_revision() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    for (suffix, hits, repaired) in [
+        ("", 0, false),
+        ("fn broken()->i32 { false }", 0, false),
+        ("fn added()->i32 { 7 }", 1, true),
+        ("", 1, false),
+    ] {
+        let text = format!("fn stable()->i32 {{ 42 }} fn main()->i32 {{ stable() }} {suffix}");
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let fresh = request().check();
+        let warm = session.check(request());
+        assert_eq!(
+            warm.program(),
+            fresh.program.as_ref().map_err(Vec::as_slice)
+        );
+        assert_eq!(warm.editor_diagnostics(), fresh.editor_diagnostics());
+        assert_eq!(session.reuse.checked_bodies, hits);
+        assert_eq!(session.reuse.repaired, repaired);
+    }
+}
+
+#[test]
+fn independent_fallback_rejects_alias_changes_and_duplicate_spans() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let sources = BTreeMap::from([(
+        path,
+        "fn stable()->i32 { 42 } fn main()->i32 { stable() }".to_owned(),
+    )]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let request = || Request {
+        compilation: &compilation,
+        target: Target::Application,
+        sources: &sources,
+    };
+    let old = request().check();
+    let attempt = |current: &Resolution| {
+        memobits_analysis::relower_independent_bodies(
+            &compilation.project,
+            &old.resolution,
+            current,
+            old.program.as_ref().unwrap(),
+        )
+    };
+    let mut current = request().resolve();
+    assert_eq!(attempt(&current).unwrap().1, 1);
+    current
+        .module_packages
+        .insert("main".into(), "another".into());
+    assert!(attempt(&current).is_none());
+    let mut current = request().resolve();
+    current
+        .module_namespaces
+        .insert("main".into(), "another".into());
+    assert!(attempt(&current).is_none());
+    let mut current = request().resolve();
+    let items = &mut current.modules.get_mut("main").unwrap().syntax.items;
+    items[1].span = items[0].span;
+    assert!(attempt(&current).is_none());
+}

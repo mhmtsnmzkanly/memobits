@@ -30,7 +30,6 @@ pub struct Reuse {
 
 #[derive(Default)]
 pub struct Session {
-    bodies: memobits_analysis::BodyCache,
     code: memobits_wasm::BodyCache,
     parses: memobits_resolve::ParseCache,
     last: Option<Revision>,
@@ -151,9 +150,22 @@ impl Session {
                         Ok(checked)
                     }
                     None => {
-                        let program = self.bodies.lower(project, &resolution, check_ownership);
-                        self.reuse.checked_bodies = self.bodies.hits();
-                        program.and_then(|program| CheckedRevision::check(program, old))
+                        let reused = baseline.and_then(|r| {
+                            let (program, count) = memobits_analysis::relower_independent_bodies(
+                                project,
+                                &r.resolution,
+                                &resolution,
+                                r.program().ok()?,
+                            )?;
+                            let checked = CheckedRevision::check(program, old).ok()?;
+                            self.reuse.checked_bodies = count;
+                            Some(checked)
+                        });
+                        match reused {
+                            Some(checked) => Ok(checked),
+                            None => super::lower(project, &resolution)
+                                .and_then(|program| CheckedRevision::check(program, old)),
+                        }
                     }
                 };
                 result.map(|(checked, reused)| {
@@ -162,7 +174,6 @@ impl Session {
                     checked
                 })
             } else {
-                self.bodies = Default::default();
                 Err(resolution.diagnostics.clone())
             };
             self.artifact = None;
@@ -173,6 +184,7 @@ impl Session {
                     && (self.reuse.local_edit
                         || self.reuse.body_edit
                         || self.reuse.declaration_edit
+                        || self.reuse.checked_bodies > 0
                         || self.reuse.structural_functions > 0);
             }
             self.last = Some(Revision {

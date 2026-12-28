@@ -65,16 +65,7 @@ impl BodyCache {
                 .collect();
             for function in &program.functions {
                 if let Some(&item) = candidates.get(&function.span) {
-                    if matches!(&item.kind,ItemKind::Function{name,..} if name==&function.path.name)
-                        && function
-                            .locals
-                            .iter()
-                            .all(|l| matches!(l.ty, Type::Primitive(_)))
-                        && function
-                            .values
-                            .iter()
-                            .all(|v| matches!(v, Type::Primitive(_)))
-                    {
+                    if scalar_function(item, function) {
                         self.entries
                             .insert(item.span, (item.clone(), function.clone()));
                     }
@@ -83,6 +74,102 @@ impl BodyCache {
         }
         result
     }
+}
+
+fn scalar_function(item: &Item, function: &Function) -> bool {
+    matches!(&item.kind, ItemKind::Function { name, .. } if name == &function.path.name)
+        && function
+            .locals
+            .iter()
+            .all(|l| matches!(l.ty, Type::Primitive(_)))
+        && function
+            .values
+            .iter()
+            .all(|v| matches!(v, Type::Primitive(_)))
+}
+
+// A generated declaration can share its extent with another item. Keep a
+// tombstone for every ambiguous span, including a third or later occurrence.
+fn unique_spans<T>(entries: impl Iterator<Item = (Span, T)>) -> HashMap<Span, Option<T>> {
+    let mut index = HashMap::new();
+    for (span, value) in entries {
+        index
+            .entry(span)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(value));
+    }
+    index
+}
+
+fn items_by_span(resolution: &Resolution) -> HashMap<Span, Option<(&str, &Item)>> {
+    unique_spans(resolution.modules.iter().flat_map(|(name, source)| {
+        source
+            .syntax
+            .items
+            .iter()
+            .map(move |item| (item.span, (name.as_str(), item)))
+    }))
+}
+
+/// Fallback for wider edits. Borrow syntax and IR from one verified revision
+/// of this project and target. Only self-contained scalar bodies can survive
+/// unrelated declaration changes. The caller still checks ownership.
+pub fn relower_independent_bodies(
+    project: &Project,
+    previous: &Resolution,
+    current: &Resolution,
+    program: &Program,
+) -> Option<(Program, usize)> {
+    if previous.package != current.package
+        || !previous.diagnostics.is_empty()
+        || !current.diagnostics.is_empty()
+    {
+        return None;
+    }
+    let mut before = items_by_span(previous);
+    let mut after = items_by_span(current);
+    let functions = unique_spans(program.functions.iter().map(|f| (f.span, f)));
+    let mut candidates = HashMap::new();
+    for (span, function) in functions {
+        let (Some(function), Some(Some((module, a))), Some(Some((name, b)))) =
+            (function, before.remove(&span), after.remove(&span))
+        else {
+            continue;
+        };
+        if module != name || a != b || !eligible(a) || !scalar_function(a, function) {
+            continue;
+        }
+        let old = &previous.modules[module];
+        let new = &current.modules[module];
+        let Some(symbol) = previous.symbols.lookup_symbol(module, &function.path.name) else {
+            continue;
+        };
+        if old.id != span.source
+            || new.id != old.id
+            || old.path != new.path
+            || previous.module_namespaces.get(module) != current.module_namespaces.get(module)
+            || previous.package_for_module(module) != current.package_for_module(module)
+            || function.path.package != current.package_for_module(module)
+            || symbol.span != span
+            || !function
+                .path
+                .module
+                .iter()
+                .map(String::as_str)
+                .eq(symbol.canonical_module.split("::"))
+        {
+            continue;
+        }
+        candidates.insert(std::ptr::from_ref(b), function);
+    }
+    drop(before);
+    drop(after);
+    if candidates.is_empty() {
+        return None;
+    }
+    relower_trusted_bodies(project, current, |item, _| {
+        candidates.remove(&std::ptr::from_ref(item))
+    })
 }
 
 fn scalar(ty: &memobits_syntax::Type) -> bool {

@@ -36,7 +36,7 @@ def trial(directory, binary, mode, scenario, rounds):
     return rows
 
 
-def measure(directory, binaries, lines, rounds, cases):
+def measure(directory, binaries, lines, rounds, cases, cold_only):
     count = (lines - 10) // 10
     source = "".join(partition(i) for i in range(count))
     source += f"""fn main()->i32 {{
@@ -68,8 +68,9 @@ def measure(directory, binaries, lines, rounds, cases):
         (directory / "input1").write_text(edited)
         for name, binary in binaries.items():
             # Equality runs are deliberately separate from timing.
-            trial(directory, binary, "oracle", case, 3)
-            for row in trial(directory, binary, "live", case, rounds):
+            if not cold_only:
+                trial(directory, binary, "oracle", case, 3)
+            for row in trial(directory, binary, "fresh" if cold_only else "live", case, rounds):
                 print(lines, case, name, row["iteration"], row["ns"], row["rss_kib"],
                       row["functions"], row["errors"], row["semantic"], row["checked_hits"],
                       row.get("relocated_functions", 0), sep=",", flush=True)
@@ -79,21 +80,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("--lines", type=int, nargs="+", default=[1000, 10000, 50000, 100000, 500000])
+    parser.add_argument("--lines", type=int, nargs="+", default=[1000, 10000, 50000, 100000])
+    parser.add_argument("--sides", nargs="+", choices=["before", "after"], default=["before", "after"])
+    parser.add_argument("--cold-only", action="store_true", help="repeat fresh checks without a live session or equality oracle")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--cases", nargs="+", choices=["prefix", "digit", "recovery", "dependency"],
                         default=["prefix", "digit", "recovery", "dependency"])
     args = parser.parse_args()
     if args.rounds < 3 or any(n < 30 or n % 10 for n in args.lines):
         parser.error("use at least three rounds and multiples of ten lines starting at 30")
-    binaries = {name: getattr(args, name).resolve(strict=True) for name in ("before", "after")}
+    binaries = {name: getattr(args, name).resolve(strict=True) for name in args.sides}
     print("lines,case,tool,iteration,ns,rss_kib,functions,errors,semantic,reused,moved", flush=True)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "project.toml").write_text("[package]\nname='pricing'\n[host.cli]\nentry='main::main'\n")
         (root / "src").mkdir()
         for lines in args.lines:
-            measure(root, binaries, lines, args.rounds, args.cases)
+            measure(root, binaries, lines, args.rounds, args.cases, args.cold_only)
 
 
 if __name__ == "__main__":
