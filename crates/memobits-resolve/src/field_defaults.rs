@@ -1,9 +1,9 @@
-//! Module-scoped field initializers. A private function gives each default
+//! Module-scoped field and owned record argument initializers. A private function gives each default
 //! its declaration environment and a fresh result for every construction.
 use memobits_diagnostics::Span;
 use memobits_syntax::{
-    Block, Expr, ExprKind, FieldInit, Item, ItemKind, Module, Statement, StatementKind,
-    TypeDefinition,
+    Access, Block, Expr, ExprKind, FieldInit, GenericParameter, Item, ItemKind, Module, Parameter,
+    Statement, StatementKind, Type, TypeDefinition, WhereBound,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,10 +18,83 @@ pub(super) struct Defaults {
     aliases: BTreeMap<Key, Vec<String>>,
 }
 
+fn initializer(
+    helper: String,
+    ty: &Type,
+    value: Expr,
+    generic_parameters: &[GenericParameter],
+    bounds: &[WhereBound],
+) -> Item {
+    let span = value.span;
+    Item {
+        span,
+        kind: ItemKind::Function {
+            constant: false,
+            name: helper,
+            public: false,
+            test: false,
+            external: false,
+            generic_parameters: generic_parameters.to_vec(),
+            bounds: bounds.to_vec(),
+            parameters: Vec::new(),
+            result: Some(ty.clone()),
+            return_source: None,
+            default_result: None,
+            body: Block {
+                span,
+                statements: vec![Statement {
+                    span,
+                    kind: StatementKind::Binding {
+                        mutable: false,
+                        name: "$field".into(),
+                        annotation: Some(ty.clone()),
+                        value,
+                    },
+                }],
+                tail: Some(Box::new(Expr {
+                    span,
+                    kind: ExprKind::Path(vec!["$field".into()]),
+                })),
+            },
+        },
+    }
+}
+
+// Only an owned, non-generic direct function parameter gets a fresh
+// initializer. Do not convert a borrowed argument into an owned temporary.
+fn record_default(parameter: &Parameter) -> bool {
+    parameter.access == Access::Owned
+        && parameter.ty.arguments.is_empty()
+        && matches!(parameter.default.as_ref().map(|e| &e.kind),
+            Some(ExprKind::Struct { type_arguments, .. }) if type_arguments.is_empty())
+}
+
+pub(super) fn has_record_defaults(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Function {
+        parameters, generic_parameters, bounds, external: false, constant: false, ..
+    } if generic_parameters.is_empty() && bounds.is_empty() && parameters.iter().any(record_default))
+}
+
 impl Defaults {
     pub(super) fn register(&mut self, module: &str, syntax: &mut Module) {
         let mut helpers = Vec::new();
         for (declaration, item) in syntax.items.iter_mut().enumerate() {
+            if has_record_defaults(item) {
+                let ItemKind::Function { parameters, .. } = &mut item.kind else {
+                    unreachable!()
+                };
+                for (index, parameter) in parameters
+                    .iter_mut()
+                    .enumerate()
+                    .filter(|(_, p)| record_default(p))
+                {
+                    let value = parameter.default.take().expect("matched record literal");
+                    let helper = format!("{PREFIX}argument${declaration}${index}");
+                    parameter.default = Some(initializer_call(module, module, &helper, value.span));
+                    helpers.push(initializer(helper, &parameter.ty, value, &[], &[]));
+                }
+                continue;
+            }
             let ItemKind::Type {
                 name,
                 generic_parameters,
@@ -44,45 +117,19 @@ impl Defaults {
                 let Some(value) = field.default.take() else {
                     continue;
                 };
-                let span = value.span;
                 let helper = format!("{PREFIX}{declaration}${name}${index}");
                 field.default_helper = Some(helper.clone());
                 self.fields
                     .entry(key.clone())
                     .or_default()
                     .push((field.name.clone(), helper.clone()));
-                helpers.push(Item {
-                    span,
-                    kind: ItemKind::Function {
-                        constant: false,
-                        name: helper,
-                        public: false,
-                        test: false,
-                        external: false,
-                        generic_parameters: generic_parameters.clone(),
-                        bounds: bounds.clone(),
-                        parameters: Vec::new(),
-                        result: Some(field.ty.clone()),
-                        return_source: None,
-                        default_result: None,
-                        body: Block {
-                            span,
-                            statements: vec![Statement {
-                                span,
-                                kind: StatementKind::Binding {
-                                    mutable: false,
-                                    name: "$field".into(),
-                                    annotation: Some(field.ty.clone()),
-                                    value,
-                                },
-                            }],
-                            tail: Some(Box::new(Expr {
-                                span,
-                                kind: ExprKind::Path(vec!["$field".into()]),
-                            })),
-                        },
-                    },
-                });
+                helpers.push(initializer(
+                    helper,
+                    &field.ty,
+                    value,
+                    generic_parameters,
+                    bounds,
+                ));
             }
         }
         syntax.items.extend(helpers);
@@ -151,6 +198,14 @@ pub fn default_initializer(
     helper: &str,
     span: Span,
 ) -> FieldInit {
+    FieldInit {
+        span,
+        name: name.to_owned(),
+        value: initializer_call(module, declaring, helper, span),
+    }
+}
+
+fn initializer_call(module: &str, declaring: &str, helper: &str, span: Span) -> Expr {
     let mut path = if declaring == module {
         Vec::new()
     } else {
@@ -164,7 +219,7 @@ pub fn default_initializer(
         span,
         kind: ExprKind::Path(path),
     });
-    let value = Expr {
+    Expr {
         span,
         kind: ExprKind::Call {
             callee,
@@ -174,10 +229,28 @@ pub fn default_initializer(
             argument_order: Vec::new(),
             interface: None,
         },
-    };
-    FieldInit {
-        span,
-        name: name.to_owned(),
-        value,
     }
+}
+
+// The declaration uses a local private call. Only the copy inserted
+// into callers needs an absolute path, just like an omitted field.
+pub(super) fn call_parameters(module: &str, parameters: &[Parameter]) -> Vec<Parameter> {
+    let mut params = parameters.to_vec();
+    for p in &mut params {
+        let Some(default) = &mut p.default else {
+            continue;
+        };
+        let ExprKind::Call { callee, .. } = &default.kind else {
+            continue;
+        };
+        let ExprKind::Path(path) = &callee.kind else {
+            continue;
+        };
+        if let [name] = path.as_slice() {
+            if name.starts_with(PREFIX) {
+                *default = initializer_call("", module, name, default.span);
+            }
+        }
+    }
+    params
 }

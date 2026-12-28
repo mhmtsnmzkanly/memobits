@@ -36,7 +36,10 @@ pub(crate) fn desugar_named_and_default_calls(
                     if *public && name.ends_with("::construct") {
                         public_constructors.insert((module_name.clone(), name.clone()));
                     }
-                    signatures.insert((module_name.clone(), name.clone()), parameters.clone());
+                    signatures.insert(
+                        (module_name.clone(), name.clone()),
+                        crate::field_defaults::call_parameters(module_name, parameters),
+                    );
                 }
                 ItemKind::Use { path, alias, .. } if path.len() >= 2 => {
                     let target_module = path[..path.len() - 1].join("::");
@@ -121,13 +124,13 @@ struct CallDesugarer<'a> {
 }
 
 /// Prepare a standalone module for type checking and lowering, keeping
-/// the original syntax borrowed when no field defaults are present.
+/// the original syntax borrowed when no initializer or constructor needs expansion.
 pub fn expand_field_defaults(
     module: &memobits_syntax::Module,
 ) -> Result<std::borrow::Cow<'_, memobits_syntax::Module>, Vec<Diagnostic>> {
     use memobits_syntax::TypeDefinition;
     use std::borrow::Cow;
-    if !module.items.iter().any(|item| matches!(&item.kind,
+    if !module.items.iter().any(|item| crate::field_defaults::has_record_defaults(item) || matches!(&item.kind,
         ItemKind::Type { definition: TypeDefinition::Struct(fields), .. } if fields.iter().any(|field| field.default.is_some())
     ) || matches!(&item.kind, ItemKind::Function { name, .. } if name.ends_with("::construct"))) {
         return Ok(Cow::Borrowed(module));

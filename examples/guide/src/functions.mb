@@ -540,6 +540,19 @@ test fn named_and_default_parameters() {
     assert(configure_window(100, scale: 3, height: 20) == 360);
 }
 
+// Each omitted owned argument constructs a fresh record. Supplying the
+// argument skips the parameter initializer.
+type WindowSize { width: i32, height: i32 = 480 }
+
+fn window_area(size: WindowSize = WindowSize { width: 640 }) -> i32 {
+    size.width * size.height
+}
+
+test fn owned_record_parameter_defaults() {
+    assert(window_area() == 307200);
+    assert(window_area(size: WindowSize { width: 10, height: 20 }) == 200);
+}
+
 // A result default runs only when the function has no explicit value.
 fn default_next(calls: share u32) -> u32 {
     calls += 1;

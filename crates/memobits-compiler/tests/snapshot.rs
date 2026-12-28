@@ -1090,6 +1090,8 @@ fn first_use_type_registration_rechecks_only_producing_bodies() {
 
 #[path = "snapshot/declarations.rs"]
 mod declarations;
+#[path = "snapshot/record_defaults.rs"]
+mod record_defaults;
 
 #[path = "snapshot/relocation.rs"]
 mod relocation;

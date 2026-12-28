@@ -588,3 +588,18 @@ fn standalone_field_defaults_are_checked_and_lowered() {
         "expected i32",
     );
 }
+
+#[test]
+fn standalone_owned_record_parameter_defaults_are_checked_and_lowered() {
+    let program = lower(
+        "type Size { n:i32 } fn width(size:Size = Size { n:42 })->i32 { size.n }
+         fn main()->i32 { width() + width(Size { n:1 }) }",
+    );
+    assert!(memobits_ownership::check_moves(&program).is_empty());
+    assert!(memobits_ownership::check_loans(&program).is_empty());
+    rejected(
+        "type P { n:i32 } fn f(p:P = P { n:false }) {} fn main() {}",
+        "TE002",
+        "expected i32",
+    );
+}
