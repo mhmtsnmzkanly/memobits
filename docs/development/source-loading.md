@@ -216,7 +216,8 @@ to V3 sources. These are separate runs of the paired script.
 The larger package still costs about 9–14 ms on these three applications
 with the new compiler. Each newly selected module must be read and checked
 and the target may resolve more declarations. The [follow-up](syntax-reuse.md)
-measures cross-build reuse with content and source identity checks.
+measures cross-build reuse. The [revision comparison](revision-reuse.md)
+covers changes to source IDs with byte-identical content.
 
 ### Reading Parser probes
 

@@ -22,7 +22,7 @@ def summary(values):
     return dict(median=median(values), minimum=min(values), maximum=max(values), raw=values)
 
 
-def build(mb, source_root, app, directory, cached, expect_hit, *, logs=None):
+def build(mb, source_root, app, directory, cached, expect_hit, *, logs=None, strip=False):
     artifact = directory / "app.wasm"
     # Build from a clean output directory while retaining this side's cache.
     # The CLI rejects orphaned locators to protect unrelated output files.
@@ -33,6 +33,8 @@ def build(mb, source_root, app, directory, cached, expect_hit, *, logs=None):
                "--project", f"examples/apps/{app}/project.toml", "--output", artifact]
     if cached:
         command.extend(["--cache-dir", directory / "cache"])
+    if strip:
+        command.append("--strip")
     start = time.perf_counter_ns()
     result = subprocess.run(command, cwd=source_root, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True, timeout=60)

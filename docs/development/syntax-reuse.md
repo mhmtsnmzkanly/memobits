@@ -35,14 +35,16 @@ of the numbers of functions lowered or emitted.
 | Stage | Evidence required | Work repeated on every invocation |
 | --- | --- | --- |
 | [Export validation](../../crates/memobits-project/src/export_cache.rs) | Same compiler and SHA-256 of current full source text | Read selected modules in target order. Check each current manifest selection against the first matching declaration's visibility. |
-| [Resolver](../../crates/memobits-resolve/src/module_cache.rs) | Same compiler, exact text digest and source ID. Only successful, warning-free, file-backed parses qualify. | Discover reachable modules, load current bytes, filter tests for the requested target, apply resource substitutions, resolve names and collect diagnostics. |
+| [Resolver](../../crates/memobits-resolve/src/module_cache.rs) | Same compiler and exact text digest. Rebind spans if the source ID changed. Only successful, warning-free, file-backed parses qualify. | Discover reachable modules, load current bytes, filter tests for the requested target, apply resource substitutions, resolve names and collect diagnostics. |
 | [Artifact and function reuse](../../crates/memobits-compiler/README.md#wasm-body-cache) | Independent revision, semantic, optimization or Wasm body evidence | Validate the current graph, applicable lock, binary inputs and resource contents before artifact lookup. Rebuild and validate changed programs according to the existing reuse rules. |
 
 The export index contains no spans or alias-specific bindings. Identical
-texts under different paths can share that index. A full syntax tree
-contains source spans and loop labels. When an earlier file shifts a
-source ID the resolver parses that module again. Each successful decode
-produces a fresh tree. Current paths, package identities and resource
+texts under different paths can share that index and one encoded raw
+tree. Every use decodes a fresh tree. The resolver retains the encoded
+origin and [rebinds source spans](../../crates/memobits-syntax/src/rebase.rs)
+including loop labels when IDs change. A mixed origin during rebinding
+requires a fresh parse. See the [revision comparison](revision-reuse.md)
+for the latest measurements and semantic checks. Current paths, package identities and resource
 roots come from the current graph. There is no previous resolution,
 resource payload or authorization decision in the syntax section.
 Expanded byte nodes cannot be encoded. Generated providers, synthetic
@@ -70,7 +72,7 @@ write the CLI cache.
   Cargo.lock, toolchain, target and build configuration. Older generations
   miss once. Public artifacts and the platform ABI are unchanged.
 - The total file budget remains 64 MiB. The syntax section allows 2 MiB
-  for indexes and 6 MiB for up to 4,096 trees, plus 68 framing bytes.
+  for indexes and 6 MiB for up to 4,096 distinct texts, plus 68 framing bytes.
   These limits describe encoded bytes. Reading, decoding and retaining
   live records can require additional RAM. Individual trees are admitted
   whole. Files over 6 MiB bypass tree storage. The executable, Wasm bodies
@@ -92,6 +94,9 @@ write the CLI cache.
   parsing. The option still excludes `--tests` and source execution.
 
 ## Measurements
+
+This section records the original ID-bound implementation. For current
+results see [reusing syntax after edits](revision-reuse.md).
 
 The baseline is `5bb1d216` (compiler sources at `a2bb0624`). The new
 build includes `08d6094d` for the graph, `2fe47b2d` for raw trees and
@@ -282,7 +287,7 @@ the first unpinned series. `repeat` and `debug-repeat` use CPU 2. The
 (user plus system in the child processes) was added for the repeats.
 Blank fields indicate unreported counters.
 
-## Verification
+## Verification of the original cross-build cache
 
 The [verification contract](../compiler/verification.md) was exercised
 locally on Linux. The baseline and candidate used identical example

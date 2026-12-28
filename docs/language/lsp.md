@@ -68,8 +68,12 @@ Inventory, diagnostics and navigation recheck the full text of each
 selected module, including the request's own overrides. Concurrent
 queries can fall back to a fresh parse when the session is busy. The
 editor never writes these indexes or unsaved trees to the CLI build cache.
-Unchanged modules reuse raw parses, and identical resolved inputs reuse
-checked results. [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse) skips repeated typing and lowering of independent computations and unchanged ordinary callers under stable declarations. Generic and closure producers are checked again while ordinary callers can still reuse their bodies. Changes to declarations and unsupported bodies trigger broader analysis.
+An unchanged module can reuse its raw parse when its source ID moves.
+All locations, including related diagnostics, follow the new ID.
+Checked results can survive an edit to a comment when the project, target,
+resolved syntax, spans and other semantic inputs still match. Navigation
+uses the current text. See the [revision checks](../development/revision-reuse.md).
+[Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse) skips repeated typing and lowering of independent computations and unchanged ordinary callers under stable declarations. Generic and closure producers are checked again while ordinary callers can still reuse their bodies. Changes to declarations and unsupported bodies trigger broader analysis.
 Previously validated functions can reuse move and loan results when their
 IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
 trigger a publication. There is no background file watcher or atomic

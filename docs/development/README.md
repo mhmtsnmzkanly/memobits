@@ -1,8 +1,9 @@
 # Local development review after R9
 
 The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
-[V3 Core review](core.md), [source loading measurements](source-loading.md)
-and [cross-build syntax measurements](syntax-reuse.md)
+[V3 Core review](core.md), [source loading measurements](source-loading.md),
+[cross-build syntax measurements](syntax-reuse.md) and
+[revision reuse comparison](revision-reuse.md)
 track readiness for a first stable release and the current compiler checks.
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
