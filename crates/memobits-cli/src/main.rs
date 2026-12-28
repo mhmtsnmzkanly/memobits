@@ -60,7 +60,7 @@ Usage: mb project [--project PATH]
        mb build [--project PATH] [--lib] [--core] [--strip] [--fold-constants] [--dead-code] [--inline-comparisons] [--fixed-indices] [--return-copies] [--locked] [--output PATH] [--cache-dir DIR]
        mb build --lib --core --session [--project PATH] [--output PATH]
        mb check [--project PATH] [--lib] [--locked]
-       mb lock [--check] [--project PATH]
+       mb lock [--check | --diff] [--project PATH]
        mb build --tests [--project PATH] [--output PATH]
        mb check --tests [--project PATH]
        mb run [--project PATH] [--locked] [--fuel N | --no-fuel-limit]
@@ -117,6 +117,7 @@ Options:
   --core           Build a Core Wasm module instead of a Component
   --optimize       build: select verified optimizations from typed IR
   --profile-generate PATH  build: train once on an import-free application (profile only)
+  --profile-report PATH  build: list recorded function calls as JSON without running the guest
   --profile-use PATH  build: use execution counts with --optimize
   --explain-optimizations  report decisions with --optimize
   --fold-constants build: fold safe integer literal operations

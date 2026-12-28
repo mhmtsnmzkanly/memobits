@@ -64,3 +64,78 @@ pub(super) fn write(graph: &PackageGraph) -> CliResult<()> {
         .map_err(CliError::project)?;
     super::artifacts::write_atomically(&path, contents.as_bytes())
 }
+
+/// Compare the same decoded records as --check. Package versions can coexist,
+/// so matching by name alone would collapse distinct nodes and their edges.
+pub(super) fn diff(graph: &PackageGraph) -> CliResult<String> {
+    let path = path(graph);
+    let before = match fs::read_to_string(&path) {
+        Ok(text) => Some(Lockfile::decode(&text).map_err(CliError::project)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(CliError::file(path.display(), error)),
+    };
+    let after = Lockfile::from_graph(graph).map_err(CliError::project)?;
+    let status = match &before {
+        None => "missing",
+        Some(old) if *old == after => "unchanged",
+        Some(_) => "changed",
+    };
+    let prior = before.as_ref();
+    let root = prior.map(|lock| &lock.root);
+    let mut noncanonical_order = Vec::new();
+    let packages = changes(
+        "packages",
+        prior.map_or(&[][..], |lock| &lock.packages),
+        &after.packages,
+        |package| &package.identity,
+        &mut noncanonical_order,
+    )?;
+    let dependencies = changes(
+        "dependencies",
+        prior.map_or(&[][..], |lock| &lock.dependencies),
+        &after.dependencies,
+        |edge| (&edge.parent, &edge.alias),
+        &mut noncanonical_order,
+    )?;
+    let mut report = serde_json::json!({
+        "format_version": after.format_version,
+        "status": status,
+        "root": (root != Some(&after.root)).then(|| serde_json::json!({"before":root,"after":after.root})),
+        "packages": packages,
+        "dependencies": dependencies,
+        "noncanonical_order": noncanonical_order,
+    }).to_string();
+    report.push('\n');
+    Ok(report)
+}
+
+/// Keep the full record on either side so a path, import, placement, memory
+/// or binary digest change cannot disappear behind an unchanged target.
+fn changes<'a, T: serde::Serialize + Eq, K: Ord>(
+    section: &'static str,
+    before: &'a [T],
+    after: &'a [T],
+    key: impl Fn(&'a T) -> K,
+    noncanonical_order: &mut Vec<&'static str>,
+) -> CliResult<Vec<serde_json::Value>> {
+    // The existing lock check compares vectors, including their order.
+    if !before.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1])) {
+        noncanonical_order.push(section);
+    }
+    let mut pairs = std::collections::BTreeMap::new();
+    for (side, records) in [before, after].into_iter().enumerate() {
+        for record in records {
+            let pair = pairs.entry(key(record)).or_insert([None, None]);
+            if pair[side].replace(record).is_some() {
+                return Err(CliError::project(memobits_project::Error::Invalid(
+                    format!("duplicate key in memobits.lock {section}"),
+                )));
+            }
+        }
+    }
+    Ok(pairs
+        .into_values()
+        .filter(|[old, new]| old != new)
+        .map(|[old, new]| serde_json::json!({"before":old, "after":new}))
+        .collect())
+}

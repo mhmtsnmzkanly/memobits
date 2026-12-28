@@ -138,6 +138,13 @@ for budgets and exclusions. The default remains unchanged.
 
 Use `mb build --profile-generate PATH` to execute an import-free application
 once under Wasmi limits and create a new profile without publishing Wasm.
+Run `mb build --profile-report PATH` on the same revision to inspect a JSON
+array under `functions`, ranked by call count (descending), then function
+index. Each entry includes the package, module segments, name, source ID
+and half-open UTF-8 byte range. The decimal string `calls` preserves the
+full counter in JavaScript. This report checks the source and profile
+without running the guest or writing build outputs. Counts measure visits,
+not milliseconds or allocation sizes.
 Use `mb build --optimize --profile-use PATH` on the same project revision.
 The [training guide](../../docs/compiler/profile-guided-optimization.md)
 covers limits, cost weights and a runnable example. The profile is optional.
@@ -173,8 +180,12 @@ can [reuse their parses](../../docs/development/syntax-reuse.md). An exact
 hit reuses a previously checked build after resolving sources and expanding
 resources. It reads the header, syntax section, artifact and relevant
 checksums. The CLI releases resolved trees before staging the output.
-Hits follow the same destination checks and publication steps as fresh
-builds. Publication stages external dependencies from the loaded graph
+Hits and fresh builds validate existing destinations. For a self-contained
+artifact with identical Wasm and matching generated companions, the CLI
+preserves the files and their modification times. Missing generated files
+are restored. Unrecognized companions still block replacement. An unrelated WIT file
+beside a Core module stays untouched on another Core build. Publication
+stages external dependencies from the loaded graph
 without copying their Wasm buffers. Edited builds skip the artifact and can reuse matching checked
 IR and Wasm bodies across processes. Switching between Core and
 Component or changing `--strip` or `--optimize` invalidates the executable.
@@ -689,7 +700,9 @@ separate `mb-runtime` command always requires the header.
 Use `mb init [DIRECTORY]` to create a minimal CLI application. In that
 directory, `mb run` returns 42 and `mb test` checks the entry result with
 one assertion. Use `mb info` to inspect the selected project and `mb deps`
-for the dependency graph.
+for the dependency graph. Use `mb lock --diff` to review the proposed local
+graph as JSON before refreshing the lock. A successful report can describe a
+missing or outdated lock. Use `mb lock --check` to require a match.
 `mb clean` removes recognized default outputs of the selected project and
 host. It preserves unrelated files and custom output paths. Use
 `mb check syntax FILE`, `mb check analyze FILE`, `mb check ownership FILE`,

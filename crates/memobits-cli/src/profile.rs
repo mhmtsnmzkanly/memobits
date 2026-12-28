@@ -54,12 +54,7 @@ pub(super) fn generate(
     ))
 }
 
-pub(super) fn read(
-    path: &Path,
-    revision: [u8; 32],
-    output: &Path,
-    cache: Option<&Path>,
-) -> CliResult<Profile> {
+fn checked_profile(path: &Path, revision: [u8; 32]) -> CliResult<Profile> {
     let io = |e| CliError::file(path.display(), e);
     let invalid = || CliError::export("invalid or damaged execution profile");
     let meta = fs::symlink_metadata(path).map_err(io)?;
@@ -88,6 +83,23 @@ pub(super) fn read(
             "stale profile: regenerate for this project and compiler",
         ));
     }
+    let counts = payload[HEADER..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|s| u64::from_le_bytes(*s))
+        .collect();
+    Ok(Profile { digest, counts })
+}
+
+pub(super) fn read(
+    path: &Path,
+    revision: [u8; 32],
+    output: &Path,
+    cache: Option<&Path>,
+) -> CliResult<Profile> {
+    let profile = checked_profile(path, revision)?;
+    let io = |e| CliError::file(path.display(), e);
     let source = path.canonicalize().map_err(io)?;
     let mut destinations = vec![
         output.to_owned(),
@@ -114,11 +126,44 @@ pub(super) fn read(
             "profile conflicts with build output or cache",
         ));
     }
-    let counts = payload[HEADER..]
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|s| u64::from_le_bytes(*s))
-        .collect();
-    Ok(Profile { digest, counts })
+    Ok(profile)
+}
+
+/// Resolve counters against the exact original function order. This path
+/// neither executes the guest nor prepares an output directory.
+pub(super) fn report(
+    path: &Path,
+    revision: [u8; 32],
+    program: &memobits_ir::Program,
+) -> CliResult<String> {
+    let profile = checked_profile(path, revision)?;
+    if profile.counts.len() != program.functions.len() {
+        return Err(CliError::export(
+            "execution profile function count mismatch",
+        ));
+    }
+    let mut order: Vec<_> = (0..profile.counts.len()).collect();
+    order.sort_unstable_by_key(|&i| (std::cmp::Reverse(profile.counts[i]), i));
+    let mut output = String::from("{\"functions\":[");
+    for (rank, i) in order.into_iter().enumerate() {
+        if rank != 0 {
+            output.push(',');
+        }
+        let f = &program.functions[i];
+        output.push_str(
+            &serde_json::json!({
+                "index": i,
+                "package": f.path.package,
+                "module": f.path.module,
+                "name": f.path.name,
+                "calls": profile.counts[i].to_string(),
+                "source_id": f.span.source.0,
+                "start": f.span.start,
+                "end": f.span.end,
+            })
+            .to_string(),
+        );
+    }
+    output.push_str("]}\n");
+    Ok(output)
 }

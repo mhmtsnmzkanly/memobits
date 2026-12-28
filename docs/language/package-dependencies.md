@@ -150,6 +150,7 @@ Run these commands in the importing project after building its binary inputs.
 
 ```sh
 mb deps
+mb lock --diff
 mb lock
 mb lock --check
 mb run --locked
@@ -167,6 +168,36 @@ and modules, [embedded files](static-resources.md) referenced by those modules
 (including tests), plus the exact bytes of binary inputs, including a library
 under `target/` if selected explicitly. Moving the workspace preserves
 relative paths. Refresh the lock when these inputs change.
+
+### Review before refreshing
+
+`mb lock --diff` prints one compact JSON object and leaves the project
+unchanged. It resolves the declared local graph and hashes the same inputs
+as `mb lock --check`. It does not compile isolated packages or fetch remote
+inputs. Build any required binary dependencies first.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `missing` shows the complete proposed lock as additions. `changed` means the decoded lock differs. `unchanged` means it matches. |
+| `format_version` | The lock format being compared. |
+| `root` | Root identity change, or null if unchanged. |
+| `packages` | Changed source records in name and version order, including the root and each input digest. |
+| `dependencies` | Changed edges in parent identity and alias order, including transitive dependencies. |
+| `noncanonical_order` | Sections out of order in the existing lock. Reordering alone can fail the lock check even when both change arrays are empty. |
+
+Each change contains `before` and `after`. A null side means an addition or
+removal. A source version change removes one identity and adds another,
+since two versions can coexist. A retained parent alias shows both target
+versions on the same edge. Edge records also include the source path, kind,
+selected imports, external placement, resolved memory and binary digest.
+For example, making a bundled source dependency external changes the
+default memory from `internal` to `isolated`. Editing the manifest also
+changes its package digest.
+
+All three statuses exit successfully. Use `mb lock --check` separately
+to require a current lock. An unreadable, undecodable or unsupported lock,
+a duplicate package identity or parent alias, or an invalid graph causes
+an error without JSON output. See the [review tests](../../crates/memobits-cli/tests/lock_diff.rs).
 
 ## Artifacts and composition
 

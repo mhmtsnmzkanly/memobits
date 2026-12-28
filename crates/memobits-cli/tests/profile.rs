@@ -258,3 +258,36 @@ fn recursive_owner_cleanup_keeps_its_own_globals_during_training() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, b"Result: i32(3235)\n");
 }
+
+#[test]
+fn report_ranks_the_exact_revision_without_retraining_or_creating_output() {
+    let source = "fn price(x:i32)->i32 { x + 1 } fn main()->i32 { price(price(40)) }";
+    let f = project(source);
+    ok(&f, &["build", "--profile-generate", "counts"]);
+    let bytes = fs::read(f.0.join("counts")).unwrap();
+    let args = ["build", "--profile-report", "counts"];
+    let result = f.run(&args);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(f.run(&args).stdout, result.stdout);
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let functions = json["functions"].as_array().unwrap();
+    assert_eq!(functions.len(), 2);
+    assert_eq!(functions[0]["name"], "price");
+    assert_eq!(functions[0]["calls"], "2");
+    assert_eq!(functions[1]["calls"], "1");
+    let end = functions[0]["end"].as_u64().unwrap() as usize;
+    assert_eq!(&source[..end], "fn price(x:i32)->i32 { x + 1 }");
+    for flag in ["--optimize", "--lib", "--tests"] {
+        fail(
+            &f,
+            &["build", "--profile-report", "counts", flag],
+            "profile-report",
+        );
+    }
+    f.write("src/main.mb", source.replace("40", "41"));
+    fail(&f, &args, "stale profile");
+    assert_eq!(fs::read(f.0.join("counts")).unwrap(), bytes);
+    f.write("counts", &bytes[1..]);
+    fail(&f, &args, "damaged");
+    assert!(!f.0.join("target").exists());
+}

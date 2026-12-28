@@ -143,6 +143,7 @@ pub(super) fn project_command(
     }
     let mut cache_dir = None;
     let mut training = None;
+    let mut report_path = None;
     let mut profile_path = None;
     let mut selected = None;
     let mut host = None;
@@ -160,6 +161,7 @@ pub(super) fn project_command(
     let mut prune = false;
     let mut output = None;
     let mut lock_check = false;
+    let mut lock_diff = false;
     let mut locked = false;
     while let Some(arg) = args.next() {
         if is_help(&arg) {
@@ -182,6 +184,10 @@ pub(super) fn project_command(
         }
         if arg == "--tests" && (command == "build" || command == "check") {
             set_flag(&mut tests, "--tests")?;
+            continue;
+        }
+        if arg == "--diff" && command == "lock" {
+            set_flag(&mut lock_diff, "--diff")?;
             continue;
         }
         if arg == "--check" && command == "lock" {
@@ -232,9 +238,13 @@ pub(super) fn project_command(
             set_flag(&mut core_output, "--core")?;
             continue;
         }
-        if command == "build" && (arg == "--profile-generate" || arg == "--profile-use") {
+        if command == "build"
+            && (arg == "--profile-generate" || arg == "--profile-use" || arg == "--profile-report")
+        {
             let (slot, name) = if arg == "--profile-generate" {
                 (&mut training, "--profile-generate")
+            } else if arg == "--profile-report" {
+                (&mut report_path, "--profile-report")
             } else {
                 (&mut profile_path, "--profile-use")
             };
@@ -278,6 +288,28 @@ pub(super) fn project_command(
         ));
     }
     let manual = fold || prune || inline || fixed_indices || return_copies;
+    if lock_diff && lock_check {
+        return Err(CliError::usage(
+            "--diff and --check are separate lock operations",
+        ));
+    }
+    if report_path.is_some()
+        && (training.is_some()
+            || profile_path.is_some()
+            || library
+            || tests
+            || session
+            || strip
+            || manual
+            || optimize
+            || explain
+            || output.is_some()
+            || cache_dir.is_some())
+    {
+        return Err(CliError::usage(
+            "--profile-report only inspects an application profile",
+        ));
+    }
     if training.is_some()
         && (library
             || tests
@@ -352,6 +384,9 @@ pub(super) fn project_command(
                 );
             }
             return Ok(CommandOutcome::success(output));
+        }
+        if lock_diff {
+            return super::lockfile::diff(&graph).map(CommandOutcome::success);
         }
         if lock_check {
             super::lockfile::validate(&graph, true)?;
@@ -479,7 +514,7 @@ pub(super) fn project_command(
                 )
                 .exact
             };
-            if (training.is_some() || profile_path.is_some())
+            if (training.is_some() || profile_path.is_some() || report_path.is_some())
                 && !compilation.binary_artifacts.is_empty()
             {
                 return Err(CliError::usage(
@@ -542,6 +577,10 @@ pub(super) fn project_command(
             };
             let exports = build_exports(project, &result, &program, library)?;
             let options = backend_options(project, &program, &exports)?;
+            if let Some(path) = report_path.as_deref() {
+                return super::profile::report(path, profile_revision(), &program)
+                    .map(CommandOutcome::success);
+            }
             if let Some(path) = training.as_deref() {
                 return super::profile::generate(
                     path,
