@@ -828,3 +828,5 @@ Range diagnostics echo a radix or separated literal as written (`0x1FF`, `-0b100
 Run `mb lsp` over stdio. The [language server](../../docs/language/lsp.md)
 supports incremental changes, diagnostics, definition, completion,
 document formatting, references, conservative rename and full semantic tokens.
+
+See [editor replay and cache costs](../../docs/development/editor.md) for optional timing builds, proof reuse and cache break-even estimates.

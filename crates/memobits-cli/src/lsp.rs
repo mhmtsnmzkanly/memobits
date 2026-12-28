@@ -32,6 +32,7 @@ struct Document {
     text: String,
     version: Option<i64>,
     diagnostics: OnceLock<Vec<Value>>,
+    declarations: OnceLock<Vec<(String, u32, Span)>>,
     locals: OnceLock<LocalIndex>,
     syntax: OnceLock<(memobits_syntax::ParseResult, Vec<memobits_syntax::Token>)>,
 }
@@ -42,6 +43,7 @@ impl Document {
             text,
             version,
             diagnostics: OnceLock::new(),
+            declarations: OnceLock::new(),
             locals: OnceLock::new(),
             syntax: OnceLock::new(),
         })
@@ -877,18 +879,26 @@ impl Server {
         };
         let source_overrides = self.source_overrides();
         self.add_open_modules(&mut project, &source_overrides);
-        let external_source_builds = match ExternalSourceBuilds::prepare_with_source_overrides(
-            &project,
-            source_overrides.clone(),
-        ) {
-            Ok(builds) => builds,
-            Err(error) => return project_diagnostic(root, error),
+        // A root without dependencies has no external artifacts or
+        // inherited memory policy. Load it once, with the same overrides.
+        let external_source_builds;
+        let graph = if project.manifest.dependencies.is_empty() {
+            PackageGraph::load_with_source_overrides(project, source_overrides.clone())
+        } else {
+            external_source_builds = match ExternalSourceBuilds::prepare_with_source_overrides(
+                &project,
+                source_overrides.clone(),
+            ) {
+                Ok(builds) => builds,
+                Err(error) => return project_diagnostic(root, error),
+            };
+            PackageGraph::load_with_source_overrides_and_external_artifacts(
+                project,
+                source_overrides.clone(),
+                external_source_builds.artifacts(),
+            )
         };
-        let graph = match PackageGraph::load_with_source_overrides_and_external_artifacts(
-            project,
-            source_overrides.clone(),
-            external_source_builds.artifacts(),
-        ) {
+        let graph = match graph {
             Ok(graph) => graph,
             Err(error) => return project_diagnostic(root, CliError::project(error)),
         };
@@ -905,6 +915,30 @@ impl Server {
                 });
         let diagnostics = checked.editor_diagnostics();
         let resolution = checked.resolution();
+        // The loader appends all parser diagnostics and warnings before
+        // filtering tests or substituting resources. Only certify an empty
+        // syntax list for an identical open buffer in this clean resolution.
+        // Navigation still needs tokens and builds them lazily on demand.
+        if resolution.diagnostics.is_empty() && resolution.warnings.is_empty() {
+            for uri in self.open_documents.keys() {
+                let Some(doc) = self.documents.get(uri) else {
+                    continue;
+                };
+                if doc.diagnostics.get().is_some() {
+                    continue;
+                }
+                let Some(path) = uri_to_path(uri) else {
+                    continue;
+                };
+                if resolution
+                    .modules
+                    .values()
+                    .any(|m| m.path == path && m.text == doc.text)
+                {
+                    doc.diagnostics.get_or_init(Vec::new);
+                }
+            }
+        }
         let mut by_uri = BTreeMap::<String, Vec<Value>>::new();
         for diagnostic in diagnostics {
             let Some(span) = diagnostic.span else {
@@ -952,6 +986,21 @@ impl Server {
                     .push(diagnostic_json(warning, &source.text));
             }
         }
+        #[cfg(feature = "editor-timings")]
+        if std::env::var_os("MEMOBITS_EDITOR_TIMINGS").is_some() {
+            let reuse = sessions[root].reuse;
+            eprintln!(
+                "mb-reuse {}",
+                json!({
+                    "modules": reuse.modules, "semantic": reuse.semantic,
+                    "local_edit": reuse.local_edit, "body_edit": reuse.body_edit,
+                    "typed_bodies": reuse.checked_bodies,
+                    "structural_proofs": reuse.structural_functions,
+                    "ownership_proofs": reuse.ownership_functions,
+                })
+            );
+        }
+
         by_uri
     }
 
@@ -1023,51 +1072,56 @@ impl Server {
             else {
                 continue;
             };
-            let transient;
-            let (parsed, tokens) = if self.open_documents.contains_key(uri) {
-                (document.parsed(), document.tokens())
-            } else {
-                transient = memobits_syntax::parse_with_tokens(SourceId(0), &document.text);
-                (&transient.0, transient.1.as_slice())
-            };
-            for item in &parsed.module.items {
-                if canceled.is_some_and(|canceled| canceled.load(Ordering::Relaxed)) {
+            // Keep only root-independent names and spans. Recompute aliases
+            // from this request's inventory and never cache a cancelled scan.
+            if document.declarations.get().is_none() {
+                let transient;
+                let (parsed, tokens) = if self.open_documents.contains_key(uri) {
+                    (document.parsed(), document.tokens())
+                } else {
+                    transient = memobits_syntax::parse_with_tokens(SourceId(0), &document.text);
+                    (&transient.0, transient.1.as_slice())
+                };
+                let mut entries = Vec::new();
+                for item in &parsed.module.items {
+                    if canceled.is_some_and(|canceled| canceled.load(Ordering::Relaxed)) {
+                        return None;
+                    }
+                    let (name, kind) = match &item.kind {
+                        ItemKind::Function { name, .. } => (name, 12),
+                        ItemKind::Type { name, .. } => (name, 5),
+                        ItemKind::Const { name, .. } => (name, 21),
+                        ItemKind::Interface { name, .. } => (name, 8),
+                        _ => continue,
+                    };
+                    let Some(token) = tokens.iter().find(|token| {
+                        token.span.start >= item.span.start
+                            && token.span.end <= item.span.end
+                            && matches!(&token.kind, TokenKind::Word(found) if found == name)
+                    }) else {
+                        continue;
+                    };
+                    entries.push((name.clone(), kind, token.span));
+                }
+                let _ = document.declarations.set(entries);
+            }
+            let path = uri_to_path(uri).and_then(|p| canonicalize_file_path(&p));
+            let variants = path
+                .as_ref()
+                .and_then(|p| inventory.get(p))
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(&module));
+            for (name, kind, span) in document.declarations.get().unwrap() {
+                if canceled.is_some_and(|c| c.load(Ordering::Relaxed)) {
                     return None;
                 }
-                let (name, kind) = match &item.kind {
-                    ItemKind::Function { name, .. } => (name, 12),
-                    ItemKind::Type { name, .. } => (name, 5),
-                    ItemKind::Const { name, .. } => (name, 21),
-                    ItemKind::Interface { name, .. } => (name, 8),
-                    _ => continue,
-                };
-                let Some(token) = tokens.iter().find(|token| {
-                    token.span.start >= item.span.start
-                        && token.span.end <= item.span.end
-                        && matches!(&token.kind, TokenKind::Word(found) if found == name)
-                }) else {
-                    continue;
-                };
-                let path = uri_to_path(uri).and_then(|p| canonicalize_file_path(&p));
-                let variants = path
-                    .as_ref()
-                    .and_then(|p| inventory.get(p))
-                    .map(Vec::as_slice)
-                    .unwrap_or(std::slice::from_ref(&module));
                 for module in variants {
                     symbols.push(Symbol {
                         name: name.clone(),
                         module: Some(module.clone()),
                         uri: uri.clone(),
-                        range: range_json(
-                            &document.text,
-                            Span {
-                                source: token.span.source,
-                                start: token.span.start,
-                                end: token.span.end,
-                            },
-                        ),
-                        kind,
+                        range: range_json(&document.text, *span),
+                        kind: *kind,
                     });
                 }
             }
@@ -2283,6 +2337,29 @@ mod tests {
         };
         let baseline = publish(&mut server);
         assert!(server.documents[&helper_uri].syntax.get().is_none());
+        let uri = overlays[1]["textDocument"]["uri"].as_str().unwrap();
+        let open = &server.documents[uri];
+        assert!(open.diagnostics.get().unwrap().is_empty());
+        assert!(open.syntax.get().is_none());
+        assert!(!open.tokens().is_empty());
+        let mut edited = fresh();
+        for (version, text) in [(2, "fn broken("), (3, "fn main()->i32 { 42 }")] {
+            assert!(edited.did_change(&json!({
+                "textDocument":{"uri":uri,"version":version},
+                "contentChanges":[{"text":text}]
+            })));
+            publish(&mut edited);
+            let doc = &edited.documents[uri];
+            let parsed = memobits_syntax::parse(SourceId(0), text);
+            let expected: Vec<_> = parsed
+                .diagnostics
+                .iter()
+                .chain(&parsed.warnings)
+                .map(|d| diagnostic_json(d, text))
+                .collect();
+            assert_eq!(doc.diagnostics.get().unwrap(), &expected);
+            assert_eq!(doc.syntax.get().is_none(), version == 3);
+        }
         let original = server.documents[&helper_uri].clone();
         fs::remove_file(&data).unwrap();
         let missing = publish(&mut server);

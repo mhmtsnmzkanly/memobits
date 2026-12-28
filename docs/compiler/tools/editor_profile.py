@@ -91,6 +91,8 @@ def replay(binary, root, burst):
         publication = None
         for line in log:
             prefix, _, body = line.partition(b" ")
+            if prefix == b"mb-reuse":
+                continue
             if prefix == b"mb-publish":
                 publication = json.loads(body)
             elif prefix == b"mb-edit":
