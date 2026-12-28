@@ -156,3 +156,20 @@ fn formatter_preserves_numeric_suffixes_and_char_as_u32() {
         memobits_syntax::format::format_source(SourceId(0), &formatted).expect("idempotent");
     assert_eq!(second, formatted);
 }
+
+#[test]
+fn tuple_projections_do_not_merge_into_a_decimal_literal() {
+    for projection in ["a.0.1", "a.0 /* comment */ .1", "a.10.1"] {
+        let ExprKind::Field { base, name } =
+            first_let_value(&format!("fn f() {{ let v := {projection}; }}"))
+        else {
+            panic!("missing outer projection")
+        };
+        assert_eq!(name, "1");
+        assert!(matches!(base.kind, ExprKind::Field { .. }));
+    }
+    let ExprKind::Number(n) = first_let_value("fn f() { let x := 0.1; }") else {
+        panic!("expected a decimal")
+    };
+    assert_eq!(n.canonical, "0.1");
+}

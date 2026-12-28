@@ -45,13 +45,13 @@ a code can have several causes.
 
 ## Engine and tooling boundaries
 
-- A type can pass analysis but still fail with LE900 if the backend cannot
-  represent or forward its heap owners. These include `string`, `List` and
-  `Box`. For example, a record with both `array<u32, 2>` and `List<u32>`
-  fields is rejected. Keep the array and list in separate locals. A record
-  with a pair of owned strings in a tuple can also require a borrowed or
-  shared parameter instead of by-value transfer. The [editor](lsp.md)
-  and `mb check` report these cases with a source location. See the [owned heap implementation](../compiler/architecture.md#owner-cleanup).
+- Internal calls can move records combining inline arrays, Lists, Boxes
+  and owning tuples. The [dispatch example](../../crates/memobits-cli/tests/fixtures/owner_composition/dispatch.mb)
+  uses two Lists of jobs inside an array and borrows a boxed depot.
+  An independent limit still applies to the address space and frame size.
+  For example, `array<u64, 536870912>` alone needs 4 GiB and fails with
+  LE900 inside a record. The [editor](lsp.md) checks record layouts.
+  Build the program to test stack usage and target-specific restrictions.
 - External package and Component interfaces are bounded, versioned contracts,
   not unrestricted export of every internal type. See [package dependencies](package-dependencies.md)
   and the [Component contract](component-model-contract.md) for admitted
@@ -117,11 +117,14 @@ fails.
 
 ### Tuple ownership (F39)
 
-Destructure the whole owner instead of a projected field or element. A
-tuple such as `(Record, u32)` can move through internal calls and
-destructuring when the record supports whole-owner transfer. Unsupported
-owning siblings still prevent transfer (TE017). A [block-local tuple](../../examples/guide/src/tuples.mb)
-can move out through the block's tail and be destructured by the caller.
+Destructure a whole named owner. A tuple may be the only owning field of
+a record, and a record may be the only owning element of a tuple. Each
+sibling still needs a supported layout and a valid move. For example,
+`let t := (label().text, 42);` moves a field out of a fresh temporary.
+Replacing `label()` with a live named record would be a partial move
+(TE022). A consuming method can move a direct field of `self`.
+The [guide](../../examples/guide/src/tuples.mb) covers nested projection
+such as `pair.0.0` and transfer through block results.
 
 ### Numeric inference in match arms (F40)
 

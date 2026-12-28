@@ -130,6 +130,7 @@ pub(crate) fn lex_number(
     source: SourceId,
     text: &str,
     start: usize,
+    projection: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> (usize, NumberLiteral) {
     let bytes = text.as_bytes();
@@ -150,7 +151,10 @@ pub(crate) fn lex_number(
     i = next_i;
     let mut has_dot = false;
     let mut has_exp = false;
-    if bytes.get(i) == Some(&b'.') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+    if !projection
+        && bytes.get(i) == Some(&b'.')
+        && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+    {
         if trailing_underscore && error.is_none() {
             error = Some("a digit separator must be followed by a digit".into());
         }

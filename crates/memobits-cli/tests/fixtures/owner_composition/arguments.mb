@@ -1,0 +1,44 @@
+fn make() -> Box<List<string>> {
+    let lines: List<string> = ["two".concat("!")];
+    Box(lines)
+}
+
+fn ship(parcel: Box<List<string>>, labels: List<string>, n: u32) -> u32 {
+    parcel[0].len() + labels[0].len() + n
+}
+
+fn early(stop: bool) -> u32 {
+    ship(make(), ["a".concat("b")], { if stop { return 9; } 36 })
+}
+
+type Label { text: string }
+extend Label {
+    fn into_pair(self) -> (string, u32) { (self.text, 39) }
+}
+
+fn label() -> Label { Label { text: "ab".concat("c") } }
+
+fn labels() -> List<string> { ["a".concat("b")] }
+
+fn main() -> i32 {
+    loop i in 0..1024 {
+        assert(early(true) == 9);
+        assert(early(false) == 42);
+        let items := labels();
+        let indirect := labels;
+        assert(ship(make(), { items }, 36) == 42);
+        assert(ship(make(), { labels() }, 36) == 42);
+        assert(ship(make(), indirect(), 36) == 42);
+        let f := ship;
+        assert(f(make(), if i % 2 == 0 { ["ab"] } else { ["cc"] }, 36) == 42);
+        let x := (("a".concat("b"), "c"), "d");
+        assert(x.0.0.len() == 2);
+        let inferred := (label().text, 1);
+        assert(inferred.0.len() == 3);
+        let explicit: (string, i32) = (label().text, 2);
+        assert(explicit.0.len() == 3);
+        let (name, n) := label().into_pair();
+        assert(name.len() + n == 42);
+    }
+    42
+}

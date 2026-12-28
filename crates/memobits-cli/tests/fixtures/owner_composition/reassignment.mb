@@ -1,0 +1,32 @@
+type Row { columns: array<string, 1>, note: string }
+
+fn edit(row: share Row) { row.note = "a".concat("b"); }
+
+fn refresh(var row: Row) -> u32 {
+    edit(row.share());
+    row.note = row.note.concat("!");
+    let old := row;
+    row = Row { columns: ["c".concat("d")], note: "new" };
+    var handle := row.share();
+    let next := Row { columns: ["e".concat("f")], note: "later" };
+    handle = next;
+    old.note.len() + row.columns[0].len() + row.note.len()
+}
+
+fn reset(var columns: array<string, 1>) -> u32 {
+    let old := columns;
+    columns = ["b"];
+    var h := columns.share();
+    let next := ["c".concat("d")];
+    h = next;
+    old[0].len() + columns[0].len()
+}
+
+fn main() -> i32 {
+    loop i in 0..2048 {
+        let first := Row { columns: ["a".concat("b")], note: "static" };
+        assert(refresh(first) == 10);
+        assert(reset(["x".concat("y")]) == 4);
+    }
+    42
+}

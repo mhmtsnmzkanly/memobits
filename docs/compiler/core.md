@@ -120,9 +120,10 @@ its stored key and count. The following invariants apply.
   admitted field cannot authorize an unsupported sibling. Share the rule
   with analysis through the type model. Track active type IDs across both
   tuple and nominal edges, reject malformed or cyclic inline definitions
-  and allow repeated siblings. Keep nominal admission independent of the
-  new tuple case so a record containing such a tuple gains no implicit
-  eligibility. Preserve layout validation and the existing external ABI.
+  and allow repeated siblings. Check each enclosing record independently.
+  A tuple can supply its only live owner when all fields are admissible,
+  including plain arrays or nested owner arrays. See the [mixed owner
+  report](../development/owners.md). Layout and external ABI checks remain separate.
 - Evaluate fields once in order. Move the complete owner into a parameter
   or return slot, or stage it once for extraction. Consume the source once.
   Use Read for each extraction until the final Consume. Bind each owner

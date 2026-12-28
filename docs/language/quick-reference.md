@@ -44,6 +44,8 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Range modifiers | `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Both modifiers are optional. |
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` or `Point { x, y }` |
+| Mixed owners | `type Depot { order: array<u32, 2>, lanes: array<List<Parcel>, 2> }`. Use a whole move, `pop`, or `replace` to transfer ownership. See [the guide](../../examples/guide/src/ownership.mb). |
+| Nested tuple access | `pair.0.1` reads the second slot of the first tuple. Destructure the whole tuple to move out named owners. |
 | Record update | `Settings { volume: 80, ..settings }` consumes the base. Calls such as `..Settings::default()` and `..load()?` also work. |
 | Contextual unit variant | `let state: State = Ready;` or `state == Ready` when the enum type is known. |
 | Contextual payload | `let shape: Shape = Circle(4);` or `match shape { Circle(r) => r, _ => 0 }` |

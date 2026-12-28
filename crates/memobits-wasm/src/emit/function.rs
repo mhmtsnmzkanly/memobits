@@ -78,12 +78,12 @@ pub(crate) fn compile_function(
     let max_array_depth = function
         .locals
         .iter()
-        .map(|local| max_string_array_depth(&program.types, &local.ty, &mut HashSet::new()))
+        .map(|local| max_string_array_depth(&program.types, &local.ty))
         .chain(
             function
                 .values
                 .iter()
-                .map(|ty| max_string_array_depth(&program.types, ty, &mut HashSet::new())),
+                .map(|ty| max_string_array_depth(&program.types, ty)),
         )
         .max()
         .unwrap_or(0);

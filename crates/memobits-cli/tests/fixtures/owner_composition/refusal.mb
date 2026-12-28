@@ -1,0 +1,35 @@
+// Fill one fixed page while the original collection and its candidate remain live.
+type Order { tags: array<u32, 2>, note: (string, Box<string>) }
+
+fn pending(n: u32, orders: share List<Order>, item: Order) -> Order? {
+    if n == 0 { return orders.try_push(item); }
+    var block: List<u8> = [];
+    block.try_reserve(n);
+    let before := block.capacity();
+    let rejected := pending(n / 2, orders.share(), item);
+    assert(block.capacity() == before);
+    rejected
+}
+
+fn order(n: u32) -> Order {
+    Order { tags: [n, 0], note: ("ke".concat("ep"), Box("s".concat("afe"))) }
+}
+
+fn main() -> i32 {
+    loop i in 0..64 {
+        var items: List<Order> = [];
+        items.reserve(8);
+        let capacity := items.capacity();
+        loop k in 0..capacity { items.push(order(k)); }
+        let retry := try pending(32768, items.share(), order(42)) else { return 1; };
+        assert(items.capacity() == capacity);
+        assert(items.len() == capacity);
+        assert(items[0].tags[0] == 0);
+        assert(retry.tags[0] == 42);
+        assert(retry.note.0.starts_with("keep"));
+        assert(retry.note.1.len() == 4);
+        assert(items.try_push(retry).is_none());
+        assert(items[capacity].tags[0] == 42);
+    }
+    42
+}

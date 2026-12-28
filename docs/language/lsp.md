@@ -82,7 +82,7 @@ filesystem snapshot across roots.
 - Once semantic and ownership checks succeed, the server also checks
   aggregate layouts and internal record call signatures for Core. It
   caches these diagnostics with the checked revision. This catches layout
-  errors such as [unsupported owner combinations](known-limits.md#engine-and-tooling-boundaries)
+  errors such as [overflow in an array field](known-limits.md#engine-and-tooling-boundaries)
   without generating every function body. Build the target artifact to
   check emission, stack frames and export adapters.
 - Definition and completion use the open source text to resolve package

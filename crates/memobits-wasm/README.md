@@ -75,7 +75,11 @@ reference's pointer), so `Load` is unchanged. Structs reuse the array aggregate 
 owned struct parameters are copied into the callee's cell, `borrow`/`share` parameters
 are the owner's address, results go through the hidden trailing pointer, struct block
 parameters are frame cells, and whole-struct `Assign`/`Capture`/`Store` are
-`memory.copy`. Raw `main` and `[exports]` signatures with structs or struct references do not
+`memory.copy` for the payload bytes. Replacement of an initialized owner
+also releases its prior live contents. A move clears the source descriptors.
+See [owner cleanup](../../docs/compiler/architecture.md#owner-cleanup) for
+the release plan and the distinction between owners and loans.
+Raw `main` and `[exports]` signatures with structs or struct references do not
 have a direct core ABI; the CLI provides bounded package and Component adapters
 for supported public shapes. Aggregates nest (A3): a struct or array field
 is stored inline at its own natural alignment (written with `memory.copy` from the field

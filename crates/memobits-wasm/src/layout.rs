@@ -1,6 +1,7 @@
 //! Natural-alignment aggregate layout for structs, enums and arrays.
 use super::*;
 use crate::abi::error_record_field_supported;
+pub(super) use memobits_ir::owns_heap_storage as type_has_string_storage;
 
 /// How one struct field is stored: a primitive written with a typed store, or a
 /// nested array or struct copied as `size` bytes from its value cell.
@@ -27,8 +28,8 @@ pub(super) struct StructLayout {
     pub(super) error_identity: Option<u32>,
     pub(super) has_string_fields: bool,
     pub(super) is_tuple: bool,
-    /// Flat nominal String-owning struct admitted by the shared transport predicate.
-    pub(super) is_flat_string_owner: bool,
+    /// Result of the IR whole-owner transport check for this record or tuple.
+    pub(super) is_owner_transport: bool,
 }
 
 impl StructLayout {
@@ -71,34 +72,6 @@ fn error_record_type_supported(types: &[TypeDef], ty: &Type) -> bool {
     })
 }
 
-pub(super) fn type_has_string_storage(types: &[TypeDef], ty: &Type) -> bool {
-    pub(super) fn has(types: &[TypeDef], ty: &Type, visited: &mut HashSet<u32>) -> bool {
-        match ty {
-            Type::String | Type::List(_) | Type::Box(_) => true,
-            Type::Array { element, len } => *len != 0 && has(types, element, visited),
-            Type::Struct(id) | Type::Enum(id) => {
-                if !visited.insert(id.0) {
-                    return false;
-                }
-                let result = match types.get(id.0 as usize).map(|definition| &definition.kind) {
-                    Some(TypeDefKind::Struct { fields }) => {
-                        fields.iter().any(|field| has(types, &field.ty, visited))
-                    }
-                    Some(TypeDefKind::Enum { variants }) => variants
-                        .iter()
-                        .flat_map(|variant| &variant.payload)
-                        .any(|field| has(types, field, visited)),
-                    None => false,
-                };
-                visited.remove(&id.0);
-                result
-            }
-            _ => false,
-        }
-    }
-    has(types, ty, &mut HashSet::new())
-}
-
 pub(super) fn struct_layouts(types: &[TypeDef]) -> Result<Vec<StructLayout>, String> {
     located_layouts(types).map_err(|(message, _)| message)
 }
@@ -127,8 +100,6 @@ pub(super) fn member_layout(
     ty: &Type,
     done: &mut Vec<Option<StructLayout>>,
     active: &mut Vec<usize>,
-    allow_nested_string_tuple: bool,
-    allow_flat_string_owner: bool,
     allow_nested_error_record: bool,
 ) -> Result<Option<(u32, u32, FieldStorage)>, String> {
     Ok(match ty {
@@ -138,42 +109,33 @@ pub(super) fn member_layout(
         }
         // Validated local borrow Option payloads store a Wasm address.
         Type::Reference { .. } => Some((4, 4, FieldStorage::Primitive(Primitive::U32))),
-        Type::String => {
-            return Err("Wasm does not yet support String fields or enum payloads".into());
-        }
-        nested @ (Type::Array { .. } | Type::Struct(_) | Type::Enum(_)) => {
+        nested @ (Type::Array { .. }
+        | Type::Struct(_)
+        | Type::Enum(_)
+        | Type::String
+        | Type::List(_)
+        | Type::Box(_)) => {
             nested_struct_layouts(types, nested, done, active)?;
             let layout_at = |id: u32| done.get(id as usize).and_then(Option::as_ref);
-            if matches!(nested, Type::Struct(id) if layout_at(id.0).is_some_and(|layout| layout.has_string_fields())
-                && !(allow_nested_string_tuple && is_tuple_definition(types, id.0))
-                && !(allow_nested_error_record
-                    && (error_record_field_supported(types, nested)
-                        || error_record_type_supported(types, nested)))
-                && !(allow_flat_string_owner
-                    && memobits_ir::is_string_owner_transport(types, nested)))
-            {
-                let name = match nested {
-                    Type::Struct(id) => types
-                        .get(id.0 as usize)
-                        .map(|definition| definition.path.name.as_str())
-                        .unwrap_or("<unknown>"),
-                    _ => "<aggregate>",
-                };
-                return Err(format!(
-                    "Wasm does not yet support nesting this heap-owning struct shape (nested type '{name}')"
-                ));
+            if let Type::Struct(id) = nested {
+                let layout = layout_at(id.0).expect("nested type is laid out");
+                if layout.has_string_fields()
+                    && !layout.is_tuple
+                    && !layout.is_owner_transport
+                    && !(allow_nested_error_record
+                        && (error_record_field_supported(types, nested)
+                            || error_record_type_supported(types, nested)))
+                {
+                    let name = &types[id.0 as usize].path.name;
+                    return Err(format!(
+                        "Wasm does not yet support nesting this heap-owning struct shape (nested type '{name}')"
+                    ));
+                }
             }
             let (size, align) = type_layout(&layout_at, nested)?;
             Some((size, align, FieldStorage::Aggregate(size)))
         }
         _ => None,
-    })
-}
-
-pub(super) fn is_tuple_definition(types: &[TypeDef], id: u32) -> bool {
-    types.get(id as usize).is_some_and(|definition| {
-        definition.path.module.as_slice() == ["\0tuple"]
-            && matches!(&definition.kind, TypeDefKind::Struct { .. })
     })
 }
 
@@ -215,24 +177,15 @@ pub(super) fn struct_layout_at(
                     definition.path.name
                 ));
             }
+            let is_owner_transport = has_string_fields
+                && memobits_ir::is_string_owner_transport(
+                    types,
+                    &Type::Struct(memobits_ir::TypeId(index as u32)),
+                );
             if has_string_fields
                 && definition.error_ancestry.is_none()
-                && (!is_tuple
-                    && !memobits_ir::is_string_owner_transport(
-                        types,
-                        &Type::Struct(memobits_ir::TypeId(index as u32)),
-                    )
-                    && !fields.iter().all(|field| {
-                        !type_has_string_storage(types, &field.ty)
-                            || matches!(
-                                field.ty,
-                                Type::Struct(id)
-                                    if types.get(id.0 as usize).is_some_and(|field_type| {
-                                        field_type.path.module.as_slice() == ["\0tuple"]
-                                    })
-                                        && memobits_ir::is_string_owner_transport(types, &field.ty)
-                            )
-                    }))
+                && !is_tuple
+                && !is_owner_transport
             {
                 let owner = fields
                     .iter()
@@ -263,40 +216,13 @@ pub(super) fn struct_layout_at(
                 storage.extend_from_slice(&base.fields);
             }
             for field in &fields[offsets.len()..] {
-                let member = if field.ty == Type::String {
-                    Some((
-                        string_descriptor::SIZE,
-                        string_descriptor::ALIGN,
-                        FieldStorage::Aggregate(string_descriptor::SIZE),
-                    ))
-                } else if matches!(field.ty, Type::List(_)) {
-                    Some((
-                        list_descriptor::SIZE,
-                        list_descriptor::ALIGN,
-                        FieldStorage::Aggregate(list_descriptor::SIZE),
-                    ))
-                } else if matches!(field.ty, Type::Box(_)) {
-                    Some((
-                        box_cell::SIZE,
-                        box_cell::ALIGN,
-                        FieldStorage::Aggregate(box_cell::SIZE),
-                    ))
-                } else {
-                    member_layout(
-                        types,
-                        &field.ty,
-                        done,
-                        active,
-                        true,
-                        is_tuple
-                            || definition.error_ancestry.is_some()
-                            || memobits_ir::is_string_owner_transport(
-                                types,
-                                &Type::Struct(memobits_ir::TypeId(index as u32)),
-                            ),
-                        definition.error_ancestry.is_some(),
-                    )?
-                };
+                let member = member_layout(
+                    types,
+                    &field.ty,
+                    done,
+                    active,
+                    definition.error_ancestry.is_some(),
+                )?;
                 let Some((size, field_align, kind)) = member else {
                     return Err(format!(
                         "field '{}' of struct '{}' has an unsupported type",
@@ -312,19 +238,13 @@ pub(super) fn struct_layout_at(
             StructLayout {
                 size: align_up(offset, align).ok_or(STRUCT_LAYOUT_OVERFLOW)?,
                 align,
-                has_string_fields: fields
-                    .iter()
-                    .any(|field| type_has_string_storage(types, &field.ty)),
+                has_string_fields,
                 offsets,
                 fields: storage,
                 enum_layout: None,
                 error_identity: definition.error_ancestry.map(|_| index as u32 + 1),
                 is_tuple,
-                is_flat_string_owner: !is_tuple
-                    && memobits_ir::is_string_owner_transport(
-                        types,
-                        &Type::Struct(memobits_ir::TypeId(index as u32)),
-                    ),
+                is_owner_transport,
             }
         }
         TypeDefKind::Enum { variants } => {
@@ -339,29 +259,7 @@ pub(super) fn struct_layout_at(
             for variant in variants {
                 let mut members = Vec::with_capacity(variant.payload.len());
                 for ty in &variant.payload {
-                    let member = if *ty == Type::String {
-                        Some((
-                            string_descriptor::SIZE,
-                            string_descriptor::ALIGN,
-                            FieldStorage::Aggregate(string_descriptor::SIZE),
-                        ))
-                    } else if matches!(ty, Type::List(_)) {
-                        // A List payload is the List descriptor.
-                        Some((
-                            list_descriptor::SIZE,
-                            list_descriptor::ALIGN,
-                            FieldStorage::Aggregate(list_descriptor::SIZE),
-                        ))
-                    } else if matches!(ty, Type::Box(_)) {
-                        // A Box payload is the one-word box cell.
-                        Some((
-                            box_cell::SIZE,
-                            box_cell::ALIGN,
-                            FieldStorage::Aggregate(box_cell::SIZE),
-                        ))
-                    } else {
-                        member_layout(types, ty, done, active, true, true, true)?
-                    };
+                    let member = member_layout(types, ty, done, active, true)?;
                     let Some(member) = member else {
                         return Err(format!(
                             "payload of variant '{}' of enum '{}' has an unsupported type",
@@ -406,7 +304,7 @@ pub(super) fn struct_layout_at(
                 error_identity: None,
                 has_string_fields: string_variants.iter().any(|owns| *owns),
                 is_tuple: false,
-                is_flat_string_owner: false,
+                is_owner_transport: false,
                 enum_layout: Some(EnumLayout {
                     tag_size,
                     variants: laid_out,
@@ -458,7 +356,7 @@ pub(super) fn type_layout<'a>(
                 if struct_layout(id.0).is_some_and(|layout|
                     layout.has_string_fields()
                         && !layout.is_tuple
-                        && !layout.is_flat_string_owner))
+                        && !layout.is_owner_transport))
             {
                 return Err(
                     "Wasm does not yet support arrays of this heap-owning struct shape".into(),

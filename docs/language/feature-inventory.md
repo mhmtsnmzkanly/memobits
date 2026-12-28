@@ -65,7 +65,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | TYPE-02 | Shipped | Nominal structs, enums, aliases and trailing extensions. | [trailing_enum_extension](../../examples/guide/src/enums_outcomes.mb) |
 | TYPE-03 | Partial | Single-owner `Box<T>`, `unbox`, recursive types and receiver forwarding. No entry export of a box. | [boxes_hold_recursive_types](../../examples/guide/src/collections.mb) |
 | TYPE-04 | Shipped | Non-generic bodyless types retain distinct identities and construct with `Token()`. | [bodyless_values](../../examples/guide/src/aggregates.mb), [tests](../../crates/memobits-cli/tests/bodyless_values.rs) |
-| TYPE-05 | Shipped | Ordered tuples, labels and destructuring, subject to owner transport limits. | [tuple_values](../../examples/guide/src/tuples.mb), [tests](../../crates/memobits-cli/tests/d2_tuple_acceptance.rs) |
+| TYPE-05 | Shipped | Ordered tuples, chained ordinals, labels and whole-owner destructuring. | [nested_owned_slot_projection](../../examples/guide/src/tuples.mb), [tests](../../crates/memobits-cli/tests/d2_tuple_acceptance.rs) |
 | TYPE-06 | Shipped | Nonempty records use the expected nominal struct or an anonymous shape. Explicit fields evaluate in written order. | [contextual_record_literals](../../examples/guide/src/aggregates.mb), [anonymous_shapes](../../examples/guide/src/aggregates.mb) |
 | NUM-01 | Shipped | Checked integer arithmetic. Proven violations fail at compilation, dynamic violations trap. | [checked_arithmetic](../../examples/guide/src/numbers.mb) |
 | NUM-02 | Shipped | Floating-point arithmetic, square root, rounding, comparison and classification for both widths. | [tests](../../crates/memobits-cli/tests/f3_floats.rs) |
@@ -102,7 +102,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | OWN-05 | Shipped | Normal exits and replacement release admitted owners. A trap discards the instance. | [overwrite_releases_the_old_value](../../examples/guide/src/ownership.mb) |
 | OWN-06 | Shipped | `drop` consumes a whole named owned `string`, `List<T>` or `Box<T>` without live loans. Mutable bindings may be initialized again. | [explicit_drop](../../examples/guide/src/ownership.mb), [explicit_drop_box_and_string_list](../../examples/guide/src/ownership.mb) |
 | OWN-07 | Shipped | `swap` exchanges same-type places. Equal runtime indices in one collection do nothing. | [swap_accepts_dynamic_indices_and_noop_equal_indices](../../examples/guide/src/ownership.mb) |
-| OWN-08 | Shipped | Whole-struct loans and forwarded shares with owned fields, including replacement. | [shared_string_field_replacement](../../examples/guide/src/aggregates.mb), [forward_string_struct_parameters](../../examples/guide/src/ownership.mb) |
+| OWN-08 | Shipped | Named whole-record loans, reborrows and forwarded shares with owned fields, including replacement. | [nested_tuple_owner_transfers_and_named_record_loans_clean_up_in_one_page](../../crates/memobits-cli/tests/tuple_owned_temporaries.rs), [shared_string_field_replacement](../../examples/guide/src/aggregates.mb), [forward_string_struct_parameters](../../examples/guide/src/ownership.mb) |
 
 ## Structs, enums, patterns and outcomes
 
@@ -110,7 +110,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | --- | --- | --- | --- |
 | AGG-01 | Shipped | Struct literals with per-instance defaults, empty structs, field access, whole moves and internal calls. | [field_defaults](../../examples/guide/src/aggregates.mb), [struct_pattern_shorthand_and_empty_record](../../examples/guide/src/aggregates.mb) |
 | AGG-02 | Shipped | Whole-struct destructuring recovers concrete generic arguments from owned values and checks field visibility and completeness. | [generic_patterns_transfer_owned_fields](../../examples/guide/src/generics.mb), [destructure_heap_owning_structs](../../examples/guide/src/ownership.mb) |
-| AGG-03 | Shipped | String-owning records support whole-owner transfer and cleanup in supported nested layouts. | [string_struct_with_nested_heap_owner_and_list](../../examples/guide/src/aggregates.mb) |
+| AGG-03 | Shipped | Internal transfer and cleanup of mixed records, tuples, arrays, Lists and Boxes, including partial construction. | [move_and_lend_mixed_owners](../../examples/guide/src/ownership.mb), [tests](../../crates/memobits-cli/tests/owner_composition.rs), [string_struct_with_nested_heap_owner_and_list](../../examples/guide/src/aggregates.mb) |
 | AGG-04 | Partial | Direct calls can borrow or share temporary records with owned strings. Stored temporary loans and indirect calls remain gated. | [borrow_string_struct](../../examples/guide/src/ownership.mb), [borrow_temporary_record_for_direct_call](../../examples/guide/src/aggregates.mb) |
 | AGG-05 | Shipped | Nominal enums with contextual unit and payload variants. | [contextual_unit_variants](../../examples/guide/src/enums_outcomes.mb), [enums](../../examples/guide/src/enums_outcomes.mb) |
 | PAT-01 | Shipped | Exhaustive consuming and read-only matches. Matching by loan leaves the owner usable. | [borrowed_and_consuming_match_on_list_payload_enums](../../examples/guide/src/enums_outcomes.mb) |

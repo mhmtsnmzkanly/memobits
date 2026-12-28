@@ -886,47 +886,55 @@ impl TypeTable {
     }
 
     pub(super) fn borrowed_string_option_count(&self, ty: &Ty) -> usize {
-        self.borrowed_string_option_count_inner(ty, &mut HashSet::new())
+        self.borrowed_string_option_count_inner(ty, &mut HashMap::new())
     }
 
-    fn borrowed_string_option_count_inner(&self, ty: &Ty, active: &mut HashSet<u32>) -> usize {
+    fn borrowed_string_option_count_inner(
+        &self,
+        ty: &Ty,
+        counts: &mut HashMap<u32, usize>,
+    ) -> usize {
         if self.borrowed_string_option_depth(ty).is_some() {
             return 1;
         }
         match ty {
             Ty::Array(element, len) => self
-                .borrowed_string_option_count_inner(element, active)
+                .borrowed_string_option_count_inner(element, counts)
                 .saturating_mul(*len as usize),
             Ty::Struct(id, _) | Ty::Enum(id, _) => {
-                if !active.insert(*id) {
-                    return 0;
+                // Count each occurrence but inspect a shared declaration
+                // only once per query. A pending declaration contributes
+                // zero until recursive inline types are diagnosed.
+                if let Some(&count) = counts.get(id) {
+                    return count;
                 }
+                counts.insert(*id, 0);
+                let instances = self.instances.borrow();
                 let info = if (*id as usize) < self.types.len() {
-                    self.types.get(*id as usize).cloned()
+                    self.types.get(*id as usize)
                 } else {
-                    self.instances
-                        .borrow()
-                        .get((*id as usize).saturating_sub(self.types.len()))
-                        .map(|(_, _, info)| info.clone())
+                    instances
+                        .get(*id as usize - self.types.len())
+                        .map(|(_, _, info)| info)
                 };
                 let count = info.map_or(0, |info| {
-                    let payloads = if info.is_enum {
+                    let count =
+                        |payload: &Ty| self.borrowed_string_option_count_inner(payload, counts);
+                    if info.is_enum {
                         info.variants
                             .iter()
-                            .flat_map(|variant| variant.payload.iter())
-                            .collect::<Vec<_>>()
+                            .flat_map(|variant| &variant.payload)
+                            .map(count)
+                            .fold(0usize, usize::saturating_add)
                     } else {
                         info.fields
                             .iter()
                             .map(|field| &field.ty)
-                            .collect::<Vec<_>>()
-                    };
-                    payloads
-                        .into_iter()
-                        .map(|payload| self.borrowed_string_option_count_inner(payload, active))
-                        .fold(0usize, usize::saturating_add)
+                            .map(count)
+                            .fold(0usize, usize::saturating_add)
+                    }
                 });
-                active.remove(id);
+                counts.insert(*id, count);
                 count
             }
             _ => 0,

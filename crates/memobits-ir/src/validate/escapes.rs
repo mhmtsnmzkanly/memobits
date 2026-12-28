@@ -448,10 +448,8 @@ impl EscapeChecker<'_> {
         value: &Operand,
         return_capture: Option<(usize, LocalId)>,
     ) {
-        let returns_owned_tuple = owner_model::owns_string_aggregate(
-            self.program,
-            self.function.signature.result.as_ref(),
-        );
+        let returns_owner =
+            owner_model::owns_string_storage(self.program, self.function.signature.result.as_ref());
         let feeds_owned_enum_payload = instruction.output.is_some_and(|output| {
             block.instructions[position + 1..]
                 .iter()
@@ -612,7 +610,7 @@ impl EscapeChecker<'_> {
             && !feeds_owned_list_push
             && (!return_capture.is_some_and(|(returned, source)| {
                 returned == position && self.heap_locals().contains(&source)
-            }) || (*self.function.signature.result != Type::String && !returns_owned_tuple))
+            }) || !returns_owner)
         {
             self.report(block_id, value, false, true);
         }
@@ -776,68 +774,23 @@ impl EscapeChecker<'_> {
                 TypeDefKind::Struct { fields } => Some(fields),
                 TypeDefKind::Enum { .. } => None,
             });
-        // Tuples and admitted nominal owners may hold owners moved in
-        // from named locals (nested structs, arrays of owners).
         let enclosing_owner =
-            owner_model::is_string_owner_transport(&self.program.types, &Type::Struct(ty))
-                || self
-                    .program
-                    .types
-                    .get(ty.0 as usize)
-                    .is_some_and(|definition| {
-                        definition.path.module.as_slice() == ["\0tuple"]
-                            || definition.error_ancestry.is_some()
-                    });
+            owner_model::is_string_owner_transport(&self.program.types, &Type::Struct(ty));
         for (index, field) in fields.iter().enumerate() {
-            let direct_string_move = field.mode == UseMode::Consume
-                && matches!(field.source, Source::Local(local)
-                if self.function.locals.get(local.0 as usize).is_some_and(|local| {
-                    matches!(local.ty, Type::String | Type::List(_) | Type::Box(_))
-                }));
-            let nested_owner_move = field.mode == UseMode::Consume
+            // A whole consumed local with the declared type transfers
+            // exactly once. The enclosing shape already validates every
+            // nested field, including inline arrays and tuple elements.
+            let moved = enclosing_owner
+                && field.mode == UseMode::Consume
                 && struct_fields
                     .and_then(|fields| fields.get(index))
                     .is_some_and(|definition| {
-                        let mut element = &definition.ty;
-                        while let Type::Array { element: inner, .. } = element {
-                            element = inner;
-                        }
-                        let is_array = element != &definition.ty;
-                        let admitted_element = match element {
-                            Type::String | Type::List(_) => is_array && enclosing_owner,
-                            Type::Struct(nested) => {
-                                let nested_is_tuple = self
-                                    .program
-                                    .types
-                                    .get(nested.0 as usize)
-                                    .is_some_and(|d| d.path.module.as_slice() == ["\0tuple"]);
-                                (!is_array
-                                    && owner_model::tuple_owns_string(self.program, nested.0))
-                                    || (enclosing_owner
-                                        && !(is_array && nested_is_tuple)
-                                        && owner_model::is_string_owner_transport(
-                                            &self.program.types,
-                                            element,
-                                        ))
-                            }
-                            _ => false,
-                        };
-                        admitted_element
+                        owner_model::owns_string_storage(self.program, &definition.ty)
                             && matches!(field.source, Source::Local(local)
                                 if self.function.locals.get(local.0 as usize)
                                     .is_some_and(|local| local.ty == definition.ty))
                     });
-            let enum_owner_move = field.mode == UseMode::Consume
-                && struct_fields
-                    .and_then(|fields| fields.get(index))
-                    .is_some_and(|definition| {
-                        matches!(definition.ty, Type::Enum(_))
-                            && owner_model::owns_string_storage(self.program, &definition.ty)
-                            && matches!(field.source, Source::Local(local)
-                                if self.function.locals.get(local.0 as usize)
-                                    .is_some_and(|local| local.ty == definition.ty))
-                    });
-            if !direct_string_move && !nested_owner_move && !enum_owner_move {
+            if !moved {
                 self.report(block_id, field, true, false);
             }
         }
@@ -873,8 +826,7 @@ impl EscapeChecker<'_> {
                     && operand.mode == UseMode::Consume
                     && matches!(operand.source, Source::Local(local)
                     if self.function.locals.get(local.0 as usize).is_some_and(|binding| {
-                        binding.ty == Type::String
-                            || owner_model::owns_string_aggregate(self.program, &binding.ty)
+                        owner_model::owns_string_storage(self.program, &binding.ty)
                     }));
                 if !transferred_owned_payload {
                     self.report(block_id, operand, true, false);

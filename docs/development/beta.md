@@ -9,8 +9,8 @@ applies today. The owner has yet to approve a 1.x support policy or a stable ABI
 [Inventory](../language/feature-inventory.md) IDs identify the behavior to
 test. **Shipped** and **Partial** describe implementation coverage. A
 stability decision applies to a specific operation on a specific target.
-For example, a supported List and a supported fixed array do not imply
-that every record containing both can cross a call boundary.
+For example, [V2](owners.md) supports internal moves of records that mix a
+List and a fixed array. Exporting the record still requires a supported ABI.
 
 | Proposed class | Scope and representative IDs | Evidence to retain |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ correctness or safety correction and its migration path.
 | Installation | Identify the old tools by executable hashes. Neither had a version command. | Compare `mb --version --json` and `mb-runtime --version --json` apart from tool name. Record hashes even when the optional revision is absent. |
 | CLI starter | A fresh `mb init` ran zero tests and returned 42 from main. | Run the starter assertion and execute the built Core file outside the checkout. Existing sources stay unchanged. |
 | Web workspace | The builder supplied SDK files and a temporary manifest. The raw Notebook missed the wrong argument type in the editor. | Open the [Notebook](../../crates/memobits-runner/web/platform/build.md) directly. Navigate to `ui::padding`, replace 16 with false in the unsaved call, expect TE002, then restore it and check the diagnostic clears. |
-| Owned records | The CLI rejected mixed fixed-array and List fields with LE900. The editor missed it. | [CLI and editor tests](../../crates/memobits-cli/tests/lsp.rs) cover this refusal, a valid alternative and an unsupported tuple-owner transfer. [Revision tests](../../crates/memobits-compiler/tests/snapshot.rs) check edits. These checks do not replace a full build. |
+| Owned records | The CLI rejected mixed fixed-array and List fields with LE900. The editor missed it. | The first Beta checks aligned the two refusals. [V2](owners.md) implements mixed records and tuple transfer. [CLI and editor tests](../../crates/memobits-cli/tests/lsp.rs) now accept both and reject layout overflow. [Revision tests](../../crates/memobits-compiler/tests/snapshot.rs) check edits. |
 | Artifact readers | [Independent versions](../compatibility.md#independent-versions) for headers, locators and locks (2), package and entry (12), bundles and native provider (1), Component host (1.0.0) | Keep these versions unchanged. Reject unsupported data before execution. Preserve each complete output directory and tool pair for recovery. |
 
 For a local rehearsal, set `candidate` and `previous` to absolute directories

@@ -550,6 +550,22 @@ moves and live loans. The Wasm backend emits cleanup for owned strings,
 Lists, Boxes and their containing values. A move transfers the release
 obligation. Borrowed views and static literal bytes do not own the storage.
 
+The [shared owner model](../../crates/memobits-ir/src/owner_model.rs)
+classifies a complete inline shape as plain, owning or unsupported.
+Analysis, lowering and IR validation supply type adapters. The backend
+stores the result on each record layout so signature and extraction
+checks agree. A zero-length array contributes no live slots. A List
+or Box ends inline traversal at its descriptor. The allocator still
+needs the element type to release live contents.
+
+An owned slot is initialized in source order. Before a later operand
+can exit, lowering records its cleanup obligation in a lexical local.
+After transfer the old descriptor no longer owns a block. The IR tracks
+exclusive reborrows back to the original owner or incoming parameter.
+A mutable by-value parameter owns its own value. A local reference is
+an address and never acquires a release obligation for the referent.
+See the [tests and remaining limits](../development/owners.md).
+
 - Check the active variant before walking an enum payload. For records
   and arrays, distinguish whole-owner transfer from an in-place field or
   element read. Test replacements with [owned fields](../../examples/guide/src/ownership.mb).
@@ -562,17 +578,36 @@ obligation. Borrowed views and static literal bytes do not own the storage.
 
 ### Recursive owner release
 
-A type that reaches itself through a `List` or `Box` element cannot have its
-type-directed release walk emitted inline. `crates/memobits-wasm/src/recursive.rs`
-finds those types and appends one `(i32) -> ()` release function per type plus
-one shared `() -> ()` `drain` function after the thunks. The release emitter
-calls `release_T` with the address of the value. `release_T` walks the value's
-own fields inline and defers every box or list position whose element mentions a
-recursive type onto an intrusive worklist (one global head per kind, after the
-five fixed globals); `drain` pops and processes items in a loop, so the call
-depth is constant and no memory is needed beyond the structure. A box item
-links through its block header's free-list word, a list item through its
-descriptor's data word.
+A type that reaches itself through a `List` or `Box` element needs a finite
+release walk. Even acyclic types can generate exponential code when each
+level holds two Lists of the preceding type. The [cleanup planner](../../crates/memobits-wasm/src/recursive.rs)
+shares cyclic walks and repeated owner subgraphs whose expansion would visit
+more than 16 nominal nodes. It stops counting at that threshold. Zero-length
+arrays have no cleanup edges. This cutoff only selects code generation.
+
+For each selected type the emitter appends two private `(i32) -> ()` helpers
+after the thunks. Both take the address of the value. One releases its live
+owners. The other clears only the source descriptors after a move. Scratch
+depth is memoized within a walk, and a helper uses its own scratch locals.
+The compiled-body cache includes the ordered helper types and their base
+function index when present. Optional float formatters and thunks can move
+those indices even if an owner's own body and signature stay the same.
+
+A release helper defers any List or Box position whose element reaches a
+helper. It pushes the item onto an intrusive worklist with a global head per
+container and element type. These heads follow the fixed globals and any
+training counters. Box items link through the block header's free-list word.
+List items link through the descriptor's data word. Only the outer release
+site calls the shared `() -> ()` drain function, which processes pending items
+in a loop. Calls between helpers follow acyclic inline fields, so the call
+depth is independent of the number of runtime nodes. No extra heap storage
+is used. A module without an allocator skips traversal of heap contents,
+including when clearing an empty List with recursive elements.
+
+The [Wasm tests](../../crates/memobits-wasm/src/tests.rs) check emitted size
+growth, validate the modules and inspect live blocks after moving and
+releasing shared subgraphs. The [Box tests](../../crates/memobits-cli/tests/h4_box.rs)
+exercise iterative release of deep recursive values.
 
 A `Box` is a one-pointer cell (`box_cell.rs`, 4 bytes): the address of a block
 holding one value at `CONTENT_OFFSET` (8), or 0 when empty.

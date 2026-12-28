@@ -119,11 +119,14 @@ fn editor_layout_diagnostics_follow_the_revision_without_emitting() {
                  fn main() -> i32 { let b := Bucket { items: [], tag: [0; 2] }; b.items.len() as i32 }";
     let callback = "fn inc(n: i32) -> i32 { n + 1 }\n\
                     fn main() -> i32 { let r := { op: inc, base: 41 }; r.op(r.base) }";
+    let overflow = "type Bucket { items: List<u32>, tag: array<u64, 536870912> }\nfn main() {}";
     for (source, invalid) in [
-        (mixed.to_owned(), true),
-        (format!("// shifted 🌙\r\n{mixed}"), true),
+        (overflow.to_owned(), true),
+        (format!("// shifted 🌙\r\n{overflow}"), true),
+        (mixed.to_owned(), false),
         (callback.to_owned(), false),
-        (mixed.to_owned(), true),
+        (overflow.to_owned(), true),
+        (mixed.to_owned(), false),
     ] {
         sources.insert(path.clone(), source.clone());
         let request = || Request {
@@ -153,7 +156,7 @@ fn editor_layout_diagnostics_follow_the_revision_without_emitting() {
             let span = errors[0].span.unwrap();
             assert_eq!(span.source, cold.resolution.modules["main"].id);
             assert!(source[span.start..span.end].contains("Bucket"));
-            assert!(errors[0].message.contains("items"));
+            assert!(errors[0].message.contains("overflows"));
         } else {
             assert!(errors.is_empty(), "{errors:?}");
             encoded.unwrap();

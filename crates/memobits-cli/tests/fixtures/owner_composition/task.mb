@@ -1,0 +1,28 @@
+type Work { order: array<u32, 2>, values: List<string> }
+
+async fn compute(work: Work) -> u32 {
+    let extra := await work.order[0];
+    work.values[work.order[1]].len() + extra
+}
+
+fn main() -> i32 {
+    loop i in 0..1024 {
+        let work := Work { order: [7, 0], values: ["a".concat("b")] };
+        var job := compute(work);
+        if i % 3 == 0 { job.cancel(); continue; }
+        match job.poll(None) {
+            computeStep::Pending(id, request) => {
+                assert(id == 1);
+                assert(request == 7);
+            }
+            _ => assert(false),
+        }
+        if i % 3 == 1 { job.cancel(); continue; }
+        match job.poll(Some((1, 40))) {
+            computeStep::Ready(n) => assert(n == 42),
+            _ => assert(false),
+        }
+        job.cancel();
+    }
+    42
+}

@@ -681,23 +681,24 @@ pub(super) fn encode_frames_traced(
         );
     }
     let structs = struct_layouts(&program.types)?;
-    // Thunks come last in the function index space (after every helper).
+    // Thunks follow the formatters and precede the cleanup helpers.
     let mut thunk_indices: BTreeMap<u32, u32> = BTreeMap::new();
     for (target, type_index) in &thunk_types {
         thunk_indices.insert(*target, import_count + functions.len());
         functions.function(*type_index);
     }
-    // Recursive owner types are released by functions of their own.
-    let recursive_ids = if heap_copy_index.is_some() {
-        recursive::recursive_types(&program.types)
+    // Give cyclic and shared owners one release and one move-clear function.
+    let cleanup_ids = if heap_copy_index.is_some() {
+        recursive::cleanup_types(&program.types, &structs)
     } else {
         Vec::new()
     };
-    let recursive_base = import_count + functions.len();
-    if !recursive_ids.is_empty() {
+    let cleanup_base = import_count + functions.len();
+    if !cleanup_ids.is_empty() {
         let type_index = types.len();
         types.ty().function([ValType::I32], []);
-        for _ in &recursive_ids {
+        for _ in &cleanup_ids {
+            functions.function(type_index);
             functions.function(type_index);
         }
         // The shared drain function takes nothing.
@@ -711,7 +712,7 @@ pub(super) fn encode_frames_traced(
     } else {
         0
     };
-    let _recursive_table = recursive::install(recursive_ids.clone(), recursive_base, counter_count);
+    let _recursive_table = recursive::install(cleanup_ids.clone(), cleanup_base, counter_count);
     // `memobits:console.write_str` imports `(ptr: i32, len: i32) -> ()` so the
     // host ABI does not expose Memobits's internal String descriptor layout.
     // Guest callers (direct and indirect) invoke a tiny wrapper that unpacks
@@ -880,6 +881,9 @@ pub(super) fn encode_frames_traced(
                 has_list_shrink,
                 utf8.map(|(index, _)| index),
                 fmt,
+                // Float helpers and thunks can shift cleanup calls without
+                // changing the index of the first integer formatter.
+                (!cleanup_ids.is_empty()).then_some((cleanup_base, &cleanup_ids)),
             ),
         ));
         (cache, shared)
@@ -1089,15 +1093,18 @@ pub(super) fn encode_frames_traced(
         thunk.instruction(&WasmInstruction::End);
         code.function(&thunk);
     }
-    for id in &recursive_ids {
-        code.function(&recursive::body(
-            &program.types,
-            &structs,
-            *id,
-            heap_copy_index,
-        )?);
+    for id in &cleanup_ids {
+        for release in [true, false] {
+            code.function(&recursive::body(
+                &program.types,
+                &structs,
+                *id,
+                release,
+                heap_copy_index,
+            )?);
+        }
     }
-    if !recursive_ids.is_empty() {
+    if !cleanup_ids.is_empty() {
         code.function(&recursive::drain(
             &program.types,
             &structs,
@@ -1330,7 +1337,7 @@ pub(super) fn encode_frames_traced(
         );
     }
     if heap_copy_index.is_some() {
-        // One worklist head per deferred kind of recursive release.
+        // One worklist head per deferred container and element type.
         for _ in 0..recursive::head_count() {
             globals.global(heap_global, &ConstExpr::i32_const(0));
         }

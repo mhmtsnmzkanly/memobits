@@ -86,7 +86,7 @@ fn main() {
 }
 
 #[test]
-fn f39_tuple_projection_and_backend_transport_are_separate_gates() {
+fn f39_whole_record_transfer_does_not_permit_tuple_projection_moves() {
     let f = app("tuple-gates");
     let source = r#"fn main() -> u32 {
     let text := "xy".concat("!");
@@ -113,12 +113,8 @@ fn main() {
     );
     passes(&f, "analyze-project");
     passes(&f, "ownership-project");
-    let output = f.run(&["build", "--core", "--output", "denied.wasm"]);
-    assert!(
-        !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("LE900"),
-        "{output:?}"
-    );
-    assert!(!f.0.join("denied.wasm").exists());
+    passes(&f, "check");
+    passes(&f, "run");
 }
 
 #[test]

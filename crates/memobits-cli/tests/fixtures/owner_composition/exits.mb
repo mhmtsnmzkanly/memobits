@@ -1,0 +1,40 @@
+// Interrupt initialization after a different set of owners has been staged.
+type Parcel { ids: array<u32, 2>, lines: List<string>, data: Box<string> }
+type Manifest { first: Parcel, others: array<Parcel, 2>, n: u32 }
+
+fn parcel() -> Parcel {
+    Parcel { ids: [3, 4], lines: ["fr".concat("eight")], data: Box("a".concat("b")) }
+}
+
+fn count(exit: u32) -> u32 ! Error {
+    if exit == 1 { return Err(Error { code: 7 }); }
+    Ok(42)
+}
+
+fn batch(exit: u32) -> Manifest ! Error {
+    Ok(Manifest {
+        first: parcel(),
+        others: [parcel(), { if exit == 2 { return Err(Error { code: 8 }); } parcel() }],
+        n: count(exit)?,
+    })
+}
+
+fn interrupted() -> u32 {
+    let t := ("ab".concat("cd"), { return 42; 1u32 });
+    t.1
+}
+
+fn main() -> i32 {
+    loop i in 0..512u32 {
+        assert(interrupted() == 42);
+        match batch(i % 3) {
+            Ok(m) => {
+                assert(i % 3 == 0);
+                assert(m.others[1].lines[0].len() == 7);
+                assert(m.n == 42);
+            }
+            Err(e) => { assert(e.code == 6 + i % 3); }
+        }
+    }
+    42
+}

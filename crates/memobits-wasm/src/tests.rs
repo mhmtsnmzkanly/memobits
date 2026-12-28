@@ -25,7 +25,7 @@ mod frame_layout_tests {
             error_identity: None,
             has_string_fields: true,
             is_tuple: true,
-            is_flat_string_owner: false,
+            is_owner_transport: true,
         }];
         let ty = Type::Array {
             element: Box::new(Type::Struct(TypeId(0))),
@@ -349,6 +349,67 @@ mod activation_tests {
     }
 
     #[test]
+    fn direct_store_drops_the_previous_elements_and_transfers_the_replacement() {
+        for ty in ["array<string, 1>", "List<string>"] {
+            let mut program = lower(&format!(
+                r#"fn reset(row: share {ty}) {{ let replacement: {ty} = ["next!"]; }}
+                   fn main() -> i32 {{
+                       let old := "he".concat("ap");
+                       var row: {ty} = [old];
+                       reset(row.share());
+                       row[0].len() as i32
+                   }}"#
+            ));
+            // Source assignments now lower to SwapPlaces. Exercise Store
+            // directly with a consumed local followed by its lexical end.
+            let reset = program
+                .functions
+                .iter_mut()
+                .find(|f| f.path.name == "reset")
+                .unwrap();
+            let slot = LocalId(
+                reset
+                    .locals
+                    .iter()
+                    .position(|l| l.name == "replacement")
+                    .unwrap() as u32,
+            );
+            let instructions = &mut reset.blocks[0].instructions;
+            let init = instructions.iter().position(|inst| {
+                matches!(inst.kind, InstructionKind::Assign { target, initialize: true, .. } if target == slot)
+            }).unwrap();
+            let operand = |local, mode| Operand {
+                source: Source::Local(local),
+                mode,
+                span: Some(reset.span),
+            };
+            instructions.insert(
+                init + 1,
+                Instruction {
+                    span: Some(reset.span),
+                    output: None,
+                    kind: InstructionKind::Store {
+                        reference: operand(reset.parameter_locals[0], UseMode::Share),
+                        value: operand(slot, UseMode::Consume),
+                    },
+                },
+            );
+            for fixed in [Some(1), None] {
+                let (mut store, instance, start) = observed_instance(&program, fixed);
+                let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+                let mut warm = None;
+                for _ in 0..32 {
+                    assert_eq!(main.call(&mut store, ()).unwrap(), 5);
+                    let counts = heap_counts(&store, instance, start);
+                    assert_eq!(counts.0, 0, "{ty}");
+                    assert!(counts.1 > 0);
+                    assert_eq!(counts, *warm.get_or_insert(counts));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn emission_uses_the_typed_programs_complete_heap_summary() {
         let program = lower(
             r#"
@@ -384,6 +445,66 @@ mod activation_tests {
         let (mut store, instance) = instance(&cold.bytes);
         let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
         assert_eq!(main.call(&mut store, ()).unwrap(), 3);
+    }
+
+    #[test]
+    fn cached_owner_cleanup_tracks_float_formatter_indices() {
+        let source = r#"use alloc::List;
+            type Node { children: List<Node> }
+            fn owner() -> i32 {
+                var node := Node { children: [] };
+                node.children.push(Node { children: [] });
+                let moved := node;
+                moved.children.len() as i32
+            }
+            fn main() -> i32 {
+                let whole := 7 as i32;
+                let point := 7 as f64;
+                let text := "{whole}{point}";
+                owner() + text.len() as i32
+            }"#;
+        let float = lower(source);
+        // Change only the interpolation body. Changing the source instead
+        // would also change the signature of the synthesized formatter.
+        let mut integer = float.clone();
+        let mut changed = false;
+        for function in &mut integer.functions {
+            for inst in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+                if let InstructionKind::InitInterpolatedString { parts, .. } = &mut inst.kind {
+                    parts.truncate(1);
+                    changed = true;
+                }
+            }
+        }
+        assert!(changed);
+        assert_eq!(integer.functions[0], float.functions[0]);
+        let exports = BTreeMap::from([("main".into(), FunctionId(1))]);
+        let options = CompileOptions::default();
+        let mut cache = BodyCache::default();
+        // Enabling and removing float formatting both move the release,
+        // clear and drain helpers called by the unchanged owner function.
+        for (program, expected) in [(&integer, 2), (&float, 3), (&integer, 2)] {
+            let cold = compile_traced(program, &exports, &options).unwrap();
+            for warm in [false, true] {
+                let cached = compile_core_cached(
+                    program,
+                    Output::Library(&exports),
+                    &options,
+                    ExportAbi::Bare,
+                    Some(&mut cache),
+                )
+                .unwrap();
+                assert!(cached == cold, "cached emission differs from a fresh build");
+                if warm {
+                    // Include any reachable functions synthesized by lowering.
+                    assert!(cache.len() >= 2);
+                    assert_eq!(cache.hits(), cache.len());
+                }
+                let (mut store, instance) = instance(&cached.bytes);
+                let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+                assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+            }
+        }
     }
 
     #[test]
@@ -514,6 +635,331 @@ mod activation_tests {
         (blocks.len(), retained, data.len() / 65536)
     }
 
+    fn observed_instance(
+        program: &Program,
+        fixed: Option<u32>,
+    ) -> (Store<()>, wasmi::Instance, usize) {
+        validate_input(program).unwrap();
+        let entry = program
+            .functions
+            .iter()
+            .position(|f| f.path.name == "main")
+            .unwrap();
+        let exports = BTreeMap::from([("main".into(), FunctionId(entry as u32))]);
+        let layouts = struct_layouts(&program.types).unwrap();
+        let sizes: Vec<_> = program
+            .functions
+            .iter()
+            .map(|function| {
+                FrameLayout::for_function_in(&program.types, &layouts, function, DEFAULT_STACK_SIZE)
+                    .unwrap()
+                    .size
+            })
+            .collect();
+        let (wasm, _) = module_encode::encode_frames_traced(
+            program,
+            &exports,
+            &sizes,
+            true,
+            false,
+            DEFAULT_STACK_SIZE,
+            None,
+            Vec::new(),
+            &[],
+            &program.heap_strings(),
+            false,
+            fixed,
+            Emission::Baseline,
+            None,
+        )
+        .unwrap();
+        let (store, instance) = instance(&wasm);
+        let start = instance
+            .get_global(&store, "__test_cursor")
+            .unwrap()
+            .get(&store)
+            .i32()
+            .unwrap() as usize;
+        (store, instance, start)
+    }
+
+    #[test]
+    fn replacing_a_shared_owner_releases_its_previous_contents() {
+        let program = lower(
+            r#"use alloc::Box;
+            use alloc::List;
+            fn reset_words(words: share List<string>) { words = []; }
+            fn reset_box(cell: share Box<string>) {
+                let fresh := "ri".concat("ght");
+                cell = Box(fresh);
+            }
+            fn reset_array(row: share array<string, 1>) { row = ["next!"]; }
+            fn main(mode: i32) -> i32 {
+                let old := "le".concat("ft");
+                if mode == 0 || mode == 3 {
+                    var words: List<string> = [];
+                    words.push(old);
+                    if mode == 0 { reset_words(words.share()); }
+                    else {
+                        var handle := words.share();
+                        handle = [];
+                    }
+                    return words.len() as i32;
+                }
+                if mode == 1 || mode == 4 {
+                    var cell := Box(old);
+                    if mode == 1 { reset_box(cell.share()); }
+                    else {
+                        var handle := cell.share();
+                        let fresh := "ri".concat("ght");
+                        handle = Box(fresh);
+                    }
+                    return cell.len() as i32;
+                }
+                var row := [old];
+                if mode == 2 { reset_array(row.share()); }
+                else {
+                    var handle := row.share();
+                    handle = ["next!"];
+                }
+                row[0].len() as i32
+            }"#,
+        );
+        for fixed in [Some(1), None] {
+            let (mut store, instance, start) = observed_instance(&program, fixed);
+            let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
+            for (mode, expected) in [(0, 0), (1, 5), (2, 5), (3, 0), (4, 5), (5, 5)] {
+                assert_eq!(main.call(&mut store, mode).unwrap(), expected);
+                assert_eq!(heap_counts(&store, instance, start).0, 0, "mode {mode}");
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_an_empty_recursive_list_needs_no_allocator_or_release_walk() {
+        let program = lower(
+            "use alloc::List;
+             type Node { children: List<Node> }
+             fn main() -> i32 {
+                 var nodes: List<Node> = [];
+                 nodes.clear();
+                 nodes.len() as i32 + 42
+             }",
+        );
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        let wasm = compile(&program, &exports).unwrap();
+        let (mut store, instance) = instance(&wasm);
+        let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+        assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+    }
+
+    #[test]
+    fn discarded_fresh_owners_release_without_moving_named_block_tails() {
+        let program = lower(
+            r#"use alloc::Box;
+            use alloc::List;
+            type Row { text: string }
+            fn main() -> i32 {
+                let row := Row { text: "ab".concat("!") };
+                let kept := Box(39);
+                { kept };
+                (Box(2), 1);
+                ("a".concat("b"), 2);
+                { (Box(1), 3) };
+                let words: List<string> = ["a".concat("b")];
+                (words, 4);
+                unbox(kept) + row.text.len() as i32
+            }"#,
+        );
+        for fixed in [Some(1), None] {
+            let (mut store, instance, start) = observed_instance(&program, fixed);
+            let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+            for _ in 0..32 {
+                assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+                assert_eq!(heap_counts(&store, instance, start).0, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_owners_survive_refused_growth_until_the_option_drops() {
+        for (definition, item, initial) in [
+            (
+                "type Order { note: string }",
+                "Order { note }",
+                r#"Order { note: "old" }"#,
+            ),
+            (
+                "type Order [ Note(string) ]",
+                "Order::Note(note)",
+                r#"Order::Note("old")"#,
+            ),
+        ] {
+            let program = lower(&format!(
+                r#"use alloc::List;
+                {definition}
+                fn pending(n: u32, orders: share List<Order>, note: string) -> bool {{
+                    if n == 0 {{
+                        let result := orders.try_push({item});
+                        return result.is_none();
+                    }}
+                    var block: List<u8> = [];
+                    block.try_reserve(n);
+                    let before := block.capacity();
+                    let success := pending(n / 2, orders.share(), note);
+                    assert(block.capacity() == before);
+                    success
+                }}
+                fn main() -> i32 {{
+                    var items: List<Order> = [];
+                    items.reserve(8);
+                    let capacity := items.capacity();
+                    loop k in 0..capacity {{ items.push({initial}); }}
+                    let note := "st".concat("aged");
+                    assert(!pending(32768, items.share(), note));
+                    assert(items.len() == capacity);
+                    42
+                }}"#
+            ));
+            let (mut store, instance, start) = observed_instance(&program, Some(1));
+            let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+            for _ in 0..8 {
+                assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+                assert_eq!(heap_counts(&store, instance, start).0, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_list_children_do_not_duplicate_whole_cleanup_subtrees() {
+        fn bytes(depth: usize) -> usize {
+            let mut source = String::from("use alloc::List; type N0 { s: string }\n");
+            for i in 1..=depth {
+                let child = i - 1;
+                source.push_str(&format!(
+                    "type N{i} {{ a: List<N{child}>, b: List<N{child}> }}\n"
+                ));
+            }
+            source.push_str(&format!(
+                "fn main() -> i32 {{ let t := N{depth} {{ a: [], b: [] }}; t.a.len() as i32 + 42 }}"
+            ));
+            let program = lower(&source);
+            let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+            let wasm = compile(&program, &exports).unwrap();
+            wasmparser::validate(&wasm).unwrap();
+            wasm.len()
+        }
+        // Before sharing, two more levels quadrupled the generated code.
+        let small = bytes(12);
+        let large = bytes(14);
+        assert!(large < 2 * small, "{small} -> {large}");
+        assert!(large < 16 * 1024, "{large}");
+    }
+
+    #[test]
+    fn shared_cleanup_calls_clear_moves_and_release_each_live_child() {
+        // The enum edges are inline. List edges reach the same subgraph
+        // through heap blocks and use the iterative worklist.
+        for lists in [false, true] {
+            let mut source = String::from("use alloc::List; type N0 { s: string }\n");
+            let mut body = String::from(
+                r#"fn main() -> i32 {
+                    let text := "xy".concat("z");
+                    let item0 := N0 { s: text };
+                "#,
+            );
+            for i in 1..=9 {
+                let child = i - 1;
+                if lists {
+                    source.push_str(&format!(
+                        "type N{i} {{ a: List<N{child}>, b: List<N{child}> }}\n"
+                    ));
+                    body.push_str(&format!(
+                        "let list{i}: List<N{child}> = [item{child}];
+                         let item{i} := N{i} {{ a: list{i}, b: [] }};\n"
+                    ));
+                } else {
+                    source.push_str(&format!("type N{i} [ Left(N{child}), Right(N{child}) ]\n"));
+                    let side = if i % 2 == 0 { "Left" } else { "Right" };
+                    body.push_str(&format!("let item{i} := N{i}::{side}(item{child});\n"));
+                }
+            }
+            source.push_str(&body);
+            source.push_str("42 }");
+            let program = lower(&source);
+            for fixed in [Some(1), None] {
+                let (mut store, instance, start) = observed_instance(&program, fixed);
+                let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+                for _ in 0..8 {
+                    assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+                    let counts = heap_counts(&store, instance, start);
+                    assert_eq!(counts.0, 0);
+                    assert!(counts.1 >= if lists { 10 } else { 1 });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_array_owners_leave_no_live_blocks_across_moves_and_early_returns() {
+        let program = lower(
+            r#"use alloc::Box;
+            use alloc::List;
+            type Mixed {
+                head: array<u32, 2>,
+                none: array<Box<string>, 0>,
+                rows: array<(string, string), 1>,
+                words: List<string>,
+                refs: array<Box<string>, 2>,
+            }
+            type Batch { rows: array<Mixed, 1> }
+            fn read(batch: Batch, mode: i32) -> i32 {
+                if mode == 1 { return batch.rows[0].refs[0].len() as i32; }
+                let row := batch.rows[0].head[0];
+                batch.rows[0].rows[row].0.len() as i32 + batch.rows[0].words[0].len() as i32
+            }
+            fn main(mode: i32) -> i32 {
+                let a := "a".concat("a");
+                let b := "b".concat("b");
+                let line := (a, b);
+                let lines := [line];
+                var words: List<string> = [];
+                let word := "hello".concat("!");
+                words.push(word);
+                let left := "le".concat("ft");
+                let right := "ri".concat("ght");
+                let one := Box(left);
+                let two := Box(right);
+                let refs := [one, two];
+                let entry := Mixed {
+                    words: words,
+                    rows: lines,
+                    refs: refs,
+                    head: { if mode == 0 { return 7; } [0; 2] },
+                    none: [],
+                };
+                let rows := [entry];
+                let batch := Batch { rows: rows };
+                read(batch, mode)
+            }"#,
+        );
+        for fixed in [Some(1), None] {
+            let (mut store, instance, start) = observed_instance(&program, fixed);
+            let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
+            let mut warm = None;
+            for _ in 0..32 {
+                for (mode, expected) in [(0, 7), (1, 4), (2, 8)] {
+                    assert_eq!(main.call(&mut store, mode).unwrap(), expected);
+                    assert_eq!(sp(&store, instance), FRAME_START as i32);
+                    let counts = heap_counts(&store, instance, start);
+                    assert_eq!(counts.0, 0);
+                    assert!(counts.1 >= 8);
+                    assert_eq!(counts, *warm.get_or_insert(counts));
+                }
+            }
+        }
+    }
+
     #[test]
     fn repeated_calls_release_all_blocks_after_success_refusal_and_early_return() {
         let program = lower(
@@ -546,41 +992,8 @@ mod activation_tests {
                 11
             }"#,
         );
-        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
-        let layouts = struct_layouts(&program.types).unwrap();
-        let size = FrameLayout::for_function_in(
-            &program.types,
-            &layouts,
-            &program.functions[0],
-            DEFAULT_STACK_SIZE,
-        )
-        .unwrap()
-        .size;
         for fixed in [Some(1), None] {
-            let (wasm, _) = module_encode::encode_frames_traced(
-                &program,
-                &exports,
-                &[size],
-                true,
-                false,
-                DEFAULT_STACK_SIZE,
-                None,
-                Vec::new(),
-                &[],
-                &program.heap_strings(),
-                false,
-                fixed,
-                Emission::Baseline,
-                None,
-            )
-            .unwrap();
-            let (mut store, instance) = instance(&wasm);
-            let start = instance
-                .get_global(&store, "__test_cursor")
-                .unwrap()
-                .get(&store)
-                .i32()
-                .unwrap() as usize;
+            let (mut store, instance, start) = observed_instance(&program, fixed);
             let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
             let initial = heap_counts(&store, instance, start);
             let mut warm = None;
@@ -772,6 +1185,33 @@ mod struct_layout_tests {
         .unwrap();
         assert_eq!((size, align), (box_cell::SIZE, box_cell::ALIGN));
         assert_eq!(size, 4);
+    }
+
+    #[test]
+    fn plain_and_empty_arrays_preserve_owner_offsets_and_checked_extents() {
+        let program = lower(
+            "use alloc::List; use alloc::Box;
+             type Item { flags: array<u8, 3>, values: List<u32>, metadata: array<Box<string>, 0> }
+             type Row { pad: u8, items: array<Item, 2>, stamp: i64 }
+             type Empty { items: array<Item, 0> } fn main() {}",
+        );
+        let layouts = struct_layouts(&program.types).unwrap();
+        assert_eq!(layouts[0].offsets, [0, 4, 16]);
+        assert_eq!((layouts[0].size, layouts[0].align), (16, 4));
+        assert_eq!(layouts[1].offsets, [0, 4, 40]);
+        assert_eq!((layouts[1].size, layouts[1].align), (48, 8));
+        assert!(layouts[0].is_owner_transport && layouts[1].is_owner_transport);
+        assert!(!layouts[2].has_string_fields());
+        assert_eq!((layouts[2].size, layouts[2].align), (0, 4));
+
+        let huge = lower(
+            "use alloc::List;
+             type Item { flags: array<u8, 3>, values: List<u32> }
+             type Rows { items: array<Item, 268435456> } fn main() {}",
+        );
+        let (error, span) = layout::located_layouts(&huge.types).unwrap_err();
+        assert_eq!(error, LAYOUT_OVERFLOW);
+        assert_eq!(span, huge.types[1].span);
     }
 
     #[test]

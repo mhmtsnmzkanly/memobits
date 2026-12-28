@@ -20,6 +20,10 @@ Its separate integration tests require the platform SDK and loopback services.
 
 For browser UI, storage, graphics and events, follow the [Web platform notebook](../../crates/memobits-runner/web/platform/README.md). For large transfers and graphics see the [stream guest](../../crates/memobits-runner/web/platform/stream-example/src/main.mb) and [GPU guest](../../crates/memobits-runner/web/platform/gpu-example/src/main.mb). The generated host supplies the browser callbacks that are unavailable to native guide tests.
 
+See [ownership](src/ownership.mb) for a dispatch queue combining fixed indices,
+Lists, Boxes and tuples, including named loans and early exits. The
+[tuple examples](src/tuples.mb) read nested owned fields by ordinal.
+
 Follow [aggregates](src/aggregates.mb) for constructors and record updates,
 [enums and outcomes](src/enums_outcomes.mb) for conditional and repeated
 bindings, fallback patterns and lazy `??=`, and [generics](src/generics.mb)
@@ -85,7 +89,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 425 passed; 0 failed; 0 filtered out
+test result: ok. 431 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

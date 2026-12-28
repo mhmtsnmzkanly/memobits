@@ -425,7 +425,8 @@ fn invalid_record_tuple_edges_fail_ir_and_wasm_validation() {
 }
 
 #[test]
-fn admitted_record_does_not_authorize_unsupported_siblings() {
+fn record_and_tuple_owning_siblings_move_once_and_reject_invalid_edges() {
+    use memobits_ir::{Access, Type, TypeDefKind, TypeId};
     let source = format!(
         r#"{DECLS}
         type Wrapped {{ values: (string, string), count: u32 }}
@@ -433,15 +434,261 @@ fn admitted_record_does_not_authorize_unsupported_siblings() {
             let text := "key".concat("");
             let named := Named {{ text: text, count: 1 }};
             let values := ("left", "right");
-            let bad := Wrapped {{ values: values, count: 2 }};
-            let pair := (named, bad);
+            let wrapped := Wrapped {{ values: values, count: 2 }};
+            let pair := (named, wrapped);
             let (first, second) := pair;
         }}"#
     );
-    let errors = lower_module(&parsed(&source), "test", &["main".into()]).unwrap_err();
-    assert!(
-        errors.iter().any(|d| d.code.to_string() == "TE017"
-            && d.message.contains("unsupported heap-owning field")),
-        "{errors:?}"
+    let mut program = lower_module(&parsed(&source), "test", &["main".into()]).unwrap();
+    program.validate().unwrap();
+    assert!(memobits_ownership::check_ownership(&program).is_empty());
+    let id = |name: &str| {
+        let id = program
+            .types
+            .iter()
+            .position(|d| d.path.name == name)
+            .unwrap();
+        TypeId(id as u32)
+    };
+    let wrapped = id("Wrapped");
+    let pair = program
+        .functions
+        .last()
+        .unwrap()
+        .locals
+        .iter()
+        .find(|local| local.name == "pair")
+        .unwrap()
+        .ty
+        .clone();
+    let admitted = |types: &[memobits_ir::TypeDef]| {
+        [pair.clone(), Type::Struct(wrapped)]
+            .map(|ty| memobits_ir::is_string_owner_transport(types, &ty))
+    };
+    assert_eq!(admitted(&program.types), [true, true]);
+
+    // A valid owner in the first slot cannot grant the second record
+    // permission to transport an embedded loan.
+    let TypeDefKind::Struct { fields } = &mut program.types[wrapped.0 as usize].kind else {
+        unreachable!()
+    };
+    fields[1].ty = Type::Reference {
+        access: Access::Borrow,
+        inner: Box::new(Type::String),
+    };
+    assert_eq!(admitted(&program.types), [false, false]);
+    assert!(program.validate().is_err());
+}
+
+#[test]
+fn mixed_array_fields_transfer_whole_owners_and_preserve_move_checks() {
+    let prefix = r#"
+        type Bundle { indexes: array<u32, 1>, entries: array<(string, Box<i32>), 1>, spare: array<string, 0> }
+        fn forward(input: Bundle) -> Bundle { input }
+        fn main() {
+            let text := "key".concat("");
+            let boxed := Box(42);
+            let entries := [(text, boxed)];
+            let bundle := Bundle { indexes: [0], entries: entries, spare: [] };
+            let moved := forward(bundle);
+    "#;
+    for (end, expected) in [
+        (
+            "let Bundle { indexes, entries: items, spare } := moved;",
+            None,
+        ),
+        ("let again := bundle;", Some("BE001")),
+        ("let again := entries;", Some("BE001")),
+    ] {
+        let source = format!("{prefix}{end} }}");
+        let program = lower_module(&parsed(&source), "test", &["main".into()]).unwrap();
+        program.validate().unwrap();
+        let errors = memobits_ownership::check_ownership(&program);
+        assert_eq!(
+            errors.first().map(|d| d.code.to_string()).as_deref(),
+            expected,
+            "{end}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn earlier_enum_payloads_and_fixed_array_elements_have_cleanup_on_early_exit() {
+    for (payload, body, kind) in [
+        (
+            "string, i32",
+            r#"let x := "key".concat(""); let value := E::A(x, { return 42; 0 });"#,
+            "string",
+        ),
+        (
+            "Box<i32>, i32",
+            "let x := Box(1); let value := E::A(x, { return 42; 0 });",
+            "list",
+        ),
+        (
+            "string",
+            r#"let x := "key".concat(""); let e := E::A(x); let values := [e, { return 42; E::A("unused") }];"#,
+            "struct",
+        ),
+    ] {
+        let source = format!("type E [A({payload})] fn main() -> i32 {{ {body} 0 }}");
+        let program = lower_module(&parsed(&source), "test", &["main".into()]).unwrap();
+        program.validate().unwrap();
+        assert!(memobits_ownership::check_ownership(&program).is_empty());
+        let function = program.functions.last().unwrap();
+        // Previously moved-from source locals can still have inert cleanup
+        // instructions. Check the local holding the live value at the exit.
+        let staged = if kind == "struct" {
+            "array element"
+        } else {
+            "enum payload"
+        };
+        let id = function
+            .locals
+            .iter()
+            .position(|local| local.name == staged)
+            .unwrap();
+        let cleanup = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| {
+                matches!((kind, &instruction.kind),
+                ("string", InstructionKind::EndStringLocal { local })
+                | ("list", InstructionKind::EndListLocal { local })
+                | ("struct", InstructionKind::EndStructLocal { local }) if local.0 as usize == id)
+            })
+            .count();
+        assert_eq!(cleanup, 1, "{source}");
+    }
+}
+
+#[test]
+fn shared_owner_array_replacement_stages_then_exchanges_the_old_value() {
+    let source = r#"
+        fn reset(row: share array<string, 1>) {
+            let fresh := "a".concat("b");
+            let next := [fresh];
+            row = next;
+        }
+        fn main() { var row := ["a"]; reset(row.share()); }
+    "#;
+    let program = lower_module(&parsed(source), "test", &["main".into()]).unwrap();
+    program.validate().unwrap();
+    assert!(memobits_ownership::check_ownership(&program).is_empty());
+    let reset = program
+        .functions
+        .iter()
+        .find(|f| f.path.name == "reset")
+        .unwrap();
+    assert!(reset
+        .blocks
+        .iter()
+        .flat_map(|b| &b.instructions)
+        .any(|inst| matches!(inst.kind, InstructionKind::SwapPlaces { .. })));
+}
+
+#[test]
+fn plain_error_and_function_wrapper_are_valid_owner_siblings() {
+    for source in [
+        r#"fn run(v: (Error, string)) -> u32 { v.0.code + v.1.len() }
+           fn main() -> u32 { let t := "a".concat("b"); run((Error { code: 40 }, t)) }"#,
+        r#"type Handler { name: string, action: fn() -> u32 }
+           type Event { handlers: array<Handler, 1>, bits: List<u32> }
+           fn length(s: string) -> fn() -> u32 { fn() -> u32 => s.len() }
+           fn pass(e: Event) -> Event { e }
+           fn main() -> u32 {
+               let h := Handler { name: "key", action: length("a".concat("b")) };
+               let v := pass(Event { handlers: [h], bits: [40] });
+               v.handlers[0].action() + v.bits[0]
+           }"#,
+    ] {
+        let program = lower_module(&parsed(source), "test", &["main".into()]).unwrap();
+        program.validate().unwrap();
+        assert!(memobits_ownership::check_ownership(&program).is_empty());
+        memobits_wasm::compile(&program, &Default::default()).unwrap();
+    }
+}
+
+#[test]
+fn diverging_inferred_initializers_keep_order_and_ownership() {
+    for expr in [
+        r#"("a".concat("b"), { return 42; 0 })"#,
+        r#"{ text: "a".concat("b"), n: { return 42; 0 } }"#,
+        r#"Box({ text: "a".concat("b"), n: { return 42; 0 } })"#,
+        r#"Some((Box(1), { return 42; 0 }))"#,
+        "unbox({ return 42; Box(1) })",
+        "[Box({ return 42; 0 })]",
+    ] {
+        let source = format!("fn main() -> i32 {{ let x := {expr}; 0 }}");
+        let program = lower_module(&parsed(&source), "test", &["main".into()]).unwrap();
+        program.validate().unwrap();
+        assert!(memobits_ownership::check_ownership(&program).is_empty());
+        let instructions = &program.functions.last().unwrap().blocks[0].instructions;
+        assert!(
+            !instructions.iter().any(|inst| matches!(
+                inst.kind,
+                InstructionKind::StructNew { .. }
+                    | InstructionKind::EnumNew { .. }
+                    | InstructionKind::ArrayNew { .. }
+            )),
+            "{source}"
+        );
+    }
+    let codes =
+        ownership(r#"let text := "a".concat("b"); let pair := (text, { text.len(); return; 0 });"#);
+    assert!(codes.contains(&"BE001".into()), "{codes:?}");
+}
+
+#[test]
+fn stored_share_replaces_whole_owners_without_rebinding_or_weakening_loans() {
+    for body in [
+        r#"var row := ["a"]; var h := row.share(); var nested := h.share(); let next := ["a".concat("b")]; nested = next;"#,
+        r#"var row := ("a", 1); var h := row.share(); h = ("a".concat("b"), 2);"#,
+        r#"var row := Named { text: "a", count: 1 }; var h := row.share(); h = Named { text: "a".concat("b"), count: 2 };"#,
+        r#"var text := "a"; var h := text.share(); let next := "a".concat("b"); h = next;"#,
+    ] {
+        let codes = ownership(body);
+        assert!(codes.is_empty(), "{body}: {codes:?}");
+    }
+    rejected(
+        r#"var row := ["a"]; let h := row.share(); h = ["b"];"#,
+        "TE004",
+        "immutable share",
     );
+    rejected(
+        r#"var row := ["a"]; var h := row.share(); var other := ["b"]; h = other.share();"#,
+        "TE017",
+        "rebinding",
+    );
+    let codes = ownership(
+        r#"var row := ["a"]; var h := row.share(); let r := row.borrow(); h = ["b"]; let n := r[0].len();"#,
+    );
+    assert!(codes.contains(&"BE005".into()), "{codes:?}");
+}
+
+#[test]
+fn an_owner_replaced_by_a_share_call_can_be_forwarded_once() {
+    for (ty, init) in [("List<u32>", "[42]"), ("Box<u32>", "Box(42)")] {
+        for (after, expected) in [("", None), ("let invalid := value;", Some("BE001"))] {
+            let source = format!(
+                r#"fn reset(x: share {ty}) {{ x = {init}; }}
+                   fn forward(x: {ty}) -> {ty} {{ x }}
+                   fn main() {{
+                       var value: {ty} = {init};
+                       reset(value.share());
+                       let result := forward(value);
+                       {after}
+                   }}"#
+            );
+            let program = lower_module(&parsed(&source), "test", &["main".into()]).unwrap();
+            program.validate().unwrap();
+            let errors = memobits_ownership::check_ownership(&program);
+            assert_eq!(
+                errors.first().map(|d| d.code.to_string()).as_deref(),
+                expected,
+                "{source}: {errors:?}"
+            );
+        }
+    }
 }

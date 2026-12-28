@@ -426,17 +426,17 @@ and returns `None` when the `u32` index is outside the List. Direct internal
 `.len()` and `.get()`. Direct `share List<T>` parameters and stored `var`
 share handles support the same mutations as whole mutable locals.
 `.pop()` returns the last element as `Some(value)` or `None` if empty.
-`.clear()` sets the length to zero and returns unit. Both retain backing storage. A direct internal owned List parameter
-takes a named local by move or a direct internal List result, as in
-`consume(make_list())`. Arguments run left to right. The caller releases the
-owned temporary on a normal early exit from a later argument, and the callee
-owns it once invoked. A direct internal List return moves a named
-callee local into a new or mutable caller binding. Whole mutable local
-replacement releases the previous block after evaluating the RHS.
-Whole-owner reassignment (F4): `x = value` on a `var` local or `share` parameter of a
-String-owning struct, record, tuple or enum, or of a function value, evaluates the right-hand
-side into a staged value first (it may read or move the old one; an early exit leaves the old
-value), then releases the old value once and installs the new one; a live loan is BE005.
+`.clear()` sets the length to zero and returns unit. Both retain backing storage. An internal owned List
+parameter takes a whole local by move or a fresh literal, block, branch or
+call result. This includes a result from a function value. An owned Box
+also transfers as a whole. The caller evaluates arguments left to right
+and releases earlier temporaries if a later argument returns early. The
+callee owns them once invoked.
+
+Whole-owner assignment to a mutable local or owned parameter stages the
+right side before replacing the previous live owner. A moved variable
+can be initialized again. Assignment through a mutable share handle
+updates the original place. A live overlapping loan is BE005.
 A `share fn` parameter can replace the caller's function cell when that cell is mutable;
 passing an immutable function owner is rejected with TE004.
 A String-owning struct, record, tuple or array temporary (a literal
@@ -479,8 +479,9 @@ into an owned String on success. Its Result uses the immediate consuming
 match rules for heap Strings. See the
 [UTF-8 validator](../../examples/apps/utf8-validator/README.md).
 `let joined := left.concat(right);` borrows its inputs and allocates owned
-text for that binding. The result can be read, borrowed, or moved to
-another local. A whole mutable String local can be replaced. The RHS runs
+text for that binding. A fresh concatenation can also initialize an
+owned record field, tuple slot, array or List element, Box or enum payload.
+See [the dispatch example](tests/fixtures/owner_composition/dispatch.mb). A whole mutable String local can be replaced. The RHS runs
 before the previous allocation is released. A direct internal call can take multiple owned
 String arguments, evaluated left to right. Scope exit releases it from the binding that
 still owns it. An internal function can return an owning local when the
@@ -869,8 +870,9 @@ with exact cleanup including early returns. A `string ! E` (or any heap-success 
 / `T?`) call result is an ordinary owner: bind, pass, return, store in a field, element
 or tuple, or `try` it; the old "immediate consuming match" rule is gone. A variant that
 mixes a String with other payloads may leave the String unbound. A tuple may hold a
-String-owning enum, array or List. A nominal struct with a direct String or List field
-may also hold heap-owning (or plain) enum and tuple fields and moves by value into calls (F3).
+String-owning enum, array or List. A record that owns only a tuple such as `(string, string)` also moves
+by value through internal calls. A plain fixed array can sit beside a List
+or Box. The external ABI has its own limits.
 Range diagnostics echo a radix or separated literal as written (`0x1FF`, `-0b1000_0001`).
 
 ## Editor integration

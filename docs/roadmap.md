@@ -21,6 +21,10 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [V2 ownership report](development/owners.md) covers internal aggregate
+transfer, named loans, partial initialization and Wasm cleanup. Host and
+package compatibility remain separate release decisions.
+
 Phases G through R are complete within their documented scope. The
 [decision gates](#compiler-decision-gates) and [deferred work](#on-hold)
 remain in effect. A planned feature needs an

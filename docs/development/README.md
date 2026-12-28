@@ -1,5 +1,8 @@
 # Local development review after R9
 
+The subsequent [Beta tooling review](beta.md) and [V2 ownership review](owners.md)
+track readiness for a first stable release and the current compiler checks.
+
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
 These changes leave the language, public artifact versions, default memory
 policy and default optimizer selection unchanged. This report records local checks only.

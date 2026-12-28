@@ -345,10 +345,10 @@ Formatting, workspace check, Clippy and documentation routing passed.
 
 The rendered help assertion failed on `a5632923`. The CLI now spells out
 Core execution, grants and engine choices. The known-limits suite pins
-F04, F38, F39, F40 and BE005. Direct temporary concatenations in a tuple
-hit TE017 before transport. Binding both owned strings first reaches the
-intended LE900 backend refusal without publishing an artifact. No new
-source forms are admitted.
+F04, F38, F39, F40 and BE005. At R7, direct temporary concatenations
+in a tuple hit TE017 before transport. Binding both owned strings first
+reached LE900. [V2](../development/owners.md) later added transfer for
+both cases while retaining partial-move diagnostics.
 
 Follow [LSP burst profiling](../language/lsp.md#burst-profiling-on-linux).
 Matched release binaries returned identical diagnostics for seven snapshots

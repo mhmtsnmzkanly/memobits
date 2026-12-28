@@ -17,6 +17,10 @@ fn heap_record_ref(types: &[TypeDef], structs: &[StructLayout], ty: &Type) -> bo
     matches!(ty, Type::Reference { inner, .. } if heap_record(types, structs, inner))
 }
 
+fn owner_transport(structs: &[StructLayout], ty: &Type) -> bool {
+    matches!(ty, Type::Struct(id) if structs[id.0 as usize].is_owner_transport)
+}
+
 /// Erasure never changes the outer record or reference of a signature slot.
 /// Its nominal layout is already erased on both the editor and emission paths.
 pub(super) fn record_signature_error(
@@ -25,9 +29,7 @@ pub(super) fn record_signature_error(
     function: &Function,
 ) -> Option<Diagnostic> {
     let unsupported = |ty: &Type, owned: bool| {
-        (owned
-            && heap_record(types, structs, ty)
-            && !memobits_ir::is_string_owner_transport(types, ty))
+        (owned && heap_record(types, structs, ty) && !owner_transport(structs, ty))
             || heap_record_ref(types, structs, ty)
     };
     let span = if let Some(index) = function
@@ -52,6 +54,79 @@ pub(super) fn record_signature_error(
     ))
 }
 
+/// Compute the heap addresses rooted in a named owner or lent parameter.
+/// The IR validator checks access and the loan checker checks lifetime and
+/// conflicts. Here every address must also have a stable Wasm storage root.
+/// Follow a reference local only through its unique initialization. A cycle,
+/// a rebind or a branch producing an arbitrary address cannot establish one.
+fn named_heap_places(program: &Program, function: &Function) -> HashSet<Source> {
+    use memobits_ir::Access;
+
+    let mut pending = Vec::new();
+    for (index, local) in function.locals.iter().enumerate() {
+        if type_has_string_storage(&program.types, &local.ty) {
+            pending.push(Source::Local(LocalId(index as u32)));
+        }
+    }
+    for (&id, parameter) in function
+        .parameter_locals
+        .iter()
+        .zip(&function.signature.parameters)
+    {
+        if matches!(parameter.access, Access::Borrow | Access::Share)
+            && type_has_string_storage(&program.types, &parameter.ty)
+        {
+            pending.push(Source::Local(id));
+        }
+    }
+    let mut edges = HashMap::<Source, Vec<Source>>::new();
+    let mut origins = HashMap::<LocalId, Option<Source>>::new();
+    for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+        match &instruction.kind {
+            InstructionKind::Borrow { owner: base, .. }
+            | InstructionKind::FieldAddr { base, .. }
+            | InstructionKind::ElementAddr { base, .. }
+            | InstructionKind::VariantAddr { base, .. } => {
+                if let Some(value) = instruction.output {
+                    edges
+                        .entry(base.source)
+                        .or_default()
+                        .push(Source::Value(value));
+                }
+            }
+            InstructionKind::Assign {
+                target,
+                value,
+                initialize,
+            } if matches!(
+                function.locals[target.0 as usize].ty,
+                Type::Reference { .. }
+            ) =>
+            {
+                origins
+                    .entry(*target)
+                    .and_modify(|origin| *origin = None)
+                    .or_insert(initialize.then_some(value.source));
+            }
+            _ => {}
+        }
+    }
+    for (local, origin) in origins {
+        if let Some(base) = origin {
+            edges.entry(base).or_default().push(Source::Local(local));
+        }
+    }
+    let mut rooted = HashSet::new();
+    while let Some(source) = pending.pop() {
+        if rooted.insert(source) {
+            if let Some(children) = edges.remove(&source) {
+                pending.extend(children);
+            }
+        }
+    }
+    rooted
+}
+
 pub(super) fn validate_string_struct_borrows(
     program: &Program,
     function: &Function,
@@ -62,75 +137,10 @@ pub(super) fn validate_string_struct_borrows(
     use memobits_ir::Access;
 
     let is_function_wrapper = |id: &memobits_ir::TypeId| function_wrapper(&program.types, id);
-    let is_string_owner = |ty: &Type| memobits_ir::is_string_owner_transport(&program.types, ty);
     let is_string_struct_ref = |ty: &Type| heap_record_ref(&program.types, structs, ty);
 
     if let Some(error) = record_signature_error(&program.types, structs, function) {
         errors.push(error);
-    }
-
-    // A read-only reference local that is only ever initialized from an element,
-    // field or variant-payload address (the binding of `loop x in items` over
-    // non-copyable List elements, a decision-tree reference into a matched
-    // owner, a guard's read-only view of a payload) is a lent place: it
-    // behaves like a borrowed parameter.
-    let element_producers: HashMap<_, _> = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .filter_map(|instruction| instruction.output.map(|output| (output, instruction)))
-        .collect();
-    let lent_elements: HashSet<LocalId> = function
-        .locals
-        .iter()
-        .enumerate()
-        .map(|(index, _)| LocalId(index as u32))
-        .filter(|local| {
-            let assignments: Vec<_> = function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .filter_map(|instruction| match &instruction.kind {
-                    InstructionKind::Assign { target, value, .. } if target == local => Some(value),
-                    _ => None,
-                })
-                .collect();
-            matches!(
-                function.locals[local.0 as usize].ty,
-                Type::Reference {
-                    access: Access::Borrow,
-                    ..
-                }
-            ) && !function.parameter_locals.contains(local)
-                && !assignments.is_empty()
-                && assignments.iter().all(|value| {
-                    matches!(value.source, Source::Value(id)
-                    if element_producers.get(&id).is_some_and(|producer| matches!(
-                        producer.kind,
-                        InstructionKind::ElementAddr { access: Access::Borrow, .. }
-                            | InstructionKind::FieldAddr { access: Access::Borrow, .. }
-                            | InstructionKind::VariantAddr { access: Access::Borrow, .. }
-                    )))
-                })
-        })
-        .collect();
-
-    if function.locals.iter().enumerate().any(|(index, local)| {
-        is_string_struct_ref(&local.ty)
-            && !lent_elements.contains(&LocalId(index as u32))
-            && !(function.parameter_locals.contains(&LocalId(index as u32))
-                && matches!(
-                    local.ty,
-                    Type::Reference {
-                        access: Access::Borrow | Access::Share,
-                        ..
-                    }
-                ))
-    }) {
-        errors.push(diagnostic(
-            "whole borrows of heap-owning structs cannot be stored in local bindings",
-            Some(function.span),
-        ));
     }
 
     for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
@@ -150,7 +160,7 @@ pub(super) fn validate_string_struct_borrows(
         };
         for (parameter, argument) in callee.signature.parameters.iter().zip(arguments) {
             if parameter.access == Access::Owned
-                && is_string_owner(&parameter.ty)
+                && owner_transport(structs, &parameter.ty)
                 && !matches!(argument.source, Source::Local(local)
                     if function.locals.get(local.0 as usize).is_some_and(|value| value.ty == parameter.ty)
                         && argument.mode == memobits_ir::UseMode::Consume)
@@ -175,120 +185,16 @@ pub(super) fn validate_string_struct_borrows(
     let producers: HashMap<_, _> = instructions()
         .filter_map(|instruction| instruction.output.map(|output| (output, instruction)))
         .collect();
-    fn type_owns_string_storage(program: &Program, ty: &Type, visited: &mut HashSet<u32>) -> bool {
-        match ty {
-            Type::String => true,
-            Type::Struct(id) => {
-                let Some(TypeDef {
-                    path,
-                    kind: TypeDefKind::Struct { fields },
-                    ..
-                }) = program.types.get(id.0 as usize)
-                else {
-                    return false;
-                };
-                if !visited.insert(id.0) {
-                    return false;
-                }
-                let _ = path;
-                let owns = fields.iter().any(|field| {
-                    field.ty == Type::String
-                        || type_owns_string_storage(program, &field.ty, visited)
-                });
-                visited.remove(&id.0);
-                owns
-            }
-            Type::Enum(id) => {
-                let Some(TypeDef {
-                    kind: TypeDefKind::Enum { variants },
-                    ..
-                }) = program.types.get(id.0 as usize)
-                else {
-                    return false;
-                };
-                if !visited.insert(id.0) {
-                    return false;
-                }
-                let owns = variants
-                    .iter()
-                    .flat_map(|variant| &variant.payload)
-                    .any(|payload| type_owns_string_storage(program, payload, visited));
-                visited.remove(&id.0);
-                owns
-            }
-            Type::Array { element, len } => {
-                *len != 0 && type_owns_string_storage(program, element, visited)
-            }
-            // A List is heap storage whatever it holds, like a String.
-            Type::List(_) | Type::Box(_) => true,
-            _ => false,
-        }
-    }
-    fn rooted_at_named_owner(
-        program: &Program,
-        function: &Function,
-        lent_elements: &HashSet<LocalId>,
-        source: Source,
-        producers: &HashMap<memobits_ir::ValueId, &Instruction>,
-        visited: &mut HashSet<memobits_ir::ValueId>,
-    ) -> bool {
-        let owns_string = |ty: &Type| type_owns_string_storage(program, ty, &mut HashSet::new());
-        match source {
-            Source::Local(local) => {
-                let Some(binding) = function.locals.get(local.0 as usize) else {
-                    return false;
-                };
-                if owns_string(&binding.ty) {
-                    return true;
-                }
-                let Type::Reference { access, inner } = &binding.ty else {
-                    return false;
-                };
-                // A lent place (element, field or payload address held in a
-                // local) roots a chain like a borrowed parameter does.
-                if lent_elements.contains(&local) && owns_string(inner) {
-                    return true;
-                }
-                function.parameter_locals.contains(&local)
-                    && matches!(access, Access::Borrow | Access::Share)
-                    && owns_string(inner)
-                    && function
-                        .parameter_locals
-                        .iter()
-                        .position(|parameter| *parameter == local)
-                        .and_then(|position| function.signature.parameters.get(position))
-                        .is_some_and(|parameter| parameter.access == *access)
-            }
-            Source::Value(value) if visited.insert(value) => {
-                let Some(instruction) = producers.get(&value) else {
-                    return false;
-                };
-                let base = match &instruction.kind {
-                    InstructionKind::FieldAddr {
-                        base,
-                        access: Access::Borrow | Access::Share,
-                        ..
-                    }
-                    | InstructionKind::ElementAddr {
-                        base,
-                        access: Access::Borrow | Access::Share,
-                        ..
-                    }
-                    | InstructionKind::VariantAddr {
-                        base,
-                        access: Access::Borrow | Access::Share,
-                        ..
-                    }
-                    | InstructionKind::Borrow {
-                        owner: base,
-                        access: Access::Borrow | Access::Share,
-                        ..
-                    } => base.source,
-                    _ => return false,
-                };
-                rooted_at_named_owner(program, function, lent_elements, base, producers, visited)
-            }
-            _ => false,
+    let rooted = named_heap_places(program, function);
+    for (index, local) in function.locals.iter().enumerate() {
+        if is_string_struct_ref(&local.ty)
+            && !rooted.contains(&Source::Local(LocalId(index as u32)))
+        {
+            errors.push(diagnostic(
+                "a heap-owning record loan must have a single initializer rooted in a named owner or lent parameter",
+                Some(local.span),
+            ));
+            return;
         }
     }
     let mut projection_fields = HashMap::<memobits_ir::ValueId, u32>::new();
@@ -326,6 +232,19 @@ pub(super) fn validate_string_struct_borrows(
                 if let Some(output) = instruction.output {
                     projection_reborrows.entry(*value).or_default().push(output);
                 }
+            }
+            InstructionKind::Assign {
+                target,
+                value:
+                    Operand {
+                        source: Source::Value(value),
+                        ..
+                    },
+                ..
+            } if rooted.contains(&Source::Local(*target))
+                && is_string_struct_ref(&function.locals[target.0 as usize].ty) =>
+            {
+                *projection_fields.entry(*value).or_default() += 1;
             }
             InstructionKind::SwapPlaces { left, right } => {
                 for operand in [left, right] {
@@ -380,14 +299,7 @@ pub(super) fn validate_string_struct_borrows(
                     &projection_reborrows,
                     &mut HashSet::new(),
                 )
-                && rooted_at_named_owner(
-                    program,
-                    function,
-                    &lent_elements,
-                    Source::Value(value),
-                    &producers,
-                    &mut HashSet::new(),
-                ))
+                && rooted.contains(&Source::Value(value)))
             .then_some(value)
         })
         .collect();
@@ -433,55 +345,16 @@ pub(super) fn validate_string_struct_borrows(
         }
     };
     let mut allowed = HashSet::new();
-    for instruction in instructions() {
-        if let InstructionKind::Assign {
-            target,
-            value:
-                Operand {
-                    source: Source::Value(value),
-                    ..
-                },
-            ..
-        } = &instruction.kind
-        {
-            if lent_elements.contains(target) {
-                allowed.insert(*value);
-            }
-        }
-    }
-    // A `borrow` or `share` parameter whose referent holds heap storage roots
-    // a forwarded chain like a named owner (`helper(p)`, `helper(xs[i].borrow())`).
-    let is_lent_parameter = |local: LocalId| {
-        function
-            .parameter_locals
-            .iter()
-            .position(|parameter| *parameter == local)
-            .and_then(|position| function.signature.parameters.get(position))
-            .is_some_and(|parameter| {
-                matches!(parameter.access, Access::Borrow | Access::Share)
-                    && matches!(&function.locals[local.0 as usize].ty,
-                        Type::Reference { access, inner }
-                            if *access == parameter.access
-                                && type_owns_string_storage(program, inner, &mut HashSet::new()))
-            })
-    };
     // A receiver borrow or the last projection of a boxed receiver may be unused
     // when argument evaluation exits. Every preceding address has exactly one
-    // use in that chain, and its root must still be a named owned local.
+    // use in that chain, and its root must still be a named place.
     for (index, ty) in function.values.iter().enumerate() {
         let value = ValueId(index as u32);
         if !is_string_struct_ref(ty) || uses.get(index) != Some(&0) {
             continue;
         }
-        if let Some((chain, Source::Local(local))) = single_use_chain(value, 0) {
-            if function
-                .locals
-                .get(local.0 as usize)
-                .is_some_and(|binding| {
-                    !matches!(binding.ty, Type::Reference { .. })
-                        && type_owns_string_storage(program, &binding.ty, &mut HashSet::new())
-                })
-            {
+        if let Some((chain, root)) = single_use_chain(value, 0) {
+            if rooted.contains(&root) {
                 allowed.extend(chain);
             }
         }
@@ -524,7 +397,6 @@ pub(super) fn validate_string_struct_borrows(
                     && matches!(&parameter.ty, Type::Struct(id) if is_function_wrapper(id))
             })
     };
-    let mut forwarded_parameter = false;
     for instruction in instructions() {
         // A scoped callback receives the same frame addresses as a direct
         // callee. Keep the named-root and single-use checks for each loan.
@@ -539,50 +411,24 @@ pub(super) fn validate_string_struct_borrows(
             _ => continue,
         };
         for argument in arguments {
-            let value = match argument.source {
-                // A `borrow`/`share` parameter forwards its address as is:
-                // the callee gets the same i32 frame address, and the loan
-                // checker already tracks parameter reborrows.
-                Source::Local(local) if is_lent_parameter(local) => continue,
-                Source::Local(local)
-                    if is_string_struct_ref(&function.locals[local.0 as usize].ty) =>
-                {
-                    forwarded_parameter = true;
-                    continue;
-                }
-                Source::Value(value) => value,
-                _ => continue,
-            };
-            let Some((chain, root @ Source::Local(_))) = single_use_chain(value, 1) else {
+            // Named loans pass their checked frame address unchanged.
+            let Source::Value(value) = argument.source else {
                 continue;
             };
-            // The root stays a named owner local (a borrowed parameter cannot
-            // be forwarded as a whole struct; see `forwarded_parameter`).
-            // A lent place (a payload or content reference held in a local,
-            // such as a box's value) roots the chain like a named owner does.
-            if matches!(root, Source::Local(local)
-            if function.locals.get(local.0 as usize).is_some_and(|binding| {
-                type_owns_string_storage(program, &binding.ty, &mut HashSet::new())
-            })) || matches!(root, Source::Local(local) if is_lent_parameter(local))
-                || matches!(root, Source::Local(local)
-                    if lent_elements.contains(&local)
-                        && matches!(&function.locals[local.0 as usize].ty,
-                            Type::Reference { inner, .. }
-                                if type_owns_string_storage(program, inner, &mut HashSet::new())))
-            {
-                allowed.extend(chain);
+            if let Some((chain, root)) = single_use_chain(value, 1) {
+                if rooted.contains(&root) {
+                    allowed.extend(chain);
+                }
             }
         }
     }
-    if forwarded_parameter
-        || function.values.iter().enumerate().any(|(index, ty)| {
-            is_string_struct_ref(ty)
-                && !allowed.contains(&ValueId(index as u32))
-                && !projected_struct_refs.contains(&ValueId(index as u32))
-        })
-    {
+    if function.values.iter().enumerate().any(|(index, ty)| {
+        is_string_struct_ref(ty)
+            && !allowed.contains(&ValueId(index as u32))
+            && !projected_struct_refs.contains(&ValueId(index as u32))
+    }) {
         errors.push(diagnostic(
-            "a whole borrow or share of a heap-owning struct requires a named owner and direct use as an internal call argument",
+            "a heap-owning record loan requires a named root and a supported projection, local binding or internal call",
             Some(function.span),
         ));
     }

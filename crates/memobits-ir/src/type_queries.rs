@@ -3,7 +3,7 @@ use crate::program::Program;
 use crate::types::{
     Access, EntryOutcome, ErrorAncestry, Primitive, Signature, Type, TypeDef, TypeDefKind,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 impl Program {
     /// Check the compiler-known error layout consumed by UTF-8 operations.
@@ -95,33 +95,33 @@ impl Program {
         self.contains_borrow_option_inner(ty, &mut HashSet::new())
     }
 
-    fn contains_borrow_option_inner(&self, ty: &Type, active: &mut HashSet<TypeId>) -> bool {
+    fn contains_borrow_option_inner(&self, ty: &Type, visited: &mut HashSet<TypeId>) -> bool {
         match ty {
             Type::Array { element, .. } | Type::Reference { inner: element, .. } => {
-                self.contains_borrow_option_inner(element, active)
+                self.contains_borrow_option_inner(element, visited)
             }
             Type::Function(signature) => self.signature_contains_borrow_option(signature),
             Type::Struct(id) | Type::Enum(id) => {
-                if !active.insert(*id) {
+                if !visited.insert(*id) {
                     return false;
                 }
-                let contains = self.types.get(id.0 as usize).is_some_and(|definition| {
-                    match &definition.kind {
+                // This is reachability, so a completed subtree need not be visited
+                // again when a different field or variant has the same type.
+                self.types
+                    .get(id.0 as usize)
+                    .is_some_and(|definition| match &definition.kind {
                         TypeDefKind::Struct { fields } => fields
                             .iter()
-                            .any(|field| self.contains_borrow_option_inner(&field.ty, active)),
+                            .any(|field| self.contains_borrow_option_inner(&field.ty, visited)),
                         TypeDefKind::Enum { variants } => {
                             definition.borrow_option_referent().is_some()
                                 || variants.iter().any(|variant| {
                                     variant.payload.iter().any(|payload| {
-                                        self.contains_borrow_option_inner(payload, active)
+                                        self.contains_borrow_option_inner(payload, visited)
                                     })
                                 })
                         }
-                    }
-                });
-                active.remove(id);
-                contains
+                    })
             }
             _ => false,
         }
@@ -246,42 +246,47 @@ pub fn borrowed_string_option_depth_in(types: &[TypeDef], ty: &Type) -> Option<u
 
 /// Count borrowed-string option slots reachable by value inside `ty`.
 pub fn borrowed_string_option_count_in(types: &[TypeDef], ty: &Type) -> usize {
-    borrowed_string_option_count_inner(types, ty, &mut HashSet::new())
+    borrowed_string_option_count_inner(types, ty, &mut HashMap::new())
 }
 
 fn borrowed_string_option_count_inner(
     types: &[TypeDef],
     ty: &Type,
-    active: &mut HashSet<TypeId>,
+    counts: &mut HashMap<TypeId, usize>,
 ) -> usize {
     if borrowed_string_option_depth_in(types, ty).is_some() {
         return 1;
     }
     match ty {
         Type::Struct(id) | Type::Enum(id) => {
-            if !active.insert(*id) {
-                return 0;
+            // Reuse the completed count for every occurrence, unlike the
+            // Boolean reachability check. Zero breaks an invalid inline cycle
+            // while the independent structural validator diagnoses it.
+            if let Some(&count) = counts.get(id) {
+                return count;
             }
+            counts.insert(*id, 0);
             let count = types.get(id.0 as usize).map_or(0, |definition| {
-                let payloads = match &definition.kind {
-                    TypeDefKind::Struct { fields } => {
-                        fields.iter().map(|field| &field.ty).collect::<Vec<_>>()
-                    }
+                let count =
+                    |payload: &Type| borrowed_string_option_count_inner(types, payload, counts);
+                match &definition.kind {
+                    TypeDefKind::Struct { fields } => fields
+                        .iter()
+                        .map(|field| &field.ty)
+                        .map(count)
+                        .fold(0usize, usize::saturating_add),
                     TypeDefKind::Enum { variants } => variants
                         .iter()
-                        .flat_map(|variant| variant.payload.iter())
-                        .collect::<Vec<_>>(),
-                };
-                payloads
-                    .into_iter()
-                    .map(|payload| borrowed_string_option_count_inner(types, payload, active))
-                    .fold(0usize, usize::saturating_add)
+                        .flat_map(|variant| &variant.payload)
+                        .map(count)
+                        .fold(0usize, usize::saturating_add),
+                }
             });
-            active.remove(id);
+            counts.insert(*id, count);
             count
         }
         Type::Array { element, len } => {
-            borrowed_string_option_count_inner(types, element, active).saturating_mul(*len as usize)
+            borrowed_string_option_count_inner(types, element, counts).saturating_mul(*len as usize)
         }
         _ => 0,
     }
@@ -392,5 +397,34 @@ mod tests {
         assert_eq!(borrowed_string_option_count_in(&types, &opt2), 1);
         assert_eq!(borrowed_string_option_count_in(&types, &holder), 4);
         assert_eq!(borrowed_string_option_count_in(&types, &outer_enum), 4);
+    }
+
+    #[test]
+    fn repeated_enum_payloads_reuse_work_and_count_each_slot() {
+        let mut program = Program::default();
+        program.types.push(option_type(
+            "(borrow string)?",
+            Type::Reference {
+                access: Access::Borrow,
+                inner: Box::new(Type::String),
+            },
+        ));
+        let mut child = Type::Enum(TypeId(0));
+        for i in 1..=30 {
+            let mut parent = option_type(&format!("Layer{i}"), child);
+            parent.entry_outcome = None;
+            let TypeDefKind::Enum { variants } = &mut parent.kind else {
+                unreachable!()
+            };
+            variants[1].payload = variants[0].payload.clone();
+            program.types.push(parent);
+            child = Type::Enum(TypeId(i));
+        }
+        assert!(program.contains_borrow_option(&child));
+        assert_eq!(program.borrowed_string_option_count(&child), 1 << 30);
+        // Negative reachability must also visit each shared subtree once.
+        program.types[0] = option_type("string?", Type::String);
+        assert!(!program.contains_borrow_option(&child));
+        assert_eq!(program.borrowed_string_option_count(&child), 0);
     }
 }

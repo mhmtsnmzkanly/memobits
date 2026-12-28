@@ -26,8 +26,8 @@ pub use ops::{
     InterpolationRadix, Operand, Source, StringSearchMode, UnaryOp, UseMode,
 };
 pub use owner_model::{
-    is_nominal_string_owner, is_string_owner_transport, is_tuple_owner, OwnerStructDef,
-    OwnerTyView, OwnerTypeModel,
+    is_nominal_string_owner, is_string_owner_transport, is_tuple_owner, owns_heap_storage,
+    OwnerStructDef, OwnerTyView, OwnerTypeModel,
 };
 pub use program::{
     Block, Function, Local, LocalKind, Program, ValidatedHeap, ValidatedProgram, ValidationError,

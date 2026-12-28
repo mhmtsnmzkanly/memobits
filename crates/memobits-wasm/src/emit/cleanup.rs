@@ -54,41 +54,47 @@ pub(crate) fn release_list_cell(
     )
 }
 
-pub(crate) fn max_string_array_depth(
-    types: &[TypeDef],
-    ty: &Type,
-    visited: &mut HashSet<u32>,
-) -> usize {
-    match ty {
-        Type::Array { element, len } if *len != 0 => {
-            1 + max_string_array_depth(types, element, visited)
+/// Scratch local pairs needed by one inline cleanup walk. Each helper has
+/// its own locals, so its callee's depth does not add to the caller's.
+/// Memoize repeated inline fields even when there is no guest allocator.
+pub(crate) fn max_string_array_depth(types: &[TypeDef], ty: &Type) -> usize {
+    fn depth(types: &[TypeDef], ty: &Type, root: bool, depths: &mut HashMap<u32, usize>) -> usize {
+        match ty {
+            Type::Array { len: 0, .. } => 0,
+            Type::Array { element, .. } | Type::List(element) | Type::Box(element) => {
+                1 + depth(types, element, false, depths)
+            }
+            // Shared parameters release old owners through the reference.
+            Type::Reference { inner, .. } => depth(types, inner, false, depths),
+            Type::Struct(id) | Type::Enum(id) => {
+                if !root && recursive::function_index(ty, true).is_some() {
+                    return 0;
+                }
+                if let Some(&known) = depths.get(&id.0) {
+                    return known;
+                }
+                depths.insert(id.0, 0);
+                let result = match types.get(id.0 as usize).map(|definition| &definition.kind) {
+                    Some(TypeDefKind::Struct { fields }) => fields
+                        .iter()
+                        .map(|field| depth(types, &field.ty, false, depths))
+                        .max()
+                        .unwrap_or(0),
+                    Some(TypeDefKind::Enum { variants }) => variants
+                        .iter()
+                        .flat_map(|variant| &variant.payload)
+                        .map(|field| depth(types, field, false, depths))
+                        .max()
+                        .unwrap_or(0),
+                    None => 0,
+                };
+                depths.insert(id.0, result);
+                result
+            }
+            _ => 0,
         }
-        Type::List(element) | Type::Box(element) => {
-            1 + max_string_array_depth(types, element, visited)
-        }
-        // A `share List<T>` parameter's `clear` releases elements through it,
-        // so the referent sizes the cleanup locals like an owned local does.
-        Type::Reference { inner, .. } => max_string_array_depth(types, inner, visited),
-        Type::Struct(id) | Type::Enum(id) if visited.insert(id.0) => {
-            let depth = match types.get(id.0 as usize).map(|definition| &definition.kind) {
-                Some(TypeDefKind::Struct { fields }) => fields
-                    .iter()
-                    .map(|field| max_string_array_depth(types, &field.ty, visited))
-                    .max()
-                    .unwrap_or(0),
-                Some(TypeDefKind::Enum { variants }) => variants
-                    .iter()
-                    .flat_map(|variant| &variant.payload)
-                    .map(|field| max_string_array_depth(types, field, visited))
-                    .max()
-                    .unwrap_or(0),
-                None => 0,
-            };
-            visited.remove(&id.0);
-            depth
-        }
-        _ => 0,
     }
+    depth(types, ty, true, &mut HashMap::new())
 }
 
 /// Release every initialized element of the List whose descriptor sits at
@@ -105,7 +111,10 @@ pub(crate) fn emit_list_elements_cleanup(
     array_depth: usize,
     heap_copy_index: Option<u32>,
 ) -> Result<(), String> {
-    if !type_has_string_storage(types, element) {
+    // A module without the allocator cannot contain live List blocks.
+    // In that case no release helpers are installed to break recursive
+    // element walks, including an otherwise empty List's clear operation.
+    if heap_copy_index.is_none() || !type_has_string_storage(types, element) {
         return Ok(());
     }
     let (stride, _) = aggregate_layout(structs, element)?;
@@ -162,19 +171,43 @@ pub(crate) fn emit_string_storage_cleanup(
     heap_copy_index: Option<u32>,
     release: bool,
 ) -> Result<(), String> {
-    if !type_has_string_storage(types, ty) {
+    if let Some(index) = recursive::function_index(ty, release) {
+        emit_relative_address(body, base_local, offset);
+        body.instruction(&WasmInstruction::Call(index));
+        if release && !recursive::work_mode() {
+            body.instruction(&WasmInstruction::Call(recursive::drain_index()));
+        }
         return Ok(());
     }
-    if release && !recursive::work_mode() {
-        if let Some(id) = recursive::is_recursive(ty) {
-            // A type that reaches itself is released by its own iterative
-            // function; work-mode walks (inside that function) stay inline.
-            emit_relative_address(body, base_local, offset);
-            body.instruction(&WasmInstruction::Call(
-                recursive::function_index(id).expect("recursive function index"),
-            ));
-            return Ok(());
-        }
+    emit_inline_string_storage_cleanup(
+        body,
+        types,
+        structs,
+        ty,
+        base_local,
+        offset,
+        scratch_base,
+        array_depth,
+        heap_copy_index,
+        release,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_inline_string_storage_cleanup(
+    body: &mut WasmFunction,
+    types: &[TypeDef],
+    structs: &[StructLayout],
+    ty: &Type,
+    base_local: u32,
+    offset: u32,
+    scratch_base: u32,
+    array_depth: usize,
+    heap_copy_index: Option<u32>,
+    release: bool,
+) -> Result<(), String> {
+    if !type_has_string_storage(types, ty) {
+        return Ok(());
     }
     match ty {
         Type::Box(element)
@@ -199,7 +232,7 @@ pub(crate) fn emit_string_storage_cleanup(
             body.instruction(&WasmInstruction::End);
         }
         Type::Box(element) => {
-            if release {
+            if let Some(releaser) = heap_copy_index.filter(|_| release) {
                 // Release the content, then the block; an empty (moved-out)
                 // box owns nothing.
                 let block = scratch_base + 2 + (array_depth as u32) * 2;
@@ -229,11 +262,7 @@ pub(crate) fn emit_string_storage_cleanup(
                 } else {
                     body.instruction(&WasmInstruction::LocalGet(block));
                 }
-                if let Some(releaser) = heap_copy_index {
-                    body.instruction(&WasmInstruction::Call(releaser + 1));
-                } else {
-                    body.instruction(&WasmInstruction::Drop);
-                }
+                body.instruction(&WasmInstruction::Call(releaser + 1));
                 body.instruction(&WasmInstruction::End);
             } else {
                 // A moved-from cell must look empty to a later visit.

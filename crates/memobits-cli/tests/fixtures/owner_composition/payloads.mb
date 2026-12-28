@@ -1,0 +1,28 @@
+type Row { text: string }
+extend Row {
+    fn label(borrow self) -> string { let s := self.text.concat("!"); s }
+}
+
+fn relay(input: string?) -> string? { Some(input?) }
+fn count(value: string) -> u32 { value.len() }
+
+fn pack(input: string?, extra: string?) -> u32? {
+    let row := Row { text: relay(input)? };
+    let derived := Row { text: row.label() };
+    let pair := (derived.label(), extra?);
+    Some(pair.0.len() + pair.1.len())
+}
+
+fn measure(input: string?) -> u32? { Some(count(input?)) }
+
+fn main() -> i32 {
+    loop i in 0..1024 {
+        assert(pack(Some("a".concat("b")), None).is_none());
+        assert(pack(None, Some("c".concat("d"))).is_none());
+        let len := pack(Some("a".concat("b")), Some("c".concat("d"))) ?? 0;
+        assert(len == 6);
+        let single := measure(Some("a".concat("b"))) ?? 0;
+        assert(single == 2);
+    }
+    42
+}

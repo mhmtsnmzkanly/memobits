@@ -351,7 +351,7 @@ fn share_string_replacement_rejects_aliases_and_conflicting_loans() {
         ("two(text.share(), text.share());", "already shares it"),
         (
             "let view := text.share(); replace(view);",
-            "requires a shared mutable local or forwarded share parameter",
+            "cannot reborrow Share access through an immutable reference handle local",
         ),
     ] {
         f.write(
@@ -570,26 +570,22 @@ fn temporary_owned_string_arguments_run_from_source_and_wasm() {
 }
 
 #[test]
-fn heap_returns_reject_nested_temporaries() {
-    let f = Fixture::new("memobits-cli");
-    // A call through a function value (`let indirect := take;`) now follows the
-    // direct-call rules (H1), so only the nested temporary is rejected.
-    {
-        let body = "take({ make() });";
-        f.write(
-            "text.mb",
-            format!(
-                r#"fn make() -> string {{ let result := "é".concat("!"); result }}
-               fn take(value: string) {{ value.len(); }}
-               fn main() {{ {body} }}"#,
-            ),
-        );
-        let diagnostic = err(f.run(&["ownership", "text.mb"]), "TE018");
-        assert!(
-            diagnostic.contains("must be assigned directly to a whole String local"),
-            "{body}: {diagnostic}"
-        );
-    }
+fn block_tail_calls_transfer_owned_strings_before_local_cleanup() {
+    let f = Fixture::new("memobits-block-string");
+    f.write("project.toml", "[package]\nname='block-string'\n[host.cli]\nentry='main::main'\nallocator='fixed'\nfixed_heap_pages=1\n");
+    f.write(
+        "src/main.mb",
+        r#"fn make() -> string { let result := "é".concat("!"); result }
+        fn take(value: string) -> u32 { value.len() }
+        fn main() -> i32 {
+            loop i in 0..4096 {
+                assert(take({ let previous := make(); assert(previous.len() == 3); make() }) == 3);
+            }
+            42
+        }"#,
+    );
+    let result = f.run(&["run"]);
+    assert_eq!(result.stdout, b"Result: i32(42)\n", "{result:?}");
 }
 
 #[test]
@@ -975,7 +971,7 @@ fn wasm_gates_string_exports_and_nested_storage() {
 }
 
 #[test]
-fn wasm_gates_unsupported_string_struct_uses() {
+fn string_fields_accept_owned_block_results_but_preserve_mutability() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -992,34 +988,76 @@ fn wasm_gates_unsupported_string_struct_uses() {
     );
     let result = f.run(&["run"]);
     assert_eq!(result.stdout, b"Result: i32(1)\n", "{result:?}");
-    for (source, code, message) in [
+    let block = include_str!(
+        "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_01.mb"
+    );
+    f.write(
+        "src/main.mb",
+        format!("type Label {{ text: string }} {block}"),
+    );
+    let result = f.run(&["run"]);
+    assert!(result.status.success(), "{result:?}");
+    f.write(
+        "src/main.mb",
+        r#"type Label { text: string }
+        fn edit(label: Label) { label.text = "changed"; } fn main() {}"#,
+    );
+    err(f.run(&["build", "--core"]), "TE004");
+}
+
+#[test]
+fn named_heap_record_loans_preserve_access_and_lifetime() {
+    let f = Fixture::new("memobits-loan-conflicts");
+    f.write(
+        "project.toml",
+        "[package]\nname='loans'\n[host.cli]\nentry='main::main'\n",
+    );
+    for (body, code) in [
+        (r#"let y := x.borrow(); x.text = "change"; see(y)"#, "BE005"),
         (
-            include_str!(
-                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_01.mb"
-            ),
-            "TE018",
-            "heap String call result must be assigned directly",
+            "let y := x.borrow(); let z := y.borrow(); let moved := x; see(z)",
+            "BE005",
+        ),
+        ("var y := x.share(); x.count += 1; see(y.borrow())", "BE005"),
+        (
+            r#"var y := x.share(); var z := y.share(); y.text = "bad"; see(z.borrow())"#,
+            "BE005",
         ),
         (
-            r#"fn replace(var label: Label) { label.text = label.text.concat("!"); } fn main() {}"#,
+            "var rows: List<Label> = [x]; var y := rows[0].share(); rows.push(make()); see(y.borrow())",
+            "BE005",
+        ),
+        (
+            "var boxed := Box(x); var y := boxed.share(); let moved := unbox(boxed); see(y.borrow())",
+            "BE005",
+        ),
+        (
+            r#"let y := x.borrow(); let f := fn() -> u32 { see(y) }; x.text = "bad"; f()"#,
+            "BE005",
+        ),
+        (
+            "let y := x.borrow(); let f: fn() -> u32 = fn() -> u32 { see(y) }; f()",
             "TE017",
-            "concat requires",
         ),
-        (
-            r#"fn main() { let label := Label { text: "a" }; let view := label.borrow(); }"#,
-            "LE900",
-            "whole borrows of heap-owning structs cannot be stored in local bindings",
-        ),
+        ("let y := x.share(); edit(y); x.count", "BE004"),
+        ("let y := make().borrow(); see(y)", "TE017"),
     ] {
         f.write(
             "src/main.mb",
-            format!("type Label {{ text: string }} {source}"),
+            format!(
+                r#"type Label {{ text: string, count: u32 }}
+                fn make() -> Label {{ Label {{ text: "hello".concat("!"), count: 36 }} }}
+                fn see(label: borrow Label) -> u32 {{ label.text.len() + label.count }}
+                fn edit(label: share Label) {{ label.text = "xx".concat("!"); }}
+                fn main() -> u32 {{ var x := make(); {body} }}"#
+            ),
         );
-        let output = f.run(&["build", "--core"]);
-        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
-        let diagnostic = String::from_utf8(output.stderr).unwrap();
-        assert!(diagnostic.contains(code), "{source}: {diagnostic}");
-        assert!(diagnostic.contains(message), "{source}: {diagnostic}");
+        let result = f.run(&["check"]);
+        assert!(!result.status.success(), "{body}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(code),
+            "{body}: {result:?}"
+        );
     }
 }
 
@@ -1145,6 +1183,15 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
         "project.toml",
         "[package]\nname='string-struct-share-gates'\n[host.cli]\nentry='main::main'\n",
     );
+    // An immutable handle may hold an exclusive loan. Forwarding it for
+    // mutation still requires a mutable handle.
+    let alias = include_str!(
+        "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_02.mb"
+    );
+    f.write("src/main.mb", alias);
+    let result = f.run(&["check"]);
+    assert!(result.status.success(), "{result:?}");
+    let forwarded = alias.replace("label.share();", "label.share(); inspect(view);");
     for (source, code, message) in [
         (
             include_str!(
@@ -1154,11 +1201,9 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
             "share conversion requires a mutable local owner",
         ),
         (
-            include_str!(
-                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_02.mb"
-            ),
-            "LE900",
-            "cannot be stored in local bindings",
+            forwarded.as_str(),
+            "BE004",
+            "cannot reborrow Share access through an immutable reference handle local",
         ),
         (
             include_str!(

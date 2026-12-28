@@ -1,31 +1,17 @@
 use crate::program::Program;
 use crate::types::{Type, TypeDef, TypeDefKind};
-use std::collections::HashSet;
-
-/// Field classification used by the shared transport predicate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OwnerFieldShape {
-    String,
-    Primitive,
-    /// A nominal struct (or non-empty fixed array of them) that is itself
-    /// admitted by the predicate.
-    Owner,
-    /// A tuple that owns heap storage but is not an admitted nominal owner.
-    Heap,
-    /// An enum that owns heap storage and is cleaned up type-directed.
-    HeapEnum,
-    Other,
-}
+use std::collections::{HashMap, HashSet};
 
 /// A view of one type for the shared transport predicate. Crates with their
 /// own type representation implement [`OwnerTypeModel`] to classify types;
 /// the rule and its recursion live only here.
 pub enum OwnerTyView<'a, T> {
+    /// An owning descriptor (String, List or Box). Its contents are not inline.
     String,
     Primitive,
-    /// A tuple that owns heap storage (a String or List somewhere inside).
+    /// A tuple that owns heap storage (a String, List or Box somewhere inside).
     Heap,
-    /// An enum that owns heap storage (a String or List somewhere inside).
+    /// An enum that owns heap storage (a String, List or Box somewhere inside).
     HeapEnum,
     /// A nominal struct id (never a tuple or enum).
     Struct(u32),
@@ -39,7 +25,6 @@ pub enum OwnerTyView<'a, T> {
 
 /// A nominal struct definition as seen by the shared predicate.
 pub struct OwnerStructDef<T> {
-    pub has_error_ancestry: bool,
     pub fields: Vec<T>,
 }
 
@@ -53,88 +38,91 @@ pub trait OwnerTypeModel {
     fn nominal_struct(&self, id: u32) -> Option<OwnerStructDef<Self::Ty>>;
 }
 
-/// The single shape rule for a String-owning nominal struct admitted for
-/// by-value transport (derived Errors included; their own field limits are a
-/// layout rule): every field is `String`, a
-/// primitive, or a nested admitted owner (recursively, including non-empty
-/// fixed arrays of owners), and at least one field is a `String` or a nested
-/// owner. Recursive by-value types are never admitted.
-pub fn is_nominal_string_owner<M: OwnerTypeModel>(model: &M, id: u32) -> bool {
-    admitted(model, id, &mut HashSet::new())
+/// Admission for an internal whole-value move. Layout, ancestry and
+/// external ABI checks remain separate. A plain sibling never contributes
+/// an owner and an unsupported sibling invalidates the entire shape.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Plain,
+    Owner,
+    Unsupported,
 }
 
-fn admitted<M: OwnerTypeModel>(model: &M, id: u32, visited: &mut HashSet<u32>) -> bool {
-    let Some(definition) = model.nominal_struct(id) else {
-        return false;
-    };
-    if !visited.insert(id) {
-        return false;
+struct Transport<'a, M> {
+    model: &'a M,
+    // All inline nominal and tuple ids share one table. Reuse answers for
+    // repeated subgraphs and reject any edge back into an active definition.
+    shapes: HashMap<u32, Shape>,
+}
+
+impl<'a, M: OwnerTypeModel> Transport<'a, M> {
+    fn new(model: &'a M) -> Self {
+        Self {
+            model,
+            shapes: HashMap::new(),
+        }
     }
-    let result = {
-        let mut owns = false;
-        let mut admitted_fields = true;
-        for field in &definition.fields {
-            match field_shape(model, field, visited) {
-                OwnerFieldShape::String | OwnerFieldShape::Owner | OwnerFieldShape::HeapEnum => {
-                    owns = true
-                }
-                OwnerFieldShape::Primitive | OwnerFieldShape::Heap => {}
-                OwnerFieldShape::Other => {
-                    admitted_fields = false;
-                    break;
-                }
+
+    fn nominal(&mut self, id: u32) -> Shape {
+        if let Some(&shape) = self.shapes.get(&id) {
+            return shape;
+        }
+        let Some(def) = self.model.nominal_struct(id) else {
+            return Shape::Unsupported;
+        };
+        self.aggregate(id, &def.fields)
+    }
+
+    fn aggregate(&mut self, id: u32, fields: &[M::Ty]) -> Shape {
+        if let Some(&shape) = self.shapes.get(&id) {
+            return shape;
+        }
+        self.shapes.insert(id, Shape::Unsupported);
+        let mut shape = Shape::Plain;
+        for field in fields {
+            match self.field(field) {
+                Shape::Unsupported => return Shape::Unsupported,
+                Shape::Owner => shape = Shape::Owner,
+                Shape::Plain => {}
             }
         }
-        admitted_fields && owns
-    };
-    visited.remove(&id);
-    result
-}
-
-/// A nominal struct (no Error ancestry) whose fields are all plain data or
-/// further plain structs: it owns no heap storage.
-fn plain_struct<M: OwnerTypeModel>(model: &M, id: u32, visited: &mut HashSet<u32>) -> bool {
-    let Some(definition) = model.nominal_struct(id) else {
-        return false;
-    };
-    if definition.has_error_ancestry || !visited.insert(id) {
-        return false;
+        // A plain Error carries its identity inline. Its field restrictions
+        // and ancestor layout are checked independently by the backend.
+        self.shapes.insert(id, shape);
+        shape
     }
-    let result = definition.fields.iter().all(|field| {
-        matches!(
-            field_shape(model, field, visited),
-            OwnerFieldShape::Primitive
-        )
-    });
-    visited.remove(&id);
-    result
-}
 
-fn field_shape<M: OwnerTypeModel>(
-    model: &M,
-    ty: &M::Ty,
-    visited: &mut HashSet<u32>,
-) -> OwnerFieldShape {
-    match model.view(ty) {
-        OwnerTyView::String => OwnerFieldShape::String,
-        OwnerTyView::Primitive => OwnerFieldShape::Primitive,
-        OwnerTyView::Heap => OwnerFieldShape::Heap,
-        OwnerTyView::HeapEnum => OwnerFieldShape::HeapEnum,
-        OwnerTyView::Struct(child) if admitted(model, child, visited) => OwnerFieldShape::Owner,
-        // A nested nominal struct that holds only plain data is copied with
-        // its owner and needs no cleanup of its own.
-        OwnerTyView::Struct(child) if plain_struct(model, child, visited) => {
-            OwnerFieldShape::Primitive
+    fn field(&mut self, ty: &M::Ty) -> Shape {
+        if let Some((id, fields)) = self.model.tuple_fields(ty) {
+            return self.aggregate(id, &fields);
         }
-        OwnerTyView::Array {
-            element,
-            nonempty: true,
-        } => match field_shape(model, element, visited) {
-            OwnerFieldShape::String | OwnerFieldShape::Owner => OwnerFieldShape::Owner,
-            _ => OwnerFieldShape::Other,
-        },
-        _ => OwnerFieldShape::Other,
+        match self.model.view(ty) {
+            OwnerTyView::Primitive => Shape::Plain,
+            OwnerTyView::String | OwnerTyView::HeapEnum => Shape::Owner,
+            OwnerTyView::Struct(id) => self.nominal(id),
+            // Validate the element even for an empty array. There is no
+            // live descriptor to transfer until the length is nonzero.
+            OwnerTyView::Array { element, nonempty } => match self.field(element) {
+                Shape::Owner if !nonempty => Shape::Plain,
+                shape => shape,
+            },
+            // Heap tuples must expose their fields above. A descriptor
+            // somewhere in an opaque aggregate is insufficient evidence.
+            OwnerTyView::Heap | OwnerTyView::Other => Shape::Unsupported,
+        }
     }
+}
+
+/// A nominal owner admitted for by-value internal transfer.
+pub fn is_nominal_string_owner<M: OwnerTypeModel>(model: &M, id: u32) -> bool {
+    Transport::new(model).nominal(id) == Shape::Owner
+}
+
+/// Every owning tuple element must independently support whole-value transfer.
+pub fn is_tuple_owner<M: OwnerTypeModel>(model: &M, ty: &M::Ty) -> bool {
+    model
+        .tuple_fields(ty)
+        .is_some_and(|(id, fields)| Transport::new(model).aggregate(id, &fields) == Shape::Owner)
 }
 
 /// Adapter for the IR type definitions.
@@ -152,14 +140,15 @@ impl OwnerTypeModel for IrOwnerModel<'_> {
             .then(|| (id.0, fields.iter().map(|f| f.ty.clone()).collect()))
     }
     fn owns_heap(&self, ty: &Type) -> bool {
-        matches!(ty, Type::String | Type::List(_) | Type::Box(_))
-            || owns_string_aggregate_in(self.0, ty)
+        owns_heap_storage(self.0, ty)
     }
     fn view<'a>(&self, ty: &'a Type) -> OwnerTyView<'a, Type> {
         match ty {
             Type::String | Type::List(_) | Type::Box(_) => OwnerTyView::String,
-            Type::Primitive(_) => OwnerTyView::Primitive,
-            Type::Enum(_) if owns_string_aggregate_in(self.0, ty) => OwnerTyView::HeapEnum,
+            // Function words are erased to u64 before layout. Their
+            // wrapper's separate Box field carries the environment.
+            Type::Primitive(_) | Type::Function(_) | Type::EmbeddedBytes => OwnerTyView::Primitive,
+            Type::Enum(_) if self.owns_heap(ty) => OwnerTyView::HeapEnum,
             Type::Enum(_) => OwnerTyView::Primitive,
 
             Type::Struct(id)
@@ -191,31 +180,24 @@ impl OwnerTypeModel for IrOwnerModel<'_> {
             return None;
         }
         Some(OwnerStructDef {
-            has_error_ancestry: definition.error_ancestry.is_some(),
             fields: fields.iter().map(|field| field.ty.clone()).collect(),
         })
     }
 }
 
-/// "String-owning aggregate admitted for by-value transport": a String-owning
-/// tuple, or a nominal struct admitted by [`is_nominal_string_owner`].
+/// Is this inline record or tuple an owner admitted for internal transfer?
 pub fn is_string_owner_transport(types: &[TypeDef], ty: &Type) -> bool {
-    let Type::Struct(id) = ty else {
-        return false;
-    };
-    match types.get(id.0 as usize) {
-        Some(definition) if definition.path.module.as_slice() == ["\0tuple"] => {
-            tuple_owns_string_in(types, id.0)
-        }
-        _ => is_nominal_string_owner(&IrOwnerModel(types), id.0),
-    }
+    matches!(ty, Type::Struct(_))
+        && valid_inline(types, ty)
+        && Transport::new(&IrOwnerModel(types)).field(ty) == Shape::Owner
 }
 
 pub(crate) fn tuple_owns_string(program: &Program, id: u32) -> bool {
-    tuple_owns_string_in(&program.types, id)
+    let ty = Type::Struct(crate::TypeId(id));
+    valid_inline(&program.types, &ty) && is_tuple_owner(&IrOwnerModel(&program.types), &ty)
 }
 
-fn tuple_owns_string_in(types: &[TypeDef], id: u32) -> bool {
+fn valid_inline(types: &[TypeDef], ty: &Type) -> bool {
     // IR may be supplied independently of analysis. Check inline edges,
     // including those hidden behind a nominal field or enum payload.
     fn valid(
@@ -254,113 +236,63 @@ fn tuple_owns_string_in(types: &[TypeDef], id: u32) -> bool {
         done.insert(id);
         ok
     }
-    let ty = Type::Struct(crate::TypeId(id));
-    valid(types, &ty, &mut HashSet::new(), &mut HashSet::new())
-        && is_tuple_owner(&IrOwnerModel(types), &ty)
+    valid(types, ty, &mut HashSet::new(), &mut HashSet::new())
 }
 
-/// Every owning sibling must independently support whole-value transfer.
-/// A tuple field never grants nominal admission to its enclosing record.
-pub fn is_tuple_owner<M: OwnerTypeModel>(model: &M, ty: &M::Ty) -> bool {
-    fn visit<M: OwnerTypeModel>(model: &M, ty: &M::Ty, active: &mut HashSet<u32>) -> Option<bool> {
-        let Some((id, fields)) = model.tuple_fields(ty) else {
-            if active.is_empty() {
-                return None;
-            }
-            if !model.owns_heap(ty) {
-                return Some(false);
-            }
-            return match model.view(ty) {
-                OwnerTyView::Struct(id) => admitted(model, id, active).then_some(true),
-                OwnerTyView::String | OwnerTyView::HeapEnum | OwnerTyView::Array { .. } => {
-                    Some(true)
-                }
-                _ => None,
+/// Whether a value has live heap storage to transfer or release. List and
+/// Box are terminal descriptors, even if their elements refer to this type.
+/// A tagged union owns storage when any of its variants can own storage.
+pub fn owns_heap_storage(types: &[TypeDef], ty: &Type) -> bool {
+    contains_storage(types, ty, true, &mut HashSet::new())
+}
+
+fn contains_storage(
+    types: &[TypeDef],
+    ty: &Type,
+    include_strings: bool,
+    visited: &mut HashSet<u32>,
+) -> bool {
+    match ty {
+        Type::List(_) | Type::Box(_) => true,
+        Type::String => include_strings,
+        Type::Array { element, len } => {
+            *len != 0 && contains_storage(types, element, include_strings, visited)
+        }
+        Type::Struct(id) | Type::Enum(id) => {
+            let Some(definition) = types.get(id.0 as usize) else {
+                return false;
             };
-        };
-        if !active.insert(id) {
-            return None;
+            // A reachability query only needs to inspect each definition once.
+            if !visited.insert(id.0) {
+                return false;
+            }
+            let mut has = |field| contains_storage(types, field, include_strings, visited);
+            match &definition.kind {
+                TypeDefKind::Struct { fields } => fields.iter().any(|field| has(&field.ty)),
+                TypeDefKind::Enum { variants } => variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload)
+                    .any(has),
+            }
         }
-        let mut owns = false;
-        for field in fields {
-            owns |= visit(model, &field, active)?;
-        }
-        active.remove(&id);
-        Some(owns)
+        _ => false,
     }
-    visit(model, ty, &mut HashSet::new()) == Some(true)
 }
 
 pub(crate) fn owns_string_aggregate(program: &Program, ty: &Type) -> bool {
-    owns_string_aggregate_in(&program.types, ty)
-}
-
-fn owns_string_aggregate_in(types: &[TypeDef], ty: &Type) -> bool {
-    fn owns(types: &[TypeDef], ty: &Type, visited: &mut HashSet<u32>) -> bool {
-        match ty {
-            Type::String | Type::List(_) | Type::Box(_) => true,
-            Type::Array { element, len } => *len != 0 && owns(types, element, visited),
-            Type::Struct(id) | Type::Enum(id) => {
-                let Some(definition) = types.get(id.0 as usize) else {
-                    return false;
-                };
-                if !visited.insert(id.0) {
-                    return false;
-                }
-                let result = match &definition.kind {
-                    TypeDefKind::Struct { fields } => {
-                        fields.iter().any(|field| owns(types, &field.ty, visited))
-                    }
-                    TypeDefKind::Enum { variants } => variants
-                        .iter()
-                        .flat_map(|variant| &variant.payload)
-                        .any(|field| owns(types, field, visited)),
-                };
-                visited.remove(&id.0);
-                result
-            }
-            _ => false,
-        }
-    }
     matches!(ty, Type::Array { .. } | Type::Struct(_) | Type::Enum(_))
-        && owns(types, ty, &mut HashSet::new())
+        && owns_heap_storage(&program.types, ty)
 }
 
 pub(crate) fn owns_string_storage(program: &Program, ty: &Type) -> bool {
-    matches!(ty, Type::String | Type::List(_) | Type::Box(_)) || owns_string_aggregate(program, ty)
+    owns_heap_storage(&program.types, ty)
 }
 
-/// An aggregate that holds a List somewhere inside (a List itself is a local
-/// owner of its own and is tracked separately).
+/// A List or Box held inline in an aggregate is tracked separately from
+/// direct List and Box locals.
 pub(crate) fn owns_list_aggregate(program: &Program, ty: &Type) -> bool {
-    fn has(program: &Program, ty: &Type, visited: &mut HashSet<u32>) -> bool {
-        match ty {
-            Type::List(_) | Type::Box(_) => true,
-            Type::Array { element, len } => *len != 0 && has(program, element, visited),
-            Type::Struct(id) | Type::Enum(id) => {
-                let Some(definition) = program.types.get(id.0 as usize) else {
-                    return false;
-                };
-                if !visited.insert(id.0) {
-                    return false;
-                }
-                let result = match &definition.kind {
-                    TypeDefKind::Struct { fields } => {
-                        fields.iter().any(|field| has(program, &field.ty, visited))
-                    }
-                    TypeDefKind::Enum { variants } => variants
-                        .iter()
-                        .flat_map(|variant| &variant.payload)
-                        .any(|field| has(program, field, visited)),
-                };
-                visited.remove(&id.0);
-                result
-            }
-            _ => false,
-        }
-    }
     matches!(ty, Type::Array { .. } | Type::Struct(_) | Type::Enum(_))
-        && has(program, ty, &mut HashSet::new())
+        && contains_storage(&program.types, ty, false, &mut HashSet::new())
 }
 
 pub(crate) fn enum_variant_owns_string_storage(program: &Program, ty: &Type, variant: u32) -> bool {
@@ -372,4 +304,86 @@ pub(crate) fn enum_variant_owns_string_storage(program: &Program, ty: &Type, var
             if variants.get(variant as usize).is_some_and(|variant|
                 variant.payload.iter().any(|field| owns_string_storage(program, field))))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CanonicalType, FieldDef, Primitive, TypeId, VariantDef};
+    use memobits_diagnostics::{SourceId, Span};
+
+    fn record(fields: Vec<Type>) -> TypeDef {
+        TypeDef {
+            path: CanonicalType {
+                package: "test".into(),
+                module: vec!["main".into()],
+                name: "Record".into(),
+            },
+            span: Span {
+                source: SourceId(0),
+                start: 0,
+                end: 0,
+            },
+            error_ancestry: None,
+            entry_outcome: None,
+            kind: TypeDefKind::Struct {
+                fields: fields
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, ty)| FieldDef {
+                        name: i.to_string(),
+                        public: true,
+                        ty,
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    fn array(ty: Type, len: u32) -> Type {
+        Type::Array {
+            element: Box::new(ty),
+            len,
+        }
+    }
+
+    #[test]
+    fn shared_plain_subgraphs_and_empty_arrays_contribute_no_owner() {
+        let mut types = vec![record(vec![
+            array(Type::String, 0),
+            Type::Primitive(Primitive::U8),
+        ])];
+        for i in 0..32 {
+            let child = Type::Struct(TypeId(i));
+            types.push(record(vec![child.clone(), array(child, 1)]));
+        }
+        let top = Type::Struct(TypeId(32));
+        assert!(!owns_heap_storage(&types, &top));
+        assert!(!is_string_owner_transport(&types, &top));
+        types.push(record(vec![top, Type::List(Box::new(Type::String))]));
+        assert!(is_string_owner_transport(&types, &Type::Struct(TypeId(33))));
+    }
+
+    #[test]
+    fn recursion_requires_a_descriptor_even_through_an_enum_or_empty_array() {
+        let node = Type::Struct(TypeId(0));
+        let mut types = vec![
+            record(vec![Type::String, Type::Enum(TypeId(1))]),
+            record(vec![]),
+        ];
+        for (child, accepted) in [
+            (node.clone(), false),
+            (array(node.clone(), 0), false),
+            (Type::Box(Box::new(node.clone())), true),
+            (Type::List(Box::new(node.clone())), true),
+        ] {
+            types[1].kind = TypeDefKind::Enum {
+                variants: vec![VariantDef {
+                    name: "Next".into(),
+                    payload: vec![child],
+                }],
+            };
+            assert_eq!(is_string_owner_transport(&types, &node), accepted);
+        }
+    }
 }

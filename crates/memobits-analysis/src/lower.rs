@@ -1034,7 +1034,6 @@ fn is_string_tuple_type(types: &[TypeFact], ty: &Type) -> bool {
     memobits_ir::is_tuple_owner(&FactOwnerModel(types), ty)
 }
 
-/// Nominal String-owning struct (flat or nested), classified by the shared
 /// Adapter feeding the analysis type facts to the shared `memobits_ir`
 /// transport rule.
 struct FactOwnerModel<'t>(&'t [TypeFact]);
@@ -1088,13 +1087,12 @@ impl memobits_ir::OwnerTypeModel for FactOwnerModel<'_> {
             return None;
         }
         Some(memobits_ir::OwnerStructDef {
-            has_error_ancestry: info.error_ancestry.is_some(),
             fields: info.fields.iter().map(|field| field.ty.clone()).collect(),
         })
     }
 }
 
-fn is_flat_string_owner_struct_type(types: &[TypeFact], ty: &Type) -> bool {
+fn is_nominal_owner_type(types: &[TypeFact], ty: &Type) -> bool {
     let Type::Struct(id) = ty else {
         return false;
     };
@@ -1113,17 +1111,14 @@ fn is_string_owner_aggregate_type(types: &[TypeFact], ty: &Type) -> bool {
                 if !visited.insert(id.0) {
                     return false;
                 }
-                let result = info
-                    .fields
+                info.fields
                     .iter()
                     .any(|field| owns(types, &field.ty, visited))
                     || info
                         .variants
                         .iter()
                         .flat_map(|variant| &variant.payload)
-                        .any(|field| owns(types, field, visited));
-                visited.remove(&id.0);
-                result
+                        .any(|field| owns(types, field, visited))
             }
             _ => false,
         }
@@ -1658,9 +1653,9 @@ impl<'a> Builder<'a> {
     fn is_string_tuple(&self, ty: &Type) -> bool {
         is_string_tuple_type(self.types, ty)
     }
-    /// Aggregates admitted for by-value transport (tuples and flat nominal structs).
+    /// Inline tuples and nominal structs admitted for internal by-value transfer.
     fn is_string_transport_owner(&self, ty: &Type) -> bool {
-        is_string_tuple_type(self.types, ty) || is_flat_string_owner_struct_type(self.types, ty)
+        is_string_tuple_type(self.types, ty) || is_nominal_owner_type(self.types, ty)
     }
     /// A String or String-owning aggregate that a call just produced is not
     /// yet bound to any owner. Stage it in a hidden owner local so the value
@@ -1668,11 +1663,6 @@ impl<'a> Builder<'a> {
     /// (tail, `return`, element, payload, field, argument).
     fn stage_fresh_call(&mut self, value: Operand, ty: &Type, span: Span) -> Operand {
         self.stage_owner_result(value, ty, span, false)
-    }
-
-    fn needs_element_owner(&self, ty: &Type) -> bool {
-        matches!(ty, Type::String | Type::List(_) | Type::Box(_))
-            || (matches!(ty, Type::Array { .. }) && self.is_string_owner_struct(ty))
     }
 
     fn stage_owner_result(
@@ -1700,9 +1690,7 @@ impl<'a> Builder<'a> {
         let name = match producer.map(|instruction| &instruction.kind) {
             Some(InstructionKind::Call { .. }) => "call result",
             Some(InstructionKind::ArrayNew { .. }) if element => "nested array element",
-            Some(InstructionKind::VariantExtract { .. })
-                if element && self.needs_element_owner(ty) =>
-            {
+            Some(InstructionKind::VariantExtract { .. }) if element && self.owns_storage(ty) => {
                 "propagated element"
             }
             _ => return value,
@@ -1793,6 +1781,16 @@ impl<'a> Builder<'a> {
             self.owned(value_operand)?
         } else {
             self.owned_to(value_operand, &element_ty)?
+        };
+        // The reservation splits control flow. Keep a fresh owner in a
+        // typed local so both branches see its cleanup obligations, including
+        // the branch that returns the value inside Some.
+        let value = if matches!(value.source, Source::Value(_)) && self.owns_storage(&element_ty) {
+            let slot = self.hidden_local("try_push item", element_ty.clone(), expr.span);
+            self.initialize_local(slot, value, expr.span);
+            consume(op(Source::Local(slot), expr.span))
+        } else {
+            value
         };
         let target = self.list_target(place, base.span)?;
         let one = self.constant(
@@ -2158,54 +2156,35 @@ impl<'a> Builder<'a> {
 
     // A named tail already has storage. In particular, discarding a block
     // ending in an outer local must not move that local into a new owner.
-    fn block_returns_call(mut expr: &Expr) -> bool {
+    fn has_fresh_tail(mut expr: &Expr) -> bool {
         while let ExprKind::Block(block) = &expr.kind {
             let Some(tail) = block.tail.as_deref() else {
                 return false;
             };
             expr = tail;
         }
-        matches!(expr.kind, ExprKind::Call { .. })
+        matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Tuple(_))
     }
 
     fn lower_expression_statement(&mut self, expr: &Expr) {
-        if matches!(expr.kind, ExprKind::Block(_)) && matches!(self.ty(expr), Some(Type::List(_))) {
-            let start = self.owned_locals.len();
-            if self.lower_with_temporary_owner(expr).is_some() {
-                self.end_owned_locals(start, expr.span);
-            }
-            self.owned_locals.truncate(start);
-            return;
-        }
-        if matches!(expr.kind, ExprKind::Interpolation(_)) {
-            // The staged owner is released with the enclosing scope.
-            self.lower_expr(expr);
-            return;
-        }
-        if let ExprKind::Call {
-            callee, arguments, ..
-        } = &expr.kind
+        // Bind fresh results even when the caller discards them. In
+        // particular StructNew transfers the elements of an owning tuple
+        // and clears their old descriptors. The tuple must now be dropped.
+        if Self::has_fresh_tail(expr)
+            || matches!(expr.kind, ExprKind::Interpolation(_) | ExprKind::Block(_))
         {
-            let scope_start = self.owned_locals.len();
-            if self.is_concat_call(expr) {
-                if let ExprKind::Field { base, .. } = &callee.kind {
-                    let owner = self.hidden_local("discarded String", Type::String, expr.span);
-                    self.lower_concat_initializer(owner, base, &arguments[0], expr.span);
-                    self.end_owned_locals(scope_start, expr.span);
-                    self.owned_locals.truncate(scope_start);
-                    return;
-                }
-            }
-            if let Some(ty) = self.ty(expr).filter(|ty| {
-                matches!(ty, Type::String | Type::List(_) | Type::Box(_))
-                    || self.is_string_owner_struct(ty)
-            }) {
+            if let Some(ty) = self.ty(expr).filter(|ty| self.owns_storage(ty)) {
+                let start = self.owned_locals.len();
                 if let Some(result) = self.lower_expr(expr) {
-                    let owner = self.hidden_local("discarded call result", ty, expr.span);
-                    self.initialize_local(owner, consume(result), expr.span);
-                    self.end_owned_locals(scope_start, expr.span);
-                    self.owned_locals.truncate(scope_start);
+                    // A local is already tracked. Only end owners created
+                    // here, never an outer binding named by a block tail.
+                    if matches!(result.source, Source::Value(_)) {
+                        let owner = self.hidden_local("discarded result", ty, expr.span);
+                        self.initialize_local(owner, consume(result), expr.span);
+                    }
+                    self.end_owned_locals(start, expr.span);
                 }
+                self.owned_locals.truncate(start);
                 return;
             }
         }
@@ -2218,21 +2197,13 @@ impl<'a> Builder<'a> {
             .is_some_and(|fact| fact.string_method == Some(StrOp::Concat))
     }
 
-    fn is_direct_string_call(&self, expr: &Expr) -> bool {
-        if matches!(expr.kind, ExprKind::Interpolation(_)) {
-            return true;
-        }
-        let ExprKind::Call { callee, .. } = &expr.kind else {
-            return false;
-        };
-        match &callee.kind {
-            ExprKind::Field { .. } => self.is_concat_call(expr),
-            // A call through a function value returns the same owned String.
-            ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Call { .. } => {
-                self.ty(expr) == Some(Type::String)
-            }
-            _ => false,
-        }
+    fn is_fresh_string(&self, expr: &Expr) -> bool {
+        // Calls through methods and function values have the same
+        // ownership contract as a named function returning String.
+        matches!(
+            expr.kind,
+            ExprKind::Interpolation(_) | ExprKind::Call { .. }
+        ) && self.ty(expr) == Some(Type::String)
     }
 
     fn lower_with_temporary_owner(&mut self, base: &Expr) -> Option<Operand> {
@@ -2260,20 +2231,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        // Deliver the List before the block releases its own locals.
-        if matches!(base.kind, ExprKind::Block(_)) && Self::block_returns_call(base) {
-            if let Some(ty @ Type::List(_)) = self.ty(base) {
-                let owner = self.hidden_local("temporary List block", ty.clone(), base.span);
-                self.lower_branch_into(base, &(owner, ty))?;
-                self.owned_locals.push(owner);
-                return Some(op(Source::Local(owner), base.span));
-            }
-        }
-        // A propagated String payload, like a call result, needs an owner
-        // before a read-only method or interpolation can borrow it.
-        if matches!(base.kind, ExprKind::Call { .. })
-            || (matches!(base.kind, ExprKind::Propagate(_)) && self.ty(base) == Some(Type::String))
-        {
+        if matches!(base.kind, ExprKind::Call { .. }) {
             if let Some(ty @ (Type::String | Type::List(_))) = self.ty(base) {
                 let result = self.lower_expr(base)?;
                 let owner = self.hidden_local("temporary owner", ty, base.span);
@@ -3136,13 +3094,7 @@ impl<'a> Builder<'a> {
                     if matches!(target.kind, ExprKind::Index { .. } | ExprKind::Field { .. })
                         || (self.is_whole_owner_overwrite(target, operator)
                             && matches!(self.path(target), PathTarget::Local(local)
-                                if self.is_parameter_place(local)))
-                        || (operator == "="
-                            && matches!(self.path(target), PathTarget::Local(local)
-                                if self.function.parameter_locals.contains(&local)
-                                    && matches!(&self.function.locals[local.0 as usize].ty,
-                                        Type::Reference { access: Access::Share, inner }
-                                            if **inner == Type::String)))
+                                if self.is_reference_place(local)))
                         || (operator != "="
                             && self.selected_assignments.contains_key(&self.id(target)))
                     {
@@ -3153,7 +3105,7 @@ impl<'a> Builder<'a> {
                         unreachable!("checked assignment")
                     };
                     if self.is_whole_owner_overwrite(target, operator)
-                        && !self.is_parameter_place(local)
+                        && !self.is_reference_place(local)
                     {
                         // Whole-owner reassignment: the right-hand side is
                         // staged completely first (it may move or read the
@@ -3238,18 +3190,6 @@ impl<'a> Builder<'a> {
                         let Some(assigned) = self.owned(assigned) else {
                             continue;
                         };
-                        // A propagated owner needs an initializing destination
-                        // before it replaces an existing value. Keep the old
-                        // destination live until the success arm is reached.
-                        let assigned =
-                            if operator == "=" && matches!(value.kind, ExprKind::Propagate(_)) {
-                                let ty = self
-                                    .operand_type(assigned)
-                                    .expect("checked assignment value");
-                                self.stage_owner_result(assigned, &ty, value.span, true)
-                            } else {
-                                assigned
-                            };
                         self.replace_local(local, assigned, target.span, statement.span);
                     }
                 }
@@ -3696,7 +3636,7 @@ impl<'a> Builder<'a> {
         if operator == "=" {
             if let Some((local, field)) = self.local_string_field(target, root) {
                 if matches!(value.kind, ExprKind::Path(_) | ExprKind::StringLiteral(_))
-                    || self.is_direct_string_call(value)
+                    || self.is_fresh_string(value)
                 {
                     // Stage the RHS before the write so it can borrow the old field.
                     let scope_start = self.owned_locals.len();
@@ -3789,42 +3729,33 @@ impl<'a> Builder<'a> {
         );
         Some(())
     }
-    /// A parameter local (a `share` parameter is written through a
-    /// reference; it is exchanged in place instead of re-initialized).
-    fn is_parameter_place(&self, local: LocalId) -> bool {
+    /// A reference writes through to an existing place. A mutable owned
+    /// parameter, like a local, can also be initialized again after a move.
+    fn is_reference_place(&self, local: LocalId) -> bool {
         matches!(
             self.function.locals[local.0 as usize].ty,
             Type::Reference { .. }
-        ) || self.function.parameter_locals.contains(&local)
+        )
     }
     /// `x = value` on a whole local (or `share` parameter) of a struct, tuple,
-    /// enum or function value that owns heap data: lowered as the RHS-first
-    /// replacement used for fields and elements. `string`, `List`, `Box` and
-    /// array locals keep their existing paths.
+    /// enum, array or function value that owns heap data. Stage the RHS
+    /// before replacing the previous owner, as for fields and elements.
     fn is_whole_owner_overwrite(&self, target: &Expr, operator: &str) -> bool {
         if operator != "=" || !matches!(target.kind, ExprKind::Path(_)) {
             return false;
         }
-        // A stored `share` handle (`var h := owner.share(); h = ..`) keeps its
-        // own store-through-the-reference path.
-        if let PathTarget::Local(local) = self.path(target) {
-            if matches!(
-                self.function.locals[local.0 as usize].ty,
-                Type::Reference { .. }
-            ) && !self.function.parameter_locals.contains(&local)
-            {
-                return false;
-            }
+        let PathTarget::Local(local) = self.path(target) else {
+            return false;
+        };
+        match &self.function.locals[local.0 as usize].ty {
+            // Assignment through a mutable handle replaces the referent.
+            // Keep the handle bound to the same place throughout the swap.
+            Type::Reference {
+                access: Access::Share,
+                inner,
+            } => self.owns_storage(inner),
+            ty => self.is_string_owner_struct(ty) || self.closure_wrapper(ty).is_some(),
         }
-        self.ty(target).is_some_and(|ty| {
-            let ty = match ty {
-                Type::Reference { inner, .. } => *inner,
-                ty => ty,
-            };
-            // Strings, Lists, Boxes and arrays keep their existing paths.
-            (matches!(ty, Type::Struct(_) | Type::Enum(_)) && self.is_string_owner_struct(&ty))
-                || self.closure_wrapper(&ty).is_some()
-        })
     }
     /// Reference to a place: the projection chain's checked address, or a
     /// whole-local borrow when the place is a bare local.
@@ -3866,7 +3797,7 @@ impl<'a> Builder<'a> {
             let rhs = self.lower_expr(value)?;
             let rhs = self.scalar(rhs)?;
             self.owned(rhs)?
-        } else if *place_ty == Type::String && self.is_direct_string_call(value) {
+        } else if *place_ty == Type::String && self.is_fresh_string(value) {
             self.lower_with_temporary_owner(value)?
         } else if !matches!(value.kind, ExprKind::Path(_))
             && self.is_string_transport_owner(place_ty)
@@ -4389,15 +4320,26 @@ impl<'a> Builder<'a> {
 
         self.current = Some(ok_block);
         match ok_payload_ty {
-            Some(ok_ty) => self.emit(
-                span,
-                InstructionKind::VariantExtract {
-                    base: consume(op(Source::Local(cell), span)),
-                    variant: 0,
-                    field: 0,
-                },
-                Some(ok_ty),
-            ),
+            Some(ok_ty) => {
+                let value = self.emit(
+                    span,
+                    InstructionKind::VariantExtract {
+                        base: consume(op(Source::Local(cell), span)),
+                        variant: 0,
+                        field: 0,
+                    },
+                    Some(ok_ty.clone()),
+                )?;
+                // A successful propagation transfers the payload from the
+                // consumed variant. Give it a cleanup slot before evaluating
+                // another operand, regardless of the consuming expression.
+                if self.owns_storage(&ok_ty) {
+                    let slot = self.hidden_local("propagated payload", ok_ty, span);
+                    self.initialize_local(slot, consume(value), span);
+                    return Some(op(Source::Local(slot), span));
+                }
+                Some(value)
+            }
             None => self.unit(span),
         }
     }
@@ -5055,12 +4997,37 @@ impl<'a> Builder<'a> {
         )
     }
 
+    /// Inference can end at a diverging slot before an aggregate has a
+    /// concrete type. Finish earlier moves in source order so every exit
+    /// sees the same live owners as a fully typed initializer.
+    fn lower_partial_aggregate<'e>(
+        &mut self,
+        inputs: impl Iterator<Item = &'e Expr>,
+    ) -> Option<Operand> {
+        let start = self.owned_locals.len();
+        for input in inputs {
+            let Some(value) = self.lower_expr(input) else {
+                break;
+            };
+            let ty = self.operand_type(value)?;
+            let value = self.owned_to(value, &ty)?;
+            if self.owns_storage(&ty) {
+                let slot = self.hidden_local("partial initializer", ty, input.span);
+                self.initialize_local(slot, value, input.span);
+            } else {
+                self.capture(value)?;
+            }
+        }
+        self.owned_locals.truncate(start);
+        None
+    }
+
     fn lower_expr(&mut self, expr: &Expr) -> Option<Operand> {
         self.current?;
         match &expr.kind {
             ExprKind::Tuple(elements) => {
                 let Some(Type::Struct(id)) = self.ty(expr) else {
-                    unreachable!("checked tuple type")
+                    return self.lower_partial_aggregate(elements.iter().map(|item| &item.value));
                 };
                 let fields_def = self.types[id.0 as usize]
                     .fields
@@ -5146,15 +5113,13 @@ impl<'a> Builder<'a> {
                     ..
                 }) = self.ty(expr)
                 else {
-                    unreachable!("checked array literal type")
+                    return self.lower_partial_aggregate(elements.iter());
                 };
                 let mut operands = Vec::with_capacity(elements.len());
                 for (index, element) in elements.iter().enumerate() {
                     // A later element can branch or propagate an error. Keep
                     // early owners in locals so those exits can drop them.
-                    let operand = if index + 1 < elements.len()
-                        && self.needs_element_owner(&element_ty)
-                    {
+                    let operand = if index + 1 < elements.len() && self.owns_storage(&element_ty) {
                         let value = self.lower_expr(element)?;
                         let value = self.owned_to(value, &element_ty)?;
                         let local =
@@ -5509,6 +5474,11 @@ impl<'a> Builder<'a> {
                     Some(Type::Struct(ty)),
                 )
             }
+            ExprKind::Call { arguments, .. }
+                if self.facts.diverging_boxes.contains(&self.id(expr)) =>
+            {
+                self.lower_expr(&arguments[0])
+            }
             ExprKind::Call { arguments, .. } if self.box_constructors.contains(&self.id(expr)) => {
                 let list_ty = self.ty(expr)?;
                 self.lower_list_literal(expr, arguments, list_ty)
@@ -5853,7 +5823,12 @@ impl<'a> Builder<'a> {
                         }
                     }
                     let string = fact.string_method;
-                    if string.is_some_and(|op| op != StrOp::Concat) {
+                    if string == Some(StrOp::Concat) {
+                        // An owned aggregate slot can consume a freshly
+                        // allocated String. Keep it live across later slots.
+                        return self.lower_with_temporary_owner(expr).map(consume);
+                    }
+                    if string.is_some() {
                         return self.lower_collection_read(expr, base, None, string, arguments);
                     }
                     // Any other name is a call through a function-valued field.
@@ -5862,7 +5837,7 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Struct { fields, .. } => {
                 let Some(Type::Struct(id)) = self.ty(expr) else {
-                    unreachable!("checked struct literal type")
+                    return self.lower_partial_aggregate(fields.iter().map(|field| &field.value));
                 };
                 let types = self.types;
                 let definition = &types[id.0 as usize];
@@ -5929,7 +5904,7 @@ impl<'a> Builder<'a> {
                         .position(|field| field.name == init.name)
                         .expect("checked struct field");
                     let ty = &definition.fields[index].ty;
-                    if *ty == Type::String && self.is_direct_string_call(&init.value) {
+                    if *ty == Type::String && self.is_fresh_string(&init.value) {
                         // Keep each finished temporary live while later fields evaluate.
                         let Some(staged) = self.lower_with_temporary_owner(&init.value) else {
                             self.owned_locals.truncate(scope_start);
@@ -5997,7 +5972,20 @@ impl<'a> Builder<'a> {
                 self.owned_locals.truncate(scope_start);
                 result
             }
-            ExprKind::Block(block) => self.lower_block(block),
+            ExprKind::Block(block) => {
+                // A fresh tail value must reach its destination before
+                // lexical cleanup. Only fresh results need a new slot:
+                // a discarded block ending in an outer local never moves it.
+                if Self::has_fresh_tail(expr) {
+                    if let Some(ty) = self.ty(expr).filter(|ty| self.owns_storage(ty)) {
+                        let owner = self.hidden_local("block result", ty.clone(), expr.span);
+                        self.lower_branch_into(expr, &(owner, ty))?;
+                        self.owned_locals.push(owner);
+                        return Some(op(Source::Local(owner), expr.span));
+                    }
+                }
+                self.lower_block(block)
+            }
             ExprKind::If {
                 condition,
                 then_branch,
@@ -6029,11 +6017,7 @@ impl<'a> Builder<'a> {
             enum_id, variant, ..
         } = self.variants[&self.id(expr)];
         let Some(id) = enum_id else {
-            // Inference stopped at a diverging payload, so there is no enum to build.
-            for argument in arguments {
-                self.lower_expr(argument)?;
-            }
-            unreachable!("variant without an inferred type must diverge");
+            return self.lower_partial_aggregate(arguments.iter());
         };
         self.construct_variant(expr.span, id, variant, arguments)
     }
@@ -6048,9 +6032,18 @@ impl<'a> Builder<'a> {
         let types = self.types;
         let declared = &types[id.0 as usize].variants[variant as usize];
         let mut payload = Vec::with_capacity(arguments.len());
-        for (argument, ty) in arguments.iter().zip(&declared.payload) {
+        for (index, (argument, ty)) in arguments.iter().zip(&declared.payload).enumerate() {
             let value = self.lower_expr(argument)?;
             let value = self.stage_fresh_call(value, ty, argument.span);
+            // A later payload may leave this scope before EnumNew. A
+            // consumed capture has no lexical cleanup on that path.
+            if index + 1 < arguments.len() && self.owns_storage(ty) {
+                let owned = self.owned_to(value, ty)?;
+                let staged = self.hidden_local("enum payload", ty.clone(), argument.span);
+                self.initialize_local(staged, owned, argument.span);
+                payload.push(consume(op(Source::Local(staged), argument.span)));
+                continue;
+            }
             // String is the only Ok payload, so it can move at construction
             // without an intervening capture for argument evaluation order.
             let value = if ty == &Type::String

@@ -492,11 +492,11 @@ and quoted strings to locals before interpolating them.
 of 256 levels. `name @ pattern` binds the matched value for primitives and
 in-place borrowing matches. Consuming a nonprimitive value with an `@` binding
 is rejected (TE017). Matching does not grant mutable access. Destructuring from
-field or index projections is rejected. A tuple can transfer an admitted
-record as its only heap owner. For example, an internal call can return
-`(Note, i32)` and a caller can destructure both fields. Every owning
-field must independently support transfer. This grants no external ABI
-or enclosing record transport privileges.
+field or index projections is rejected. An internal call can transfer a whole
+tuple with one or more owning elements, including `(Note, i32)` and
+`(Note, string)`. The compiler checks the full shape independently at
+each enclosing record. An owning tuple can itself be the only owner in
+a record. These checks do not extend an external ABI.
 
 ## 7. Ownership and references
 
@@ -552,7 +552,15 @@ or enclosing record transport privileges.
 - Composition is allowed by default: String-owning values may be placed in
   any aggregate once ownership facts and cleanup cover the placement. Only
   compositions that cannot be proven sound are rejected, each with its own
-  diagnostic.
+  diagnostic. An inline array of length zero contributes no live elements.
+  A List or Box stores its contents indirectly. A plain fixed array can
+  share a record with either, including inside a generic instantiation.
+- An aggregate initializer evaluates slots in written order. On early
+  return or error propagation the current scope releases the completed
+  owners that have not moved on. A later slot does not run. On success
+  the complete value owns its fields. A mutable owned parameter can be
+  reinitialized after a move, just like an owned local. Replacing through
+  a mutable `share` handle updates its referent and preserves the loan.
 
 **Limits.** Storing or returning an exclusive loan of a primitive field
 or element is rejected (TE017). A temporary
@@ -672,8 +680,11 @@ Function values cannot be exported or returned by the entry function.
   replacement of that owner.
 - `loop x in items` binds copies for copyable elements and read-only loans
   otherwise. With an expected `List<T>`, `[a, b]` builds a List.
-  A direct internal call with an owned `List<T>` parameter accepts
-  `[]` when the element type is known. Each call receives a fresh list.
+  An internal call with an owned `List<T>` parameter accepts literals
+  including `[]` when the element type is known. Each evaluation creates a
+  fresh list. A complete List or Box from a call, block or branch can also
+  move into an owned parameter. Earlier arguments stay live until the call
+  takes them or a later argument exits early.
 - `List` is available without an import (legacy `use alloc::List;` still
   works). `reserve` traps if capacity cannot be supplied; `try_reserve`
   returns `false` and `try_push` returns the rejected value, both leaving the

@@ -1,14 +1,15 @@
-//! Out-of-line, iterative release of recursive owner types.
+//! Out-of-line cleanup of recursive and repeatedly nested owner types.
 //!
 //! A type that reaches itself through a `List` or `Box` element (a tree whose
 //! nodes hold boxed children) cannot have its release code emitted inline: the
-//! type-directed walk would never end. Each such type gets one Wasm function
-//! `release_T(address)` that releases a value of the type at an address; every
-//! release site calls it.
+//! type-directed walk would never end. Even acyclic types can require
+//! exponentially many inline visits when the same child appears repeatedly.
+//! Each selected type gets two private Wasm helpers. One releases its owners
+//! and one clears only moved descriptors, without touching the new owners.
 //!
 //! The release never recurses per node. `release_T` walks the value's own
 //! fields inline ("work mode"); a `List` (or box) position whose element
-//! mentions a recursive type is not walked but *deferred*: its descriptor is
+//! reaches a shared cleanup helper is *deferred*. Its descriptor is
 //! pushed on an intrusive worklist and the shared `drain` function pops and
 //! processes the items in a loop.
 //!
@@ -24,11 +25,10 @@
 //! * `drain` runs `loop { pop one item of any kind; walk its elements inline
 //!   (pushing deeper items); free its block }` until every list is empty.
 //!
-//! Call-stack bound: user code -> `release_T` -> `drain`; neither calls
-//! another release function or itself, because work mode walks every struct,
-//! enum and array inline (by-value recursion is rejected, so those walks
-//! end) and defers every recursive position. The depth is constant, and the
-//! extra memory is zero (the links live in dead descriptors).
+//! Only outer release sites call `drain`. Helpers may call other helpers for
+//! inline fields, whose type graph is acyclic. Container edges to helpers
+//! are always deferred in work mode, so call depth is independent of the
+//! runtime number of nodes. Links live in dead descriptors.
 
 use super::*;
 use std::cell::{Cell, RefCell};
@@ -53,17 +53,37 @@ fn worklist_head(index: usize) -> u32 {
         table
             .borrow()
             .as_ref()
-            .expect("installed recursive table")
+            .expect("installed cleanup table")
             .first_head
             + index as u32
     })
 }
 
-/// Types that reach themselves and hold heap storage, in id order.
-pub(super) fn recursive_types(types: &[TypeDef]) -> Vec<u32> {
+/// Keep short acyclic walks inline. Share a larger walk if multiple fields
+/// refer to its root. Count occurrences up to the cutoff, including duplicate
+/// paths but never expanding the full tree just to choose the helpers.
+fn large_walk(edges: &[Vec<u32>], id: u32) -> bool {
+    const INLINE_NODES: usize = 16;
+    let mut pending = vec![id];
+    for _ in 0..INLINE_NODES {
+        let Some(next) = pending.pop() else {
+            return false;
+        };
+        let children = &edges[next as usize];
+        if children.len() + pending.len() > INLINE_NODES {
+            return true;
+        }
+        pending.extend(children);
+    }
+    !pending.is_empty()
+}
+
+/// Choose cyclic and shared owner types in deterministic type-id order.
+pub(super) fn cleanup_types(types: &[TypeDef], layouts: &[StructLayout]) -> Vec<u32> {
     fn children(ty: &Type, out: &mut Vec<u32>) {
         match ty {
             Type::Struct(id) | Type::Enum(id) => out.push(id.0),
+            Type::Array { len: 0, .. } => {}
             Type::Array { element, .. } | Type::List(element) | Type::Box(element) => {
                 children(element, out)
             }
@@ -87,26 +107,28 @@ pub(super) fn recursive_types(types: &[TypeDef]) -> Vec<u32> {
         }
         out
     };
+    let edges: Vec<_> = (0..types.len() as u32).map(direct).collect();
+    let mut incoming = vec![0usize; types.len()];
+    for &child in edges.iter().flatten() {
+        incoming[child as usize] += 1;
+    }
     (0..types.len() as u32)
+        .filter(|id| layouts[*id as usize].has_string_fields())
         .filter(|id| {
+            if incoming[*id as usize] > 1 && large_walk(&edges, *id) {
+                return true;
+            }
             let mut seen = HashSet::new();
-            let mut pending = direct(*id);
+            let mut pending = edges[*id as usize].clone();
             while let Some(next) = pending.pop() {
                 if next == *id {
                     return true;
                 }
                 if seen.insert(next) {
-                    pending.extend(direct(next));
+                    pending.extend(&edges[next as usize]);
                 }
             }
             false
-        })
-        .filter(|id| {
-            let ty = match &types[*id as usize].kind {
-                TypeDefKind::Struct { .. } => Type::Struct(memobits_ir::TypeId(*id)),
-                TypeDefKind::Enum { .. } => Type::Enum(memobits_ir::TypeId(*id)),
-            };
-            type_has_string_storage(types, &ty)
         })
         .collect()
 }
@@ -135,13 +157,16 @@ pub(super) fn install(ids: Vec<u32>, base: u32, counters: u32) -> Installed {
     Installed
 }
 
-/// Wasm function index of the release function of type `id`.
-pub(super) fn function_index(id: u32) -> Option<u32> {
+/// Each selected type has two consecutive functions, release then clear.
+pub(super) fn function_index(ty: &Type, release: bool) -> Option<u32> {
+    let (Type::Struct(id) | Type::Enum(id)) = ty else {
+        return None;
+    };
     TABLE.with(|table| {
         let table = table.borrow();
         let table = table.as_ref()?;
-        let position = table.ids.iter().position(|candidate| *candidate == id)?;
-        Some(table.base + position as u32)
+        let position = table.ids.binary_search(&id.0).ok()?;
+        Some(table.base + 2 * position as u32 + u32::from(!release))
     })
 }
 
@@ -149,8 +174,8 @@ pub(super) fn function_index(id: u32) -> Option<u32> {
 pub(super) fn drain_index() -> u32 {
     TABLE.with(|table| {
         let table = table.borrow();
-        let table = table.as_ref().expect("installed recursive table");
-        table.base + table.ids.len() as u32
+        let table = table.as_ref().expect("installed cleanup table");
+        table.base + 2 * table.ids.len() as u32
     })
 }
 
@@ -160,27 +185,18 @@ pub(super) fn work_mode() -> bool {
     WORK.with(Cell::get)
 }
 
-/// Whether `ty` is a recursive owner type with a release function.
-pub(super) fn is_recursive(ty: &Type) -> Option<u32> {
-    match ty {
-        Type::Struct(id) | Type::Enum(id) => function_index(id.0).map(|_| id.0),
-        _ => None,
-    }
-}
-
-/// Whether releasing a List of `element` must defer its elements: the element
-/// type mentions a recursive type, so an inline walk could be unbounded.
+/// Defer any container edge reaching a shared cleanup function.
 pub(super) fn defers(types: &[TypeDef], element: &Type) -> bool {
     fn mentions(types: &[TypeDef], ids: &[u32], ty: &Type, visiting: &mut HashSet<u32>) -> bool {
         match ty {
             Type::Struct(id) | Type::Enum(id) => {
-                if ids.contains(&id.0) {
+                if ids.binary_search(&id.0).is_ok() {
                     return true;
                 }
                 if !visiting.insert(id.0) {
                     return false;
                 }
-                let found = match types.get(id.0 as usize).map(|definition| &definition.kind) {
+                match types.get(id.0 as usize).map(|definition| &definition.kind) {
                     Some(TypeDefKind::Struct { fields }) => fields
                         .iter()
                         .any(|field| mentions(types, ids, &field.ty, visiting)),
@@ -189,9 +205,7 @@ pub(super) fn defers(types: &[TypeDef], element: &Type) -> bool {
                         .flat_map(|variant| &variant.payload)
                         .any(|field| mentions(types, ids, field, visiting)),
                     None => false,
-                };
-                visiting.remove(&id.0);
-                found
+                }
             }
             Type::Array { element, .. } | Type::List(element) | Type::Box(element) => {
                 mentions(types, ids, element, visiting)
@@ -229,24 +243,24 @@ pub(super) fn head_count() -> u32 {
     KINDS.with(|kinds| kinds.borrow().len() as u32)
 }
 
-/// The release function body of recursive type `id`: parameter 0 is the
-/// address of the value. Its own fields are walked inline; deferred positions
-/// are drained before it returns.
+/// Parameter 0 is the address of the value. Bypass helper dispatch only
+/// for the root. Nested shared fields use their own cleanup functions.
 pub(super) fn body(
     types: &[TypeDef],
     structs: &[StructLayout],
     id: u32,
+    release: bool,
     heap_copy_index: Option<u32>,
 ) -> Result<WasmFunction, String> {
     let ty = match &types[id as usize].kind {
         TypeDefKind::Struct { .. } => Type::Struct(memobits_ir::TypeId(id)),
         TypeDefKind::Enum { .. } => Type::Enum(memobits_ir::TypeId(id)),
     };
-    let depth = max_string_array_depth(types, &ty, &mut HashSet::new());
+    let depth = max_string_array_depth(types, &ty);
     let local_count = 1 + depth.saturating_mul(2);
     let mut function = WasmFunction::new([(local_count as u32, ValType::I32)]);
     WORK.with(|work| work.set(true));
-    let walked = emit_string_storage_cleanup(
+    let walked = emit_inline_string_storage_cleanup(
         &mut function,
         types,
         structs,
@@ -256,11 +270,10 @@ pub(super) fn body(
         1,
         0,
         heap_copy_index,
-        true,
+        release,
     );
     WORK.with(|work| work.set(false));
     walked?;
-    function.instruction(&WasmInstruction::Call(drain_index()));
     function.instruction(&WasmInstruction::End);
     Ok(function)
 }
@@ -273,7 +286,7 @@ pub(super) fn drain(
     structs: &[StructLayout],
     heap_copy_index: Option<u32>,
 ) -> Result<WasmFunction, String> {
-    let releaser = heap_copy_index.ok_or("missing heap helpers for recursive release")? + 1;
+    let releaser = heap_copy_index.ok_or("missing heap helpers for deferred release")? + 1;
     // Local 0 is the popped descriptor; nested element walks use the rest.
     // The first pass discovers the kinds (and so the depth); the second emits
     // with the final local count.
@@ -357,7 +370,7 @@ pub(super) fn drain(
             kinds
                 .borrow()
                 .iter()
-                .map(|(_, element)| max_string_array_depth(types, element, &mut HashSet::new()))
+                .map(|(_, element)| max_string_array_depth(types, element))
                 .max()
                 .unwrap_or(0)
         });
@@ -367,5 +380,5 @@ pub(super) fn drain(
         }
         local_count = needed;
     }
-    Err("recursive release local count did not settle".into())
+    Err("deferred release local count did not settle".into())
 }

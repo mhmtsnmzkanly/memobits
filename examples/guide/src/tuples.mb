@@ -264,8 +264,8 @@ test fn destructure_temporary_branch_block_and_literal_tuples() {
 
 // A tuple that owns a String directly can also hold String-owning records.
 // Destructuring moves each record and String into its own binding, and the
-// tuple can move whole into an owned call. A tuple whose only owners are
-// records, such as `(Record, u32)`, still reports TE017 when destructured.
+// tuple can move whole into an owned call. This also works when a record
+// is the only owning element, as in `(TaggedText, u32)`.
 type TaggedText { tag: u32, text: string }
 
 fn tagged_pair(tag: u32) -> (TaggedText, string) {
@@ -299,4 +299,18 @@ test fn application_tuple_result() {
     let pair := entry_pair();
     assert(pair.0 == 42);
     assert(pair.1);
+}
+
+// Each dot selects one tuple slot. A method may consume a direct field
+// of self. A field of a live named record cannot move out this way.
+extend TaggedText {
+    fn into_pair(self) -> (string, u32) { (self.text, self.tag) }
+}
+
+test fn nested_owned_slot_projection() {
+    let label := TaggedText { text: "a".concat("b"), tag: 40 };
+    let pair := (label.into_pair(), Box("end".concat("!")));
+    assert(pair.0.0.len() == 2);
+    assert(pair.0.1 == 40);
+    assert(pair.1.len() == 4);
 }

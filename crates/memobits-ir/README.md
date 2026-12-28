@@ -78,6 +78,7 @@ emission. Nominal Error ancestry is tracked on struct definitions.
 
 - **Core data model** (`src/ids.rs`, `src/types.rs`, `src/ops.rs`, `src/inst.rs`, `src/program.rs`): pure IR data structures and trivial type predicates, re-exported at the crate root (`src/lib.rs`).
 - **Type and owner queries** (`src/owner_model.rs`, `src/type_queries.rs`): read-only queries over `Program` and `TypeDef`, including the shared `OwnerTypeModel` transport predicates.
+- [Whole-owner transfer](src/owner_model.rs) checks complete record and tuple shapes through a shared type model. Arrays recurse into their element type. List and Box descriptors break inline recursion. A separate reachability check detects live heap storage. See [V2 verification](../../docs/development/owners.md).
 - **Heap-string analysis** (`src/heap_strings/mod.rs`, `src/heap_strings/patterns.rs`): `Program::heap_strings()` ownership propagation and shared IR pattern recognizers. `Program::validated_heap()` returns the complete pre-erasure facts with a fresh structural check tied to the borrowed program. Ownership must still be verified separately.
 - **Validation** (`src/validate/`):
   - `mod.rs`: `Program::validate` orchestration and operand/output helpers.

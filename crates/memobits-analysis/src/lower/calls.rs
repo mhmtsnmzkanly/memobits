@@ -252,17 +252,12 @@ impl Builder<'_> {
             // An owner temporary (literal or call result) is staged in
             // a hidden local first, like tuple and array elements, so
             // the callee receives a named, exactly-cleaned owner.
-            let must_stage_owned_aggregate_temporary =
-                direct_owned_string_aggregate && matches!(owned.source, Source::Value(_));
+            let needs_owner = (direct_owned_string_aggregate || direct_list)
+                && matches!(owned.source, Source::Value(_));
             let must_stage_before_later_argument = has_later_argument
                 && temporary_receiver.is_none()
                 && matches!(owned.source, Source::Local(_));
-            let empty_list =
-                direct_list && matches!(&argument.kind, ExprKind::Array(items) if items.is_empty());
-            if empty_list
-                || must_stage_owned_aggregate_temporary
-                || must_stage_before_later_argument
-            {
+            if needs_owner || must_stage_before_later_argument {
                 // Give an owned temporary a local descriptor
                 // before transfer. This also keeps ownership
                 // available for cleanup if a later argument exits.

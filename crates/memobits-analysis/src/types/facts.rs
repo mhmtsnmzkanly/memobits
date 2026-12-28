@@ -445,6 +445,9 @@ pub struct FunctionFacts {
     /// Zero-argument constructions of a bodyless nominal type.
     pub bodyless_constructors: Vec<ExprId>,
     pub(crate) contextual_defaults: HashMap<ExprId, ContextualDefaults>,
+    /// A Box or unbox argument never produced a value. There is no
+    /// descriptor to construct or consume, only the argument to evaluate.
+    pub(crate) diverging_boxes: Vec<ExprId>,
     /// `Box(value)` constructor calls.
     pub box_constructors: Vec<ExprId>,
     /// `unbox(b)` calls.

@@ -1,0 +1,38 @@
+// A tuple owns both strings. Its enclosing record moves by value, including
+// through a box. The second argument can exit with the first already staged.
+type Record { pair: (string, string), count: u32 }
+type Envelope { item: Box<Record> }
+
+fn make(count: u32) -> Record {
+    let left := "ok".concat(":");
+    let right := "left".concat("!");
+    Record { pair: (left, right), count: count }
+}
+
+fn forward(record: Record) -> Record { record }
+
+fn open(envelope: Envelope) -> Record {
+    let Envelope { item } := envelope;
+    unbox(item)
+}
+
+fn measure(record: Record, short: bool) -> u32 {
+    if short { return record.pair.0.len(); }
+    let Record { pair, count } := record;
+    let (left, right) := pair;
+    count + left.len() + right.len()
+}
+
+fn interrupted() -> u32 {
+    measure(forward(make(34)), { return 7; })
+}
+
+fn main() -> i32 {
+    loop i in 0..2048 {
+        let packet := Envelope { item: Box(make(34)) };
+        if measure(forward(open(packet)), false) != 42 { return 1; }
+        if measure(make(34), true) != 3 { return 2; }
+        if interrupted() != 7 { return 3; }
+    }
+    42
+}

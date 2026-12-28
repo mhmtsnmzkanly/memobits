@@ -59,6 +59,13 @@ and the [extended browser fixture](../../crates/memobits-runner/web/state-sessio
 
 For the generated Web platform, run the [Chromium verification](../../crates/memobits-runner/web/platform/README.md#chromium-verification) including the notebook, integration probe, stream, GPU and hardware guests. Record which devices and adapters were simulated. Use the [hardware checklist](../../crates/memobits-runner/web/platform/hardware/README.md) for physical validation. For earlier persistent browser applications, run the [loopback checks](browser-applications.md#reproduce-on-loopback) in addition to the isolated Worker checks.
 
+For mixed owners, run the [V2 checks](../development/owners.md) with
+`cargo test --locked -p memobits-cli --test owner_composition` and
+`cargo test --locked -p memobits-wasm --lib`. Run
+`bash docs/compiler/tools/owner-matrix.sh` after the default build to
+compare each Core artifact in both native engines and in Chromium.
+The script also checks the source and the separate Component artifact.
+
 ## Local and CI checks
 
 Run from the repository root, adapting only executable paths to the OS.

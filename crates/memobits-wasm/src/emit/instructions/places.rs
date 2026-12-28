@@ -269,15 +269,12 @@ pub(super) fn compile(
                     });
                 }
             }
-            let is_owned_string_tuple = match base.source {
-                Source::Local(local) => {
-                    function.locals.get(local.0 as usize).is_some_and(|local| {
-                        memobits_ir::is_string_owner_transport(type_definitions, &local.ty)
-                    })
-                }
-                _ => false,
-            };
-            if base.mode == UseMode::Consume && is_owned_string_tuple {
+            // The last extraction retires the whole owner, after all fields
+            // (including nested descriptors) have reached their new slots.
+            if base.mode == UseMode::Consume
+                && matches!(base.source, Source::Local(_))
+                && struct_layout.is_owner_transport
+            {
                 clear_moved_heap_source(
                     body,
                     function,
@@ -733,21 +730,25 @@ pub(super) fn compile(
         InstructionKind::Store { reference, value } => {
             if let Type::Reference { inner, .. } = value_type(function, reference)? {
                 if is_aggregate(&inner) {
-                    let list = matches!(inner.as_ref(), Type::List(_));
-                    let boxed = matches!(inner.as_ref(), Type::Box(_));
-                    let owns_heap = list || boxed || *inner == Type::String;
-                    if owns_heap {
-                        if let Some(copy) = heap_copy_index {
-                            emit_operand(body, function, param_count, reference, layout, frame)?;
-                            if list {
-                                list_descriptor::load_allocation(body);
-                            } else if boxed {
-                                box_cell::load_block(body);
-                            } else {
-                                string_descriptor::load_allocation(body);
-                            }
-                            body.instruction(&WasmInstruction::Call(copy + 1));
-                        }
+                    let owns_heap = type_has_string_storage(type_definitions, &inner);
+                    if owns_heap && heap_copy_index.is_some() {
+                        // Overwriting a shared place ends every old owner at
+                        // that address, including elements and boxed contents.
+                        // The RHS has already been evaluated into separate storage.
+                        emit_operand(body, function, param_count, reference, layout, frame)?;
+                        body.instruction(&WasmInstruction::LocalSet(cleanup_base));
+                        emit_string_storage_cleanup(
+                            body,
+                            type_definitions,
+                            &layout.structs,
+                            &inner,
+                            cleanup_base,
+                            0,
+                            cleanup_base,
+                            0,
+                            heap_copy_index,
+                            true,
+                        )?;
                     }
                     // An error share can point at a descendant. Replace only the
                     // statically visible fields, keeping the object's identity.

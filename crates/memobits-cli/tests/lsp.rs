@@ -1368,7 +1368,11 @@ fn main() -> i32 {
     q.data.push(42);
     q.data[q.head[0]] as i32
 }"#;
-    check_clients(mixed, &["LE900"]);
+    check_clients(mixed, &[]);
+    check_clients(
+        "type Bucket { items: List<u32>, tag: array<u64, 536870912> } fn main() {}",
+        &["LE900"],
+    );
     check_clients(
         &mixed
             .replace("array<u32, 2>", "u32")
@@ -1385,7 +1389,7 @@ fn main() {
     let pair := (left, right);
     consume(Record { pair: pair, count: 0 });
 }"#,
-        &["LE900"],
+        &[],
     );
 }
 

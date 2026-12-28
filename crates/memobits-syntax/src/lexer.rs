@@ -100,7 +100,14 @@ pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult 
             }
             TokenKind::Word(text[start..i].into())
         } else if c.is_ascii_digit() {
-            let (end, number) = literals::lex_number(source, text, start, &mut diagnostics);
+            // After a projection dot, 0.1 denotes two tuple ordinals.
+            // A range token (.. or ..=) still permits a decimal endpoint.
+            let projection = matches!(
+                tokens.last(),
+                Some(Token { kind: TokenKind::Symbol(op), .. }) if op == "." || op == "?."
+            );
+            let (end, number) =
+                literals::lex_number(source, text, start, projection, &mut diagnostics);
             i = end;
             TokenKind::Number(number)
         } else if let Some(op) = [

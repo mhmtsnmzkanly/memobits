@@ -1466,25 +1466,7 @@ impl Checker {
     }
 
     fn contains_string_owner(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
-        match ty {
-            Ty::String | Ty::List(_) | Ty::Box(_) => true,
-            Ty::Array(element, _) => self.contains_string_owner(element, visited),
-            Ty::Struct(id, _) | Ty::Tuple(id, _, _) | Ty::Enum(id, _) => {
-                if !visited.insert(*id) {
-                    return false;
-                }
-                let info = self.table.info(*id);
-                info.fields
-                    .iter()
-                    .any(|field| self.contains_string_owner(&field.ty, visited))
-                    || info
-                        .variants
-                        .iter()
-                        .flat_map(|variant| &variant.payload)
-                        .any(|payload| self.contains_string_owner(payload, visited))
-            }
-            _ => false,
-        }
+        table_owns_heap(&self.table, ty, visited)
     }
 
     fn contains_function(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
@@ -1515,19 +1497,14 @@ impl Checker {
             && !memobits_ir::is_tuple_owner(&TyOwnerModel(&self.table), ty)
     }
 
-    /// A nominal struct that holds String storage directly or through a nested
-    /// struct but is not admitted by the shared `memobits_ir` transport rule.
+    /// An owned struct must have a complete transfer plan, regardless
+    /// of which field introduces the first live descriptor.
     fn struct_has_unsupported_nested_string_owner(&self, ty: &Ty) -> bool {
         let Ty::Struct(id, _) = ty else {
             return false;
         };
-        let info = self.table.info(*id);
-        info.module != "\0tuple"
-            && info.fields.iter().any(|field| {
-                field.ty == Ty::String
-                    || (matches!(field.ty, Ty::Struct(..) | Ty::Array(..))
-                        && self.contains_string_owner(&field.ty, &mut HashSet::new()))
-            })
+        self.table.info(*id).module != "\0tuple"
+            && self.contains_string_owner(ty, &mut HashSet::new())
             && !self.admitted_string_owner_struct(*id)
     }
 
@@ -2732,15 +2709,13 @@ impl Checker {
                             })
                         }
                         ExprKind::Field { base, .. } if target_ty == Ty::String => {
-                            // The outermost scope contains function parameters.
                             matches!(&base.kind, ExprKind::Path(path) if path.len() == 1
                             && self.scopes.iter().rev()
                                 .find_map(|scope| scope.get(&path[0]))
                                 .is_some_and(|binding| {
                                     matches!(read_type(binding.ty.clone()), Ty::Struct(..) | Ty::Tuple(..))
                                         && ((binding.mutable
-                                            && binding.access == IrAccess::Owned
-                                            && !self.parameter_origins.contains(&binding.origin))
+                                            && binding.access == IrAccess::Owned)
                                             || (binding.access == IrAccess::Share
                                                 && self.parameter_origins.contains(&binding.origin)))
                                 }))
@@ -3237,6 +3212,20 @@ impl Checker {
     fn expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Ty {
         self.expr_in_field(expr, expected, None)
     }
+    /// An initializer transfers its value into an aggregate slot. Permit an
+    /// allocating concat only at this exact expression, never in a nested
+    /// argument that expects a loan. Lowering gives it a scoped owner.
+    fn aggregate_slot(&mut self, expr: &Expr, expected: Option<&Ty>, owner: Option<u32>) -> Ty {
+        self.allow_array_value(expr);
+        let previous = self
+            .concat_destination
+            .replace(expr as *const Expr as usize);
+        let actual = self.expr_in_field(expr, expected, owner);
+        self.concat_destination = previous;
+        self.reject_extraction(expr, &actual);
+        actual
+    }
+
     fn expr_in_field(&mut self, expr: &Expr, expected: Option<&Ty>, owner: Option<u32>) -> Ty {
         let id = self.facts.as_mut().map(|facts| {
             let id = ExprId(facts.next_expr);
@@ -3716,6 +3705,7 @@ impl Checker {
                     optional_chains: Vec::new(),
                     bodyless_constructors: Vec::new(),
                     contextual_defaults: HashMap::new(),
+                    diverging_boxes: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -4071,14 +4061,7 @@ impl Checker {
             return Ty::Error;
         };
         let place_ty = self.replacement_place(place, "replace");
-        self.allow_array_value(value);
-        let previous_concat = self.concat_destination;
-        if place_ty == Ty::String {
-            self.concat_destination = Some(value as *const Expr as usize);
-        }
-        let value_ty = self.expr(value, Some(&place_ty));
-        self.concat_destination = previous_concat;
-        self.reject_extraction(value, &value_ty);
+        let value_ty = self.aggregate_slot(value, Some(&place_ty), None);
         if matches!(value_ty, Ty::Reference { .. }) {
             self.error(
                 17,
@@ -4168,11 +4151,15 @@ impl Checker {
             Some(Ty::Box(inner)) => Some(inner.as_ref().clone()),
             _ => None,
         };
-        self.allow_array_value(value);
-        let actual = self.expr(value, expected_inner.as_ref());
-        self.reject_extraction(value, &actual);
+        let actual = self.aggregate_slot(value, expected_inner.as_ref(), None);
+        if actual == Ty::Never {
+            if let Some((facts, id)) = self.facts.as_mut().zip(id) {
+                facts.diverging_boxes.push(id);
+            }
+            return Ty::Never;
+        }
         match &actual {
-            Ty::Error | Ty::Never => return actual,
+            Ty::Error => return actual,
             Ty::Reference { .. } => {
                 self.error(17, value.span, "Box contents cannot be references");
                 return Ty::Error;
@@ -4209,8 +4196,14 @@ impl Checker {
         self.allow_array_value(value);
         let ty = self.expr(value, None);
         self.reject_extraction(value, &ty);
+        if ty == Ty::Never {
+            if let Some((facts, id)) = self.facts.as_mut().zip(id) {
+                facts.diverging_boxes.push(id);
+            }
+            return Ty::Never;
+        }
         let Ty::Box(inner) = ty else {
-            if !matches!(ty, Ty::Error | Ty::Never) {
+            if ty != Ty::Error {
                 self.error(
                     7,
                     value.span,
@@ -4474,7 +4467,7 @@ impl Checker {
             self.error(
                 17,
                 arg.span,
-                "owned struct calls can transport only String-owning structs admitted by the transport rule (String, List, primitive, nested owner, enum and tuple fields)",
+                "owned struct calls require every field to support transfer (primitive, String, List, Box, fixed array, record, enum or tuple)",
             );
         }
         if param.is_some_and(|parameter| {
@@ -4487,36 +4480,18 @@ impl Checker {
                 "owned tuple calls cannot transport an unsupported heap-owning field",
             );
         }
-        if let Some(parameter) =
-            param.filter(|parameter| matches!(parameter.ty, Ty::List(_) | Ty::Box(_)))
+        // The ordinary extraction check below still rejects moves from
+        // live projections. Lowering gives owned temporaries a whole local
+        // before the call, just as it does for other aggregate arguments.
+        if !direct
+            && !self.value_call
+            && param.is_some_and(|p| matches!(p.ty, Ty::List(_) | Ty::Box(_)))
         {
-            // A function value always names an internal function, so a call
-            // through one passes Lists like a direct call.
-            if !direct && !self.value_call {
-                self.error(
-                    17,
-                    arg.span,
-                    "List arguments require a direct internal call",
-                );
-            } else if parameter.access == IrAccess::Owned
-                && !(matches!(&arg.kind, ExprKind::Path(path) if path.len() == 1 && self.lookup(&path[0]).is_some())
-                    || (direct
-                        && matches!(parameter.ty, Ty::List(_))
-                        && matches!(&arg.kind, ExprKind::Array(items) if items.is_empty()))
-                    || matches!(&arg.kind, ExprKind::Call { callee, .. } if self.direct_callee(callee)
-                        || matches!(&callee.kind, ExprKind::Path(path)
-                            if path.as_slice() == ["Box"] || path.as_slice() == ["unbox"])))
-            {
-                self.error(
-                    17,
-                    arg.span,
-                    if direct && matches!(parameter.ty, Ty::List(_)) {
-                        "owned List arguments require a named whole local, an empty [] or a direct internal List call result"
-                    } else {
-                        "owned List arguments require a named whole local or a direct internal List call result"
-                    },
-                );
-            }
+            self.error(
+                17,
+                arg.span,
+                "List arguments require a direct internal call",
+            );
         }
         if param.is_none_or(|parameter| parameter.access == IrAccess::Owned) {
             self.reject_extraction(arg, &actual);
@@ -4668,7 +4643,7 @@ impl Checker {
             self.error(
                 17,
                 expression.span,
-                "concat requires a whole String local, a direct String field initializer or assignment on a local struct, a standalone statement, an immediate read-only method, or an owned or explicit borrow String argument to a direct internal call",
+                "concat requires a whole String local, an owned aggregate initializer, a supported String field assignment, a standalone statement, an immediate read-only method, or an owned or explicit borrow String argument to a direct internal call",
             );
         }
         let expected = op.arity();
@@ -5510,6 +5485,7 @@ impl Checker {
         };
 
         let mut inferred = Vec::new();
+        let mut diverges = false;
         let mut seen = HashSet::new();
         for init in fields {
             if !seen.insert(init.name.as_str()) {
@@ -5532,14 +5508,8 @@ impl Checker {
                 );
             }
             let expected_field = declared.map(|field| field.ty.clone());
-            self.allow_array_value(&init.value);
-            let previous_concat = self.concat_destination;
-            if expected_field == Some(Ty::String) {
-                self.concat_destination = Some(&init.value as *const Expr as usize);
-            }
-            let actual = self.expr(&init.value, expected_field.as_ref());
-            self.concat_destination = previous_concat;
-            self.reject_extraction(&init.value, &actual);
+            let actual = self.aggregate_slot(&init.value, expected_field.as_ref(), None);
+            diverges |= actual == Ty::Never;
             if let Some(want) = &expected_field {
                 self.ensure(&actual, want, init.value.span);
             } else if matches!(actual, Ty::Reference { .. }) || actual == UNIT {
@@ -5570,6 +5540,8 @@ impl Checker {
                 );
             }
             ty
+        } else if diverges {
+            Ty::Never
         } else if inferred.len() == seen.len() {
             table.instantiate_record(inferred, expr.span)
         } else {
@@ -6268,9 +6240,7 @@ impl Checker {
         } else {
             let mut inferred = vec![None; template.parameters.len()];
             for (argument, &index) in payload.iter().zip(declared.payload) {
-                self.allow_array_value(argument);
-                let actual = self.expr(argument, None);
-                self.reject_extraction(argument, &actual);
+                let actual = self.aggregate_slot(argument, None, None);
                 if actual == Ty::Never {
                     self.record_variant(id, None, variant as u32);
                     return Ty::Never;
@@ -6490,16 +6460,7 @@ impl Checker {
         let mut diverges = false;
         for (index, argument) in arguments.iter().enumerate() {
             let want = declared.payload.get(index);
-            if want.is_some_and(|ty| {
-                matches!(
-                    ty,
-                    Ty::String | Ty::Array(..) | Ty::Struct(..) | Ty::Tuple(..) | Ty::Enum(..)
-                )
-            }) {
-                self.allow_array_value(argument);
-            }
-            let actual = self.expr(argument, want);
-            self.reject_extraction(argument, &actual);
+            let actual = self.aggregate_slot(argument, want, None);
             if let Some(want) = want {
                 if matches!(want, Ty::Reference { .. })
                     && !matches!(
@@ -8349,9 +8310,7 @@ impl Checker {
                 if let Some(list @ Ty::List(element)) = expected {
                     // Elements evaluate once, in written order, and move in.
                     for item in elements {
-                        self.allow_array_value(item);
-                        let actual = self.expr(item, Some(element));
-                        self.reject_extraction(item, &actual);
+                        let actual = self.aggregate_slot(item, Some(element), None);
                         if matches!(actual, Ty::Reference { .. }) {
                             self.error(17, item.span, "List elements cannot be references");
                         }
@@ -8364,10 +8323,10 @@ impl Checker {
                     Some(Ty::Array(element, _)) => Some(element.as_ref().clone()),
                     _ => None,
                 };
+                let mut diverges = false;
                 for element in elements {
-                    self.allow_array_value(element);
-                    let actual = self.expr(element, element_ty.as_ref());
-                    self.reject_extraction(element, &actual);
+                    let actual = self.aggregate_slot(element, element_ty.as_ref(), None);
+                    diverges |= actual == Ty::Never;
                     if matches!(actual, Ty::Reference { .. }) {
                         self.error(17, element.span, "array elements cannot be references yet");
                     }
@@ -8378,6 +8337,11 @@ impl Checker {
                     }
                 }
                 let Some(element) = element_ty else {
+                    if diverges {
+                        // A checked non-empty initializer without a value
+                        // type exits before an array can be constructed.
+                        return Ty::Never;
+                    }
                     self.error(
                         2,
                         expr.span,
@@ -8443,8 +8407,7 @@ impl Checker {
                         let field = &fields[index];
                         let field_ty =
                             with_tuple_aliases(field.ty.clone(), aliases.nested[index].as_deref());
-                        self.allow_array_value(&element.value);
-                        let actual = self.expr(&element.value, Some(&field_ty));
+                        let actual = self.aggregate_slot(&element.value, Some(&field_ty), None);
                         self.ensure(&actual, &field_ty, element.value.span);
                     }
                     if seen.len() != fields.len() {
@@ -8501,14 +8464,11 @@ impl Checker {
                     let element_types = elements
                         .iter()
                         .map(|element| {
-                            self.allow_array_value(&element.value);
-                            (element.label.clone(), self.expr(&element.value, None))
+                            let actual = self.aggregate_slot(&element.value, None, None);
+                            (element.label.clone(), actual)
                         })
                         .collect::<Vec<_>>();
-                    if element_types
-                        .iter()
-                        .any(|(_, ty)| matches!(ty, Ty::Error | Ty::Never))
-                    {
+                    if element_types.iter().any(|(_, ty)| *ty == Ty::Error) {
                         return Ty::Error;
                     }
                     let has_embedded_reference = element_types
@@ -8517,6 +8477,9 @@ impl Checker {
                     if has_embedded_reference {
                         self.error(17, expr.span, "tuple elements cannot contain direct or nested references until embedded tuple loans are supported");
                         return Ty::Error;
+                    }
+                    if element_types.iter().any(|(_, ty)| *ty == Ty::Never) {
+                        return Ty::Never;
                     }
                     match self.table.instantiate_tuple(element_types, expr.span) {
                         Ok(ty) => ty,
@@ -10706,20 +10669,11 @@ impl Checker {
                     }
                     seen.push(&init.name);
                     let expected_field = declared.map(|field| field.ty.clone());
-                    // A field initialiser is an owned-value position, so a nested
-                    // struct or array literal, a call or a named aggregate is moved in.
-                    self.allow_array_value(&init.value);
-                    let previous_concat = self.concat_destination;
-                    if expected_field == Some(Ty::String) {
-                        self.concat_destination = Some(&init.value as *const Expr as usize);
-                    }
                     let owner = match &target {
                         Ty::Struct(id, _) => Some(*id),
                         _ => None,
                     };
-                    let actual = self.expr_in_field(&init.value, expected_field.as_ref(), owner);
-                    self.concat_destination = previous_concat;
-                    self.reject_extraction(&init.value, &actual);
+                    let actual = self.aggregate_slot(&init.value, expected_field.as_ref(), owner);
                     if let Some(want) = &expected_field {
                         self.ensure(&actual, want, init.value.span);
                     }
@@ -11440,6 +11394,7 @@ fn check_standalone_once(
                     optional_chains: Vec::new(),
                     bodyless_constructors: Vec::new(),
                     contextual_defaults: HashMap::new(),
+                    diverging_boxes: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -12265,6 +12220,7 @@ fn check_resolved_mode_once(
                             optional_chains: Vec::new(),
                             bodyless_constructors: Vec::new(),
                             contextual_defaults: HashMap::new(),
+                            diverging_boxes: Vec::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -12407,6 +12363,7 @@ fn check_resolved_mode_once(
                             optional_chains: Vec::new(),
                             bodyless_constructors: Vec::new(),
                             contextual_defaults: HashMap::new(),
+                            diverging_boxes: Vec::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -12594,6 +12551,7 @@ fn check_resolved_mode_once(
                     optional_chains: Vec::new(),
                     bodyless_constructors: Vec::new(),
                     contextual_defaults: HashMap::new(),
+                    diverging_boxes: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -12777,6 +12735,7 @@ fn check_resolved_mode_once(
                         optional_chains: Vec::new(),
                         bodyless_constructors: Vec::new(),
                         contextual_defaults: HashMap::new(),
+                        diverging_boxes: Vec::new(),
                         box_constructors: Vec::new(),
                         box_coercions: Vec::new(),
                         match_unboxes: Vec::new(),
@@ -13000,7 +12959,7 @@ impl memobits_ir::OwnerTypeModel for TyOwnerModel<'_> {
         use memobits_ir::OwnerTyView as View;
         match ty {
             Ty::String | Ty::List(_) | Ty::Box(_) => View::String,
-            Ty::Primitive(_) | Ty::EmbeddedBytes => View::Primitive,
+            Ty::Primitive(_) | Ty::Function(..) | Ty::EmbeddedBytes => View::Primitive,
             Ty::Enum(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::HeapEnum,
             Ty::Tuple(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::Heap,
             Ty::Enum(..) | Ty::Tuple(..) => View::Primitive,
@@ -13018,13 +12977,12 @@ impl memobits_ir::OwnerTypeModel for TyOwnerModel<'_> {
             return None;
         }
         Some(memobits_ir::OwnerStructDef {
-            has_error_ancestry: self.0.error_ancestry(id).is_some(),
             fields: info.fields.iter().map(|field| field.ty.clone()).collect(),
         })
     }
 }
 
-/// Whether an enum or tuple type holds a String or List anywhere inside.
+/// Whether a value carries a live String, List or Box descriptor.
 fn table_owns_heap(table: &TypeTable, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
     match ty {
         Ty::String | Ty::List(_) | Ty::Box(_) => true,

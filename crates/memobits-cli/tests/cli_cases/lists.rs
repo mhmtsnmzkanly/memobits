@@ -321,9 +321,11 @@ fn owned_list_arguments_keep_move_loan_rules_and_export_metadata() {
             "BE005",
         ),
         ("take(items, items.len());", "BE001"),
-        ("take({ items }, 0);", "TE017"),
-        ("take({ make() }, 0);", "TE017"),
-        ("let indirect := make; take(indirect(), 0);", "TE017"),
+        ("take({ items }, items.len());", "BE001"),
+        (
+            "let v := items.borrow(); take({ items }, 0); v.len();",
+            "BE005",
+        ),
         ("take(make_words(), 0);", "TE002"),
     ] {
         f.write(

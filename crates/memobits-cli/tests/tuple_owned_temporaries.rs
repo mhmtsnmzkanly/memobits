@@ -152,17 +152,36 @@ fn string_owning_tuple_enum_payload_moves_and_cleans_on_normal_and_early_returns
 }
 
 #[test]
-fn nested_tuple_owner_does_not_open_by_value_nominal_transport() {
-    let fixture = make_fixture();
-    fixture.source(
-        "type TextRecord { values: (string, string), count: u32 } fn consume(record: TextRecord) {} fn main() { let left := \"a\".concat(\"\"); let right := \"b\".concat(\"\"); let values := (left, right); consume(TextRecord { values: values, count: 0 }); }",
+fn nested_tuple_owner_transfers_and_named_record_loans_clean_up_in_one_page() {
+    let fixture = project_fixture(
+        "memobits-owner-transfer",
+        "[package]\nname='owner-transfer'\n[host.cli]\nentry='main::main'\n\
+         allocator='fixed'\nfixed_heap_pages=1\n",
+        &[],
     );
-    let build = fixture.run(&["build", "--core"]);
-    assert_eq!(build.status.code(), Some(1), "{build:?}");
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(stderr.contains("LE900"), "{stderr}");
-    assert!(
-        stderr.contains("this heap-owning struct shape can cross internal calls only as borrow or share parameters"),
-        "{stderr}"
-    );
+    for source in [
+        include_str!("fixtures/tuple_owned_temporaries/nested_owner_transfer.mb"),
+        include_str!("fixtures/tuple_owned_temporaries/named_record_loans.mb"),
+    ] {
+        fixture.source(source);
+        let run = fixture.run(&["run"]);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"Result: i32(42)\n");
+        let build = fixture.run(&["build", "--core", "--optimize", "--output", "transfer.wasm"]);
+        assert!(build.status.success(), "{build:?}");
+        let wasm = fixture.run(&["run", "transfer.wasm"]);
+        assert!(wasm.status.success(), "{wasm:?}");
+        assert_eq!(wasm.stdout, run.stdout);
+        #[cfg(feature = "wasmtime")]
+        {
+            let wasm = fixture.run(&["run", "--engine", "wasmtime", "transfer.wasm"]);
+            assert!(wasm.status.success(), "{wasm:?}");
+            assert_eq!(wasm.stdout, run.stdout);
+            let build = fixture.run(&["build", "--output", "transfer.component.wasm"]);
+            assert!(build.status.success(), "{build:?}");
+            let component = fixture.run(&["run", "transfer.component.wasm"]);
+            assert!(component.status.success(), "{component:?}");
+            assert_eq!(component.stdout, run.stdout);
+        }
+    }
 }

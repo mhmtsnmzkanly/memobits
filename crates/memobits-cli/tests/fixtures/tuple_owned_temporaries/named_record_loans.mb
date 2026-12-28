@@ -1,0 +1,36 @@
+// The owner starts with a static descriptor. The first heap allocation arrives
+// through a forwarded local share and must be released by the original owner.
+type Label { text: string, count: u32 }
+
+fn inspect(label: borrow Label) -> u32 { label.text.len() + label.count }
+fn replace_text(label: share Label) { label.text = "data".concat("!"); }
+fn call(write: share fn()) { write(); }
+
+fn through_parameter(label: share Label) {
+    var nested := label.share();
+    replace_text(nested);
+}
+
+fn main() -> i32 {
+    loop i in 0..4096 {
+        var value := Label { text: "static", count: 37 };
+        let view := value.borrow();
+        let alias := view.borrow();
+        if inspect(alias) != 43 { return 1; }
+        var loan := value.share();
+        var again := loan.share();
+        through_parameter(again);
+        if inspect(again.borrow()) != 42 { return 2; }
+        if i % 2 == 0 { continue; }
+        again.text = "ab".concat("!");
+        if inspect(again.borrow()) != 40 { return 5; }
+        call(fn() { again.text = "six".concat("!"); });
+        if inspect(value.borrow()) != 41 { return 3; }
+
+        var boxed := Box(value);
+        var inside := boxed.share();
+        inside.count = 38;
+        if inspect(boxed.borrow()) != 42 { return 4; }
+    }
+    42
+}

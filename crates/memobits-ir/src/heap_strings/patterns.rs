@@ -2,7 +2,7 @@ use super::move_initialization;
 use crate::ids::{FunctionId, LocalId, ValueId};
 use crate::inst::{Instruction, InstructionKind, TerminatorKind};
 use crate::ops::{Operand, Source, UseMode};
-use crate::owner_model::{owns_string_aggregate, tuple_owns_string};
+use crate::owner_model::{owns_string_aggregate, owns_string_storage, tuple_owns_string};
 use crate::program::{Block, Function, LocalKind, Program};
 use crate::types::{Access, EntryOutcome, Type, TypeDef, TypeDefKind};
 use std::collections::HashMap;
@@ -112,15 +112,17 @@ pub(crate) fn string_share_parameter(function: &Function, reference: &Operand) -
         .then_some(position)
 }
 
-/// The local at the root of a place reference built from borrows and
-/// element, field and variant addresses, with the parameter position when the
-/// root is a `share` parameter.
+/// Follow projections and named shares back to the owner or share parameter.
+/// A local loan stores an address. A write through it can introduce heap
+/// storage into the referent, never into the loan's own slot.
 pub(super) fn swap_root(
     function: &Function,
     reference: &Operand,
 ) -> Option<(LocalId, Option<usize>)> {
     let mut source = reference.source;
-    for _ in 0..64 {
+    // Unchecked IR can contain cyclic addresses. A valid path visits each
+    // value and local at most once.
+    for _ in 0..function.values.len().saturating_add(function.locals.len()) {
         match source {
             Source::Local(local) => {
                 let parameter = function
@@ -128,8 +130,44 @@ pub(super) fn swap_root(
                     .iter()
                     .position(|id| *id == local)
                     .filter(|position| {
-                        function.signature.parameters[*position].access == Access::Share
+                        function
+                            .signature
+                            .parameters
+                            .get(*position)
+                            .is_some_and(|parameter| parameter.access == Access::Share)
                     });
+                if parameter.is_none()
+                    && matches!(
+                        function.locals.get(local.0 as usize)?.ty,
+                        Type::Reference {
+                            access: Access::Share,
+                            ..
+                        }
+                    )
+                {
+                    // Source reference handles cannot be rebound. Do not
+                    // choose an arbitrary initializer on malformed IR.
+                    let mut assignments = function
+                        .blocks
+                        .iter()
+                        .flat_map(|block| &block.instructions)
+                        .filter_map(|inst| match &inst.kind {
+                            InstructionKind::Assign {
+                                target,
+                                value,
+                                initialize,
+                            } if *target == local => Some((*initialize, value.source)),
+                            _ => None,
+                        });
+                    let (true, origin) = assignments.next()? else {
+                        return None;
+                    };
+                    if assignments.next().is_some() {
+                        return None;
+                    }
+                    source = origin;
+                    continue;
+                }
                 return Some((local, parameter));
             }
             Source::Value(value) => {
@@ -191,28 +229,38 @@ pub(crate) fn direct_share_owner(
         return None;
     };
     if let Some(index) = function.parameter_locals.iter().position(|id| id == local) {
-        if function.signature.parameters[index].access == Access::Share {
+        if function.signature.parameters.get(index)?.access == Access::Share {
             return Some((*local, Some(index)));
         }
+    }
+    let binding = function.locals.get(local.0 as usize)?;
+    if !binding.mutable {
+        return None;
+    }
+    // A scoped closure capturing a named share writes through the same
+    // address as a direct helper taking that handle.
+    if matches!(
+        binding.ty,
+        Type::Reference {
+            access: Access::Share,
+            ..
+        }
+    ) {
+        return share_write_root(function, argument);
     }
     if matches!(argument.source, Source::Local(_)) {
         return None;
     }
-    function
-        .locals
-        .get(local.0 as usize)
-        .is_some_and(|local| {
-            matches!(
-                local.ty,
-                Type::String
-                    | Type::Struct(_)
-                    | Type::Array { .. }
-                    | Type::List(_)
-                    | Type::Box(_)
-                    | Type::Enum(_)
-            ) && local.mutable
-        })
-        .then_some((*local, None))
+    matches!(
+        binding.ty,
+        Type::String
+            | Type::Struct(_)
+            | Type::Array { .. }
+            | Type::List(_)
+            | Type::Box(_)
+            | Type::Enum(_)
+    )
+    .then_some((*local, None))
 }
 
 /// Resolve a writable call argument to its owning local or forwarded share.
@@ -224,17 +272,18 @@ pub(crate) fn share_write_root(
         return None;
     }
     let (local, parameter) = swap_root(function, argument)?;
-    if parameter.is_some()
-        || (!function.parameter_locals.contains(&local)
-            && function
-                .locals
-                .get(local.0 as usize)
-                .is_some_and(|local| local.mutable))
-    {
-        Some((local, parameter))
-    } else {
-        None
+    if parameter.is_some() {
+        return Some((local, parameter));
     }
+    // A mutable by-value parameter is a callee-owned local. A loan can
+    // replace its contents but cannot make it a caller-side write.
+    let binding = function.locals.get(local.0 as usize)?;
+    if let Some(index) = function.parameter_locals.iter().position(|id| *id == local) {
+        if function.signature.parameters.get(index)?.access != Access::Owned {
+            return None;
+        }
+    }
+    binding.mutable.then_some((local, None))
 }
 
 /// Capture the outgoing descriptor before any lexical cleanup runs. This
@@ -732,7 +781,8 @@ pub(super) fn is_cleanup(instruction: &Instruction) -> bool {
     instruction.kind.is_cleanup()
 }
 
-/// A direct call may move a local into an owned String parameter.
+/// A consumed local transfers its storage to an owned parameter, including
+/// List and Box descriptors written through a previous exclusive loan.
 pub(super) fn owned_call_transfer(
     program: &Program,
     callee: &Operand,
@@ -748,10 +798,9 @@ pub(super) fn owned_call_transfer(
     let Source::Local(local) = source.source else {
         return None;
     };
-    let owns_string_tuple = owns_string_aggregate(program, &parameter.ty);
     if parameter.access != Access::Owned
-        || (parameter.ty != Type::String && !owns_string_tuple)
         || source.mode != UseMode::Consume
+        || !owns_string_storage(program, &parameter.ty)
     {
         return None;
     }

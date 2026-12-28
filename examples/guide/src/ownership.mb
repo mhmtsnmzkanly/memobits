@@ -870,3 +870,96 @@ test fn replace_optional_list_slots_preserves_both_owners() {
         None => assert(false),
     }
 }
+
+// The index is inline. Each lane owns its List and each parcel owns its label.
+// Moving the depot transfers every live allocation to the new owner.
+type Parcel { label: (string, string), value: Box<u32> }
+type Depot { order: array<u32, 2>, lanes: array<List<Parcel>, 2> }
+
+fn open_depot() -> Depot {
+    let item := Parcel { label: ("A".concat("B"), "C".concat("D")), value: Box(38u32) };
+    Depot { order: [1, 0], lanes: [[], [item]] }
+}
+
+extend Depot {
+    fn waiting(borrow self) -> u32 { self.lanes[self.order[0]].len() }
+
+    fn send(share self) -> Parcel? {
+        let lane := self.order[0];
+        self.lanes[lane].pop()
+    }
+}
+
+test fn move_and_lend_mixed_owners() {
+    var depot := open_depot();
+    let view := depot.borrow();
+    assert(view.waiting() == 1);
+    // The last read ends the loan. An exclusive handle can now remove the parcel.
+    var writer := depot.share();
+    let parcel := try writer.send() else { assert(false); return; };
+    let moved := depot;
+    assert(moved.waiting() == 0);
+    let Parcel { label, value } := parcel;
+    let (first, last) := label;
+    assert(first.len() == 2);
+    assert(last.len() == 2);
+    assert(unbox(value) == 38);
+}
+
+fn delivery(items: List<string>, amount: Box<u32>) -> u32 {
+    items[0].len() + unbox(amount)
+}
+
+fn delivery_size() -> Box<u32> { Box(40u32) }
+
+test fn pass_fresh_list_and_box() {
+    assert(delivery(["a".concat("b")], delivery_size()) == 42);
+    let make := delivery_size;
+    assert(delivery({ ["ab"] }, make()) == 42);
+}
+
+fn delivery_status(stop: bool) -> u32 {
+    // A return during the last argument drops the first argument's List and text.
+    delivery(["a".concat("b")], { if stop { return 9; } Box(40u32) })
+}
+
+test fn release_partial_arguments() {
+    assert(delivery_status(true) == 9);
+    assert(delivery_status(false) == 42);
+}
+
+fn refresh_parcel(var parcel: Parcel) -> u32 {
+    let previous := parcel;
+    // A mutable owned parameter can be initialized again after the move.
+    parcel = Parcel { label: ("C", "D"), value: Box(40u32) };
+    previous.label.0.len() + parcel.label.0.len() + parcel.label.1.len()
+}
+
+test fn reinitialize_owned_parameter_and_replace_through_a_loan() {
+    let packet := Parcel { label: ("a".concat("b"), "c"), value: Box(3u32) };
+    assert(refresh_parcel(packet) == 4);
+    var names := ["before".concat("!")];
+    var handle := names.share();
+    let next := ["after".concat("!")];
+    handle = next;
+    assert(names[0].starts_with("after"));
+}
+
+type Address { name: string }
+
+extend Address {
+    fn label(borrow self) -> string { let s := self.name.concat("!"); s }
+}
+
+fn address_length(input: string?, suffix: string?) -> u32? {
+    let address := Address { name: input? };
+    // A missing suffix releases the completed first element before returning.
+    let pair := (address.label(), suffix?);
+    Some(pair.0.len() + pair.1.len())
+}
+
+test fn propagate_into_an_owned_slot() {
+    assert(address_length(None, Some("x")).is_none());
+    assert(address_length(Some("a".concat("b")), None).is_none());
+    assert((address_length(Some("a".concat("b")), Some("x")) ?? 0) == 4);
+}

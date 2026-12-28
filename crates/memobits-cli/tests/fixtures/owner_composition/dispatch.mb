@@ -1,0 +1,44 @@
+// A fixed dispatch index selects one of two queues of independently owned jobs.
+type Job { label: (string, string), cargo: Box<List<u32>> }
+type Depot { plan: array<u32, 2>, lanes: array<List<Job>, 2> }
+type Network<T> { hubs: List<Box<T>>, audit: array<u8, 2> }
+
+fn job(n: u32) -> Job {
+    let cargo: List<u32> = [n];
+    Job { label: ("A".concat("B"), "C".concat("D")), cargo: Box(cargo) }
+}
+
+fn depot() -> Depot {
+    var lanes: array<List<Job>, 2> = [[], []];
+    lanes[0].push(job(4));
+    lanes[1].push(job(38));
+    Depot { plan: [1, 0], lanes }
+}
+
+fn route(d: share Depot) -> Job? {
+    let lane := d.plan[0];
+    swap(d.plan[0], d.plan[1]);
+    d.lanes[lane].pop()
+}
+
+fn remaining(d: borrow Depot) -> u32 {
+    d.lanes[d.plan[0]].len()
+}
+
+fn dispatch(input: Depot) -> u32 {
+    var net: Network<Depot> = { hubs: [Box(input)], audit: [0, 1] };
+    let sent := try route(net.hubs[0].share()) else { return 0; };
+    if remaining(net.hubs[0].borrow()) != 1 { return 0; }
+    let old := replace(net.hubs[0].lanes[0][0], job(8));
+    assert(old.cargo[0] == 4);
+    assert(sent.label.0.starts_with("AB"));
+    assert(sent.label.1.starts_with("CD"));
+    sent.cargo[0] + old.cargo[0]
+}
+
+fn main() -> i32 {
+    loop i in 0..256 {
+        assert(dispatch(depot()) == 42);
+    }
+    42
+}
