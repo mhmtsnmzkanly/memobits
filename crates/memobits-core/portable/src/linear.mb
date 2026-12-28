@@ -352,3 +352,61 @@ test fn inverse_rescales_before_a_large_intermediate_division() {
     assert((result.c + 4.0).abs() < 1e-12);
     assert((result.d - 4.0).abs() < 1e-12);
 }
+
+// Closed axis-aligned bounds. The constructor accepts either corner order.
+pub type Bounds2 { x0: f64, y0: f64, x1: f64, y1: f64 } extend {
+    pub fn contains(borrow self, point: borrow Vec2) -> bool {
+        point.x >= self.x0 && point.x <= self.x1 && point.y >= self.y0 && point.y <= self.y1
+    }
+
+    pub fn closest(borrow self, point: borrow Vec2) -> Vec2? {
+        if !point.is_finite() { return None; }
+        let x := upper(self.x0, lower(self.x1, point.x));
+        let y := upper(self.y0, lower(self.y1, point.y));
+        Some(vec2(x, y))
+    }
+
+    pub fn intersection(borrow self, other: borrow Bounds2) -> Bounds2? {
+        let x0 := upper(self.x0, other.x0);
+        let y0 := upper(self.y0, other.y0);
+        let x1 := lower(self.x1, other.x1);
+        let y1 := lower(self.y1, other.y1);
+        if x0 > x1 || y0 > y1 { return None; }
+        Some(Bounds2 { x0, y0, x1, y1 })
+    }
+}
+
+fn lower(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+fn upper(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+pub fn bounds2(a: borrow Vec2, b: borrow Vec2) -> Bounds2? {
+    if !a.is_finite() || !b.is_finite() { return None; }
+    Some(Bounds2 {
+        x0: lower(a.x, b.x),
+        y0: lower(a.y, b.y),
+        x1: upper(a.x, b.x),
+        y1: upper(a.y, b.y),
+    })
+}
+
+test fn closed_bounds_clip_and_intersect_without_coordinate_subtraction() {
+    let a := vec2(1e308, 0.0);
+    let b := vec2(-1e308, 4.0);
+    let area := try bounds2(a.borrow(), b.borrow()) else { assert(false); return; };
+    assert(area.contains(a.borrow()));
+    let p := vec2(3.0, 7.0);
+    assert(!area.contains(p.borrow()));
+    let q := try area.closest(p.borrow()) else { assert(false); return; };
+    assert(q.x == 3.0);
+    assert(q.y == 4.0);
+    let touching := try bounds2(q.borrow(), p.borrow()) else { assert(false); return; };
+    let hit := try area.intersection(touching.borrow()) else { assert(false); return; };
+    assert(hit.contains(q.borrow()));
+    assert(!hit.contains(p.borrow()));
+    let outside := try bounds2(p.borrow(), p.borrow()) else { assert(false); return; };
+    assert(area.intersection(outside.borrow()).is_none());
+    let bad := vec2((-1.0).sqrt(), 0.0);
+    assert(bounds2(a.borrow(), bad.borrow()).is_none());
+    assert(area.closest(bad.borrow()).is_none());
+    assert(!area.contains(bad.borrow()));
+}

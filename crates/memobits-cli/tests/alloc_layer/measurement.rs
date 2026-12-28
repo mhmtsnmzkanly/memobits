@@ -937,3 +937,28 @@ fn literal_branch_pass_cost() {
         measure_fuel(&bytes, 0, 42, env::var_os("MEMOBITS_REVIEW").is_some());
     }
 }
+
+/// Compare trusted, fixed-memory scalar kernels with the same execution
+/// copies on both native engines and in benchmarks/optimizer/browser.cjs.
+#[test]
+#[ignore = "requires an explicit pair of trusted local benchmark artifacts"]
+fn fixed_scalar_pair() {
+    let dir = std::path::PathBuf::from(env::var_os("MEMOBITS_SCALAR_PAIR").unwrap());
+    let mut pages = None;
+    for side in ["before", "after"] {
+        let bytes = fs::read(dir.join(format!("{side}.wasm"))).unwrap();
+        let layout = shape(&bytes);
+        let (initial, maximum) = layout.memory.unwrap();
+        assert!(!layout.grows);
+        assert_eq!(maximum, Some(initial));
+        assert_eq!(*pages.get_or_insert(initial), initial);
+        println!(
+            "{side} bytes {} instructions {} pages {initial}",
+            bytes.len(),
+            layout.instructions
+        );
+        let copy = expose_memory(&bytes);
+        execute(&copy, initial, 42);
+        fs::write(dir.join(format!("measured-scalar.{side}.wasm")), copy).unwrap();
+    }
+}

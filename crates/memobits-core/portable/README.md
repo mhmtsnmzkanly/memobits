@@ -74,6 +74,13 @@ indices, or zero for errors unrelated to the input text. Use
 `try_join(parts, separator, limit)` for a byte budget. It drops a partial
 result and returns None on a limit or allocation failure.
 
+The [pointer projection](../../../benchmarks/development/projection/README.md)
+selects decoded keys with `JsonReader.key_index` and uses `skip_value` to
+validate ignored members across chunks. The reader retains the same depth
+and token limits while skipping. The application then clips the point to a
+closed rectangle from `bounds2`. See [member selection](../../../docs/development/json-stream.md#selecting-object-members)
+and [Bounds2](../../../docs/development/math-time.md#geometry-and-measurements).
+
 ## Error context and recovery
 
 `option_map` and `option_then` transfer an optional payload to a callback.
@@ -118,8 +125,9 @@ Run `mb run --project benchmarks/portable-collections/project.toml` for 42.
 
 * `ring_queue<T>` creates a bounded FIFO. Construction initializes each
   option. Enqueue and dequeue are constant time. Full queues return the
-  input. Explicit try_reserve grows the logical limit and rotates the old
-  range only after successful allocation. Growth takes linear time. A two-slot test cycles 20,000 times with owned strings. The
+  input. Explicit `try_reserve` grows the logical limit after successful
+  allocation. Contiguous queues stay in place. Wrapped queues move only the
+  shorter occupied run. Growth takes linear time. A two-slot test cycles 20,000 times with owned strings. The
   [existing Queue](../collections.md) retains its dense memory budget.
 * `hash_map<V>` and `hash_set` take a nonzero bucket count. Keys are u32.
   Tables grow automatically. A single collision chain can still be linear.

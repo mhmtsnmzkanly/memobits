@@ -67,6 +67,29 @@ trailing commas, extra roots, nonfinite number spellings, malformed UTF-8
 and isolated surrogate escapes. Escape decoding preserves Unicode scalar
 values without normalization.
 
+## Selecting object members
+
+After a `Key`, call `reader.key_index(names.borrow())` with a caller-owned
+`List<string>`. It returns the first matching zero-based index or `None`
+for an unknown key or any other event. It compares decoded bytes in order,
+without normalization, allocation or retaining the list. The work is linear
+in the number of names plus the bytes compared. A repeated key produces a
+new event. The caller decides whether to accept it.
+
+Call `reader.skip_value()` on a current key to discard the key and suppress
+its following value. It returns `true` once. Outside a current key, including
+after `take_token()`, it returns `false` without changing the reader.
+Continue calling `read` or `read_bytes` normally. The next visible event
+is the next sibling key, the enclosing object end or `NeedInput`. A number
+still leaves its delimiter for the parser. Skipping works across chunks
+and stores only the parent depth in addition to normal reader state.
+It does not skip validation or reduce the token and depth requirements.
+Malformed ignored data can still fail the next read or `finish()`.
+
+The [pointer projection](../../benchmarks/development/projection/README.md)
+rejects duplicate coordinates, ignores nested history and checks the entire
+document before publishing a point.
+
 ## Writing to a bounded sink
 
 `json_writer(max_depth, max_buffer_bytes)` appends to a caller-owned

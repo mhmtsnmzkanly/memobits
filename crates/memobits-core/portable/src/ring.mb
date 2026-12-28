@@ -1,19 +1,9 @@
 use storage::{grow_slots, take_slot, put_slot};
+use text::equal;
 
 pub type RingQueue<T> { slots: List<T?>, head: u32, count: u32 } extend {
     pub fn len(borrow self) -> u32 { self.count }
     pub fn capacity(borrow self) -> u32 { self.slots.len() }
-
-    // Explicit growth only. Rotate the old range after successful reservation.
-    fn reverse_range(share self, start: u32, end: u32) {
-        var lo := start;
-        var hi := end;
-        loop if lo < hi {
-            hi -= 1;
-            if lo < hi { swap(self.slots[lo], self.slots[hi]); }
-            lo += 1;
-        }
-    }
 
     pub fn try_reserve(share self, additional: u32) -> bool {
         if additional > 4294967295u32 - self.count { return false; }
@@ -21,12 +11,25 @@ pub type RingQueue<T> { slots: List<T?>, head: u32, count: u32 } extend {
         let old := self.capacity();
         if required <= old { return true; }
         if !grow_slots(self.slots.share(), required) { return false; }
-        let pivot := self.head;
-        if pivot > 0 {
-            self.reverse_range(0, pivot);
-            self.reverse_range(pivot, old);
-            self.reverse_range(0, old);
-            self.head = 0;
+        // A contiguous queue already has the right order at its current head.
+        let high := old - self.head;
+        if self.count <= high { return true; }
+        let low := self.count - high;
+        let extra := required - old;
+        // Move the shorter run. Traverse towards the vacated slots so every
+        // swap transfers an owner into None even when the ranges overlap.
+        if low <= high {
+            loop i in 0..low {
+                let dest := if i < extra { old + i } else { i - extra };
+                swap(self.slots[i], self.slots[dest]);
+            }
+        } else {
+            var i := old;
+            loop if i > self.head {
+                i -= 1;
+                swap(self.slots[i], self.slots[i + extra]);
+            }
+            self.head += extra;
         }
         true
     }
@@ -88,4 +91,40 @@ test fn wrapped_growth_is_atomic_and_keeps_order() {
     assert((q.dequeue() ?? "").starts_with("d"));
     assert((q.dequeue() ?? "").starts_with("e"));
     assert(q.dequeue().is_none());
+}
+
+test fn growing_each_head_keeps_owned_values_in_fifo_order() {
+    // Full and partially filled queues, both overlap directions, and empty
+    // queues with a nonzero head. Refill to the exact new bound each time.
+    loop head in 0..9u32 {
+        loop live in 0..10u32 {
+            loop step_size in 1..6u32 {
+                let created: RingQueue<string>? = ring_queue(9);
+                var q := try created else { assert(false); return; };
+                loop i in 0..head {
+                    assert(q.try_enqueue("x".concat("y")).is_none());
+                    assert((q.dequeue() ?? "").len() == 2);
+                }
+                loop i in 0..live {
+                    assert(q.try_enqueue("value-{i}").is_none());
+                }
+                assert(!q.try_reserve(4294967295u32));
+                assert(q.capacity() == 9);
+                let size := 9u32 + step_size;
+                assert(q.try_reserve(size - live));
+                assert(q.capacity() == size);
+                assert(q.len() == live);
+                loop i in live..size {
+                    assert(q.try_enqueue("value-{i}").is_none());
+                }
+                assert((q.try_enqueue("fu".concat("ll")) ?? "").len() == 4);
+                loop i in 0..size {
+                    let value := q.dequeue() ?? "";
+                    let wanted := "value-{i}";
+                    assert(equal(value.borrow(), wanted.borrow()));
+                }
+                assert(q.dequeue().is_none());
+            }
+        }
+    }
 }

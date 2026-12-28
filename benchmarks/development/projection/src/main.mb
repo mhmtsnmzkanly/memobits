@@ -1,0 +1,66 @@
+use portable;
+use portable::{JsonEvent, Vec2};
+
+// A pointer packet can contain arbitrary nested metadata. Require both
+// coordinates once, and only publish the point after validating the suffix.
+fn pointer(input: borrow string) -> Vec2? {
+    let fields: List<string> = ["x", "y"];
+    var reader := portable::json_reader(4, 32);
+    var cursor := 0u32;
+    let start := try reader.read(input, cursor.share()) else { return None; };
+    if start != JsonEvent::ObjectStart { return None; }
+    var x: i64? = None;
+    var y: i64? = None;
+    loop {
+        let event := try reader.read(input, cursor.share()) else { return None; };
+        if event == JsonEvent::ObjectEnd { break; }
+        if event != JsonEvent::Key { return None; }
+        let index := reader.key_index(fields.borrow()) ?? 2u32;
+        if index == 2 {
+            if !reader.skip_value() { return None; }
+            continue;
+        }
+        let token := try reader.read(input, cursor.share()) else { return None; };
+        if token != JsonEvent::Number { return None; }
+        let n := try reader.integer() else { return None; };
+        if n < -2147483648i64 || n > 2147483647i64 { return None; }
+        if index == 0 && x.is_none() {
+            x = Some(n);
+        } else if index == 1 && y.is_none() {
+            y = Some(n);
+        } else { return None; }
+    }
+    let tail := try reader.read(input, cursor.share()) else { return None; };
+    if tail != JsonEvent::NeedInput { return None; }
+    let end := try reader.finish() else { return None; };
+    if end != JsonEvent::Done { return None; }
+    let px := try x else { return None; };
+    let py := try y else { return None; };
+    Some(portable::vec2(px as f64, py as f64))
+}
+
+fn main() -> i32 {
+    let origin := portable::vec2(0.0, 0.0);
+    let corner := portable::vec2(640.0, 480.0);
+    let view := try portable::bounds2(origin.borrow(), corner.borrow()) else { return 1; };
+    let packet := `{"y":-7,"history":[{"x":5,"y":9}],"\u0078":42,"meta":null}`;
+    let point := try pointer(packet.borrow()) else { return 2; };
+    let clipped := try view.closest(point.borrow()) else { return 3; };
+    if !view.contains(clipped.borrow()) || clipped.y != 0.0 { return 4; }
+    clipped.x as i32
+}
+
+test fn coordinates_are_required_and_unambiguous() {
+    assert(pointer(`{"x":1,"y":2}`).is_some());
+    assert(pointer(`{"x":1}`).is_none());
+    assert(pointer(`{"x":1,"\u0078":2,"y":3}`).is_none());
+    assert(pointer(`{"x":1.0,"y":2}`).is_none());
+    assert(pointer(`{"x":1,"y":2147483648}`).is_none());
+}
+
+test fn ignored_values_and_the_suffix_are_validated() {
+    assert(pointer(`{"x":1,"y":2,"history":[1,]}`).is_none());
+    assert(pointer(`{"x":1,"y":2,"history":[[[[]]]]}`).is_none());
+    assert(pointer(`{"x":1,"y":2} 0`).is_none());
+    assert(pointer(`{"x":1,"y":2,"meta":{"x":3}}`).is_some());
+}

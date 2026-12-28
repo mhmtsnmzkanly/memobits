@@ -60,6 +60,6 @@ cargo test --locked --workspace --no-fail-fast
 cargo test --locked -p memobits-cli --test fixed_memory_packages extended_fixed_workloads -- --ignored --test-threads=1
 ```
 
-The portable package has 63 tests. See the [V3 checks](../development/core.md) for the extended corpus. The cross-engine probe also runs as
+The portable package has 67 tests. See the [V3 checks](../development/core.md) for the extended corpus. The cross-engine probe also runs as
 `portable_collection_imports_survive_fixed_heap_refusal` in the CLI suite.
 Browser verification needs the separate Playwright command in the probe.

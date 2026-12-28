@@ -149,6 +149,7 @@ pub type JsonReader {
     mode: Mode,
     kind: JsonEvent,
     current: JsonEvent,
+    skip_depth: u32,
     number: NumberState,
     scalar: u32,
     high: u32,
@@ -187,6 +188,24 @@ pub type JsonReader {
         loop i in 0..self.len() {
             if self.token[i] != (text.byte_at(i) ?? 0u8) { return false; }
         }
+        true
+    }
+
+    // Compare decoded keys in caller-defined order without retaining the schema.
+    pub fn key_index(borrow self, names: borrow List<string>) -> u32? {
+        if self.current != JsonEvent::Key { return None; }
+        loop i in 0..names.len() {
+            if self.equals(names[i].borrow()) { return Some(i); }
+        }
+        None
+    }
+
+    // A key always belongs to an open object, so zero means no pending skip.
+    // Consume the key now. Future reads validate its value across chunks.
+    pub fn skip_value(share self) -> bool {
+        if self.current != JsonEvent::Key { return false; }
+        self.skip_depth = self.path.stack.len();
+        self.current = JsonEvent::NeedInput;
         true
     }
 
@@ -426,6 +445,13 @@ pub type JsonReader {
             self.offset += 1;
             cursor += 1;
         }
+        // Suppress only complete events. The grammar and delimiter accounting
+        // above must see the original event, including a number at a boundary.
+        if self.skip_depth != 0 && kind != JsonEvent::NeedInput {
+            if self.path.stack.len() == self.skip_depth { self.skip_depth = 0; }
+            self.current = JsonEvent::NeedInput;
+            return Ok(JsonEvent::NeedInput);
+        }
         Ok(kind)
     }
 
@@ -493,6 +519,7 @@ pub fn json_reader(max_depth: u32, max_token_bytes: u32) -> JsonReader {
         mode: Mode::Grammar,
         kind: JsonEvent::NeedInput,
         current: JsonEvent::NeedInput,
+        skip_depth: 0,
         number: NumberState::Start,
         scalar: 0,
         high: 0,
@@ -1043,4 +1070,70 @@ test fn arrays_longer_than_the_buffer_use_bounded_storage() {
     assert(r.finish().is_ok());
     let len := try w.finish() else { assert(false); return; };
     assert(len == 8193);
+}
+
+test fn selected_keys_skip_validated_values_across_chunks() {
+    let names: List<string> = ["temp", "id", "id"];
+    var r := json_reader(3, 8);
+    assert(!r.skip_value());
+    let first := `{"x":[{"id":0},3`;
+    var i := 0u32;
+    let start := try r.read(first.borrow(), i.share()) else { assert(false); return; };
+    assert(start == JsonEvent::ObjectStart);
+    let key := try r.read(first.borrow(), i.share()) else { assert(false); return; };
+    assert(key == JsonEvent::Key);
+    assert(r.key_index(names.borrow()).is_none());
+    assert(r.skip_value());
+    assert(!r.skip_value());
+    let pending := try r.read(first.borrow(), i.share()) else { assert(false); return; };
+    assert(pending == JsonEvent::NeedInput);
+    assert(r.take_token().is_none());
+    // Finish the array and begin the next key using the byte reader.
+    let bytes: List<u8> = [93, 44, 34];
+    i = 0;
+    let more := try r.read_bytes(bytes.borrow(), i.share()) else { assert(false); return; };
+    assert(more == JsonEvent::NeedInput);
+    let tail := `i\u0064":42,"x":0}`;
+    i = 0;
+    let selected := try r.read(tail.borrow(), i.share()) else { assert(false); return; };
+    assert(selected == JsonEvent::Key);
+    assert((r.key_index(names.borrow()) ?? 99) == 1);
+    let value := try r.read(tail.borrow(), i.share()) else { assert(false); return; };
+    assert(value == JsonEvent::Number);
+    assert((r.integer() ?? 0) == 42);
+    assert(r.key_index(names.borrow()).is_none());
+    assert(!r.skip_value());
+    let last := try r.read(tail.borrow(), i.share()) else { assert(false); return; };
+    assert(last == JsonEvent::Key);
+    assert(r.skip_value());
+    let end := try r.read(tail.borrow(), i.share()) else { assert(false); return; };
+    assert(end == JsonEvent::ObjectEnd);
+    assert(r.finish().is_ok());
+}
+
+fn skipped_error(input: borrow string) -> u32 {
+    var r := json_reader(2, 2);
+    var i := 0u32;
+    loop {
+        match r.read(input, i.share()) {
+            Err(e) => return e.code,
+            Ok(event) => {
+                if event == JsonEvent::NeedInput { break; }
+                if event == JsonEvent::Key { r.skip_value(); }
+            }
+        }
+    }
+    match r.finish() {
+        Err(e) => e.code,
+        Ok(_) => 0,
+    }
+}
+
+test fn ignored_members_still_obey_reader_limits_and_grammar() {
+    assert(skipped_error(`{"x":[[]]}`) == DEPTH);
+    assert(skipped_error(`{"x":"abc"}`) == LIMIT);
+    assert(skipped_error(`{"x":[1,]}`) == SYNTAX);
+    assert(skipped_error(`{"x":"\uDC00"}`) == UNICODE);
+    assert(skipped_error(`{"x":[1`) == TRUNCATED);
+    assert(skipped_error(`{"x":true,"y":null}`) == 0);
 }

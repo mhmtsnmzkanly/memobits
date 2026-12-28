@@ -13,7 +13,7 @@ check() {
         return 1
     fi
 }
-cases=(cargo-index stream-report v3-cases json_pressure codec_pressure)
+cases=(cargo-index stream-report v3-cases json_pressure codec_pressure projection ring-reserve)
 mkdir -p "$scratch/crates/memobits-core"
 cp -R crates/memobits-core/{unicode,portable} "$scratch/crates/memobits-core/"
 for name in "${cases[@]}"; do
@@ -23,6 +23,9 @@ for name in "${cases[@]}"; do
         cargo-index|stream-report)
             template=$name
             cp -R "examples/apps/$name/src" "$app/" ;;
+        projection|ring-reserve)
+            cp -R "benchmarks/development/$name/src" "$app/"
+            cp "benchmarks/development/$name/project.toml" "$app/" ;;
         v3-cases)
             template=cargo-index
             cp docs/compiler/tools/v3-cases.mb "$app/src/main.mb" ;;
@@ -31,7 +34,7 @@ for name in "${cases[@]}"; do
             if [[ $name == codec_pressure ]]; then template=cargo-index; fi
             cp "crates/memobits-cli/tests/fixtures/portable/$name.mb" "$app/src/main.mb" ;;
     esac
-    cp "examples/apps/$template/project.toml" "$app/"
+    if [[ ! -f "$app/project.toml" ]]; then cp "examples/apps/$template/project.toml" "$app/"; fi
     manifest="$app/project.toml"
     printf '%s\n' "$name"
     check --project "$manifest"

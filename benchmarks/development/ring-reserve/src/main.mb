@@ -1,0 +1,35 @@
+use portable;
+use portable::RingQueue;
+
+fn exercise(head: u32, live: u32) -> bool {
+    let created: RingQueue<u32>? = portable::ring_queue(512);
+    var q := try created else { return false; };
+    loop i in 0..head {
+        assert(q.try_enqueue(i).is_none());
+        assert((q.dequeue() ?? 9999) == i);
+    }
+    loop i in 0..live {
+        assert(q.try_enqueue(i).is_none());
+    }
+    // Grow by one slot even when the queue has spare capacity.
+    assert(q.try_reserve(513u32 - live));
+    assert(q.capacity() == 513);
+    assert(q.len() == live);
+    loop i in live..513u32 {
+        assert(q.try_enqueue(i).is_none());
+    }
+    loop i in 0..513u32 {
+        assert((q.dequeue() ?? 9999) == i);
+    }
+    q.dequeue().is_none()
+}
+
+fn main() -> i32 {
+    loop turn in 0..16u32 {
+        assert(exercise(1, 64));
+        assert(exercise(4, 511));
+        assert(exercise(508, 511));
+        assert(exercise(256, 512));
+    }
+    42
+}

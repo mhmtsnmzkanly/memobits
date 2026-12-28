@@ -51,8 +51,18 @@ rounding policies and application-specific behavior.
 | `(x * x + y * y).sqrt()` | `v.length()` | Scale before squaring to handle large and tiny finite inputs. `normalized()` returns `None` for zero or nonfinite vectors. |
 | Two component-wise updates | `a.plus(b.borrow())`, `a.minus(b.borrow())`, `a.scaled(factor)` | Return a fresh vector. `distance` takes the norm of the difference. |
 | Projection, division and endpoint clamping | `portable::closest_on_segment(p.borrow(), a.borrow(), b.borrow())` | Return the nearest point on a closed segment. Equal endpoints select that point. Nonfinite inputs, direction, projection or result return `None`. |
+| Axis-aligned clipping | `portable::bounds2(a.borrow(), b.borrow())` | Build closed bounds from either order of finite opposite corners. Nonfinite input returns `None`. |
 | Two row dot products | `m.apply(p.borrow())` | `mat2(a, b, c, d)` stores rows `(a, b)` and `(c, d)`. `m.compose(n.borrow())` applies `n` first. |
 | Adjugate and determinant division | `m.inverse()` | Normalize rows before inversion. A zero row, zero scaled determinant or nonfinite input or result yields `None`. The ordinary `determinant` and `transpose` also remain available. |
+
+`Bounds2.contains(point.borrow())` includes the edges and returns false for
+nonfinite points. `closest(point.borrow())` clamps both coordinates or returns
+`None` for nonfinite input. `intersection(other.borrow())` returns `None`
+for disjoint rectangles. Shared edges and single points count as nonempty
+intersections. All three use comparisons without subtracting potentially
+large endpoints. The [pointer projection](../../benchmarks/development/projection/README.md)
+uses a closed viewport. For pixel indices choose the last valid index on
+each axis as the maximum corner.
 
 Ordinary arithmetic uses Wasm `f64` semantics. Rounding and cancellation
 can still affect nearly singular matrices and nearly collinear points.
