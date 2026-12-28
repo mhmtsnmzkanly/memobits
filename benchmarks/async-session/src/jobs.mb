@@ -1,0 +1,79 @@
+// The child retains its label across yields and two timer requests.
+async fn child(label: string) -> u32 using(u32, u32) {
+    var left: u32 = 128;
+    loop if left > 0 { left -= 1; }
+    let first := await label.len();
+    let second := await first;
+    first + second
+}
+
+async fn parent() -> u32 using(u32, u32) {
+    let total: u32 = await task child("o".concat("k"));
+    let last := await total;
+    total + last
+}
+
+async fn linear() -> u32 {
+    let first := await 2u32;
+    let second := await first;
+    let last := await first + second;
+    first + second + last
+}
+
+// The example has three stages and replies of 2, 2 and 38.
+// Only the host owns clocks, request IDs and cancellation handles.
+fn pending(ticket: u32, delay: u32) -> u32 {
+    assert(ticket > 0 && ticket <= 3);
+    assert(delay < 10);
+    100 + 10 * ticket + delay
+}
+
+pub type Tree { job: parentTask }
+pub type Line { job: linearTask }
+
+pub fn tree() -> Tree { Tree { job: parent() } }
+pub fn line() -> Line { Line { job: linear() } }
+
+pub fn poll_tree(ticket: u32, reply: u32, state: share Tree) -> u32 {
+    let input: (u32, u32)? = if ticket == 0 { None } else { Some((ticket, reply)) };
+    match state.job.poll(input) {
+        parentStep::Pending(id, delay) => pending(id, delay),
+        parentStep::Ready(n) => 1000 + n,
+        parentStep::Yielded => 1,
+        parentStep::Waiting(id) => 20 + id,
+        parentStep::Closed => 0,
+    }
+}
+
+pub fn poll_line(ticket: u32, reply: u32, state: share Line) -> u32 {
+    let input: (u32, u32)? = if ticket == 0 { None } else { Some((ticket, reply)) };
+    match state.job.poll(input) {
+        linearStep::Pending(id, delay) => pending(id, delay),
+        linearStep::Ready(n) => 1000 + n,
+        linearStep::Closed => 0,
+    }
+}
+
+pub fn cancel_tree(state: Tree) { let Tree { job } := state; job.cancel(); }
+pub fn cancel_line(state: Line) { let Line { job } := state; job.cancel(); }
+
+// Independent synchronous reference for the observable request/result sequence.
+pub fn reference(state: borrow Tree) -> List<u32> {
+    var trace: List<u32> = [];
+    var total := 0u32;
+    loop i in 1u32..=3u32 {
+        let delay := if i == 3 { total } else { 2u32 };
+        trace.push(pending(i, delay));
+        total += if i == 3 { 38u32 } else { 2u32 };
+    }
+    trace.push(1000 + total);
+    trace.push(0);
+    trace
+}
+
+// Force a fixed-heap trap while the tree owns an outstanding request.
+pub fn exhaust(state: share Tree) -> u32 {
+    var data: List<u32> = [];
+    loop i in 0..65536u32 { data.push(i); }
+    data.len()
+}
