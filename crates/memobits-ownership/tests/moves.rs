@@ -545,12 +545,33 @@ fn new_indirect_target_invalidates_structural_but_not_local_ownership_facts() {
     use memobits_ownership::CheckedRevision;
     let mut other = base();
     other.path.name = "other".into();
+    let mut caller = base();
+    caller.path.name = "caller".into();
+    let signature = caller.signature.clone();
+    caller.values = vec![
+        Type::Function(signature.clone()),
+        Type::Primitive(Primitive::Unit),
+    ];
+    caller.blocks[0].instructions = vec![
+        Instruction {
+            span: Some(span(3)),
+            output: Some(ValueId(0)),
+            kind: InstructionKind::Constant(Constant::Function(FunctionId(1))),
+        },
+        Instruction {
+            span: Some(span(4)),
+            output: Some(ValueId(1)),
+            kind: InstructionKind::Call {
+                callee: value(0, UseMode::Read, 4),
+                arguments: vec![local(0, UseMode::Consume, 4)],
+            },
+        },
+    ];
     let mut program = Program {
-        functions: vec![base(), other],
+        functions: vec![base(), other, caller],
         ..Program::default()
     };
     let (previous, _) = CheckedRevision::check(program.clone(), None).unwrap();
-    let signature = program.functions[0].signature.clone();
     let edited = &mut program.functions[1];
     let output = ValueId(edited.values.len() as u32);
     edited.values.push(Type::Function(signature));
@@ -560,6 +581,12 @@ fn new_indirect_target_invalidates_structural_but_not_local_ownership_facts() {
         kind: InstructionKind::Constant(Constant::Function(FunctionId(0))),
     });
     let (checked, reused) = CheckedRevision::check(program, Some(&previous)).unwrap();
-    assert_eq!(checked.structural_reuse(), 0);
-    assert_eq!(reused, 1);
+    // Only the unrelated first function skips structural validation.
+    // The caller can also skip ownership analysis in both directions.
+    assert_eq!(checked.structural_reuse(), 1);
+    assert_eq!(reused, 2);
+    let (restored, reused) =
+        CheckedRevision::check(previous.program().clone(), Some(&checked)).unwrap();
+    assert_eq!(restored.structural_reuse(), 1);
+    assert_eq!(reused, 2);
 }

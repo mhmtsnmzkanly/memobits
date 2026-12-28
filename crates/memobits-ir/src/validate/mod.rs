@@ -37,15 +37,14 @@ impl Program {
         let type_count = self.types.len();
         for (index, function) in self.functions.iter().enumerate() {
             let id = FunctionId(index as u32);
-            if reused.get(index) == Some(&true) {
-                paths.insert(&function.path);
-                continue;
-            }
             if function.span.start > function.span.end {
                 push(&mut errors, id, None, "reversed function span");
             }
             if !paths.insert(&function.path) {
                 push(&mut errors, id, None, "duplicate canonical function path");
+            }
+            if reused.get(index) == Some(&true) {
+                continue;
             }
             if function.path.package.is_empty()
                 || function.path.name.is_empty()

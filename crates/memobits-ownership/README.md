@@ -135,9 +135,10 @@ program order. The [Wasm input gate](../memobits-wasm/src/lib.rs) rejects
 both failure forms.
 
 `CheckedRevision` owns an editor snapshot only after both checks succeed.
-A change in global String propagation or indirect targets can force full
-[structural validation](../memobits-ir/README.md#incremental-validation).
-Move checks read local IR and loans also consult types and signatures.
-They can still reuse an exact function at its original index with unchanged
-type table and ordered declarations. Extend the dependency test if these
-analyses start consulting other functions' bodies.
+Move checks read local IR. Loan checks also consult referenced types and
+direct callee signatures, including the source of a borrowed result.
+Indirect calls use the signature in local IR. The editor can therefore
+reuse ownership checks when changes to heap summaries or possible indirect
+targets require [structural validation](../memobits-ir/README.md#incremental-validation)
+of an otherwise unchanged caller. Extend the dependency test if either
+analysis starts consulting other functions' bodies.

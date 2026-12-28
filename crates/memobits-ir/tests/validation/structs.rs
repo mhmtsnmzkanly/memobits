@@ -560,3 +560,96 @@ fn staged_owner_can_replace_only_a_mutable_owned_parameter() {
     }
     assert!(program.validate().is_err());
 }
+
+#[test]
+fn incremental_type_changes_follow_nested_dependencies_and_report_bad_fields() {
+    let mut old = struct_program();
+    old.types.push(struct_def(
+        "Wrapper",
+        vec![("item", Type::Struct(TypeId(0)))],
+    ));
+    old.types
+        .push(struct_def("Separate", vec![("flag", bool_ty())]));
+    for (name, ty) in [("nested", 1), ("unrelated", 2)] {
+        let mut user = function();
+        user.path.name = name.into();
+        user.locals.push(Local {
+            name: "items".into(),
+            ty: Type::List(Box::new(Type::Struct(TypeId(ty)))),
+            mutable: false,
+            kind: LocalKind::Ordinary,
+            span: span(),
+        });
+        old.functions.push(user);
+    }
+    let mut cache = VerificationCache::new(&old);
+    cache.validate(&old).unwrap();
+    let mut next = old.clone();
+    next.types[0].path.name = "Point".into();
+    cache.validate(&next).unwrap();
+    assert!(!cache.reused(0));
+    assert!(!cache.reused(1));
+    assert!(cache.reused(2));
+
+    next.types[0] = struct_def("Point", vec![("x", i32_ty())]);
+    assert_eq!(
+        cache.validate(&next).unwrap_err(),
+        next.validate().unwrap_err()
+    );
+    assert!(!cache.reused(2));
+    next = old.clone();
+    next.types.pop();
+    assert_eq!(
+        cache.validate(&next).unwrap_err(),
+        next.validate().unwrap_err()
+    );
+}
+
+#[test]
+fn appended_definition_can_change_nested_function_type_validation() {
+    // Structural checks accept a function array without resolving every
+    // nested nominal ID. An appended definition can change borrow discovery.
+    let mut user = function();
+    let mut callback = user.signature.clone();
+    callback.parameters.push(ParameterType {
+        access: Access::Owned,
+        ty: Type::Enum(TypeId(0)),
+    });
+    user.locals.push(Local {
+        name: "callbacks".into(),
+        ty: Type::Array {
+            element: Box::new(Type::Function(callback)),
+            len: 1,
+        },
+        mutable: false,
+        kind: LocalKind::Ordinary,
+        span: span(),
+    });
+    let old = Program {
+        functions: vec![user],
+        types: vec![],
+    };
+    let mut cache = VerificationCache::new(&old);
+    cache.validate(&old).unwrap();
+    let mut next = old.clone();
+    let mut option = struct_def("(borrow i32)?", vec![]);
+    option.kind = TypeDefKind::Enum {
+        variants: vec![
+            VariantDef {
+                name: "Some".into(),
+                payload: vec![Type::Reference {
+                    access: Access::Borrow,
+                    inner: Box::new(i32_ty()),
+                }],
+            },
+            VariantDef {
+                name: "None".into(),
+                payload: vec![],
+            },
+        ],
+    };
+    next.types.push(option);
+    let errors = next.validate().unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("borrow Option")));
+    assert_eq!(cache.validate(&next).unwrap_err(), errors);
+}

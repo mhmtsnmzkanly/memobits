@@ -339,3 +339,39 @@ fn both_export_plans_emit_core_modules_before_packaging() {
         }
     }
 }
+
+#[test]
+fn heap_results_invalidate_dependent_callers_across_unchanged_signatures() {
+    use memobits_ir::VerificationCache;
+    // Keep all callers before the edit so their source coordinates stay fixed.
+    let prefix = r#"
+        fn independent() -> i32 { 42 }
+        fn size() -> i32 { let s := forward(); s.len() as i32 }
+        fn forward() -> string { let s := make(); s }
+        fn make() -> string "#;
+    let literal = lower(&format!(r#"{prefix}{{ "ab" }}"#));
+    let heap = lower(&format!(r#"{prefix}{{ let s := "a".concat("b"); s }}"#));
+    for (before, after) in [(&literal, &heap), (&heap, &literal)] {
+        let mut cache = VerificationCache::new(before);
+        cache.validate(before).unwrap();
+        let changed = after.heap_strings();
+        let initial = before.heap_strings();
+        let index = |name: &str| {
+            before
+                .functions
+                .iter()
+                .position(|f| f.path.name == name)
+                .unwrap()
+        };
+        assert!(initial[index("forward")] != changed[index("forward")]);
+        assert_eq!(
+            before.functions[index("size")],
+            after.functions[index("size")]
+        );
+        let expected = after.validate();
+        assert_eq!(cache.validate(after).map(|_| ()), expected);
+        assert!(cache.reused(index("independent")));
+        assert!(!cache.reused(index("size")));
+        assert!(!cache.reused(index("forward")));
+    }
+}

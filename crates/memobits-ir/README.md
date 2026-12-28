@@ -102,15 +102,21 @@ A pass pipeline borrows a fixed input with `VerificationCache`. Validate
 that input first. The editor uses `VerifiedRevision` to own the latest
 successful program and its global summaries. Neither proof is serialized.
 
-Every revision recomputes heap String propagation, indirect call targets
-and type validity. Escape checks share one ordered target list. Reuse a
-function's local checks only if its entire IR (including spans and slot)
-matches and these global inputs agree exactly with the checked baseline:
+Every revision recomputes heap String propagation and address-taken
+targets. It checks type validity and duplicate function paths even when
+local checks are reused. If global summaries agree, comparison needs only
+exact function equality at the same slot, including spans.
 
-- the ordered type table and function count,
-- every path, signature and parameter-to-local mapping,
-- all heap String facts and address-taken targets with capture counts.
+On a global edit, an identical function can still reuse local checks when
+its referenced types (including transitive definitions), heap facts and
+function dependencies are unchanged. Direct operands, function constants
+and closure constructors depend on their targets' paths, signatures,
+parameter mappings and heap facts. Indirect calls compare the ordered
+targets matching the call signature after removing capture parameters.
+Adding an unrelated function need not invalidate existing callers.
 
-Changing any global input triggers full structural checking. Keep
-`check_revision` in [program.rs](src/program.rs) synchronized with new
-cross-function queries. A structural proof alone cannot authorize emission.
+Keep [function dependencies](src/program/dependencies.rs) and
+[type dependencies](src/type_dependencies.rs) synchronized with new
+cross-function and type queries. `VerifiedRevision::unchanged_inputs`
+excludes heap facts and indirect targets for passes independent of both.
+A structural proof alone cannot authorize emission.

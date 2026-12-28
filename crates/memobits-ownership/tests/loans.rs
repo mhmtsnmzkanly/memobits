@@ -164,8 +164,11 @@ fn live_borrow_blocks_owner_write_until_last_use() {
             TerminatorKind::Return(None),
         )],
     );
+    let mut unrelated = f.clone();
+    unrelated.path.name = "unrelated".into();
+    unrelated.blocks[0].instructions.swap(2, 3);
     let conflict = Program {
-        functions: vec![f],
+        functions: vec![f, unrelated],
         ..Program::default()
     };
     let diagnostics = check_loans(&conflict);
@@ -175,6 +178,12 @@ fn live_borrow_blocks_owner_write_until_last_use() {
     let mut cache = memobits_ownership::OwnershipCache::new(&baseline);
     assert!(cache.validate(&baseline).unwrap().is_empty());
     assert_eq!(cache.validate(&conflict).unwrap(), diagnostics);
+
+    let (previous, _) = memobits_ownership::CheckedRevision::check(baseline.clone(), None).unwrap();
+    let errors = memobits_ownership::CheckedRevision::check(conflict.clone(), Some(&previous))
+        .err()
+        .unwrap();
+    assert_eq!(errors, diagnostics);
 
     let mut failed = memobits_ownership::OwnershipCache::new(&conflict);
     assert_eq!(failed.validate(&conflict).unwrap(), diagnostics);

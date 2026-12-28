@@ -550,7 +550,7 @@ impl<'a> OwnershipCache<'a> {
             return Err(errors);
         }
         // Moves are local. Loans also read type definitions and direct callee
-        // signatures, both covered by the structural cache's context check.
+        // signatures, both covered by structural dependencies.
         let diagnostics = check_changed(program, |index| self.reused(index));
         if !diagnostics.is_empty() {
             *self = Self::new(self.baseline);
@@ -591,7 +591,7 @@ impl CheckedRevision {
         self.0.reused_count()
     }
 
-    /// Function analysis depends on local IR, the complete type table and
+    /// Function analysis depends on local IR, referenced types and
     /// direct callee signatures. Structural validation always runs first.
     pub fn check(
         program: Program,
@@ -600,22 +600,11 @@ impl CheckedRevision {
         let revision = memobits_ir::VerifiedRevision::check(program, previous.map(|old| &old.0))
             .map_err(|(program, errors)| invalid_ir(&program, errors))?;
         let program = revision.program();
-        // Heap summaries and indirect call targets can invalidate structural
-        // reuse without changing any inputs to the ownership passes.
-        let fallback = previous.map(Self::program).filter(|old| {
-            revision.reused_count() == 0
-                && old.types == program.types
-                && old.functions.len() == program.functions.len()
-                && old
-                    .functions
-                    .iter()
-                    .zip(&program.functions)
-                    .all(|(a, b)| a.path == b.path && a.signature == b.signature)
-        });
+        // Indirect calls use the signature in local IR. Neither ownership
+        // pass consults heap summaries or the set of address-taken targets.
         let mut reused = 0;
         let diagnostics = check_changed(program, |index| {
-            let unchanged = revision.reused(index)
-                || fallback.is_some_and(|old| old.functions[index] == program.functions[index]);
+            let unchanged = revision.unchanged_inputs(index);
             reused += usize::from(unchanged);
             unchanged
         });

@@ -7,6 +7,7 @@ mod inst;
 mod ops;
 mod owner_model;
 mod program;
+mod type_dependencies;
 mod type_queries;
 mod types;
 mod validate;

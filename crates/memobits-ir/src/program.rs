@@ -141,6 +141,8 @@ impl Function {
     }
 }
 
+mod dependencies;
+
 struct CheckedGlobals {
     strings: Vec<crate::HeapStrings>,
     targets: Vec<(usize, usize)>,
@@ -180,7 +182,7 @@ impl<'a> VerificationCache<'a> {
             .as_ref()
             .filter(|_| !baseline)
             .map(|globals| (self.baseline, globals));
-        let globals = check_revision(program, previous, &mut self.reused)?;
+        let globals = check_revision(program, previous, &mut self.reused, &mut Vec::new())?;
         if baseline {
             self.checked = Some(globals);
         }
@@ -192,6 +194,7 @@ impl<'a> VerificationCache<'a> {
 pub struct VerifiedRevision {
     program: Program,
     globals: CheckedGlobals,
+    unchanged_inputs: Vec<bool>,
     reused: Vec<bool>,
 }
 
@@ -202,19 +205,28 @@ impl VerifiedRevision {
     ) -> Result<Self, (Program, Vec<ValidationError>)> {
         let mut reused = Vec::new();
         let baseline = previous.map(|old| (&old.program, &old.globals));
-        let globals = match check_revision(&program, baseline, &mut reused) {
+        let mut unchanged_inputs = Vec::new();
+        let globals = match check_revision(&program, baseline, &mut reused, &mut unchanged_inputs) {
             Ok(globals) => globals,
             Err(errors) => return Err((program, errors)),
         };
         Ok(Self {
             program,
             globals,
+            unchanged_inputs,
             reused,
         })
     }
 
     pub fn program(&self) -> &Program {
         &self.program
+    }
+
+    /// Same function, referenced types and directly referenced declarations
+    /// as the previous snapshot. Excludes heap facts and indirect targets,
+    /// so this alone does not justify skipping structural validation.
+    pub fn unchanged_inputs(&self, index: usize) -> bool {
+        self.reused(index) || self.unchanged_inputs.get(index) == Some(&true)
     }
 
     pub fn reused_count(&self) -> usize {
@@ -231,37 +243,21 @@ fn check_revision(
     program: &Program,
     previous: Option<(&Program, &CheckedGlobals)>,
     reused: &mut Vec<bool>,
+    unchanged_inputs: &mut Vec<bool>,
 ) -> Result<CheckedGlobals, Vec<ValidationError>> {
     reused.clear();
     let heap = program.heap_strings();
     let targets = program.address_taken();
-    // Keep this list in sync with all cross-function queries in validation.
-    // Indirect calls also depend on address-taken targets.
-    if let Some((old, globals)) = previous {
-        if old.types == program.types
-            && old.functions.len() == program.functions.len()
-            && globals.strings == heap
-            && old.functions.iter().zip(&program.functions).all(|(a, b)| {
-                a.path == b.path
-                    && a.signature == b.signature
-                    && a.parameter_locals == b.parameter_locals
-            })
-            && globals.targets == targets
-        {
-            reused.extend(
-                old.functions
-                    .iter()
-                    .zip(&program.functions)
-                    .map(|(a, b)| a == b),
-            );
-        }
+    let current = CheckedGlobals {
+        strings: heap,
+        targets,
+    };
+    if let Some(previous) = previous {
+        dependencies::compare(previous, (program, &current), reused, unchanged_inputs);
     }
-    if let Err(errors) = program.validate_functions(&heap, &targets, reused) {
+    if let Err(errors) = program.validate_functions(&current.strings, &current.targets, reused) {
         reused.clear();
         return Err(errors);
     }
-    Ok(CheckedGlobals {
-        strings: heap,
-        targets,
-    })
+    Ok(current)
 }
