@@ -66,6 +66,17 @@ for pair in state:list record:state port:port; do
     run "$suite-session" node "$web/$suite-session-test.mjs" "$out/$guest.wasm"
 done
 run worker-lifecycle node "$web/worker-lifecycle.cjs" "$out/record.wasm" "$web"
+rows="$src/benchmarks/row-transfer/project.toml"
+run rows-test "$MEMOBITS_MB" test --project "$rows"
+run rows-core "$MEMOBITS_MB" build --lib --core --project "$rows" --output "$out/rows.wasm"
+run rows-component "$MEMOBITS_MB" build --lib --project "$rows" --output "$out/rows-component.wasm"
+run session-list-browser node "$src/benchmarks/state-session.mjs" "$out/state.wasm"
+run session-record-browser node "$src/benchmarks/record-session.mjs" "$out/record.wasm" "$out/port.wasm" "$out/rows.wasm"
+cp -R "$src/benchmarks/record-session" "$out/fixed-record"
+sed -i 's/allocator = "growable"/allocator = "fixed"\nfixed_heap_pages = 2/' "$out/fixed-record/project.toml"
+grep -q '^fixed_heap_pages = 2$' "$out/fixed-record/project.toml"
+run fixed-record "$MEMOBITS_MB" build --lib --core --strip --project "$out/fixed-record/project.toml" --output "$out/fixed.wasm"
+run session-fixed-browser node "$src/benchmarks/record-session.mjs" "$out/fixed.wasm"
 run builder python3 "$platform/builder_test.py"
 for guest in example probe advanced-example stream-example gpu-example hardware; do
     run "dist-$guest" python3 "$platform/build.py" "$platform/$guest" "$out/$guest"

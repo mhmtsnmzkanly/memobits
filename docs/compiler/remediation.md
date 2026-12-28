@@ -430,3 +430,96 @@ assertions and 1391 cluster spans, separately from offline package tests.
 **R8 local gate.** Workspace 2934 passed, light 1629 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R9 · Integrated verification
+
+Compared `27dd83e1` with the final release CLI built from `4648d885`.
+The only subsequent source edits concern test tools. The R0 isolated
+corpus replay had zero file differences, including the expected 61
+single-file analysis refusals and 61 ownership refusals. The test-build
+failure file was empty. All 132 application and test hashes matched.
+The SHA-256 of the sorted equivalence hash file was
+`d082e24bee795dd053665b5237ba85b81c362bd6892b4dcc1a1b5a8eddfc500b`.
+The optimizer project comparator reported 66 unchanged Core files.
+A separate replay built each example with and without optimization,
+required identical bytes per mode across revisions, and compared successful
+stdout and stderr across revisions and both Core engines (132 cases,
+528 executions). Matching bytes alone would not test those runs.
+
+### Final host compiler comparison
+
+Use the R3 driver with `--mode auto --mode core --samples 31 --warmups 3
+--cpu 2 --run-core`. The two entries in each cell use opposite starting
+orders. Smaller wall medians coexist with worse p95 in some individual
+series. Peak RSS median movement was within one percent. A matched debug
+check (10 trials per order) reduced wall medians by 29–30% on Bigint,
+35–36% on N-body and 16–17% on Stock Ledger.
+
+| Project | Mode | Wall median change | Wall p95 ms (old → final) | CPU median change | Peak RSS median change |
+|---|---|---:|---:|---:|---:|
+| stock-ledger | auto | -8.9% / -9.0% | 23.25 → 27.04 / 18.53 → 18.15 | -10.2% / -9.8% | -0.8% / -0.8% |
+| stock-ledger | core | -7.7% / -7.6% | 19.80 → 18.95 / 20.53 → 19.84 | -8.9% / -9.3% | +0.0% / +0.8% |
+| event-replay | auto | -10.3% / -9.7% | 23.95 → 21.61 / 26.52 → 22.68 | -11.5% / -10.6% | -0.8% / +0.0% |
+| event-replay | core | -11.2% / -10.6% | 20.80 → 19.50 / 20.23 → 18.58 | -12.8% / -11.8% | +0.0% / +0.0% |
+| nbody | auto | -25.5% / -25.9% | 49.56 → 35.75 / 48.82 → 36.06 | -26.1% / -26.7% | +0.1% / +0.4% |
+| nbody | core | -25.6% / -25.7% | 49.46 → 38.57 / 48.29 → 36.81 | -26.3% / -26.9% | +0.7% / +0.0% |
+| bigint | auto | -20.2% / -20.1% | 59.24 → 47.36 / 59.95 → 55.45 | -21.2% / -20.5% | +0.0% / +0.0% |
+| bigint | core | -19.7% / -20.6% | 60.01 → 48.55 / 65.26 → 53.39 | -20.5% / -20.6% | +0.0% / +0.0% |
+| mini-games | auto | -17.3% / -17.1% | 259.42 → 210.71 / 255.78 → 219.06 | -17.7% / -17.2% | -0.0% / +0.0% |
+| mini-games | core | -17.8% / -17.0% | 397.89 → 266.86 / 256.70 → 206.87 | -18.0% / -16.9% | +0.0% / +0.4% |
+| xor-mlp | auto | -9.0% / -9.4% | 12.86 → 13.38 / 14.11 → 13.41 | -10.7% / -10.0% | +0.0% / +0.0% |
+| xor-mlp | core | -10.4% / -7.3% | 13.73 → 13.04 / 12.51 → 12.25 | -10.8% / -8.2% | +0.8% / +0.8% |
+| guide | auto | -5.8% / -6.2% | 27.03 → 23.99 / 26.66 → 24.64 | -5.6% / -5.9% | -0.0% / -0.0% |
+| guide | core | -3.8% / -3.1% | 27.59 → 24.74 / 21.65 → 21.71 | -3.8% / -2.4% | +0.7% / -0.0% |
+
+### Evidence and rollback
+
+The delivery archive includes the raw series outside Git. Each phase
+directory contains the local gate output. Its commit file identifies the
+candidate, including R9, whose parent is R8. To roll back a phase, review
+later dependencies and revert the affected commits newest first.
+Re-run the corresponding negative controls and both feature profiles.
+The responsible area identifies the maintenance boundary.
+
+| Phase | Base → candidate | Responsible area | Additional archive paths |
+|---|---|---|---|
+| R0 | 27dd83e1 → 91dc7bcf | Verification | binaries, eq0-inventory, eq0/wasm.sha256 |
+| R1 | 91dc7bcf → acd99f87 | Platform storage | red-nb, red-scale, red-sqlite, r1log |
+| R2 | acd99f87 → 1d3cada8 | Passes and build cache | red-cache, red-pipeline, matched-* |
+| R3 | 1d3cada8 → 3bff435b | Ownership | samples/r3*, diagnostic/ |
+| R4 | 3bff435b → c6c88d02 | IR and backend | samples/r4*, matrix*/, ablation/, edits/ |
+| R5 | c6c88d02 → 48c6b8ec | Publication and runtime | r5-second |
+| R6 | 48c6b8ec → a5632923 | Host lifecycle | r6-hosts/ |
+| R7 | a5632923 → f689f1d5 | CLI and editor | ed-*, r7-second |
+| R8 | f689f1d5 → 4648d885 | Core and optimizer | guest/, r8-evidence/, ucd-verified |
+| R9 | 4648d885 → R9/commit | Integration | eq9/, r9-corpus, samples/r9*, r9-hosts/, r9-recheck/ |
+
+Rust files under crate src directories excluding tests directories and
+tests.rs grew from 131036 to 131876 lines (5004512 to 5033720 bytes).
+This includes inline and named test modules. It is an upper bound on
+production source volume. No dependency manifest changed. No comparative
+clean Cargo build cost, universal instruction counts or peak guest live-byte
+measurement is claimed. Linux results do not certify other native targets.
+Physical peripherals, real GPU adapters and remote CI remain unverified.
+
+### Extended browser replay
+
+The [host matrix](tools/host-matrix.sh) now includes seven additional
+commands for list transfer, record projections with fixed and growable
+allocation, fresh save/restore and private nested owners. Chromium page
+and Worker each ran 4096 nested rounds with 49153 port calls. Both nested
+instances stayed at 19 pages. The browser used software graphics, fake
+media devices, virtual authentication and picker fixtures, with Xvfb
+for the display-dependent checks.
+
+The first run timed out waiting for playback event 40/3. The fixture
+held the recorder paused after its first blob, so waiting could not
+accumulate more audio. The precise browser failure was not observable
+in the old test. The test now gathers five chunks before the paused-stop
+check and reports error events and buffer state immediately. It retains
+the original timeout, wrong-sequence rejection and cleanup checks. Three
+standalone repetitions passed, then all 57 commands passed together.
+
+**R9 local gate.** Workspace 2934 passed, light 1629 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

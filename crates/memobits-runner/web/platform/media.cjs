@@ -22,14 +22,32 @@ module.exports = async ({ page, base }) => {
                 args: [id, a, b, 0, 0, 0],
                 bytes,
             });
+        const failure = (reason, kind, id) => {
+            const el = root.querySelector("audio,video");
+            const details = el && {
+                readyState: el.readyState, networkState: el.networkState,
+                paused: el.paused, currentTime: el.currentTime, duration: el.duration,
+                error: el.error && [el.error.code, el.error.message],
+                buffered: Array.from({length: el.buffered.length}, (_, i) =>
+                    [el.buffered.start(i), el.buffered.end(i)]),
+                activated: navigator.userActivation.hasBeenActive,
+            };
+            return Error(reason + " waiting for media event " + kind + "/" + id + " " +
+                JSON.stringify(details));
+        };
         const wait = async (kind, id, timeout = 10000) => {
             const until = performance.now() + timeout;
             while (performance.now() < until) {
-                const i = events.findIndex((e) => e.kind === kind && e.id === id);
-                if (i >= 0) return events.splice(i, 1)[0];
+                const i = events.findIndex((e) => e.id === id && (e.kind === kind || e.kind === 41));
+                if (i >= 0) {
+                    const event = events.splice(i, 1)[0];
+                    if (event.kind === 41 && kind !== 41)
+                        throw failure("Failed with status " + event.status, kind, id);
+                    return event;
+                }
                 await new Promise((r) => setTimeout(r, 20));
             }
-            throw Error("Timed out waiting for media event " + kind + "/" + id);
+            throw failure("Timed out", kind, id);
         };
         const denied = createBroker(root, { grants: [] });
         check("denied recording", denied.command({ op: 238, args: [1, 0, 0, 0, 0, 0] }) === -1);
@@ -65,12 +83,23 @@ module.exports = async ({ page, base }) => {
                 "binary chunk",
                 first.status === 1 && first.bytes?.length > 0 && first.bytes.length <= 65536,
             );
+            // A recorder pauses on each blob. Holding the first chunk for
+            // 700 ms adds no samples, and the first blob may be mostly WebM
+            // initialization data. Collect subsequent slices before testing
+            // sustained backpressure and stopping with an outstanding chunk.
+            const chunks = [first.bytes];
+            check("wrong sequence denied", send(239, 2, 99) === -2);
+            for (let sequence = 1; sequence <= 4; sequence++) {
+                check("ack accepted", send(239, 2, sequence) === 0);
+                const chunk = await wait(43, 2);
+                check("audio sequence", chunk.status === sequence + 1);
+                check("audio binary chunk", chunk.bytes?.length > 0 && chunk.bytes.length <= 65536);
+                chunks.push(chunk.bytes);
+            }
             await new Promise((r) => setTimeout(r, 700));
             check("one unacknowledged chunk", !events.some((e) => e.kind === 43 && e.id === 2));
-            check("wrong sequence denied", send(239, 2, 99) === -2);
-            const chunks = [first.bytes];
             check("stop while paused", send(240, 2) === 0);
-            check("ack accepted", send(239, 2, first.status) === 0);
+            check("final paused ack accepted", send(239, 2, chunks.length) === 0);
             let ended = false;
             for (let i = 0; i < 20 && !ended; i++) {
                 const until = performance.now() + 10000;
@@ -82,6 +111,7 @@ module.exports = async ({ page, base }) => {
                 }
                 if (!event || event.kind === 41) throw Error("Recording failed or timed out");
                 if (event.kind === 44) {
+                    check("audio final sequence", event.status === chunks.length);
                     ended = true;
                     break;
                 }
