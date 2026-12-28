@@ -28,3 +28,8 @@ through a [timer adapter](jobs.mjs). It checks dispatch, rejection of late
 replies, cancellation, fixed-heap exhaustion and a reference transcript.
 See [owned tasks and event handlers](../../docs/development/tasks.md)
 for protocol values, measurements and the interactive application boundary.
+
+For concurrent roots, run
+`node benchmarks/async-session/group.cjs target/async.wasm "$(command -v mb)"`.
+The [task group](../../crates/memobits-runner/web/task-group.md) schedules the
+[example](group.mjs) on the current thread or in a dedicated Worker per root.

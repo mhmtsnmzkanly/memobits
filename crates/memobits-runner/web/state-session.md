@@ -261,3 +261,6 @@ failure destroys the instance, including pending state, without running
 guest cleanup. Start a fresh session to recover. Timer delivery depends
 on the calling event loop. A deadline cannot suspend a synchronous frame
 for later resumption. Keep the isolated entry runner for untrusted bytes.
+
+For independent roots with bounded polling and per-request cancellation,
+see [cooperative task groups](task-group.md).
