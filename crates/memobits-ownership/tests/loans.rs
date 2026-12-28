@@ -164,10 +164,22 @@ fn live_borrow_blocks_owner_write_until_last_use() {
             TerminatorKind::Return(None),
         )],
     );
-    let diagnostics = check_loans(&Program {
+    let conflict = Program {
         functions: vec![f],
         ..Program::default()
-    });
+    };
+    let diagnostics = check_loans(&conflict);
+    let mut baseline = conflict.clone();
+    // Loading before assigning ends the loan before the write.
+    baseline.functions[0].blocks[0].instructions.swap(2, 3);
+    let mut cache = memobits_ownership::OwnershipCache::new(&baseline);
+    assert!(cache.validate(&baseline).unwrap().is_empty());
+    assert_eq!(cache.validate(&conflict).unwrap(), diagnostics);
+
+    let mut failed = memobits_ownership::OwnershipCache::new(&conflict);
+    assert_eq!(failed.validate(&conflict).unwrap(), diagnostics);
+    assert_eq!(failed.validate(&conflict.clone()).unwrap(), diagnostics);
+    assert!(!failed.reused(0));
     assert!(
         diagnostics
             .iter()

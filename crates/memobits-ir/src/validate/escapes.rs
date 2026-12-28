@@ -19,20 +19,20 @@ pub(super) fn validate_operand_escapes(
     function: &Function,
     id: FunctionId,
     heap_strings: &[HeapStrings],
+    taken: &[(usize, usize)],
     errors: &mut Vec<ValidationError>,
 ) {
-    let taken = program.address_taken();
     let read_only = compute_read_only_values(function);
     let shares = share_borrows(function);
 
-    validate_call_and_capture_shapes(program, function, id, heap_strings, &taken, &shares, errors);
+    validate_call_and_capture_shapes(program, function, id, heap_strings, taken, &shares, errors);
 
     let mut checker = EscapeChecker {
         program,
         function,
         id,
         heap_strings,
-        taken: &taken,
+        taken,
         read_only,
         errors,
         borrowed_payload_extractions: Vec::new(),

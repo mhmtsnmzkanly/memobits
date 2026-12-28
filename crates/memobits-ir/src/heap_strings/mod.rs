@@ -16,7 +16,7 @@ use patterns::{
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct HeapStrings {
     pub locals: HashSet<LocalId>,
     pub(crate) returns_heap: bool,

@@ -95,3 +95,22 @@ emission. Nominal Error ancestry is tracked on struct definitions.
 4. Add focused validation tests under `tests/validation/`.
 
 Run tests with `cargo test --offline -p memobits-ir`.
+
+## Incremental validation
+
+A pass pipeline borrows a fixed input with `VerificationCache`. Validate
+that input first. The editor uses `VerifiedRevision` to own the latest
+successful program and its global summaries. Neither proof is serialized.
+
+Every revision recomputes heap String propagation, indirect call targets
+and type validity. Escape checks share one ordered target list. Reuse a
+function's local checks only if its entire IR (including spans and slot)
+matches and these global inputs agree exactly with the checked baseline:
+
+- the ordered type table and function count,
+- every path, signature and parameter-to-local mapping,
+- all heap String facts and address-taken targets with capture counts.
+
+Changing any global input triggers full structural checking. Keep
+`check_revision` in [program.rs](src/program.rs) synchronized with new
+cross-function queries. A structural proof alone cannot authorize emission.

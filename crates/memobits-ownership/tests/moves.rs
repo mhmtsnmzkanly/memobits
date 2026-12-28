@@ -471,3 +471,95 @@ fn validated_view_preserves_move_errors_and_rejects_invalid_revisions() {
     );
     assert_eq!(check_ownership(&program)[0].code.to_string(), "BE003");
 }
+
+#[test]
+fn ownership_cache_only_reuses_checked_baseline_functions() {
+    let mut second = base();
+    second.path.name = "second".into();
+    let baseline = Program {
+        functions: vec![base(), second],
+        ..Program::default()
+    };
+    let mut cache = memobits_ownership::OwnershipCache::new(&baseline);
+    let mut edit = baseline.clone();
+    assert!(cache.validate(&edit).unwrap().is_empty());
+    assert!(!cache.reused(0));
+    assert!(cache.validate(&baseline).unwrap().is_empty());
+    assert!(!cache.reused(0));
+
+    edit.functions[1].blocks[0].instructions = vec![consume(local(0, UseMode::Consume, 10))];
+    for _ in 0..2 {
+        assert!(cache.validate(&edit).unwrap().is_empty());
+        assert!(cache.reused(0));
+        assert!(!cache.reused(1));
+    }
+    edit.functions[1].blocks[0]
+        .instructions
+        .push(consume(local(0, UseMode::Consume, 12)));
+    let expected = memobits_ownership::check_ownership(&edit);
+    assert!(!expected.is_empty());
+    for _ in 0..2 {
+        assert_eq!(cache.validate(&edit).unwrap(), expected);
+        assert!(!cache.reused(0));
+    }
+    assert!(cache.validate(&baseline).unwrap().is_empty());
+    edit.functions[1].entry = BlockId(100);
+    assert!(cache.validate(&edit).is_err());
+    assert!(cache.validate(&baseline.clone()).unwrap().is_empty());
+    assert!(!cache.reused(0));
+}
+
+#[test]
+fn editor_revisions_preserve_structural_and_move_diagnostics() {
+    use memobits_ownership::{check_ownership, CheckedRevision};
+
+    let mut other = base();
+    other.path.name = "other".into();
+    let mut program = Program {
+        functions: vec![base(), other],
+        ..Program::default()
+    };
+    let (baseline, count) = CheckedRevision::check(program.clone(), None).unwrap();
+    assert_eq!(count, 0);
+    program.functions[0].blocks[0].instructions = vec![consume(local(0, UseMode::Consume, 10))];
+    let (changed, count) = CheckedRevision::check(program.clone(), Some(&baseline)).unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(changed.program(), &program);
+
+    program.functions[0].blocks[0]
+        .instructions
+        .push(consume(local(0, UseMode::Consume, 12)));
+    let check_failure = |edit: &Program| {
+        let errors = CheckedRevision::check(edit.clone(), Some(&changed))
+            .err()
+            .unwrap();
+        assert_eq!(errors, check_ownership(edit));
+    };
+    check_failure(&program);
+    program.functions[1].entry = BlockId(100);
+    check_failure(&program);
+}
+
+#[test]
+fn new_indirect_target_invalidates_structural_but_not_local_ownership_facts() {
+    use memobits_ownership::CheckedRevision;
+    let mut other = base();
+    other.path.name = "other".into();
+    let mut program = Program {
+        functions: vec![base(), other],
+        ..Program::default()
+    };
+    let (previous, _) = CheckedRevision::check(program.clone(), None).unwrap();
+    let signature = program.functions[0].signature.clone();
+    let edited = &mut program.functions[1];
+    let output = ValueId(edited.values.len() as u32);
+    edited.values.push(Type::Function(signature));
+    edited.blocks[0].instructions.push(Instruction {
+        span: Some(span(1)),
+        output: Some(output),
+        kind: InstructionKind::Constant(Constant::Function(FunctionId(0))),
+    });
+    let (checked, reused) = CheckedRevision::check(program, Some(&previous)).unwrap();
+    assert_eq!(checked.structural_reuse(), 0);
+    assert_eq!(reused, 1);
+}

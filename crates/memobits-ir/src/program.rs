@@ -140,3 +140,128 @@ impl Function {
         matches!(array, Type::Array { len, .. } if n < *len)
     }
 }
+
+struct CheckedGlobals {
+    strings: Vec<crate::HeapStrings>,
+    targets: Vec<(usize, usize)>,
+}
+
+/// Reuse structural checks against a single immutable baseline. Call
+/// `validate` on the baseline itself before checking derived revisions.
+/// Separate passes may reuse their own successful baseline checks only
+/// when they depend on the same inputs.
+pub struct VerificationCache<'a> {
+    baseline: &'a Program,
+    checked: Option<CheckedGlobals>,
+    reused: Vec<bool>,
+}
+
+impl<'a> VerificationCache<'a> {
+    pub fn new(baseline: &'a Program) -> Self {
+        Self {
+            baseline,
+            checked: None,
+            reused: Vec::new(),
+        }
+    }
+
+    /// True only for functions skipped during the last successful check.
+    pub fn reused(&self, index: usize) -> bool {
+        self.reused.get(index) == Some(&true)
+    }
+
+    pub fn validate<'p>(
+        &mut self,
+        program: &'p Program,
+    ) -> Result<ValidatedProgram<'p>, Vec<ValidationError>> {
+        let baseline = std::ptr::eq(program, self.baseline);
+        let previous = self
+            .checked
+            .as_ref()
+            .filter(|_| !baseline)
+            .map(|globals| (self.baseline, globals));
+        let globals = check_revision(program, previous, &mut self.reused)?;
+        if baseline {
+            self.checked = Some(globals);
+        }
+        Ok(ValidatedProgram(program))
+    }
+}
+
+/// An immutable, structurally checked snapshot for an editor session.
+pub struct VerifiedRevision {
+    program: Program,
+    globals: CheckedGlobals,
+    reused: Vec<bool>,
+}
+
+impl VerifiedRevision {
+    pub fn check(
+        program: Program,
+        previous: Option<&Self>,
+    ) -> Result<Self, (Program, Vec<ValidationError>)> {
+        let mut reused = Vec::new();
+        let baseline = previous.map(|old| (&old.program, &old.globals));
+        let globals = match check_revision(&program, baseline, &mut reused) {
+            Ok(globals) => globals,
+            Err(errors) => return Err((program, errors)),
+        };
+        Ok(Self {
+            program,
+            globals,
+            reused,
+        })
+    }
+
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+
+    pub fn reused_count(&self) -> usize {
+        self.reused.iter().filter(|&&hit| hit).count()
+    }
+
+    /// Relative only to the previous snapshot passed to `check`.
+    pub fn reused(&self, index: usize) -> bool {
+        self.reused.get(index) == Some(&true)
+    }
+}
+
+fn check_revision(
+    program: &Program,
+    previous: Option<(&Program, &CheckedGlobals)>,
+    reused: &mut Vec<bool>,
+) -> Result<CheckedGlobals, Vec<ValidationError>> {
+    reused.clear();
+    let heap = program.heap_strings();
+    let targets = program.address_taken();
+    // Keep this list in sync with all cross-function queries in validation.
+    // Indirect calls also depend on address-taken targets.
+    if let Some((old, globals)) = previous {
+        if old.types == program.types
+            && old.functions.len() == program.functions.len()
+            && globals.strings == heap
+            && old.functions.iter().zip(&program.functions).all(|(a, b)| {
+                a.path == b.path
+                    && a.signature == b.signature
+                    && a.parameter_locals == b.parameter_locals
+            })
+            && globals.targets == targets
+        {
+            reused.extend(
+                old.functions
+                    .iter()
+                    .zip(&program.functions)
+                    .map(|(a, b)| a == b),
+            );
+        }
+    }
+    if let Err(errors) = program.validate_functions(&heap, &targets, reused) {
+        reused.clear();
+        return Err(errors);
+    }
+    Ok(CheckedGlobals {
+        strings: heap,
+        targets,
+    })
+}

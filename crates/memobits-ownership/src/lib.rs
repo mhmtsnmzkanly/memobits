@@ -39,18 +39,22 @@ pub fn check_moves(program: &Program) -> Vec<Diagnostic> {
 }
 
 fn validate(program: &Program) -> Result<ValidatedProgram<'_>, Vec<Diagnostic>> {
-    program.validated().map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| {
-                let span = error
-                    .function
-                    .and_then(|id| program.functions.get(id.0 as usize))
-                    .map(|function| function.span);
-                diagnostic(3, span, format!("invalid typed IR: {}", error.message))
-            })
-            .collect::<Vec<_>>()
-    })
+    program
+        .validated()
+        .map_err(|errors| invalid_ir(program, errors))
+}
+
+fn invalid_ir(program: &Program, errors: Vec<memobits_ir::ValidationError>) -> Vec<Diagnostic> {
+    errors
+        .into_iter()
+        .map(|error| {
+            let span = error
+                .function
+                .and_then(|id| program.functions.get(id.0 as usize))
+                .map(|function| function.span);
+            diagnostic(3, span, format!("invalid typed IR: {}", error.message))
+        })
+        .collect()
 }
 
 fn moves_in(checked: ValidatedProgram<'_>) -> Vec<Diagnostic> {
@@ -522,13 +526,69 @@ fn transfer_operand(
     }
 }
 
+/// Reuse ownership checks against one immutable baseline. Validate the
+/// baseline itself first. Any failure disables reuse until it passes again.
+pub struct OwnershipCache<'a> {
+    baseline: &'a Program,
+    verification: memobits_ir::VerificationCache<'a>,
+}
+
+impl<'a> OwnershipCache<'a> {
+    pub fn new(baseline: &'a Program) -> Self {
+        Self {
+            baseline,
+            verification: memobits_ir::VerificationCache::new(baseline),
+        }
+    }
+
+    pub fn validate(
+        &mut self,
+        program: &Program,
+    ) -> Result<Vec<Diagnostic>, Vec<memobits_ir::ValidationError>> {
+        if let Err(errors) = self.verification.validate(program) {
+            *self = Self::new(self.baseline);
+            return Err(errors);
+        }
+        // Moves are local. Loans also read type definitions and direct callee
+        // signatures, both covered by the structural cache's context check.
+        let diagnostics = check_changed(program, |index| self.reused(index));
+        if !diagnostics.is_empty() {
+            *self = Self::new(self.baseline);
+        }
+        Ok(diagnostics)
+    }
+
+    /// Whether this function was skipped in the last successful validation.
+    pub fn reused(&self, index: usize) -> bool {
+        self.verification.reused(index)
+    }
+}
+
+fn check_changed(program: &Program, mut reused: impl FnMut(usize) -> bool) -> Vec<Diagnostic> {
+    let mut moves = Vec::new();
+    let mut loans = Vec::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        if !reused(index) {
+            moves.extend(check_function(function));
+            loans.extend(loans::check_function(program, function));
+        }
+    }
+    moves.extend(loans);
+    moves
+}
+
 /// Evidence for an immutable program that passed both ownership analyses.
 /// The private field prevents callers from replacing its already checked IR.
-pub struct CheckedRevision(Program);
+pub struct CheckedRevision(memobits_ir::VerifiedRevision);
 
 impl CheckedRevision {
     pub fn program(&self) -> &Program {
-        &self.0
+        self.0.program()
+    }
+
+    /// Structural checks skipped relative to the supplied editor revision.
+    pub fn structural_reuse(&self) -> usize {
+        self.0.reused_count()
     }
 
     /// Function analysis depends on local IR, the complete type table and
@@ -537,9 +597,14 @@ impl CheckedRevision {
         program: Program,
         previous: Option<&Self>,
     ) -> Result<(Self, usize), Vec<Diagnostic>> {
-        validate(&program)?;
-        let old = previous.map(Self::program).filter(|old| {
-            old.types == program.types
+        let revision = memobits_ir::VerifiedRevision::check(program, previous.map(|old| &old.0))
+            .map_err(|(program, errors)| invalid_ir(&program, errors))?;
+        let program = revision.program();
+        // Heap summaries and indirect call targets can invalidate structural
+        // reuse without changing any inputs to the ownership passes.
+        let fallback = previous.map(Self::program).filter(|old| {
+            revision.reused_count() == 0
+                && old.types == program.types
                 && old.functions.len() == program.functions.len()
                 && old
                     .functions
@@ -548,21 +613,16 @@ impl CheckedRevision {
                     .all(|(a, b)| a.path == b.path && a.signature == b.signature)
         });
         let mut reused = 0;
-        let mut moves = Vec::new();
-        let mut loans = Vec::new();
-        for (index, function) in program.functions.iter().enumerate() {
-            if old.is_some_and(|old| old.functions[index] == *function) {
-                reused += 1;
-                continue;
-            }
-            moves.extend(check_function(function));
-            loans.extend(loans::check_function(&program, function));
+        let diagnostics = check_changed(program, |index| {
+            let unchanged = revision.reused(index)
+                || fallback.is_some_and(|old| old.functions[index] == program.functions[index]);
+            reused += usize::from(unchanged);
+            unchanged
+        });
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
         }
-        moves.extend(loans);
-        if !moves.is_empty() {
-            return Err(moves);
-        }
-        Ok((Self(program), reused))
+        Ok((Self(revision), reused))
     }
 }
 

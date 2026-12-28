@@ -125,3 +125,19 @@ For example, `rows[_].a` denotes field a at a dynamic position. The
 checker computes the set of ancestor loans once per call and still checks
 every argument against active loans and other arguments. See the
 [diagnostic regression](../memobits-cli/tests/loan_diagnostics_cli.rs).
+
+## Incremental ownership checks
+
+`OwnershipCache` borrows one immutable pass input. Check that input first.
+Structural errors return `Err`. Ownership errors return a nonempty vector
+in `Ok`. Either failure resets reuse. Moves precede loan diagnostics in
+program order. The [Wasm input gate](../memobits-wasm/src/lib.rs) rejects
+both failure forms.
+
+`CheckedRevision` owns an editor snapshot only after both checks succeed.
+A change in global String propagation or indirect targets can force full
+[structural validation](../memobits-ir/README.md#incremental-validation).
+Move checks read local IR and loans also consult types and signatures.
+They can still reuse an exact function at its original index with unchanged
+type table and ordered declarations. Extend the dependency test if these
+analyses start consulting other functions' bodies.

@@ -22,13 +22,25 @@ impl Program {
     /// Check shape, indices, edge arguments, and basic operand types. This is
     /// not a complete type, dominance, or ownership proof.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
+        self.validate_functions(&self.heap_strings(), &self.address_taken(), &[])
+    }
+
+    pub(crate) fn validate_functions(
+        &self,
+        heap_strings: &[crate::HeapStrings],
+        taken: &[(usize, usize)],
+        reused: &[bool],
+    ) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
         let mut paths = HashSet::new();
         self.validate_types(&mut errors);
         let type_count = self.types.len();
-        let heap_strings = self.heap_strings();
         for (index, function) in self.functions.iter().enumerate() {
             let id = FunctionId(index as u32);
+            if reused.get(index) == Some(&true) {
+                paths.insert(&function.path);
+                continue;
+            }
             if function.span.start > function.span.end {
                 push(&mut errors, id, None, "reversed function span");
             }
@@ -273,8 +285,8 @@ impl Program {
             if defined.len() != function.values.len() {
                 push(&mut errors, id, None, "some value IDs have no definition");
             }
-            scoped_string::validate(self, function, id, &heap_strings, &mut errors);
-            validate_operand_escapes(self, function, id, &heap_strings, &mut errors);
+            scoped_string::validate(self, function, id, heap_strings, &mut errors);
+            validate_operand_escapes(self, function, id, heap_strings, taken, &mut errors);
         }
         if errors.is_empty() {
             Ok(())
