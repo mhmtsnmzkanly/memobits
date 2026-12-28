@@ -195,6 +195,7 @@ impl PackageGraph {
             selections: BTreeMap::new(),
             source_placement: BTreeMap::new(),
             source_overrides,
+            export_visibility: BTreeMap::new(),
             external_source_artifacts,
             require_external_source_artifacts,
         };
@@ -688,6 +689,9 @@ struct GraphLoader {
     source_placement: BTreeMap<PathBuf, (bool, bool)>,
     selections: BTreeMap<PackageIdentity, std::collections::BTreeSet<String>>,
     source_overrides: BTreeMap<PathBuf, String>,
+    // Module paths are canonical. Keep only declaration visibility and only
+    // for this load, whose source overlays never change.
+    export_visibility: BTreeMap<PathBuf, BTreeMap<String, bool>>,
     external_source_artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
     require_external_source_artifacts: bool,
 }
@@ -758,38 +762,35 @@ impl GraphLoader {
                             identity.name
                         )));
                     }
-                    let selection: std::collections::BTreeSet<String> =
-                        if dependency.import.is_empty() {
-                            dependency_project
-                                .manifest
-                                .export
-                                .values()
-                                .cloned()
-                                .collect()
-                        } else {
-                            dependency.import.iter().cloned().collect()
-                        };
-                    for selected in &selection {
-                        if !dependency_project
-                            .manifest
-                            .export
+                    let exports = &dependency_project.manifest.export;
+                    let selection: std::collections::BTreeSet<String> = if imports.is_empty() {
+                        exports.values().cloned().collect()
+                    } else {
+                        imports.iter().cloned().collect()
+                    };
+                    // An implicit selection already consists of manifest targets.
+                    let targets = (!imports.is_empty()).then(|| {
+                        exports
                             .values()
-                            .any(|target| target == selected)
+                            .map(String::as_str)
+                            .collect::<std::collections::BTreeSet<_>>()
+                    });
+                    for selected in &selection {
+                        if targets
+                            .as_ref()
+                            .is_some_and(|all| !all.contains(selected.as_str()))
                         {
                             return Err(invalid(format!(
                                 "dependency '{alias}' selects missing export '{selected}'"
                             )));
                         }
-                        validate_public_export(
-                            &dependency_project,
-                            selected,
-                            &self.source_overrides,
-                        )
-                        .map_err(|reason| {
-                            invalid(format!(
+                        if let Err(reason) =
+                            self.validate_public_export(&dependency_project, selected)
+                        {
+                            return Err(invalid(format!(
                                 "dependency '{alias}' cannot import export '{selected}': {reason}"
-                            ))
-                        })?;
+                            )));
+                        }
                     }
                     if self
                         .selections
@@ -1026,56 +1027,78 @@ impl GraphLoader {
         self.loaded.insert(manifest_path, Arc::clone(&node));
         Ok(node)
     }
+
+    /// Check exports in selection order. Loading all modules up front could
+    /// report a later syntax error before an earlier private declaration.
+    fn validate_public_export(&mut self, project: &Project, target: &str) -> Result<(), String> {
+        use std::collections::btree_map::Entry;
+        let target = target.strip_prefix("self::").unwrap_or(target);
+        let Some(module) = project
+            .modules
+            .iter()
+            .filter(|module| {
+                target
+                    .strip_prefix(&module.name)
+                    .is_some_and(|tail| tail.starts_with("::"))
+            })
+            .max_by_key(|module| module.name.len())
+        else {
+            return Err("target is not a module-qualified source definition".into());
+        };
+        let name = &target[module.name.len() + 2..];
+        if name.contains("::") || name.is_empty() {
+            return Err("only top-level function, type and interface exports are supported".into());
+        }
+        let declarations = match self.export_visibility.entry(module.path.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let text = self.source_overrides.get(&module.path);
+                entry.insert(export_visibility(module, text.map(String::as_str))?)
+            }
+        };
+        match declarations.get(name) {
+            Some(true) => Ok(()),
+            Some(false) => Err("declaration is private".into()),
+            None => Err("target is not a public function, type or interface".into()),
+        }
+    }
 }
 
-/// Validate the actual declaration behind a manifest export. Dependency
-/// selections are public API boundaries, so a manifest entry alone must not
-/// make a private or unsupported declaration importable.
-fn validate_public_export(
-    project: &Project,
-    target: &str,
-    source_overrides: &BTreeMap<PathBuf, String>,
-) -> Result<(), String> {
-    let target = target.strip_prefix("self::").unwrap_or(target);
-    let Some(module) = project
-        .modules
-        .iter()
-        .filter(|module| {
-            target
-                .strip_prefix(&module.name)
-                .is_some_and(|tail| tail.starts_with("::"))
-        })
-        .max_by_key(|module| module.name.len())
-    else {
-        return Err("target is not a module-qualified source definition".into());
-    };
-    let name = &target[module.name.len() + 2..];
-    if name.contains("::") || name.is_empty() {
-        return Err("only top-level function, type and interface exports are supported".into());
-    }
-    let text = if let Some(text) = source_overrides.get(&module.path) {
-        text.clone()
+#[cfg(test)]
+thread_local! {
+    pub(super) static EXPORT_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn export_visibility(
+    module: &Module,
+    overlay: Option<&str>,
+) -> Result<BTreeMap<String, bool>, String> {
+    use memobits_syntax::ItemKind;
+    let disk;
+    let text = if let Some(text) = overlay {
+        text
     } else {
-        fs::read_to_string(&module.path)
-            .map_err(|error| format!("{}: {error}", module.path.display()))?
+        disk = fs::read_to_string(&module.path)
+            .map_err(|error| format!("{}: {error}", module.path.display()))?;
+        &disk
     };
-    let parsed = memobits_syntax::parse(memobits_diagnostics::SourceId(0), &text);
+    #[cfg(test)]
+    EXPORT_PARSES.set(EXPORT_PARSES.get() + 1);
+    let parsed = memobits_syntax::parse(memobits_diagnostics::SourceId(0), text);
     if !parsed.diagnostics.is_empty() {
         return Err(format!("module '{}' has syntax errors", module.name));
     }
-    let declaration = parsed.module.items.iter().find(|item| match &item.kind {
-        memobits_syntax::ItemKind::Function { name: found, .. }
-        | memobits_syntax::ItemKind::Type { name: found, .. }
-        | memobits_syntax::ItemKind::Interface { name: found, .. } => found == name,
-        _ => false,
-    });
-    match declaration.map(|item| &item.kind) {
-        Some(memobits_syntax::ItemKind::Function { public: true, .. })
-        | Some(memobits_syntax::ItemKind::Type { public: true, .. })
-        | Some(memobits_syntax::ItemKind::Interface { public: true, .. }) => Ok(()),
-        Some(memobits_syntax::ItemKind::Function { .. })
-        | Some(memobits_syntax::ItemKind::Type { .. })
-        | Some(memobits_syntax::ItemKind::Interface { .. }) => Err("declaration is private".into()),
-        _ => Err("target is not a public function, type or interface".into()),
+    let mut declarations = BTreeMap::new();
+    for item in parsed.module.items {
+        match item.kind {
+            ItemKind::Function { name, public, .. }
+            | ItemKind::Type { name, public, .. }
+            | ItemKind::Interface { name, public, .. } => {
+                // Preserve the first match. Duplicate diagnostics belong to resolution.
+                declarations.entry(name).or_insert(public);
+            }
+            _ => {}
+        }
     }
+    Ok(declarations)
 }

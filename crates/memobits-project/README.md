@@ -51,7 +51,17 @@ marked external, for dependency inspection and lock verification.
 `PackageGraph::load` resolves local source and binary paths, shares repeated
 source package nodes, and rejects source cycles, duplicate package identities,
 conflicting alias selections, missing exports, and exports that are not public
-top-level functions, types or source interfaces. `PackageGraph::compilation` produces an
+top-level functions, types or source interfaces.
+
+Each graph load validates selected targets in sorted order. It parses a
+selected source module on first use and shares its declaration visibility
+index across exports and aliases. The index retains the first matching
+declaration. It expires at the end of graph loading, so a later load sees
+disk edits and fresh editor overrides. Resolution performs its own parsing
+and semantic checks. The [graph tests](src/tests.rs) count validation
+parses and check error order.
+
+`PackageGraph::compilation` produces an
 alias-qualified source module view, selected export mapping, package identities,
 package-local preludes and canonical resource roots for the resolver.
 [Resource expansion](../../docs/language/static-resources.md) and lock

@@ -419,6 +419,80 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
 }
 
 #[test]
+fn source_export_validation_parses_each_selected_module_once_per_graph() {
+    let temp = TempDir::new();
+    let dependency = temp.project(
+        "dep",
+        "dep",
+        "[exports]\nread='api::read'\nValue='api::Value'\nPolicy='self::api::Policy'\n\
+         write='api::nested::write'\n",
+    );
+    fs::create_dir(dependency.join("src/api")).unwrap();
+    fs::write(dependency.join("src/api/nested.mb"), "pub fn write() {}\n").unwrap();
+    let text = "pub fn read() {}\npub type Value = i32;\n\
+                pub interface Policy { fn key_id(borrow self) -> u32; }\n";
+    let path = dependency.join("src/api.mb");
+    fs::write(&path, text).unwrap();
+    let path = fs::canonicalize(path).unwrap();
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.first]\ntype='source'\npath='../dep'\nimport=[]\n\
+         [dependencies.second]\ntype='source'\npath='../dep'\n\
+         import=['self::api::Policy','api::nested::write','api::Value','api::read']\n",
+    );
+    let root = Project::load(&root, None).unwrap();
+    graph::EXPORT_PARSES.set(0);
+    PackageGraph::load(root.clone()).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 2);
+
+    fs::write(&path, text.replace("pub fn read", "fn read")).unwrap();
+    let overlays = [(path, text.to_owned())].into();
+    PackageGraph::declared_with_overrides(root.clone(), overlays).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 2);
+    let error = PackageGraph::load(root).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "dependency 'first' cannot import export 'api::read': declaration is private"
+    );
+}
+
+#[test]
+fn source_export_validation_keeps_target_order_and_first_declaration() {
+    let temp = TempDir::new();
+    let dep = temp.project(
+        "dep",
+        "dep",
+        "[exports]\nlast='api::read'\nfirst='broken::write'\n",
+    );
+    let api = dep.join("src/api.mb");
+    fs::write(&api, "fn read() {}\npub fn read() {}\n").unwrap();
+    fs::write(dep.join("src/broken.mb"), "pub fn write(\n").unwrap();
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.dep]\ntype='source'\npath='../dep'\n\
+         import=['missing::later','broken::write','api::read']\n",
+    );
+    let root = Project::load(&root, None).unwrap();
+    graph::EXPORT_PARSES.set(0);
+    let error = PackageGraph::load(root.clone()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "dependency 'dep' cannot import export 'api::read': declaration is private"
+    );
+    assert_eq!(graph::EXPORT_PARSES.take(), 1);
+
+    fs::write(api, "pub fn read() {}\nfn read() {}\n").unwrap();
+    let error = PackageGraph::load(root).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "dependency 'dep' cannot import export 'broken::write': module 'broken' has syntax errors"
+    );
+    assert_eq!(graph::EXPORT_PARSES.take(), 2);
+}
+
+#[test]
 fn source_dependencies_require_selected_exports_to_be_public_functions_types_or_interfaces() {
     let temp = TempDir::new();
     let dependency = temp.project("dep", "dep", "[exports]\nThing='api::Thing'\n");
