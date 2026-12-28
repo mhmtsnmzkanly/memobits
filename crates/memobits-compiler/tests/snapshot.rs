@@ -436,8 +436,8 @@ fn changed_bodies_reuse_only_independent_checked_ir() {
         0,
         false,
     );
-    check(format!("{prefix} fn main() -> i32 {{ sum(11) }}"), 0, true);
-    check(format!(" {prefix} fn main() -> i32 {{ sum(11) }}"), 0, true);
+    check(format!("{prefix} fn main() -> i32 {{ sum(11) }}"), 1, true);
+    check(format!(" {prefix} fn main() -> i32 {{ sum(11) }}"), 2, true);
     check(format!("{prefix} fn main() -> i32 {{ sum(12) }}"), 0, true);
     check(
         format!(
@@ -501,7 +501,7 @@ fn isolated_edit_preserves_aggregate_callers_and_rejects_new_errors() {
         ("n + 1", false, true),
         ("n - 1", true, true),
         ("1 / 0", false, false),
-        ("n + 2", false, true),
+        ("n + 2", true, true),
         ("false", false, false),
     ] {
         let text=format!("fn value(n: i32) -> i32 {{ {expression} }} fn main() -> i32 {{ let s := \"x\".concat(\"y\"); value(s.len() as i32) }}");
@@ -956,7 +956,8 @@ fn batched_scalar_edits_preserve_module_slots_and_retry_invalid_bodies() {
         assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
         assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
         assert_eq!(warm.program().is_err(), n == 0);
-        assert_eq!(session.reuse.local_edit, i == 1);
+        assert_eq!(session.reuse.local_edit, i == 1 || i == 3);
+        assert_eq!(session.reuse.repaired, i == 3);
         if i == 1 {
             assert_eq!(session.reuse.checked_bodies, 1);
             assert_eq!(session.reuse.structural_functions, 1);
@@ -1089,3 +1090,6 @@ fn first_use_type_registration_rechecks_only_producing_bodies() {
 
 #[path = "snapshot/declarations.rs"]
 mod declarations;
+
+#[path = "snapshot/relocation.rs"]
+mod relocation;

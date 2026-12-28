@@ -45,6 +45,7 @@ pub struct SymbolTable {
     symbols: Vec<Symbol>,
     by_qualified: BTreeMap<String, BTreeMap<String, SymbolId>>,
     references: Vec<SymbolReference>,
+    pub(crate) default_owners: Vec<Span>,
 }
 
 impl SymbolTable {
@@ -93,6 +94,12 @@ impl SymbolTable {
     /// Receiver-dependent dispatch is selected later by type checking.
     pub fn references(&self) -> &[SymbolReference] {
         &self.references
+    }
+
+    /// Declarations with nonliteral parameter defaults and items into which
+    /// such defaults were copied after source reference collection.
+    pub fn default_owners(&self) -> &[Span] {
+        &self.default_owners
     }
 
     pub(crate) fn record_use(

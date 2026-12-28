@@ -28,7 +28,8 @@ mod reuse;
 use operations::{binary_op, primitive_type, unary_op};
 pub use reuse::{
     check_body_edits, independent_registrations, relower_body_edits, relower_local_changes,
-    relower_trusted_bodies, relower_trusted_owned_bodies, BodyCache, BodyEdit, TypeOrigins,
+    relower_shifted_local, relower_trusted_bodies, relower_trusted_owned_bodies, BodyCache,
+    BodyEdit, TypeOrigins,
 };
 
 fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {

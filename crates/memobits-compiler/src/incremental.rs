@@ -1,5 +1,7 @@
-//! A caller-owned, single-revision compiler session. Always re-resolve the
+//! A caller-owned, compiler session with bounded repair history. Always re-resolve the
 //! graph so imports, changed resources and disk errors remain observable.
+mod relocate;
+
 use super::*;
 use memobits_analysis::BodyEdit;
 use memobits_ownership::CheckedRevision;
@@ -15,6 +17,10 @@ pub struct Reuse {
     pub body_edit: bool,
     /// A checked in-place change to a scalar signature or a record's fields.
     pub declaration_edit: bool,
+    /// Reused functions whose source spans moved within a module.
+    pub relocated_functions: usize,
+    /// A successful edit reused evidence from before a failed revision.
+    pub repaired: bool,
     pub checked_bodies: usize,
     pub structural_functions: usize,
     pub ownership_functions: usize,
@@ -28,6 +34,9 @@ pub struct Session {
     code: memobits_wasm::BodyCache,
     parses: memobits_resolve::ParseCache,
     last: Option<Revision>,
+    // Only populated while the visible revision is invalid. No artifact
+    // survives a failed check, even when the edit is undone exactly.
+    recovery: Option<Revision>,
     artifact: Option<(Emission, Compiled)>,
     pub reuse: Reuse,
 }
@@ -91,24 +100,37 @@ impl Session {
         }) {
             self.reuse.semantic = true;
         } else {
-            let old = self.last.as_ref().and_then(|r| r.checked.as_ref().ok());
+            let repairing = self.recovery.is_some();
+            if repairing {
+                self.last = self.recovery.take();
+            }
+            let baseline = self
+                .last
+                .as_ref()
+                .filter(|r| r.target == target && r.project == *project);
+            let old = baseline.and_then(|r| r.checked.as_ref().ok());
             let checked = if resolution.diagnostics.is_empty() {
-                let edits = self
-                    .last
-                    .as_ref()
-                    .filter(|r| r.target == target && r.project == *project)
-                    .and_then(|r| {
-                        memobits_analysis::check_body_edits(
-                            project,
-                            &r.resolution,
-                            &resolution,
-                            r.program().ok()?,
-                            |program| CheckedRevision::check(program, old).ok(),
-                        )
-                    });
+                let edits = baseline.and_then(|r| {
+                    let program = r.program().ok()?;
+                    memobits_analysis::check_body_edits(
+                        project,
+                        &r.resolution,
+                        &resolution,
+                        program,
+                        |program| CheckedRevision::check(program, old).ok(),
+                    )
+                    .or_else(|| {
+                        let (next, moved, reused) =
+                            relocate::program(&r.resolution, &resolution, program)?;
+                        let checked = CheckedRevision::check(next, old).ok()?;
+                        self.reuse.relocated_functions = moved;
+                        Some(BodyEdit::Ordinary(checked, reused))
+                    })
+                });
                 let result = match edits {
                     Some(BodyEdit::TextOnly) => {
                         self.reuse.semantic = true;
+                        self.reuse.repaired = repairing;
                         let revision = self.last.as_mut().expect("matched revision");
                         revision.resolution = resolution;
                         return revision;
@@ -144,6 +166,15 @@ impl Session {
                 Err(resolution.diagnostics.clone())
             };
             self.artifact = None;
+            if checked.is_err() {
+                self.recovery = self.last.take().filter(|r| r.checked.is_ok());
+            } else {
+                self.reuse.repaired = repairing
+                    && (self.reuse.local_edit
+                        || self.reuse.body_edit
+                        || self.reuse.declaration_edit
+                        || self.reuse.structural_functions > 0);
+            }
             self.last = Some(Revision {
                 project: project.clone(),
                 target,

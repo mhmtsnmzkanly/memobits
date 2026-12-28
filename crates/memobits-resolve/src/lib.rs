@@ -1479,7 +1479,7 @@ fn resolve_with_packages(
         result.diagnostics.extend(diagnostics);
     }
     result.modules.remove(templates::ALLOC_MODULE);
-    calls::desugar_named_and_default_calls(&mut result, &defaults);
+    let default_owners = calls::desugar_named_and_default_calls(&mut result, &defaults);
     extensions::check_extension_conformance(project, &mut result);
     // Constant signatures participate in conformance, never in receiver dispatch.
     for source in result.modules.values_mut() {
@@ -1495,6 +1495,7 @@ fn resolve_with_packages(
     for (site, (module, name)) in symbol_uses {
         symbols.record_use(&result, site, &module, &name);
     }
+    symbols.default_owners = default_owners;
     result.symbols = symbols;
     result
 }

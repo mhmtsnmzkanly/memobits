@@ -7,7 +7,11 @@ use memobits_syntax::{
 
 use crate::{field_defaults::Defaults, Resolution};
 
-pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution, defaults: &Defaults) {
+pub(crate) fn desugar_named_and_default_calls(
+    resolution: &mut Resolution,
+    defaults: &Defaults,
+) -> Vec<Span> {
+    let mut owners = Vec::new();
     let mut public_constructors = BTreeSet::new();
     let mut signatures: BTreeMap<(String, String), Vec<Parameter>> = BTreeMap::new();
     let mut module_imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
@@ -92,11 +96,14 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution, defau
             reexports: &reexports,
             scopes: Vec::new(),
             diagnostics: &mut diagnostics,
+            default_owners: &mut owners,
+            uses_default: false,
         };
         desugarer.module(&mut source.syntax);
     }
 
     resolution.diagnostics.extend(diagnostics);
+    owners
 }
 
 struct CallDesugarer<'a> {
@@ -109,6 +116,8 @@ struct CallDesugarer<'a> {
     reexports: &'a BTreeMap<(String, String), (String, String)>,
     scopes: Vec<BTreeSet<String>>,
     diagnostics: &'a mut Vec<Diagnostic>,
+    default_owners: &'a mut Vec<Span>,
+    uses_default: bool,
 }
 
 /// Prepare a standalone module for type checking and lowering, keeping
@@ -147,6 +156,8 @@ pub fn expand_field_defaults(
         reexports: &BTreeMap::new(),
         scopes: Vec::new(),
         diagnostics: &mut diagnostics,
+        default_owners: &mut Vec::new(),
+        uses_default: false,
     }
     .module(&mut expanded);
     if diagnostics.is_empty() {
@@ -156,9 +167,21 @@ pub fn expand_field_defaults(
     }
 }
 
+fn nonliteral(value: &Expr) -> bool {
+    !matches!(
+        value.kind,
+        ExprKind::Number(_)
+            | ExprKind::TypedNumber { .. }
+            | ExprKind::Bool(_)
+            | ExprKind::CharLiteral(_)
+            | ExprKind::StringLiteral(_)
+    )
+}
+
 impl CallDesugarer<'_> {
     fn module(&mut self, module: &mut memobits_syntax::Module) {
         for item in &mut module.items {
+            self.uses_default = false;
             match &mut item.kind {
                 ItemKind::Function {
                     parameters,
@@ -167,6 +190,10 @@ impl CallDesugarer<'_> {
                     generic_parameters,
                     ..
                 } => {
+                    self.uses_default = parameters
+                        .iter()
+                        .filter_map(|p| p.default.as_ref())
+                        .any(nonliteral);
                     self.scopes.push(
                         parameters
                             .iter()
@@ -200,6 +227,9 @@ impl CallDesugarer<'_> {
                     }
                 }
                 _ => {}
+            }
+            if self.uses_default {
+                self.default_owners.push(item.span);
             }
         }
     }
@@ -620,6 +650,7 @@ impl CallDesugarer<'_> {
             if let Some(arg) = slot {
                 reordered.push(arg);
             } else if let Some(default) = &params[index].default {
+                self.uses_default |= nonliteral(default);
                 reordered.push(default.clone());
                 order.push(index);
             } else {

@@ -36,7 +36,7 @@ fn main() {
     let variants = ["input0", "input1"]
         .map(|file| BTreeMap::from([(path.clone(), fs::read_to_string(file).unwrap())]));
     let mut session = Session::default();
-    println!("iteration,variant,ns,rss_kib,functions,errors,parse_hits,semantic,local_edit,body_edit,checked_hits,structural_hits,ownership_hits,declaration_edit");
+    println!("iteration,variant,ns,rss_kib,functions,errors,parse_hits,semantic,local_edit,body_edit,checked_hits,structural_hits,ownership_hits,declaration_edit,relocated_functions,repaired");
     for i in 0..rounds {
         let v = i % 2;
         if scenario == "resource" {
@@ -62,7 +62,10 @@ fn main() {
                 Ok(p) => (p.functions.len(), 0),
                 Err(e) => (0, e.len()),
             };
-            println!("{i},{v},{ns},{},{count},{errors},0,0,0,0,0,0,0,0", rss());
+            println!(
+                "{i},{v},{ns},{},{count},{errors},0,0,0,0,0,0,0,0,0,0",
+                rss()
+            );
             continue;
         }
         let start = Instant::now();
@@ -90,10 +93,12 @@ fn main() {
         let r = session.reuse;
         assert_eq!(
             r.semantic,
-            matches!(scenario.as_str(), "exact" | "trivia") && i > 0
+            i > 0
+                && (matches!(scenario.as_str(), "exact" | "trivia")
+                    || (scenario == "recovery" && v == 0))
         );
         println!(
-            "{i},{v},{ns},{},{count},{errors},{},{},{},{},{},{},{},{}",
+            "{i},{v},{ns},{},{count},{errors},{},{},{},{},{},{},{},{},{},{}",
             rss(),
             r.modules,
             r.semantic as u8,
@@ -102,7 +107,9 @@ fn main() {
             r.checked_bodies,
             r.structural_functions,
             r.ownership_functions,
-            r.declaration_edit as u8
+            r.declaration_edit as u8,
+            r.relocated_functions,
+            r.repaired as u8
         );
     }
 }

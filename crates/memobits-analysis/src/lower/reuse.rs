@@ -268,6 +268,35 @@ fn header(item: &Item) -> Option<impl PartialEq + '_> {
     ))
 }
 
+/// Rebuild one self-contained scalar function when a body edit changed its
+/// length. The caller must certify the surrounding declaration environment
+/// and relocate all other functions before verifying the complete program.
+pub fn relower_shifted_local(before: &Item, after: &Item, old: &Function) -> Option<Function> {
+    if old.span != before.span
+        || !eligible(before)
+        || !eligible(after)
+        || header(before)? != header(after)?
+    {
+        return None;
+    }
+    let mut replacement = lower_module(
+        &Module {
+            items: vec![after.clone()],
+        },
+        &old.path.package,
+        &old.path.module,
+    )
+    .ok()?;
+    if replacement.functions.len() != 1 || !replacement.types.is_empty() {
+        return None;
+    }
+    let function = replacement.functions.pop()?;
+    (function.path == old.path
+        && function.signature == old.signature
+        && function.span == after.span)
+        .then_some(function)
+}
+
 /// Relower a set of local scalar edits against a previously checked program.
 /// The caller checks project and target equality. This path preserves every
 /// unchanged function, including generated helpers. Decline any change that

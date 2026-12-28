@@ -11,6 +11,47 @@ pub(super) struct Plan {
     pub(super) isolated: bool,
 }
 
+// Type analysis can expand an import which name collection recorded
+// literally, or retain a module path which collection expanded as an alias.
+// Include intermediate module prefixes even when they have no source file.
+// Collect both package-local and fully qualified spellings.
+fn module_prefixes(current: &Resolution) -> Option<HashSet<&str>> {
+    let mut prefixes = HashSet::new();
+    for module in current.modules.keys() {
+        let local = current
+            .module_namespaces
+            .get(module)
+            .and_then(|namespace| module.strip_prefix(namespace.as_str()))
+            .and_then(|tail| tail.strip_prefix("::"))
+            .unwrap_or(module);
+        for path in [module.as_str(), local] {
+            prefixes.insert(path);
+            prefixes.extend(path.match_indices("::").map(|(i, _)| &path[..i]));
+        }
+        // A built-in constructor in call position can be a user function
+        // in value position. Name collection skips these built-in paths.
+        if memobits_syntax::templates::lookup_applied(&[local.to_owned()]).is_some()
+            || memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS
+                .iter()
+                .any(|(ty, _)| *ty == local)
+        {
+            return None;
+        }
+    }
+    if current
+        .module_preludes
+        .values()
+        .flatten()
+        .any(|(alias, target)| {
+            prefixes.contains(alias.as_str())
+                || prefixes.contains(target.trim_start_matches("self::"))
+        })
+    {
+        return None;
+    }
+    Some(prefixes)
+}
+
 impl Plan {
     pub(super) fn new(current: &Resolution, edits: &[Change<'_>]) -> Option<Self> {
         let mut plan = Self {
@@ -35,8 +76,7 @@ impl Plan {
                 _ => return None,
             };
             let symbol = current.symbols.lookup_symbol(edit.module, name)?;
-            if symbol.public
-                || symbol.kind != kind
+            if symbol.kind != kind
                 || symbol.span != edit.after.span
                 || !plain_name(name)
                 || !plan.dirty.insert(symbol.span)
@@ -47,15 +87,25 @@ impl Plan {
         }
         // Follow uses at the source level. A named record may reach a
         // caller via an inferred result or an implicitly typed argument.
-        // Stop at a closed scalar signature. Methods, aliases, defaults
-        // and generic users can affect dispatch elsewhere: retry normally.
+        // Stop at a closed scalar signature. Methods and generic users
+        // can affect dispatch elsewhere: retry normally.
         // Generated items may have identical spans, even under different
         // names. Neither root nor dependent lookups may choose a winner.
+        let prefixes = module_prefixes(current)?;
         let mut owners = HashMap::new();
         for (module, source) in &current.modules {
             for item in &source.syntax.items {
-                if has_nonliteral_default(item) {
-                    return None;
+                match &item.kind {
+                    ItemKind::Type { name, .. } if prefixes.contains(name.as_str()) => return None,
+                    ItemKind::Use { path, alias, .. }
+                        if path.len() > 1
+                            && (prefixes
+                                .contains(path.join("::").trim_start_matches("self::"))
+                                || prefixes.contains(alias.as_ref().or(path.last())?.as_str())) =>
+                    {
+                        return None
+                    }
+                    _ => {}
                 }
                 owners
                     .entry(item.span)
@@ -77,14 +127,50 @@ impl Plan {
                 .or_default()
                 .push(reference.owner);
         }
-        let mut pending: Vec<_> = roots.into_iter().collect();
-        while let Some(id) = pending.pop() {
-            let changed = current.symbols.get(id)?;
-            for &span in users.get(&id).into_iter().flatten() {
+        // Parameter defaults are checked without preceding parameters in
+        // scope. Copies inserted at call sites may bind in a different
+        // module. Recheck both owners even when a source edge is absent.
+        let mut pending: Vec<_> = roots.into_iter().map(Some).collect();
+        if !current.symbols.default_owners().is_empty() {
+            pending.push(None);
+            plan.isolated = false;
+        }
+        while let Some(edge) = pending.pop() {
+            let (changed, dependents) = match edge {
+                Some(id) => (
+                    Some(current.symbols.get(id)?),
+                    users.get(&id).map_or(&[][..], Vec::as_slice),
+                ),
+                None => (None, current.symbols.default_owners()),
+            };
+            for &span in dependents {
                 if !plan.dirty.insert(span) {
                     continue;
                 }
                 let (module, item) = (*owners.get(&span)?)?;
+                if let ItemKind::Type {
+                    name,
+                    definition: TypeDefinition::Alias(target),
+                    generic_parameters,
+                    bounds,
+                    base: None,
+                    ..
+                } = &item.kind
+                {
+                    let alias = current.symbols.lookup_symbol(module, name)?;
+                    if alias.span != span
+                        || alias.kind != SymbolKind::Type
+                        || !plain_name(name)
+                        || !generic_parameters.is_empty()
+                        || !bounds.is_empty()
+                        || !target.arguments.is_empty()
+                    {
+                        return None;
+                    }
+                    plan.isolated = false;
+                    pending.push(Some(alias.id));
+                    continue;
+                }
                 let ItemKind::Function {
                     constant: false,
                     external: false,
@@ -108,24 +194,23 @@ impl Plan {
                     || owner.kind != SymbolKind::Function
                     || !generic_parameters.is_empty()
                     || !bounds.is_empty()
-                    || parameters.iter().any(|p| p.default.is_some())
                 {
                     return None;
                 }
                 // Moving a whole record straight from input to output
                 // cannot observe any of its members. Its TypeId and the
                 // entire typed body stay identical. Still follow its uses.
-                plan.isolated &= changed.kind == SymbolKind::Type
+                plan.isolated &= changed.is_some_and(|changed| changed.kind == SymbolKind::Type
                     && changed.module == *module
                     && matches!(parameters.as_slice(), [p]
-                        if p.access == SyntaxAccess::Owned && nominal(&p.ty, &changed.name)
+                        if p.default.is_none() && p.access == SyntaxAccess::Owned && nominal(&p.ty, &changed.name)
                         && result.as_ref().is_some_and(|r| nominal(r, &changed.name))
                         && body.statements.is_empty()
                         && matches!(body.tail.as_deref().map(|e| &e.kind),
-                            Some(ExprKind::Path(path)) if path.as_slice() == [p.name.as_str()]));
+                            Some(ExprKind::Path(path)) if path.as_slice() == [p.name.as_str()])));
                 if !parameters.iter().all(|p| scalar(&p.ty)) || !result.as_ref().is_none_or(scalar)
                 {
-                    pending.push(owner.id);
+                    pending.push(Some(owner.id));
                 }
             }
         }
@@ -188,29 +273,6 @@ impl Plan {
     }
 }
 
-// Name resolution sees preceding parameters, but the type checker evaluates
-// defaults at declaration scope. The resolver also copies omitted arguments
-// into callers after collecting references. The graph can therefore miss a
-// use introduced by a nonliteral default, even in another module.
-fn has_nonliteral_default(item: &Item) -> bool {
-    let ItemKind::Function { parameters, .. } = &item.kind else {
-        return false;
-    };
-    parameters
-        .iter()
-        .filter_map(|p| p.default.as_ref())
-        .any(|value| {
-            !matches!(
-                value.kind,
-                ExprKind::Number(_)
-                    | ExprKind::TypedNumber { .. }
-                    | ExprKind::Bool(_)
-                    | ExprKind::CharLiteral(_)
-                    | ExprKind::StringLiteral(_)
-            )
-        })
-}
-
 fn plain_name(name: &str) -> bool {
     !name.contains([':', '$', '\0'])
 }
@@ -255,7 +317,7 @@ fn changed_signature<'a>(edit: Change<'a>) -> Option<&'a str> {
 
 fn record(item: &Item) -> Option<(&str, &[Field])> {
     let ItemKind::Type {
-        public: false,
+        public: _,
         name,
         generic_parameters,
         bounds,

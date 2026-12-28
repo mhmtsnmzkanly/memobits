@@ -1,4 +1,4 @@
-//! Source identity relocation for raw, single-file parser output only.
+//! Source identity and byte offset relocation for single-file syntax.
 //! Keep the field and variant lists exhaustive. Adding even an optional span
 //! must require a decision here, including in diagnostics and side tables.
 use crate::ast::*;
@@ -10,8 +10,26 @@ impl ParseResult {
     /// UTF-8 byte offsets. The caller must establish exact content identity
     /// before reuse. Discard the entire tree if a span has a different origin.
     pub fn rebase_source(mut self, origin: SourceId, current: SourceId) -> Option<Self> {
-        self.rebase(Change { origin, current })?;
+        self.rebase(Change {
+            origin,
+            current,
+            anchors: (0, 0),
+        })?;
         Some(self)
+    }
+}
+
+impl Item {
+    /// Compare the complete item after translating every nested span by the
+    /// same byte delta. Mixed-source expansions cannot certify a move.
+    pub fn matches_shifted(&self, other: &Self) -> bool {
+        let mut moved = self.clone();
+        let change = Change {
+            origin: self.span.source,
+            current: self.span.source,
+            anchors: (self.span.start, other.span.start),
+        };
+        moved.rebase(change).is_some() && &moved == other
     }
 }
 
@@ -19,6 +37,7 @@ impl ParseResult {
 struct Change {
     origin: SourceId,
     current: SourceId,
+    anchors: (usize, usize),
 }
 
 trait Rebase {
@@ -30,6 +49,9 @@ impl Rebase for Span {
         if self.source != change.origin {
             return None;
         }
+        let (old, new) = change.anchors;
+        self.start = self.start.checked_sub(old)?.checked_add(new)?;
+        self.end = self.end.checked_sub(old)?.checked_add(new)?;
         self.source = change.current;
         Some(())
     }

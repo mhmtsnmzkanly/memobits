@@ -6,7 +6,29 @@ The candidate compiler was `099f8cdc`. This comparison continues the
 reuse syntax across source ID moves. There is no language, ownership rule,
 guest ABI, artifact format or host permission change.
 
-## What can be reused
+## Later compiler sessions
+
+The results below describe the original candidate at `099f8cdc`.
+[V4 snapshot regressions](../../crates/memobits-compiler/tests/snapshot/declarations.rs)
+also cover public scalar declarations, plain aliases, imports and reexports.
+The resolver marks declarations with nonliteral defaults and each actual
+expansion site. Both are rechecked, including unreachable uses. Changes
+involving generic users or methods, name collisions between type aliases,
+module prefixes and built-ins, and ambiguous generated declarations can
+require ordinary checking.
+
+[Source relocation](../../crates/memobits-compiler/src/incremental/relocate.rs)
+matches ordered module items, resolved declarations, nested syntax and
+references. A comment between declarations can move later functions.
+One self-contained scalar body may change length at its original start.
+The compiler lowers it again and translates only spans contained in proven
+unchanged items. Generated helpers, unsafe origin matches and moved
+extensions cannot authorize this shortcut. Emission rebuilds trap locations.
+See the [repair tests](../../crates/memobits-compiler/tests/snapshot/relocation.rs)
+for the one successful revision held during invalid edits. Failed checks
+publish fresh errors and discard the compiled artifact.
+
+## What could be reused at 099f8cdc
 
 A [compiler session](../../crates/memobits-compiler/src/incremental.rs)
 resolves the current source, including unsaved text. An in-place edit must

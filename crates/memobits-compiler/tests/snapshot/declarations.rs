@@ -4,18 +4,41 @@ use super::*;
 use memobits_compiler::incremental::{Reuse, Session};
 
 fn compare(steps: &[(&str, bool)]) -> Vec<(Reuse, usize)> {
-    let project = project();
-    let path = project.modules[0].path.clone();
-    let graph = PackageGraph::declared_with_overrides(
-        project,
-        BTreeMap::from([(path.clone(), String::new())]),
+    compare_modules(steps, &[])
+}
+
+fn compare_modules(steps: &[(&str, bool)], fixed: &[(&str, &str)]) -> Vec<(Reuse, usize)> {
+    compare_edit(
+        if fixed.is_empty() { "main" } else { "model" },
+        steps,
+        fixed,
     )
-    .unwrap();
+}
+
+fn compare_edit(
+    module: &str,
+    steps: &[(&str, bool)],
+    fixed: &[(&str, &str)],
+) -> Vec<(Reuse, usize)> {
+    let mut project = project();
+    let mut sources = BTreeMap::new();
+    for (name, source) in fixed.iter().copied().chain([(module, "")]) {
+        let path = std::path::PathBuf::from(format!("virtual/src/{}.mb", name.replace("::", "/")));
+        if name != "main" {
+            project.modules.push(Module {
+                name: name.into(),
+                path: path.clone(),
+            });
+        }
+        sources.insert(path, source.to_owned());
+    }
+    let path = std::path::PathBuf::from(format!("virtual/src/{}.mb", module.replace("::", "/")));
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
     let compilation = graph.compilation();
     let mut session = Session::default();
     let mut stats = Vec::new();
     for &(source, valid) in steps {
-        let sources = BTreeMap::from([(path.clone(), source.to_owned())]);
+        sources.insert(path.clone(), source.to_owned());
         let request = || Request {
             compilation: &compilation,
             target: Target::Application,
@@ -118,20 +141,24 @@ fn referenced_signatures_and_projections_recheck_users_and_retain_callers() {
 }
 
 #[test]
-fn aliases_and_reordered_fields_require_regular_declaration_checks() {
+fn nominal_aliases_propagate_but_reordered_fields_require_regular_checks() {
     let alias = "type Row { n:i32 } type Stored = Row;
         fn read(x:Stored)->i32 { x.n as i32 }
-        fn main()->i32 { read(Row { n:42 }) }";
+        fn user()->i32 { read(Row { n:42 }) } fn main()->i32 { user() }";
     let reordered = "type Row { x:i32, y:i32 }
         fn read(r:Row)->i32 { r.x - r.y }
         fn main()->i32 { read(Row { x:44, y:2 }) }";
-    for (source, edited) in [
-        (alias, alias.replacen("i32", "u32", 1)),
-        (reordered, reordered.replace("x:i32, y:i32", "y:i32, x:i32")),
+    for (source, edited, expected) in [
+        (alias, alias.replacen("i32", "u32", 1), true),
+        (
+            reordered,
+            reordered.replace("x:i32, y:i32", "y:i32, x:i32"),
+            false,
+        ),
     ] {
         let stats = compare(&[(source, true), (&edited, true), (source, true)]);
         for (reuse, _) in &stats[1..] {
-            assert!(!reuse.declaration_edit, "{source}: {reuse:?}");
+            assert_eq!(reuse.declaration_edit, expected, "{source}: {reuse:?}");
         }
     }
 }
@@ -240,4 +267,121 @@ fn literal_defaults_allow_unrelated_signature_reuse() {
         assert!(reuse.declaration_edit);
         assert_eq!(reuse.checked_bodies, count - 1);
     }
+}
+
+#[test]
+fn public_declarations_recheck_imports_reexports_and_inferred_projections() {
+    for (model, facade, main) in [
+        (
+            "pub fn pick()->i32 { 42 }",
+            "pub use model::pick as chosen;",
+            "use facade::chosen as get; fn user()->i32 { get() as i32 } fn main()->i32 { user() }",
+        ),
+        (
+            "pub type Row { pub n:i32 } pub fn make()->Row { { n:42 } }",
+            "pub use model::make as build;",
+            "use facade; fn user()->i32 { facade::build().n as i32 } fn main()->i32 { user() }",
+        ),
+    ] {
+        let edited = model.replacen("i32", "u32", 1);
+        let stats = compare_modules(
+            &[(model, true), (&edited, true), (model, true)],
+            &[("main", main), ("facade", facade)],
+        );
+        for (reuse, count) in &stats[1..] {
+            assert!(reuse.declaration_edit, "{model}: {reuse:?}");
+            assert_eq!(reuse.checked_bodies, count - 2);
+        }
+        let invalid = main.replace(" as i32", "");
+        compare_modules(
+            &[(model, true), (&edited, false), (model, true)],
+            &[("main", &invalid), ("facade", facade)],
+        );
+    }
+}
+
+#[test]
+fn omitted_defaults_rebind_in_the_caller_even_after_return() {
+    let model = "pub fn pick()->i32 { 42 }";
+    let edited = model.replace("i32", "u32");
+    let library = "fn pick()->i32 { 7 } pub fn take(x:i32 = pick())->i32 { x }";
+    let main = "use model::pick; use library::take;
+        fn stable()->i32 { take(42) }
+        fn main()->i32 { return stable(); take() }";
+    compare_modules(
+        &[(model, true), (&edited, false), (model, true)],
+        &[("main", main), ("library", library)],
+    );
+}
+
+#[test]
+fn only_default_declarations_and_actual_expansions_need_extra_checks() {
+    let source = "fn changed()->i32 { 42 }
+        fn take(x:i32 = -1)->i32 { x }
+        fn explicit()->i32 { take(42) }
+        fn implicit()->i32 { take() }
+        fn main()->i32 { explicit() + implicit() }";
+    let edited = source.replacen("i32", "u32", 1);
+    let stats = compare(&[(source, true), (&edited, true), (source, true)]);
+    for (reuse, count) in &stats[1..] {
+        assert!(reuse.declaration_edit, "{reuse:?}");
+        assert_eq!(reuse.checked_bodies, count - 3);
+    }
+}
+
+#[test]
+fn nested_module_imports_can_shadow_an_unrelated_type_qualifier() {
+    let record = "pub type Row { pub n:i32 }";
+    let edited = record.replace("i32", "u32");
+    for (name, main) in [
+        ("model", "use nested::model; fn main()->i32 { return 1; let x:model::Row = { n:-1 }; 0 }"),
+        ("shadow", "use nested::model as shadow; fn main()->i32 { return 1; let x := shadow::Row { n:-1 }; 0 }"),
+    ] {
+        compare_edit("nested::model", &[(record,true), (&edited,false), (record,true)], &[("main",main),(name,record)]);
+    }
+}
+
+#[test]
+fn local_type_alias_does_not_hide_a_module_call_inside_a_cast() {
+    let model = "pub fn pick(x:i32)->i32 { 1 }";
+    let edited = model.replacen("i32", "u32", 1);
+    let main = "use model; type model = i32; fn main()->i32 { return 1; model::pick(-1) as i32 }";
+    compare_modules(
+        &[(model, true), (&edited, false), (model, true)],
+        &[("main", main)],
+    );
+}
+
+#[test]
+fn builtin_looking_paths_can_be_user_function_values() {
+    for (module, name) in [
+        ("char", "from_u32"),
+        ("List", "with_capacity"),
+        ("Option", "number"),
+    ] {
+        let source = format!("pub fn {name}(x:i32)->i32 {{ 1 }}");
+        let edited = source.replacen("i32", "u32", 1);
+        let main = format!(
+            "use {module}; fn main()->i32 {{ return 1; let f := {module}::{name}; f(-1) }}"
+        );
+        compare_edit(
+            module,
+            &[(&source, true), (&edited, false), (&source, true)],
+            &[("main", &main)],
+        );
+    }
+}
+
+#[test]
+fn symbol_import_can_also_name_a_nested_module_prefix() {
+    let record = "pub type Row { pub n:i32 } pub fn anchor()->i32 { 1 }";
+    let edited = record.replacen("i32", "u32", 1);
+    let nested = "pub fn model()->i32 { 1 }";
+    let main = "use nested::model::child::anchor; use nested::model as alias;
+        fn main()->i32 { return 1; let pair := ({ let x:alias::child::Row = { n:-1 }; 0 }, 0); 1 }";
+    compare_edit(
+        "nested::model::child",
+        &[(record, true), (&edited, false), (record, true)],
+        &[("main", main), ("nested", nested)],
+    );
 }
