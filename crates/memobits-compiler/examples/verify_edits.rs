@@ -85,7 +85,16 @@ fn main() {
         }
         assert!(!session.reuse.semantic);
         if i >= 3 {
-            if mode != "body" {
+            if protocol == "timing" {
+                let reuse = &session.reuse;
+                println!(
+                    "{micros} {} {count} {} {} {}",
+                    reuse.ownership_functions,
+                    reuse.structural_functions,
+                    reuse.checked_bodies,
+                    reuse.declaration_edit as u8
+                );
+            } else if mode != "body" {
                 println!(
                     "{micros} {} {count} {}",
                     session.reuse.ownership_functions, session.reuse.structural_functions

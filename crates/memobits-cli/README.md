@@ -172,7 +172,10 @@ and their built artifact. A new CLI process reads the current sources and
 can [reuse their parses](../../docs/development/syntax-reuse.md). An exact
 hit reuses a previously checked build after resolving sources and expanding
 resources. It reads the header, syntax section, artifact and relevant
-checksums. Edited builds skip the artifact and can reuse matching checked
+checksums. The CLI releases resolved trees before staging the output.
+Hits follow the same destination checks and publication steps as fresh
+builds. Publication stages external dependencies from the loaded graph
+without copying their Wasm buffers. Edited builds skip the artifact and can reuse matching checked
 IR and Wasm bodies across processes. Switching between Core and
 Component or changing `--strip` or `--optimize` invalidates the executable.
 The compiler can still reuse eligible bodies from before those passes.
@@ -206,8 +209,9 @@ Corruption invalidates the affected section. Within the file limit, up to
 2 MiB can hold export indexes and 6 MiB can hold raw trees for up to
 4,096 distinct texts. The CLI sizes the syntax section before appending
 the encoded trees directly to the generation. If only the export indexes
-fit, it keeps those and omits the tree section. Protect this directory like source code. Parsed literals
-and names can be present. Up to 8 MiB can hold checked functions. With
+fit, it keeps those and omits the tree section. Protect this directory
+like source code. Parsed literals and names can be present. Up to 8 MiB
+can hold checked functions. With
 `--optimize`, up to another 8 MiB of payload can hold compiler-specific
 function-level optimization evidence. Use
 `--explain-optimizations` to see rule hits and misses after an edit. File access errors and non-regular entries are errors.
@@ -741,8 +745,10 @@ invalid outcome entry adapter. A checked failure (integer overflow, division by 
 reason and shows the source line and column for source runs and built artifacts
 alike. The CLI counts lines in byte order within each source and keeps the
 original trap IDs, including when reusing compiled functions. Columns and
-caret widths count Unicode scalars. `mb build --strip` skips creating the
-`memobits.traps` table. Such artifacts report the generic trap.
+caret widths count Unicode scalars. Each site includes its source line,
+so a long line with many checked operations can enlarge the table.
+`mb build --strip` skips creating the `memobits.traps` table. Such
+artifacts report the generic trap.
 
 `[host.cli].stack_size` (bytes, default 1048576, multiple of 16, 4096 to 268435456)
 sets the stack used by `mb build` and `mb run`. A function frame larger than the

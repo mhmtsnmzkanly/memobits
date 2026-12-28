@@ -15,7 +15,7 @@ MOVED = re.compile(r"^Source IDs reassigned: (\d+) module trees$", re.M)
 CHECKED = re.compile(r"^Checked bodies reused: (\d+)$", re.M)
 
 
-def measure(root, app, compilers, mode, writer):
+def measure(root, app, compilers, mode, writer, reference_rebinds):
     source = root / "examples/apps" / app / "src"
     entry = source / "main.mb"
     original = entry.read_bytes()
@@ -62,10 +62,10 @@ def measure(root, app, compilers, mode, writer):
             counts.append(int(match[1]) if match else 0)
         hits, moved, checked = counts
         if mode == "move" and trial:
-            expected = side == "after"
+            expected = side == "after" or reference_rebinds
             if bool(hits) != expected or moved != hits or checked:
                 raise ValueError(f"Unexpected move counts for {app} {side}: {logs}")
-        if mode == "strip" and trial and (not hits or moved or (side == "before" and checked)):
+        if mode == "strip" and trial and (not hits or moved or (side == "before" and not reference_rebinds and checked)):
             raise ValueError(f"Unexpected switch counts for {app} {side}: {logs}")
         if trial >= 4:
             writer.writerow([app, mode, side, trial - 3, f"{wall:.4f}", f"{cpu:.4f}", rss,
@@ -84,6 +84,8 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("--projects", nargs="+", choices=PROJECTS,
                         default=["reading-parser", "stream-report", "semver-resolver", "batch-summary"])
+    parser.add_argument("--reference-rebinds", action="store_true",
+                        help="the baseline already supports source ID moves and checked bodies")
     args = parser.parse_args()
     compilers = {side: getattr(args, side).resolve(strict=True) for side in ("before", "after")}
 
@@ -101,7 +103,7 @@ def main():
         for app in apps:
             for mode in ("move", "strip", "edit", "hit"):
                 if mode != "edit" or app in EDITS:
-                    measure(Path(tmp), app, compilers, mode, writer)
+                    measure(Path(tmp), app, compilers, mode, writer, args.reference_rebinds)
                     sys.stdout.flush()
     if digests() != initial:
         raise ValueError("A compiler changed during the run")

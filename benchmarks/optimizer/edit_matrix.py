@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-LIVE = "early middle end signature field fanout recovery closure generic resource shift all exact trivia"
+LIVE = "early middle end signature field caller projection fanout recovery closure generic resource shift all exact trivia"
 DISK = "end all resource"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
@@ -58,6 +58,15 @@ def variants(n, case):
             funcs[index] = f"fn h{index}()->i32 {{ {k} }}"
         elif case == "shift":
             funcs[0] = f"fn h0()->i32 {{ {41 if not v else 100} }}"
+        elif case in ("caller", "projection"):
+            calls.pop(0)
+            if case == "caller":
+                funcs[0] = f"fn h0()->{ty} {{ 41 }}"
+                funcs[1] = "fn h1()->i32 { h0() as i32 }"
+            else:
+                prefix = f"type Row {{ n: {ty} }}\n"
+                funcs[0] = "fn h0(x:Row)->i32 { x.n as i32 }"
+                funcs[1] = "fn h1()->i32 { h0(Row { n: 41 }) }"
         elif case == "fanout":
             funcs[0] = f"fn h0()->{ty} {{ 41 }}"
             for i in range(1, n-1):
