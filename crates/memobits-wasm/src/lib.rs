@@ -403,28 +403,43 @@ pub fn validate_revision(
     program: &Program,
     cache: Option<&mut memobits_ownership::OwnershipCache<'_>>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let ownership = match cache {
+    let result = match cache {
         Some(cache) => cache.validate(program),
         None => program
             .validated()
             .map(memobits_ownership::check_validated_ownership),
-    }
-    .map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| {
-                let span = error
-                    .function
-                    .and_then(|id| program.functions.get(id.0 as usize))
-                    .map(|function| function.span);
-                diagnostic(format!("invalid IR: {}", error.message), span)
-            })
-            .collect::<Vec<_>>()
-    })?;
+    };
+    let ownership = result.map_err(|errors| invalid_ir(program, errors))?;
     if !ownership.is_empty() {
         return Err(ownership);
     }
     Ok(())
+}
+
+fn validated_emission(
+    program: &Program,
+) -> Result<memobits_ir::ValidatedHeap<'_>, Vec<Diagnostic>> {
+    let facts = program
+        .validated_heap()
+        .map_err(|errors| invalid_ir(program, errors))?;
+    let ownership = memobits_ownership::check_validated_ownership(facts.checked());
+    if !ownership.is_empty() {
+        return Err(ownership);
+    }
+    Ok(facts)
+}
+
+fn invalid_ir(program: &Program, errors: Vec<memobits_ir::ValidationError>) -> Vec<Diagnostic> {
+    errors
+        .into_iter()
+        .map(|error| {
+            let span = error
+                .function
+                .and_then(|id| program.functions.get(id.0 as usize))
+                .map(|function| function.span);
+            diagnostic(format!("invalid IR: {}", error.message), span)
+        })
+        .collect()
 }
 
 /// Emit one validated core module and its trap spans. A Component builder
@@ -522,7 +537,7 @@ fn compile_with_dispatch(
             None,
         )]);
     };
-    validate_input(program)?;
+    let validated = validated_emission(program)?;
     let mut function_value_errors = Vec::new();
     for id in exports.values() {
         if let Some(function) = program.functions.get(id.0 as usize) {
@@ -540,7 +555,7 @@ fn compile_with_dispatch(
     // Function values become plain `u64` scalars from here on.
     // Heap facts follow calls through function values, so they come from the
     // typed program; the erased copy only has plain scalars left.
-    let heap_strings = program.heap_strings();
+    let heap_strings = validated.strings();
     let erased = function_values::erase(program);
     #[cfg(debug_assertions)]
     function_values::verify_erasure(program, &erased);
@@ -1207,7 +1222,7 @@ fn compile_with_dispatch(
         entry,
         library_adapters,
         &calls,
-        &heap_strings,
+        heap_strings,
         component_abi,
         package_abi,
         options.fixed_heap_pages,

@@ -206,3 +206,76 @@ to zero. These are host compiler results.
 **R3 local gate.** Workspace 2910 passed, light 1611 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R4 · Independent backend verification and edit costs
+
+Compared with `3bff435b`, the backend keeps its own freshly checked
+pre-erasure heap facts for emission. No editor or optimizer cache can
+supply this proof. The typed view prevents mutation while it is live.
+Check ownership independently before erasing function types. Tests compare
+complete summaries, error order and cached/uncached bytes and trap spans.
+The R3 Bigint probe counted four heap analyses and seven target scans.
+The new path saves one analysis including its target discovery. A separate
+prototype sharing target lists across validation was discarded. Its 12
+samples per order were mixed, including +2.3/+11.1% on Guide. Heap work
+was about 1.08 ms of 58.10 ms in that Bigint probe, so per-function
+persistence of global heap facts is deferred.
+
+Backend change alone, 31 trials in each order with the R3 driver. Both
+wall medians improved for Event Replay, N-body, Bigint, Mini Games and
+Guide, by 0.05–2.90%. Stock Ledger was mixed. XOR MLP initially rose
+3.98/2.65%, then changed +1.31/−2.45% on repeat. No general speedup
+is assumed. Revert the backend and IR changes together if needed.
+
+```sh
+cargo build --locked --release -p memobits-compiler --example edit_matrix
+cargo build --locked --release -p memobits-cli
+taskset -c 2 python3 benchmarks/optimizer/edit_matrix.py "$NEW" --live target/release/examples/edit_matrix --disk target/release/mb --trace --repeat 10
+```
+
+Linux, absolute fresh output directory, GNU time and strace. The
+[edit driver](../../benchmarks/optimizer/edit_matrix.py) compares IR,
+resolution, warnings and editor diagnostics against fresh checks before
+timing 10/100/300 named functions. Each pair below shows separate process
+medians, three warmups excluded. Recovery splits ten observations into
+invalid and repaired revisions. Counts show maximum checked IR bodies
+after reuse. The invalid revision did not produce IR.
+
+| 300 functions | Live ms | Fresh ms | Live retained KiB | Structural / ownership checked |
+|---|---:|---:|---:|---:|
+| early check | 1.91 / 1.89 | 3.95 / 3.87 | 12808.00 / 13140.00 | 1 / 1 |
+| middle check | 1.78 / 1.87 | 3.88 / 3.86 | 12764.00 / 12306.00 | 1 / 1 |
+| end check | 1.69 / 1.65 | 3.95 / 3.92 | 12472.00 / 12452.00 | 1 / 1 |
+| signature check | 2.61 / 2.59 | 3.78 / 3.83 | 13676.00 / 13484.00 | 1 / 1 |
+| field check | 2.96 / 2.81 | 4.03 / 3.90 | 13272.00 / 13420.00 | 1 / 1 |
+| fanout check | 4.14 / 3.94 | 6.52 / 5.62 | 14440.00 / 14522.00 | 299 / 299 |
+| recovery invalid | 4.74 / 4.93 | 3.97 / 3.93 | 14592.00 / 14644.00 | – / – |
+| recovery repaired | 4.02 / 4.01 | 3.88 / 3.86 | 14592.00 / 14644.00 | 300 / 300 |
+| closure check | 2.31 / 2.31 | 4.13 / 4.04 | 13252.00 / 13244.00 | 1 / 1 |
+| generic check | 2.36 / 2.32 | 4.01 / 4.03 | 13640.00 / 13572.00 | 1 / 1 |
+| resource check | 2.25 / 2.15 | 4.18 / 3.99 | 12932.00 / 12944.00 | 1 / 1 |
+| shift check | 4.38 / 4.36 | 3.89 / 3.91 | 14880.00 / 14708.00 | 300 / 300 |
+| all check | 2.99 / 3.00 | 3.94 / 3.92 | 13568.00 / 13540.00 | 299 / 299 |
+| exact check | 0.54 / 0.65 | 3.89 / 4.30 | 12064.00 / 12088.00 | 0 / 0 |
+
+**Disk cache.** At 300 functions, editing the last helper cost 18.95 ms
+off, 23.55 ms empty, 9.07 ms exact (unchanged source) and 22.13 ms
+on successive changes. One edit every four builds split into 8.99 ms
+hits and 22.21 ms changes. Peak RSS medians were 20360 KiB off,
+12166 exact and 20744 on successive edits. A separate traced edit read
+125843 bytes from the cache and wrote 1654664 bytes to a temporary
+cache file plus 1528789 Wasm bytes despite 2392 rule hits and eight
+misses. These count system calls on fixture files, not physical I/O.
+The instrumented 100-function edit included 0.72 ms in lowering and
+0.73 ms in commit, versus 0.022 ms computing the revision key.
+
+Suppressing optional persisted plans in a disposable build gave 22.82
+versus 22.81 ms on that 300-function end edit (16 trials), 24.52 versus
+26.93 ms changing all helpers. At 100 functions the resource edit RSS
+rose from 14802 to 14912 KiB. Keep the existing opt-in exact-hit guidance
+and budgets. No blanket bypass. Shift and invalid recovery pay for
+revalidation. Neither path is allowed to reuse stale results.
+
+**R4 local gate.** Workspace 2913 passed, light 1611 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

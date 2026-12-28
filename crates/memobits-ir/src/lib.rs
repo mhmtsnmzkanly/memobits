@@ -30,7 +30,7 @@ pub use owner_model::{
     OwnerTyView, OwnerTypeModel,
 };
 pub use program::{
-    Block, Function, Local, LocalKind, Program, ValidatedProgram, ValidationError,
+    Block, Function, Local, LocalKind, Program, ValidatedHeap, ValidatedProgram, ValidationError,
     VerificationCache, VerifiedRevision,
 };
 pub use type_queries::{borrowed_string_option_count_in, borrowed_string_option_depth_in};

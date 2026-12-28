@@ -74,7 +74,40 @@ pub struct ValidationError {
 #[derive(Clone, Copy, Debug)]
 pub struct ValidatedProgram<'a>(&'a Program);
 
+/// Heap facts from full structural validation of a borrowed, typed program.
+/// Ownership must still be checked on the enclosed view.
+pub struct ValidatedHeap<'a> {
+    checked: ValidatedProgram<'a>,
+    strings: Vec<crate::HeapStrings>,
+}
+
+impl<'a> ValidatedHeap<'a> {
+    pub fn checked(&self) -> ValidatedProgram<'a> {
+        self.checked
+    }
+
+    pub fn strings(&self) -> &[crate::HeapStrings] {
+        &self.strings
+    }
+}
+
 impl Program {
+    /// Always validate from scratch. No previous revision supplies facts.
+    ///
+    /// ```compile_fail,E0502
+    /// let mut program = memobits_ir::Program::default();
+    /// let facts = program.validated_heap().unwrap();
+    /// program.functions.clear();
+    /// let _ = facts.strings();
+    /// ```
+    pub fn validated_heap(&self) -> Result<ValidatedHeap<'_>, Vec<ValidationError>> {
+        let globals = check_revision(self, None, &mut Vec::new(), &mut Vec::new())?;
+        Ok(ValidatedHeap {
+            checked: ValidatedProgram(self),
+            strings: globals.strings,
+        })
+    }
+
     /// A transformed program must be validated again.
     ///
     /// ```compile_fail,E0502

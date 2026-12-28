@@ -349,6 +349,61 @@ mod activation_tests {
     }
 
     #[test]
+    fn emission_uses_the_typed_programs_complete_heap_summary() {
+        let program = lower(
+            r#"
+            fn inc(x: i32) -> i32 { x + 1 }
+            fn make() -> string { let s := "a".concat("b"); s }
+            fn main() -> i32 {
+                let f := inc;
+                let text := make();
+                f(text.len() as i32)
+            }
+        "#,
+        );
+        validate_input(&program).unwrap();
+        let checked = validated_emission(&program).unwrap();
+        assert!(std::ptr::eq(checked.checked().program(), &program));
+        assert!(checked.strings() == program.heap_strings());
+        assert!(!checked.strings()[2].locals.is_empty());
+        let exports = BTreeMap::from([("main".to_owned(), FunctionId(2))]);
+        let options = CompileOptions::default();
+        let cold = compile_traced(&program, &exports, &options).unwrap();
+        let mut cache = BodyCache::default();
+        for _ in 0..2 {
+            let cached = compile_core_cached(
+                &program,
+                Output::Library(&exports),
+                &options,
+                ExportAbi::Bare,
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cached, cold);
+        }
+        let (mut store, instance) = instance(&cold.bytes);
+        let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+        assert_eq!(main.call(&mut store, ()).unwrap(), 3);
+    }
+
+    #[test]
+    fn emission_preserves_structural_then_ownership_diagnostics() {
+        let mut program = lower("fn main() { let x := [1]; let y := x; let z := x; }");
+        let exports = BTreeMap::from([("main".to_owned(), FunctionId(0))]);
+        for malformed in [false, true] {
+            if malformed {
+                program.functions[0].entry = BlockId(100);
+            }
+            let expected = validate_input(&program).unwrap_err();
+            assert_eq!(compile(&program, &exports).unwrap_err(), expected);
+            assert_eq!(
+                expected.iter().any(|d| d.code.to_string() == "BE001"),
+                !malformed
+            );
+        }
+    }
+
+    #[test]
     fn dense_dispatch_executes_all_arms_and_separates_cache_entries() {
         let program = lower(
             "type State [ Start, Waiting, Ready, Closed, Cancelled ]
