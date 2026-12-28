@@ -54,6 +54,9 @@ impl Plan {
         let mut owners = HashMap::new();
         for (module, source) in &current.modules {
             for item in &source.syntax.items {
+                if has_nonliteral_default(item) {
+                    return None;
+                }
                 owners
                     .entry(item.span)
                     .and_modify(|owner| *owner = None)
@@ -183,6 +186,29 @@ impl Plan {
         }
         Some((next, reused))
     }
+}
+
+// Name resolution sees preceding parameters, but the type checker evaluates
+// defaults at declaration scope. The resolver also copies omitted arguments
+// into callers after collecting references. The graph can therefore miss a
+// use introduced by a nonliteral default, even in another module.
+fn has_nonliteral_default(item: &Item) -> bool {
+    let ItemKind::Function { parameters, .. } = &item.kind else {
+        return false;
+    };
+    parameters
+        .iter()
+        .filter_map(|p| p.default.as_ref())
+        .any(|value| {
+            !matches!(
+                value.kind,
+                ExprKind::Number(_)
+                    | ExprKind::TypedNumber { .. }
+                    | ExprKind::Bool(_)
+                    | ExprKind::CharLiteral(_)
+                    | ExprKind::StringLiteral(_)
+            )
+        })
 }
 
 fn plain_name(name: &str) -> bool {

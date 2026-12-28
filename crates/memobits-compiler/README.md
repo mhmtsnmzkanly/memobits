@@ -130,7 +130,8 @@ The session tries four paths when the resolved revision changes.
 2. `reuse.declaration_edit` records a checked, in-place change to a
    private local computation's parameter or result types, or a private
    record's scalar field types. Names, access, spans and the resolved
-   symbol and reference tables must match. The checker follows references
+   symbol and reference tables must match. Loaded top-level functions with
+   nonliteral parameter defaults require broader checking. The checker follows references
    through function signatures to include inferred users. For example,
    changing `Row.n` also rechecks `read(make()).n` when the record type
    comes from a call. Isolated definitions can be lowered independently,

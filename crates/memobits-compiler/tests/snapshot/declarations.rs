@@ -95,6 +95,8 @@ fn referenced_signatures_and_projections_recheck_users_and_retain_callers() {
     for source in [
         "fn changed()->i32 { 42 } fn user()->i32 { changed() as i32 }
          fn main()->i32 { user() }",
+        "fn changed(x:i32)->i32 { x as i32 } fn user()->i32 { changed(42) }
+         fn main()->i32 { user() }",
         "type Row { n:i32 } fn read(r:Row)->i32 { r.n as i32 }
          fn user()->i32 { read(Row { n:42 }) } fn main()->i32 { user() }",
         "type Row { n:i32 } fn make()->Row { { n:42 } }
@@ -103,11 +105,33 @@ fn referenced_signatures_and_projections_recheck_users_and_retain_callers() {
            fn user()->i32 { ("x".byte_at(changed() as u32) ?? 0) as i32 }
            fn main()->i32 { user() }"#,
     ] {
-        let edited = source.replacen("i32", "u32", 1);
+        // Change both signedness and physical width at stable source offsets.
+        for ty in ["u32", "i64"] {
+            let edited = source.replacen("i32", ty, 1);
+            let stats = compare(&[(source, true), (&edited, true), (source, true)]);
+            for (reuse, count) in &stats[1..] {
+                assert!(reuse.declaration_edit, "{edited}: {reuse:?}");
+                assert_eq!(reuse.checked_bodies, count - 2, "{edited}");
+            }
+        }
+    }
+}
+
+#[test]
+fn aliases_and_reordered_fields_require_regular_declaration_checks() {
+    let alias = "type Row { n:i32 } type Stored = Row;
+        fn read(x:Stored)->i32 { x.n as i32 }
+        fn main()->i32 { read(Row { n:42 }) }";
+    let reordered = "type Row { x:i32, y:i32 }
+        fn read(r:Row)->i32 { r.x - r.y }
+        fn main()->i32 { read(Row { x:44, y:2 }) }";
+    for (source, edited) in [
+        (alias, alias.replacen("i32", "u32", 1)),
+        (reordered, reordered.replace("x:i32, y:i32", "y:i32, x:i32")),
+    ] {
         let stats = compare(&[(source, true), (&edited, true), (source, true)]);
-        for (reuse, count) in &stats[1..] {
-            assert!(reuse.declaration_edit, "{source}: {reuse:?}");
-            assert_eq!(reuse.checked_bodies, count - 2, "{source}");
+        for (reuse, _) in &stats[1..] {
+            assert!(!reuse.declaration_edit, "{source}: {reuse:?}");
         }
     }
 }
@@ -131,6 +155,7 @@ fn changed_signatures_and_fields_cannot_hide_source_errors() {
         "type Row { n:i32 } extend { fn read(borrow self)->i32 { self.n } }
          fn main()->i32 { 42 }",
         "type Row { n:i32 = -1 } fn main()->i32 { 42 }",
+        "fn changed()->i32 { 42 } type Row { n:i32 = changed() } fn main()->i32 { 42 }",
     ] {
         let edited = source.replacen("i32", "u32", 1);
         let stats = compare(&[(source, true), (&edited, false), (source, true)]);
@@ -190,4 +215,29 @@ fn cast_and_tuple_dependencies_preserve_resolution_diagnostics_and_loading() {
             source.find("value() as").unwrap()
         ]
     );
+}
+
+#[test]
+fn earlier_parameter_cannot_hide_a_global_dependency_in_a_default() {
+    // Parameter defaults are type-checked before function parameters enter
+    // the checker scope. The resolver has already seen the first parameter.
+    let source = "fn changed()->i32 { 42 }
+        fn take(changed:i32, x:i32 = changed())->i32 { x }
+        fn main()->i32 { 42 }";
+    let edited = source.replacen("i32", "u32", 1);
+    let stats = compare(&[(source, true), (&edited, false), (source, true)]);
+    assert!(!stats[2].0.declaration_edit);
+}
+
+#[test]
+fn literal_defaults_allow_unrelated_signature_reuse() {
+    let source = "fn changed()->i32 { 42 }
+        fn take(changed:i32, x:i32 = 42)->i32 { x }
+        fn main()->i32 { take(3) }";
+    let edited = source.replacen("i32", "u32", 1);
+    let stats = compare(&[(source, true), (&edited, true), (source, true)]);
+    for (reuse, count) in &stats[1..] {
+        assert!(reuse.declaration_edit);
+        assert_eq!(reuse.checked_bodies, count - 1);
+    }
 }

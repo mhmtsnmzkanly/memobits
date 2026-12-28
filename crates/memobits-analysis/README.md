@@ -59,7 +59,11 @@ references through ordinary functions until the exposed signature contains
 only scalar types. It rechecks the affected declarations, including uses in
 untaken branches, and requires matching ordered IR tables outside the
 edited slots. An unsupported user such as a type alias, generic declaration
-or receiver method requests ordinary checking. A declaration without users
+or receiver method requests ordinary checking. A nonliteral parameter
+default in a loaded top-level function also disables this path. A default
+can be copied to call sites after the resolver records references, and
+the type checker evaluates it outside the parameter scope.
+A declaration without users
 can be lowered in isolation. A direct whole-record identity function also
 retains its typed body if the result never flows to another declaration.
 The verifier still considers the changed type definition when deciding
