@@ -6,6 +6,8 @@ mod abi_bridge;
 mod discover;
 mod embed;
 pub use embed::expand as expand_resources;
+mod export_cache;
+pub use export_cache::ExportCache;
 mod graph;
 mod hosts;
 pub use hosts::Permissions;

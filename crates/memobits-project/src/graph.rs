@@ -3,6 +3,7 @@ use crate::abi_bridge::{
     append_record_source, package_abi_contains_list, package_abi_type_name,
 };
 use crate::discover::{load_source_project, Module, Project};
+use crate::export_cache::{ExportCache, ExportLoad, Visibility};
 use crate::manifest::{invalid, io, DependencyKind, Error};
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
@@ -154,7 +155,7 @@ impl PackageGraph {
         root: Project,
         source_overrides: BTreeMap<PathBuf, String>,
     ) -> Result<Self, Error> {
-        Self::load_internal(root, source_overrides, BTreeMap::new(), true)
+        Self::load_internal(root, source_overrides, BTreeMap::new(), true, None)
     }
 
     /// Load source overrides and prebuilt artifacts for isolated
@@ -164,7 +165,13 @@ impl PackageGraph {
         source_overrides: BTreeMap<PathBuf, String>,
         external_source_artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
     ) -> Result<Self, Error> {
-        Self::load_internal(root, source_overrides, external_source_artifacts, true)
+        Self::load_internal(
+            root,
+            source_overrides,
+            external_source_artifacts,
+            true,
+            None,
+        )
     }
 
     /// Inspect the declared source graph before external packages are built.
@@ -178,7 +185,28 @@ impl PackageGraph {
         root: Project,
         overrides: BTreeMap<PathBuf, String>,
     ) -> Result<Self, Error> {
-        Self::load_internal(root, overrides, BTreeMap::new(), false)
+        Self::load_internal(root, overrides, BTreeMap::new(), false, None)
+    }
+
+    /// As in `declared_with_overrides`, read the current text for every selected
+    /// module. Reuse visibility only for identical contents. Replace the cache
+    /// on success so unselected modules expire and failed loads cannot publish
+    /// a partial generation.
+    pub fn declared_cached(
+        root: Project,
+        overrides: BTreeMap<PathBuf, String>,
+        cache: &mut ExportCache,
+    ) -> Result<Self, Error> {
+        let mut next = ExportCache::default();
+        let graph = Self::load_internal(
+            root,
+            overrides,
+            BTreeMap::new(),
+            false,
+            Some(ExportLoad::new(cache, &mut next)),
+        )?;
+        *cache = next;
+        Ok(graph)
     }
 
     fn load_internal(
@@ -186,6 +214,7 @@ impl PackageGraph {
         source_overrides: BTreeMap<PathBuf, String>,
         external_source_artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
         require_external_source_artifacts: bool,
+        export_cache: Option<ExportLoad<'_>>,
     ) -> Result<Self, Error> {
         let root = Arc::new(root);
         let mut loader = GraphLoader {
@@ -196,6 +225,7 @@ impl PackageGraph {
             source_placement: BTreeMap::new(),
             source_overrides,
             export_visibility: BTreeMap::new(),
+            export_cache,
             external_source_artifacts,
             require_external_source_artifacts,
         };
@@ -682,21 +712,22 @@ pub(crate) fn qualify_package_path(
         .unwrap_or(base)
 }
 
-struct GraphLoader {
+struct GraphLoader<'a> {
     active: Vec<(PathBuf, String)>,
     loaded: BTreeMap<PathBuf, Arc<PackageNode>>,
     identities: BTreeMap<PackageIdentity, PathBuf>,
     source_placement: BTreeMap<PathBuf, (bool, bool)>,
     selections: BTreeMap<PackageIdentity, std::collections::BTreeSet<String>>,
     source_overrides: BTreeMap<PathBuf, String>,
-    // Module paths are canonical. Keep only declaration visibility and only
-    // for this load, whose source overlays never change.
-    export_visibility: BTreeMap<PathBuf, BTreeMap<String, bool>>,
+    // Canonical paths identify modules only during this load. Any reuse
+    // across loads must check the current text, including editor overrides.
+    export_visibility: BTreeMap<PathBuf, Arc<Visibility>>,
+    export_cache: Option<ExportLoad<'a>>,
     external_source_artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
     require_external_source_artifacts: bool,
 }
 
-impl GraphLoader {
+impl GraphLoader<'_> {
     fn load_source(
         &mut self,
         project: Arc<Project>,
@@ -1053,7 +1084,11 @@ impl GraphLoader {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let text = self.source_overrides.get(&module.path);
-                entry.insert(export_visibility(module, text.map(String::as_str))?)
+                entry.insert(export_visibility(
+                    module,
+                    text.map(String::as_str),
+                    self.export_cache.as_mut(),
+                )?)
             }
         };
         match declarations.get(name) {
@@ -1072,8 +1107,8 @@ thread_local! {
 fn export_visibility(
     module: &Module,
     overlay: Option<&str>,
-) -> Result<BTreeMap<String, bool>, String> {
-    use memobits_syntax::ItemKind;
+    cache: Option<&mut ExportLoad<'_>>,
+) -> Result<Arc<Visibility>, String> {
     let disk;
     let text = if let Some(text) = overlay {
         text
@@ -1082,6 +1117,14 @@ fn export_visibility(
             .map_err(|error| format!("{}: {error}", module.path.display()))?;
         &disk
     };
+    match cache {
+        Some(cache) => cache.lookup(text, || parse_visibility(module, text)),
+        None => parse_visibility(module, text).map(Arc::new),
+    }
+}
+
+fn parse_visibility(module: &Module, text: &str) -> Result<Visibility, String> {
+    use memobits_syntax::ItemKind;
     #[cfg(test)]
     EXPORT_PARSES.set(EXPORT_PARSES.get() + 1);
     let parsed = memobits_syntax::parse(memobits_diagnostics::SourceId(0), text);

@@ -53,13 +53,20 @@ source package nodes, and rejects source cycles, duplicate package identities,
 conflicting alias selections, missing exports, and exports that are not public
 top-level functions, types or source interfaces.
 
-Each graph load validates selected targets in sorted order. It parses a
-selected source module on first use and shares its declaration visibility
-index across exports and aliases. The index retains the first matching
-declaration. It expires at the end of graph loading, so a later load sees
-disk edits and fresh editor overrides. Resolution performs its own parsing
-and semantic checks. The [graph tests](src/tests.rs) count validation
-parses and check error order.
+Each graph load validates selected targets in sorted order. It reads the
+module's current disk or editor text on first use, then shares the first
+matching declaration's visibility across exports and aliases. Ordinary
+loads parse once per selected module and drop the index. With
+`PackageGraph::declared_cached`, a caller-owned [ExportCache](src/export_cache.rs)
+can reuse the visibility index by SHA-256 of the entire source text.
+Every load still checks manifest selections and reports errors in order.
+A successful load replaces the previous generation. Whole modules that
+exceed the remaining 2 MiB snapshot budget are checked and omitted from
+the next generation. A failed load leaves the previous generation intact.
+Persisted indexes require a trusted writer, a matching compiler identity
+and an enclosing checksum. Resolution, resource expansion and semantic
+checks remain separate. The [graph tests](src/tests.rs) count validation
+parses and check error order, edits and overlay removal.
 
 `PackageGraph::compilation` produces an
 alias-qualified source module view, selected export mapping, package identities,

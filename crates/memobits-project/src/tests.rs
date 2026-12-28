@@ -418,9 +418,7 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
     assert!(mismatch.to_string().contains("select different exports"));
 }
 
-#[test]
-fn source_export_validation_parses_each_selected_module_once_per_graph() {
-    let temp = TempDir::new();
+fn source_export_fixture(temp: &TempDir) -> (Project, PathBuf, &'static str) {
     let dependency = temp.project(
         "dep",
         "dep",
@@ -441,7 +439,13 @@ fn source_export_validation_parses_each_selected_module_once_per_graph() {
          [dependencies.second]\ntype='source'\npath='../dep'\n\
          import=['self::api::Policy','api::nested::write','api::Value','api::read']\n",
     );
-    let root = Project::load(&root, None).unwrap();
+    (Project::load(&root, None).unwrap(), path, text)
+}
+
+#[test]
+fn source_export_validation_parses_each_selected_module_once_per_graph() {
+    let temp = TempDir::new();
+    let (root, path, text) = source_export_fixture(&temp);
     graph::EXPORT_PARSES.set(0);
     PackageGraph::load(root.clone()).unwrap();
     assert_eq!(graph::EXPORT_PARSES.take(), 2);
@@ -455,6 +459,92 @@ fn source_export_validation_parses_each_selected_module_once_per_graph() {
         error.to_string(),
         "dependency 'first' cannot import export 'api::read': declaration is private"
     );
+}
+
+#[test]
+fn source_export_cache_reuses_only_current_modules_and_rereads_overrides() {
+    let temp = TempDir::new();
+    let (root, path, text) = source_export_fixture(&temp);
+    let mut cache = ExportCache::default();
+    graph::EXPORT_PARSES.set(0);
+    PackageGraph::declared_cached(root.clone(), Default::default(), &mut cache).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 2);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.hits(), 0);
+
+    let original = cache.trusted_snapshot();
+    let mut cache = ExportCache::from_trusted_snapshot(&original).unwrap();
+    PackageGraph::declared_cached(root.clone(), Default::default(), &mut cache).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 0);
+    assert_eq!(cache.hits(), 2);
+    assert_eq!(cache.trusted_snapshot(), original);
+
+    let overlays = [(path.clone(), text.replace("i32", "u32"))].into();
+    PackageGraph::declared_cached(root.clone(), overlays, &mut cache).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 1);
+    assert_eq!(cache.hits(), 1);
+    assert_eq!(cache.len(), 2);
+    assert_ne!(cache.trusted_snapshot(), original);
+
+    // Closing the buffer must discard its text. The original entry expired.
+    PackageGraph::declared_cached(root.clone(), Default::default(), &mut cache).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 1);
+    assert_eq!(cache.hits(), 1);
+    assert_eq!(cache.trusted_snapshot(), original);
+
+    // A same-length private declaration, invalid syntax and a disk decoding
+    // error must still fail in exactly the same way as a fresh graph.
+    for changed in [
+        text.replacen("pub", "   ", 1).into_bytes(),
+        text.trim_end_matches(['\n', '}']).as_bytes().to_vec(),
+        vec![0xff],
+    ] {
+        fs::write(&path, changed).unwrap();
+        let cold = PackageGraph::declared(root.clone()).unwrap_err();
+        let warm = PackageGraph::declared_cached(root.clone(), Default::default(), &mut cache)
+            .unwrap_err();
+        assert_eq!(warm.to_string(), cold.to_string());
+        assert_eq!(cache.trusted_snapshot(), original);
+    }
+    graph::EXPORT_PARSES.set(0);
+    let overlays = [(path.clone(), text.to_owned())].into();
+    PackageGraph::declared_cached(root.clone(), overlays, &mut cache).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 0);
+    assert_eq!(cache.hits(), 2);
+
+    let mut root = root;
+    root.manifest.dependencies.clear();
+    PackageGraph::declared_cached(root, Default::default(), &mut cache).unwrap();
+    assert!(cache.is_empty());
+    assert_eq!(cache.hits(), 0);
+}
+
+#[test]
+fn source_export_cache_shares_identical_text_but_rechecks_selected_names() {
+    let temp = TempDir::new();
+    let (root, path, text) = source_export_fixture(&temp);
+    let nested = path.with_extension("").join("nested.mb");
+    let combined = format!("{text}{}", fs::read_to_string(&nested).unwrap());
+    fs::write(&nested, &combined).unwrap();
+    fs::write(&path, combined).unwrap();
+    graph::EXPORT_PARSES.set(0);
+    let mut cache = ExportCache::default();
+    PackageGraph::declared_cached(root.clone(), Default::default(), &mut cache).unwrap();
+    assert_eq!(graph::EXPORT_PARSES.take(), 1);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.hits(), 0);
+    let mut root = root;
+    root.manifest.dependencies.remove("second");
+    let manifest = temp.0.join("dep/project.toml");
+    let changed = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("api::read", "api::missing");
+    fs::write(manifest, changed).unwrap();
+    let error = PackageGraph::declared_cached(root, Default::default(), &mut cache).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("cannot import export 'api::missing'"));
+    assert_eq!(graph::EXPORT_PARSES.take(), 0);
 }
 
 #[test]
