@@ -1,0 +1,6 @@
+fn main() -> u32 {
+    var values: List<u8> = [1];
+    let view := values.borrow();
+    values.push(2);
+    view.len()
+}

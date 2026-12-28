@@ -1,0 +1,9 @@
+use host::cli::io;
+
+use host::cli::io::write_i32;
+
+fn main() -> i32 {
+    write_i32(42);
+    io::flush(1);
+    7
+}

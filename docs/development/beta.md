@@ -21,9 +21,13 @@ List and a fixed array. Exporting the record still requires a supported ABI.
 | Preview | Web project discovery, editor integration (TOOL-03), browser and native events (HOST-12, HOST-13), [cooperative tasks](tasks.md) and binary interfaces (ABI-01 through ABI-05) | [Host matrix](hosts.md), lifecycle tests, exact format versions and explicit rebuild instructions |
 | Internal | Cache records, optimization decisions and memory layouts behind ENG-06 and ENG-07 | Compare cold and warm behavior, rebuild caches and regenerate profiles |
 
-Before accepting a stable item, freeze a working example, relevant failure
-cases and expected behavior independently of the current compiler. For
-each later change, compare with that baseline. Document any necessary
+The [standalone behavior suite](../../benchmarks/development/contracts/README.md)
+freezes representative working and failing examples for the proposed stable
+rows. Each extracted ZIP runs the same fixtures against checked-in expectations.
+For upgrades, keep a copy with the previous tool pair and run that copy on
+both versions. This samples the listed operations without freezing their
+entire surface. Before accepting a stable item, review coverage for that
+specific operation and target. Document any necessary
 correctness or safety correction and its migration path.
 
 ## Upgrade ledger

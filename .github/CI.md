@@ -22,8 +22,11 @@ corruption. This workflow does not sign binaries or publish a GitHub release.
 
 The [package check](scripts/package-tools.py) unpacks each ZIP in a fresh
 temporary directory, checks the tool pair's JSON version reports against the
-expected target, revision and profile, checks the SDK and library starter,
-then runs a CLI starter test and its Core artifact. The extracted pair
+expected target, revision and profile, and runs the [frozen source and CLI
+checks](../benchmarks/development/contracts/README.md) against the extracted
+executables. These cover both success and failure, including ownership,
+manual permission grants and refusal of unsupported engines. It also checks
+the SDK, library starter, CLI starter test and its Core artifact. The extracted pair
 checks a local lock before an edit, after the edit and after restoring the
 source. It attributes the starter profile to its entry function. The ZIP
 includes the task group and all three session modules. The Web notebook checks

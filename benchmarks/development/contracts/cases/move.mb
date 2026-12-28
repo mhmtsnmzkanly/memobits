@@ -1,0 +1,5 @@
+fn main() -> u32 {
+    let values: List<u8> = [1];
+    let moved := values;
+    values.len()
+}

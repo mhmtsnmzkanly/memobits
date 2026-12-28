@@ -1,0 +1,64 @@
+fn main() -> i32 ! Error {
+    let text := "aé".concat("😀");
+    let moved := text;
+    let scalar := try moved.scalar_at(3) else { return Err(Error { code: 1 }); };
+    if scalar != 128_512 { return Err(Error { code: 2 }); }
+    Ok(6 * moved.len() as i32)
+}
+
+test fn utf8_offsets() {
+    let text := "aé😀";
+    assert(text.len() == 7);
+    assert((text.scalar_at(1) ?? 0) == 233);
+    assert(text.scalar_at(2).is_none());
+    assert((text.scalar_at(3) ?? 0) == 128_512);
+    assert(text.scalar_at(7).is_none());
+}
+
+test fn checked_addition() {
+    let byte: u8 = 200;
+    assert((byte.checked_add(55) ?? 0) == 255);
+    assert(byte.checked_add(56).is_none());
+}
+
+test fn try_reserve_failure_preserves_contents_and_capacity() {
+    var numbers: List<u32> = List::with_capacity(100);
+    numbers.push(42);
+    let previous_capacity := numbers.capacity();
+    let succeeded := numbers.try_reserve(200_000);
+    assert(!succeeded);
+    assert(numbers.len() == 1);
+    assert(numbers.capacity() == previous_capacity);
+    assert(numbers[0] == 42);
+}
+
+// Keep each successful allocation live until the innermost call returns.
+fn under_pressure(size: u32, rows: share List<List<u8>>, item: List<u8>) -> List<u8>? {
+    if size == 0 { return rows.try_push(item); }
+    var block: List<u8> = [];
+    block.try_reserve(size);
+    let capacity := block.capacity();
+    let result := under_pressure(size / 2, rows.share(), item);
+    assert(block.capacity() == capacity);
+    result
+}
+
+test fn recover_owner() {
+    var rows: List<List<u8>> = [];
+    rows.reserve(8);
+    let capacity := rows.capacity();
+    loop _ in 0..capacity { rows.push([17]); }
+    let rejected := under_pressure(32768, rows.share(), [42]);
+    assert(rejected.is_some());
+    assert(rows.len() == capacity);
+    assert(rows.capacity() == capacity);
+    assert(rows[0][0] == 17);
+    let retry := match rejected {
+        Some(value) => value,
+        None => [],
+    };
+    assert(retry.len() == 1);
+    assert(retry[0] == 42);
+    assert(rows.try_push(retry).is_none());
+    assert(rows[capacity][0] == 42);
+}

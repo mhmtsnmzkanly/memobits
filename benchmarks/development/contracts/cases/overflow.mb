@@ -1,0 +1,5 @@
+fn increment(x: i32) -> i32 {
+    x + 1
+}
+
+fn main() -> i32 { increment(2_147_483_647) }

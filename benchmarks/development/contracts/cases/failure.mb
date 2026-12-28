@@ -1,0 +1,5 @@
+fn main() -> i32 { 0 }
+
+test fn deliberate_failure() {
+    assert(1 == 2);
+}

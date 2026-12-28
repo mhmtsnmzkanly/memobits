@@ -11,7 +11,8 @@ import sys
 import tempfile
 import zipfile
 
-WEB = Path(__file__).resolve().parents[2] / "crates/memobits-runner/web"
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / "crates/memobits-runner/web"
 SDK = Path("share/memobits/web")
 TOOLS = ("mb", "mb-runtime")
 SESSIONS = ("task-group.mjs", "list-session.mjs", "worker-session.mjs", "state-worker.mjs")
@@ -84,6 +85,13 @@ def verify(path, work, args):
         require(build["revision"] == args.revision, f"wrong revision: {build}")
     require(re.fullmatch(r"[a-zA-Z0-9_.-]+", build["target"]), "invalid target triple")
 
+    # Test the extracted executables against expectations independent of
+    # the generated starters and the current compiler's output.
+    subprocess.run(
+        [sys.executable, "-B", ROOT / "benchmarks/development/contracts/run.py",
+         "--bin", install, "--mode", args.profile],
+        cwd=work, check=True, timeout=300,
+    )
     require("key files present" in run(mb, work, "doctor"), "SDK discovery failed")
     for name in SESSIONS:
         require((install / SDK / name).read_bytes() == (WEB / name).read_bytes(),

@@ -1,0 +1,6 @@
+[package]
+name = "host-capability"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]

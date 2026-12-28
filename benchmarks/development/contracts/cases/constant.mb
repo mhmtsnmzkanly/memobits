@@ -1,0 +1,2 @@
+const BAD: u8 = 255u8 + 1;
+fn main() -> u8 { BAD }
