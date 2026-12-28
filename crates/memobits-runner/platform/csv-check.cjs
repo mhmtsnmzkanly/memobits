@@ -5,11 +5,11 @@ const moduleBytes = fs.readFileSync(process.argv[2]);
 const guest = new WebAssembly.Module(moduleBytes);
 const packed = WebAssembly.Module.imports(guest).some(i => i.name === "wire_word");
 
-function replay(chunks, expected, startId = 4) {
+function replay(chunks, expected, startId = 4, status = 0, mode = 1) {
     let id = startId, data, last, command, finished;
     let lengths = 0, reads = 0;
     const wire = {
-        wire_kind: () => 2, wire_id: () => id, wire_status: () => 0,
+        wire_mode: () => mode, wire_kind: () => 2, wire_id: () => id, wire_status: () => status,
         wire_x: () => Number(last),
         wire_len() { lengths++; return data.length; },
         wire_byte(i) {
@@ -41,7 +41,10 @@ function replay(chunks, expected, startId = 4) {
         if (last || result < 0) {
             assert.equal(result, expected);
             assert.deepEqual(command, [122, 1, 0, 0, 0, 0, 0, 0]);
-            assert.equal(lengths, index + 1);
+            if (status || !mode) {
+                assert.equal(lengths, 0);
+                assert.equal(reads, 0);
+            } else assert.equal(lengths, index + 1);
             if (expected >= 0) {
                 assert.equal(reads, chunks.reduce((sum, b) =>
                     sum + Math.ceil(b.length / (packed ? 3 : 1)), 0));
@@ -55,6 +58,9 @@ function replay(chunks, expected, startId = 4) {
     assert.fail("missing final turn");
 }
 
+// A failed pull, dispatch denial or text body must close without reading bytes.
+for (const status of [1, 2, 3, 4]) replay([Buffer.from("1,2\n")], -1, 4, status);
+replay([Buffer.from("1,2\n")], -1, 4, 0, 0);
 for (const [text, result] of [
     ["", 0], ["1,2\n", 1], ["10,2\n3,444\n", 2], ["1,2\n3,", -3],
     ["1,2\n,3\n", -2], ["1,2\r\n", -2], ["1,\0\n", -2], ["1,é\n", -2],

@@ -1,3 +1,4 @@
+use system;
 use wire;
 use ui;
 use graphics;
@@ -159,4 +160,74 @@ pub fn webgl(id: i32, parent: i32, width: i32, height: i32) -> GlCanvas {
 pub extend GlCanvas {
     pub fn draw(borrow self) { graphics::draw_mesh(self.id); }
     pub fn release(self) { graphics::close_webgl(self.id); }
+}
+
+// Correlation tokens are local values. Only the broker authorizes commands.
+pub type Timer { id: i32 }
+pub type ResponseStream { id: i32 }
+pub type Chunk { pub result: Reply, pub size: i32, pub eof: bool }
+pub type Reply = enum [Ready, Rejected, Denied, Invalid, Failed, Limited, Missing, WouldBlock, WrongFormat, Unrelated, Unsupported];
+
+pub fn timer(id: i32) -> Timer { Timer { id: id } }
+pub fn response_stream(id: i32) -> ResponseStream { ResponseStream { id: id } }
+
+fn classify(expected: i32, kind: i32, format: Format) -> Reply {
+    if wire::id() != expected { return Unrelated; }
+    let event := wire::kind();
+    let rejected := event == 3;
+    if !rejected && event != kind { return Unsupported; }
+    let status := wire::status();
+    if status == 1 { return Denied; }
+    if status == 2 { return Invalid; }
+    if status == 4 { return Limited; }
+    if rejected { return Rejected; }
+    if status != 0 { return Failed; }
+    if wire::is_binary() != (format == Format::Binary) { return WrongFormat; }
+    Ready
+}
+
+pub extend Request {
+    pub fn completion(borrow self, format: Format) -> Reply {
+        classify(self.id, 2, format)
+    }
+    pub fn stored(borrow self, format: Format) -> Reply {
+        if wire::id() == self.id && wire::kind() == 2 && wire::status() == 5 {
+            return Reply::Missing;
+        }
+        self.completion(format)
+    }
+    pub fn socket_read(borrow self, format: Format) -> Reply {
+        if wire::id() == self.id && wire::kind() == 2 && wire::status() == 5 {
+            return Reply::WouldBlock;
+        }
+        self.completion(format)
+    }
+    pub fn save_bytes(borrow self, key: Key) -> bool {
+        if !wire::is_binary() { return false; }
+        services::put_event_bytes(self.id, key.id);
+        true
+    }
+    pub fn chunk(borrow self) -> Chunk {
+        let result := self.completion(Format::Binary);
+        if result != Reply::Ready { return Chunk { result: result, size: 0, eof: false }; }
+        if wire::x() != 0 && wire::x() != 1 { return Chunk { result: Reply::Invalid, size: 0, eof: false }; }
+        Chunk { result: Reply::Ready, size: wire::len(), eof: wire::x() == 1 }
+    }
+}
+
+pub extend Timer {
+    pub fn once(borrow self, ms: i32) { system::timer(self.id, ms, 0); }
+    pub fn tick(borrow self) -> Reply { classify(self.id, 50, Format::Text) }
+    pub fn cancel(self) { system::cancel(self.id); }
+}
+
+pub extend ResponseStream {
+    pub fn open(borrow self, endpoint: Endpoint, timeout_ms: i32) {
+        services::stream_open(self.id, endpoint.id, timeout_ms);
+    }
+    pub fn opened(borrow self) -> Reply { classify(self.id, 2, Format::Text) }
+    pub fn pull(borrow self, request: Request, count: i32) {
+        services::stream_pull(request.id, self.id, count);
+    }
+    pub fn close(self) { services::stream_close(self.id); }
 }
