@@ -47,7 +47,11 @@ a code can have several causes.
 
 - A type can pass analysis but still fail with LE900 if the backend cannot
   represent or forward its heap owners. These include `string`, `List` and
-  `Box`. See the [owned heap implementation](../compiler/architecture.md#owner-cleanup).
+  `Box`. For example, a record with both `array<u32, 2>` and `List<u32>`
+  fields is rejected. Keep the array and list in separate locals. A record
+  with a pair of owned strings in a tuple can also require a borrowed or
+  shared parameter instead of by-value transfer. The [editor](lsp.md)
+  and `mb check` report these cases with a source location. See the [owned heap implementation](../compiler/architecture.md#owner-cleanup).
 - External package and Component interfaces are bounded, versioned contracts,
   not unrestricted export of every internal type. See [package dependencies](package-dependencies.md)
   and the [Component contract](component-model-contract.md) for admitted

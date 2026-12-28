@@ -1361,6 +1361,35 @@ fn cli_and_editor_agree_on_valid_syntax_type_and_ownership_revisions() {
 }
 
 #[test]
+fn cli_and_editor_agree_on_core_record_layout_and_call_boundaries() {
+    let mixed = r#"type Queues { head: array<u32, 2>, data: List<u32> }
+fn main() -> i32 {
+    var q := Queues { head: [0; 2], data: [] };
+    q.data.push(42);
+    q.data[q.head[0]] as i32
+}"#;
+    check_clients(mixed, &["LE900"]);
+    check_clients(
+        &mixed
+            .replace("array<u32, 2>", "u32")
+            .replace("[0; 2]", "0")
+            .replace("q.head[0]", "q.head"),
+        &[],
+    );
+    check_clients(
+        r#"type Record { pair: (string, string), count: u32 }
+fn consume(record: Record) {}
+fn main() {
+    let left := "a".concat("");
+    let right := "b".concat("");
+    let pair := (left, right);
+    consume(Record { pair: pair, count: 0 });
+}"#,
+        &["LE900"],
+    );
+}
+
+#[test]
 fn editor_replays_ownership_and_lookup_regressions_with_the_cli() {
     check_clients(
         r#"fn read(items: borrow List<string?>) -> u32? { let x := items[0]?; Some(x.len()) }

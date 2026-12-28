@@ -46,13 +46,12 @@ impl Revision {
             .map_err(Vec::as_slice)
     }
     pub fn editor_diagnostics(&self) -> Vec<Diagnostic> {
-        match &self.checked {
-            Ok(_) => Vec::new(),
-            Err(errors) => self
-                .editor_errors
-                .get_or_init(|| super::editor_errors(&self.project, &self.resolution, errors))
-                .clone(),
-        }
+        self.editor_errors
+            .get_or_init(|| match &self.checked {
+                Ok(revision) => memobits_wasm::revision_layout_diagnostics(revision),
+                Err(errors) => super::editor_errors(&self.project, &self.resolution, errors),
+            })
+            .clone()
     }
 }
 

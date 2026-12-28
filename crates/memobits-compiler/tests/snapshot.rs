@@ -108,6 +108,60 @@ fn in_memory_revisions_keep_editor_diagnostics_and_emit_only_valid_programs() {
 }
 
 #[test]
+fn editor_layout_diagnostics_follow_the_revision_without_emitting() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    let mixed = "type Bucket { items: List<u32>, tag: array<u32, 2> }\n\
+                 fn main() -> i32 { let b := Bucket { items: [], tag: [0; 2] }; b.items.len() as i32 }";
+    let callback = "fn inc(n: i32) -> i32 { n + 1 }\n\
+                    fn main() -> i32 { let r := { op: inc, base: 41 }; r.op(r.base) }";
+    for (source, invalid) in [
+        (mixed.to_owned(), true),
+        (format!("// shifted 🌙\r\n{mixed}"), true),
+        (callback.to_owned(), false),
+        (mixed.to_owned(), true),
+    ] {
+        sources.insert(path.clone(), source.clone());
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let program = cold.program.as_ref().unwrap();
+        let errors = cold.editor_diagnostics();
+        for _ in 0..2 {
+            assert_eq!(session.check(request()).editor_diagnostics(), errors);
+        }
+        assert!(session.reuse.semantic);
+        assert!(!session.reuse.artifact);
+        let main = program
+            .functions
+            .iter()
+            .position(|f| f.path.name == "main")
+            .unwrap();
+        let output = Output::Application(FunctionId(main as u32));
+        let encoded = emit(program, output, &Default::default(), false);
+        if invalid {
+            assert_eq!(encoded.unwrap_err(), errors);
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].code.to_string(), "LE900");
+            let span = errors[0].span.unwrap();
+            assert_eq!(span.source, cold.resolution.modules["main"].id);
+            assert!(source[span.start..span.end].contains("Bucket"));
+            assert!(errors[0].message.contains("items"));
+        } else {
+            assert!(errors.is_empty(), "{errors:?}");
+            encoded.unwrap();
+        }
+    }
+}
+
+#[test]
 fn trap_and_operand_spans_follow_the_exact_utf8_revision() {
     let project = project();
     let path = project.modules[0].path.clone();

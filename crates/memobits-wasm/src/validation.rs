@@ -1,6 +1,57 @@
 //! Pre-encoding validation of IR programs for the Wasm backend.
 use super::*;
 
+// The wrapper of an owned function type is lent and forwarded like any
+// function value, so it is exempt from the heap record restrictions.
+fn function_wrapper(types: &[TypeDef], id: &memobits_ir::TypeId) -> bool {
+    types.get(id.0 as usize).is_some_and(|definition| {
+        definition.path.module.as_slice() == ["\0tuple"] && definition.path.name.starts_with("fn(")
+    })
+}
+
+fn heap_record(types: &[TypeDef], structs: &[StructLayout], ty: &Type) -> bool {
+    matches!(ty, Type::Struct(id) if structs[id.0 as usize].has_string_fields() && !function_wrapper(types, id))
+}
+
+fn heap_record_ref(types: &[TypeDef], structs: &[StructLayout], ty: &Type) -> bool {
+    matches!(ty, Type::Reference { inner, .. } if heap_record(types, structs, inner))
+}
+
+/// Erasure never changes the outer record or reference of a signature slot.
+/// Its nominal layout is already erased on both the editor and emission paths.
+pub(super) fn record_signature_error(
+    types: &[TypeDef],
+    structs: &[StructLayout],
+    function: &Function,
+) -> Option<Diagnostic> {
+    let unsupported = |ty: &Type, owned: bool| {
+        (owned
+            && heap_record(types, structs, ty)
+            && !memobits_ir::is_string_owner_transport(types, ty))
+            || heap_record_ref(types, structs, ty)
+    };
+    let span = if let Some(index) = function
+        .signature
+        .parameters
+        .iter()
+        .position(|p| unsupported(&p.ty, p.access == memobits_ir::Access::Owned))
+    {
+        function
+            .parameter_locals
+            .get(index)
+            .and_then(|local| function.locals.get(local.0 as usize))
+            .map_or(function.span, |local| local.span)
+    } else if unsupported(&function.signature.result, true) {
+        function.span
+    } else {
+        return None;
+    };
+    Some(diagnostic(
+        "this heap-owning struct shape can cross internal calls only as borrow or share parameters",
+        Some(span),
+    ))
+}
+
 pub(super) fn validate_string_struct_borrows(
     program: &Program,
     function: &Function,
@@ -10,35 +61,12 @@ pub(super) fn validate_string_struct_borrows(
 ) {
     use memobits_ir::Access;
 
-    // The wrapper of an owned function type (a callable word and a box) is
-    // lent and forwarded like any function value, so it is not restricted
-    // like a String-owning struct.
-    let is_function_wrapper = |id: &memobits_ir::TypeId| {
-        program.types.get(id.0 as usize).is_some_and(|definition| {
-            definition.path.module.as_slice() == ["\0tuple"]
-                && definition.path.name.starts_with("fn(")
-        })
-    };
-    let is_string_struct = |ty: &Type| matches!(ty, Type::Struct(id) if structs[id.0 as usize].has_string_fields() && !is_function_wrapper(id));
-    // One shared predicate (memobits-ir) for String-owning aggregates admitted
-    // for by-value transport: String-owning tuples and flat nominal structs.
+    let is_function_wrapper = |id: &memobits_ir::TypeId| function_wrapper(&program.types, id);
     let is_string_owner = |ty: &Type| memobits_ir::is_string_owner_transport(&program.types, ty);
-    let is_string_struct_ref =
-        |ty: &Type| matches!(ty, Type::Reference { inner, .. } if is_string_struct(inner));
+    let is_string_struct_ref = |ty: &Type| heap_record_ref(&program.types, structs, ty);
 
-    if function.signature.parameters.iter().any(|p| {
-        (is_string_struct(&p.ty)
-            && !matches!(p.access, Access::Borrow | Access::Share)
-            && !is_string_owner(&p.ty))
-            || is_string_struct_ref(&p.ty)
-    }) || (is_string_struct(&function.signature.result)
-        && !is_string_owner(&function.signature.result))
-        || is_string_struct_ref(&function.signature.result)
-    {
-        errors.push(diagnostic(
-            "this heap-owning struct shape can cross internal calls only as borrow or share parameters",
-            Some(function.span),
-        ));
+    if let Some(error) = record_signature_error(&program.types, structs, function) {
+        errors.push(error);
     }
 
     // A read-only reference local that is only ever initialized from an element,

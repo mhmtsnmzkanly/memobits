@@ -68,12 +68,12 @@ pub fn check(project: &Project, resolution: &Resolution) -> Result<Program, Vec<
 
 impl Checked<'_> {
     /// Preserve the editor's type-only diagnostics on incomplete input.
-    /// Successful revisions already carried out type checking during lowering.
+    /// Only a successful revision can also check Core layouts and signatures.
     pub fn editor_diagnostics(&self) -> Vec<Diagnostic> {
-        let Err(errors) = &self.program else {
-            return Vec::new();
-        };
-        editor_errors(self.project, &self.resolution, errors)
+        match &self.program {
+            Ok(program) => memobits_wasm::core_layout_diagnostics(program),
+            Err(errors) => editor_errors(self.project, &self.resolution, errors),
+        }
     }
 }
 

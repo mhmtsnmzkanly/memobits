@@ -392,6 +392,39 @@ pub fn session_extents(program: &Program) -> Result<Vec<(u32, u32)>, String> {
         .collect())
 }
 
+fn core_layouts(types: &[TypeDef]) -> Result<Vec<StructLayout>, Vec<Diagnostic>> {
+    layout::located_layouts(types).map_err(|(message, span)| vec![diagnostic(message, Some(span))])
+}
+
+/// Check Core aggregate layouts and internal record signatures before emission.
+/// This does not check export adapters, frames or individual instructions.
+pub fn core_layout_diagnostics(program: &Program) -> Vec<Diagnostic> {
+    match program.validated() {
+        Ok(checked) => record_diagnostics(checked.program()),
+        Err(errors) => invalid_ir(program, errors),
+    }
+}
+
+/// The editor already holds an immutable, structurally checked revision.
+pub fn revision_layout_diagnostics(
+    revision: &memobits_ownership::CheckedRevision,
+) -> Vec<Diagnostic> {
+    record_diagnostics(revision.program())
+}
+
+fn record_diagnostics(program: &Program) -> Vec<Diagnostic> {
+    let types = function_values::layout_types(program);
+    let layouts = match core_layouts(&types) {
+        Ok(layouts) => layouts,
+        Err(errors) => return errors,
+    };
+    program
+        .functions
+        .iter()
+        .filter_map(|function| validation::record_signature_error(&types, &layouts, function))
+        .collect()
+}
+
 /// Apply the same structural and ownership gates before and after IR passes.
 pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
     validate_revision(program, None)
@@ -561,10 +594,7 @@ fn compile_with_dispatch(
     function_values::verify_erasure(program, &erased);
     let calls = erased.calls;
     let program = erased.program.as_ref();
-    let structs = match struct_layouts(&program.types) {
-        Ok(structs) => structs,
-        Err(message) => return Err(vec![diagnostic(message, None)]),
-    };
+    let structs = core_layouts(&program.types)?;
     let mut errors = Vec::new();
     for (name, function) in exports {
         let Some(function_body) = program.functions.get(function.0 as usize) else {

@@ -97,7 +97,12 @@ fn needs_erasure(program: &Program) -> bool {
         function.values.iter().any(contains)
             || function.locals.iter().any(|local| contains(&local.ty))
             || signature_has_function(program, &function.signature)
-    }) || program
+    }) || definitions_need_erasure(program)
+}
+
+fn definitions_need_erasure(program: &Program) -> bool {
+    let contains = |ty: &Type| contains_function(program, ty);
+    program
         .types
         .iter()
         .any(|definition| match &definition.kind {
@@ -109,15 +114,18 @@ fn needs_erasure(program: &Program) -> bool {
         })
 }
 
-pub(super) fn erase(program: &Program) -> Erased<'_> {
-    if !needs_erasure(program) {
-        return Erased {
-            program: Cow::Borrowed(program),
-            calls: vec![BTreeMap::new(); program.functions.len()],
-        };
+/// Layout and signature checks only inspect nominal definitions. Avoid cloning
+/// the function bodies or building call tables on each editor revision.
+pub(super) fn layout_types(program: &Program) -> Cow<'_, [TypeDef]> {
+    let mut types = Cow::Borrowed(program.types.as_slice());
+    if definitions_need_erasure(program) {
+        erase_definitions(types.to_mut());
     }
-    let mut erased = program.clone();
-    for definition in &mut erased.types {
+    types
+}
+
+fn erase_definitions(types: &mut [TypeDef]) {
+    for definition in types {
         match &mut definition.kind {
             TypeDefKind::Struct { fields } => {
                 for field in fields {
@@ -133,6 +141,17 @@ pub(super) fn erase(program: &Program) -> Erased<'_> {
             }
         }
     }
+}
+
+pub(super) fn erase(program: &Program) -> Erased<'_> {
+    if !needs_erasure(program) {
+        return Erased {
+            program: Cow::Borrowed(program),
+            calls: vec![BTreeMap::new(); program.functions.len()],
+        };
+    }
+    let mut erased = program.clone();
+    erase_definitions(&mut erased.types);
     let mut calls = Vec::with_capacity(program.functions.len());
     for (original, function) in program.functions.iter().zip(&mut erased.functions) {
         let mut indirect = BTreeMap::new();

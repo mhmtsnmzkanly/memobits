@@ -74,6 +74,12 @@ filesystem snapshot across roots.
   same update. Syntax and name-resolution errors still block further
   analysis. See
   [F38 in known limits](known-limits.md#diagnostics-after-errors-f38).
+- Once semantic and ownership checks succeed, the server also checks
+  aggregate layouts and internal record call signatures for Core. It
+  caches these diagnostics with the checked revision. This catches layout
+  errors such as [unsupported owner combinations](known-limits.md#engine-and-tooling-boundaries)
+  without generating every function body. Build the target artifact to
+  check emission, stack frames and export adapters.
 - Definition and completion use the open source text to resolve package
   exports. A broken export produces PE003 on the importing project's
   `project.toml`. Project graph errors have no source range and use the

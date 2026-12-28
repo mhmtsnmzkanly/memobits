@@ -100,9 +100,20 @@ pub(super) fn type_has_string_storage(types: &[TypeDef], ty: &Type) -> bool {
 }
 
 pub(super) fn struct_layouts(types: &[TypeDef]) -> Result<Vec<StructLayout>, String> {
+    located_layouts(types).map_err(|(message, _)| message)
+}
+
+/// Failed layout leaves the innermost definition on the traversal stack.
+/// Attribute a nested failure to that declaration even when a parent appears
+/// first in the type table.
+pub(super) fn located_layouts(types: &[TypeDef]) -> Result<Vec<StructLayout>, (String, Span)> {
     let mut done: Vec<Option<StructLayout>> = vec![None; types.len()];
+    let mut active = Vec::new();
     for index in 0..types.len() {
-        struct_layout_at(types, index, &mut done, &mut Vec::new())?;
+        struct_layout_at(types, index, &mut done, &mut active).map_err(|message| {
+            let failed = active.last().copied().unwrap_or(index);
+            (message, types[failed].span)
+        })?;
     }
     Ok(done
         .into_iter()
@@ -223,7 +234,14 @@ pub(super) fn struct_layout_at(
                             )
                     }))
             {
-                return Err("unsupported combination of fields in a heap-owning struct".into());
+                let owner = fields
+                    .iter()
+                    .find(|field| type_has_string_storage(types, &field.ty))
+                    .expect("has_string_fields");
+                return Err(format!(
+                    "unsupported combination of fields in a heap-owning struct '{}'. Try keeping '{}' in a separate local",
+                    definition.path.name, owner.name
+                ));
             }
             let mut offset = if definition.error_ancestry == Some(ErrorAncestry::Root) {
                 entry_abi::ERROR_ID_BYTES
