@@ -6,11 +6,11 @@ use std::cell::Cell;
 pub(super) struct Counts {
     /// Live bits across stored instruction boundaries.
     pub(super) live_slots: usize,
-    /// Entries copied by explicit state-vector clones during propagation and replay.
+    /// Populated entries copied by explicit state clones during propagation and replay.
     pub(super) cloned_state_entries: usize,
     /// State slots visited while building active-loan sets.
     pub(super) active_scan_slots: usize,
-    /// Whole-graph provenance fixed-point iterations, including the final pass.
+    /// Forward sweeps with at least one scheduled block.
     pub(super) convergence_rounds: usize,
 }
 

@@ -5,7 +5,8 @@ use memobits_diagnostics::Span;
 use memobits_ir::{
     Access, Constant, Function, Instruction, InstructionKind, LoanId, Operand, Program, Source,
 };
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Provenance {
@@ -34,20 +35,16 @@ pub(super) struct LoanInfo {
 
 pub(super) fn operand_provenance(
     function: &Function,
-    state: &[Provenance],
+    state: &State,
     operand: &Operand,
 ) -> Provenance {
     slot(operand.source, function)
-        .and_then(|slot| state.get(slot))
-        .cloned()
+        .and_then(|slot| state.get(&slot))
+        .map(|value| (**value).clone())
         .unwrap_or_default()
 }
 
-pub(super) fn roots_for_owner(
-    function: &Function,
-    state: &[Provenance],
-    operand: &Operand,
-) -> Provenance {
+pub(super) fn roots_for_owner(function: &Function, state: &State, operand: &Operand) -> Provenance {
     if type_at(function, operand.source).is_some_and(is_reference) {
         let mut provenance = operand_provenance(function, state, operand);
         if provenance.roots.is_empty() {
@@ -77,7 +74,7 @@ pub(super) fn roots_for_owner(
 /// compared field by field.
 pub(super) fn address_provenance(
     function: &Function,
-    state: &[Provenance],
+    state: &State,
     instruction: &Instruction,
     consts: &[Option<u128>],
 ) -> Option<(Provenance, Access, LoanId)> {
@@ -222,49 +219,98 @@ pub(super) fn constants(function: &Function) -> Vec<Option<u128>> {
     result
 }
 
-fn merge_info(infos: &mut HashMap<LoanKey, LoanInfo>, key: LoanKey, info: LoanInfo) -> bool {
+fn merge_info(infos: &mut HashMap<LoanKey, LoanInfo>, key: LoanKey, info: LoanInfo) {
     if let Some(existing) = infos.get_mut(&key) {
-        let roots_changed = existing.roots.len() != existing.roots.union(&info.roots).count();
-        let parents_changed =
-            existing.parents.len() != existing.parents.union(&info.parents).count();
         existing.roots.extend(info.roots);
         existing.parents.extend(info.parents);
-        roots_changed || parents_changed
     } else {
         infos.insert(key, info);
-        true
     }
 }
 
-fn join_provenance(target: &mut Provenance, incoming: &Provenance) -> bool {
-    // Most scalar slots have no provenance. Avoid constructing three tree
-    // iterators for every such slot on every control-flow edge.
-    if incoming.roots.is_empty() && incoming.loans.is_empty() && incoming.own.is_empty() {
+// Omitted slots have three empty sets. Keep the original IR slot numbers so
+// liveness, diagnostics and edge arguments all use the same coordinates.
+// Sharing is confined to one function check. A growing join detaches its
+// own copy before changing any set, including on a loop back edge.
+pub(super) type State = BTreeMap<usize, Rc<Provenance>>;
+
+fn join_slot(state: &mut State, slot: usize, incoming: &Rc<Provenance>) -> bool {
+    let mut entry = match state.entry(slot) {
+        Entry::Vacant(entry) => {
+            entry.insert(Rc::clone(incoming));
+            return true;
+        }
+        Entry::Occupied(entry) => entry,
+    };
+    let target = entry.get_mut();
+    if Rc::ptr_eq(target, incoming)
+        || (incoming.roots.is_subset(&target.roots)
+            && incoming.loans.is_subset(&target.loans)
+            && incoming.own.is_subset(&target.own))
+    {
         return false;
     }
-    // Joins only add members. An unchanged length therefore means the
-    // corresponding set is unchanged.
-    let lengths = (target.roots.len(), target.loans.len(), target.own.len());
+    let target = Rc::make_mut(target);
     target.roots.extend(incoming.roots.iter().cloned());
     target.loans.extend(incoming.loans.iter().copied());
     target.own.extend(incoming.own.iter().copied());
-    lengths != (target.roots.len(), target.loans.len(), target.own.len())
+    true
+}
+
+// Every replacement reads the original predecessor, including swaps and
+// self-edges. Parameter destinations shadow even a nonempty incoming slot
+// when the corresponding argument carries no provenance.
+fn join_edge(target: &mut State, state: &State, replacements: &[(usize, Option<usize>)]) -> bool {
+    let mut changed = false;
+    for (&index, value) in state {
+        if replacements
+            .binary_search_by_key(&index, |(i, _)| *i)
+            .is_err()
+        {
+            changed |= join_slot(target, index, value);
+        }
+    }
+    for &(index, source) in replacements {
+        if let Some(value) = source.and_then(|i| state.get(&i)) {
+            changed |= join_slot(target, index, value);
+        }
+    }
+    changed
 }
 
 // Planning reads the entire incoming state but cannot write it. Exchange
 // keeps the displaced value so replay can inspect either instruction boundary.
 pub(super) enum Update {
     None,
-    Replace(usize, Provenance),
+    Replace(usize, Option<Rc<Provenance>>),
     Swap(usize, usize),
 }
 
 impl Update {
-    pub(super) fn exchange(&mut self, state: &mut [Provenance]) {
+    fn replace(index: usize, value: Provenance) -> Self {
+        let empty = value.roots.is_empty() && value.loans.is_empty() && value.own.is_empty();
+        Self::Replace(index, (!empty).then(|| Rc::new(value)))
+    }
+
+    pub(super) fn exchange(&mut self, state: &mut State) {
         match self {
             Self::None => {}
-            Self::Replace(index, value) => std::mem::swap(&mut state[*index], value),
-            Self::Swap(left, right) => state.swap(*left, *right),
+            Self::Replace(index, value) => {
+                *value = match value.take() {
+                    Some(next) => state.insert(*index, next),
+                    None => state.remove(index),
+                };
+            }
+            Self::Swap(left, right) => {
+                let a = state.remove(left);
+                let b = state.remove(right);
+                if let Some(a) = a {
+                    state.insert(*right, a);
+                }
+                if let Some(b) = b {
+                    state.insert(*left, b);
+                }
+            }
         }
     }
 }
@@ -273,7 +319,7 @@ pub(super) fn transfer_provenance(
     program: &Program,
     function: &Function,
     instruction: &Instruction,
-    state: &mut [Provenance],
+    state: &mut State,
     infos: Option<&mut HashMap<LoanKey, LoanInfo>>,
     consts: &[Option<u128>],
 ) {
@@ -284,7 +330,7 @@ pub(super) fn plan_update(
     program: &Program,
     function: &Function,
     instruction: &Instruction,
-    state: &[Provenance],
+    state: &State,
     infos: Option<&mut HashMap<LoanKey, LoanInfo>>,
     consts: &[Option<u128>],
 ) -> Update {
@@ -301,7 +347,7 @@ pub(super) fn plan_update(
                 if !is_borrow_option(program, inner) {
                     return None;
                 }
-                let roots = &state.get(slot(operand.source, function)?)?.roots;
+                let roots = &state.get(&slot(operand.source, function)?)?.roots;
                 // Borrow also carries the underlying string's roots.
                 // Only the container itself is a destination of the swap.
                 let mut holders = roots.iter().filter_map(|place| {
@@ -321,7 +367,7 @@ pub(super) fn plan_update(
         if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
             let target_index = target.0 as usize;
             let new = operand_provenance(function, state, value);
-            return Update::Replace(target_index, new);
+            return Update::replace(target_index, new);
         }
         return Update::None;
     };
@@ -449,8 +495,8 @@ pub(super) fn plan_update(
         }
         _ => Provenance::default(),
     };
-    if output_index < state.len() {
-        Update::Replace(output_index, new)
+    if output_index < slot_count(function) {
+        Update::replace(output_index, new)
     } else {
         Update::None
     }
@@ -460,10 +506,9 @@ pub(super) fn provenance(
     program: &Program,
     function: &Function,
     reachable: &[bool],
-) -> (Vec<Vec<Provenance>>, HashMap<LoanKey, LoanInfo>) {
-    let slots = slot_count(function);
-    let consts = constants(function);
-    let mut inputs = vec![vec![Provenance::default(); slots]; function.blocks.len()];
+    consts: &[Option<u128>],
+) -> (Vec<State>, HashMap<LoanKey, LoanInfo>) {
+    let mut inputs = vec![State::new(); function.blocks.len()];
     let mut infos = HashMap::new();
     for (local, parameter) in function
         .parameter_locals
@@ -480,11 +525,14 @@ pub(super) fn provenance(
                 origin: Some(function.locals[local.0 as usize].span),
             };
             merge_info(&mut infos, key, info);
-            inputs[function.entry.0 as usize][local.0 as usize] = Provenance {
-                roots: BTreeSet::from([Place::whole(Root::Parameter(local.0))]),
-                loans: BTreeSet::from([key]),
-                own: BTreeSet::from([key]),
-            };
+            inputs[function.entry.0 as usize].insert(
+                local.0 as usize,
+                Rc::new(Provenance {
+                    roots: BTreeSet::from([Place::whole(Root::Parameter(local.0))]),
+                    loans: BTreeSet::from([key]),
+                    own: BTreeSet::from([key]),
+                }),
+            );
         }
     }
 
@@ -493,13 +541,14 @@ pub(super) fn provenance(
     // `External` root) and that spurious root would stay in `infos` forever.
     let mut delivered = vec![false; function.blocks.len()];
     delivered[function.entry.0 as usize] = true;
-    loop {
+    // Keep the original forward sweep order. Transfer writes loan metadata
+    // but never reads it, so an unchanged input cannot add new facts.
+    let mut pending = delivered.clone();
+    while pending.contains(&true) {
         #[cfg(test)]
         super::metrics::record(|m| m.convergence_rounds += 1);
-        let mut changed = false;
-        let previous_infos = infos.clone();
         for (block_index, block) in function.blocks.iter().enumerate() {
-            if !reachable[block_index] || !delivered[block_index] {
+            if !std::mem::take(&mut pending[block_index]) || !reachable[block_index] {
                 continue;
             }
             #[cfg(test)]
@@ -512,7 +561,7 @@ pub(super) fn provenance(
                     instruction,
                     &mut state,
                     Some(&mut infos),
-                    &consts,
+                    consts,
                 );
             }
             for edge in block.terminator.kind.edges() {
@@ -538,32 +587,18 @@ pub(super) fn provenance(
                     })
                     .collect();
                 replacements.sort_unstable_by_key(|(index, _)| *index);
-                let mut replacements = replacements.into_iter().peekable();
-                let empty = Provenance::default();
-                let target_index = edge.target.0 as usize;
-                changed |= !delivered[target_index];
-                delivered[target_index] = true;
-                let target_state = &mut inputs[edge.target.0 as usize];
-                for (index, (target, incoming)) in target_state.iter_mut().zip(&state).enumerate() {
-                    let incoming = if replacements.peek().is_some_and(|(slot, _)| *slot == index) {
-                        let (_, source) = replacements.next().expect("peeked replacement");
-                        source.and_then(|slot| state.get(slot)).unwrap_or(&empty)
-                    } else {
-                        incoming
-                    };
-                    changed |= join_provenance(target, incoming);
-                }
+                let index = edge.target.0 as usize;
+                let grew = join_edge(&mut inputs[index], &state, &replacements);
+                pending[index] |= !delivered[index] || grew;
+                delivered[index] = true;
             }
-        }
-        if !changed && infos == previous_infos {
-            break;
         }
     }
     (inputs, infos)
 }
 
 pub(super) fn active_loans(
-    state: &[Provenance],
+    state: &State,
     live: &[bool],
     infos: &HashMap<LoanKey, LoanInfo>,
 ) -> HashMap<LoanKey, LoanInfo> {
@@ -572,7 +607,7 @@ pub(super) fn active_loans(
     let mut active = HashMap::new();
     let mut queue = VecDeque::new();
     let mut direct = BTreeSet::new();
-    for (index, provenance) in state.iter().enumerate() {
+    for (&index, provenance) in state {
         if live.get(index).copied().unwrap_or(false) {
             queue.extend(provenance.loans.iter().copied());
             direct.extend(provenance.own.iter().copied());
@@ -605,54 +640,112 @@ mod tests {
             loans: BTreeSet::from([LoanKey::Parameter(id), LoanKey::Site(id)]),
             own: BTreeSet::from([LoanKey::Site(id)]),
         };
-        let mut state = vec![owner(0), owner(1), Provenance::default()];
+
+        let mut expected = [owner(0), owner(1), Provenance::default()];
+        let mut state = State::from([(0, Rc::new(owner(0))), (1, Rc::new(owner(1)))]);
         for mut update in [
-            Update::Replace(2, owner(2)),
+            Update::replace(2, owner(2)),
             Update::Swap(0, 2),
             Update::None,
-            Update::Replace(1, Provenance::default()),
+            Update::replace(1, Provenance::default()),
             Update::Swap(2, 2),
-            Update::Replace(0, owner(3)),
+            Update::Swap(1, 2),
+            Update::Swap(2, 0),
+            Update::replace(0, owner(3)),
         ] {
             let before = state.clone();
-            let mut expected = before.clone();
             match &update {
                 Update::None => {}
-                Update::Replace(index, value) => expected[*index] = value.clone(),
-                Update::Swap(a, b) => {
-                    expected[*a] = before[*b].clone();
-                    expected[*b] = before[*a].clone();
+                Update::Replace(index, value) => {
+                    expected[*index] = value.as_deref().cloned().unwrap_or_default()
                 }
+                Update::Swap(a, b) => expected.swap(*a, *b),
             }
             update.exchange(&mut state);
-            assert_eq!(state, expected);
+            let after = state.clone();
+            for (i, value) in expected.iter().enumerate() {
+                assert_eq!(
+                    state.get(&i).map(Rc::as_ref),
+                    (value != &Provenance::default()).then_some(value)
+                );
+            }
             update.exchange(&mut state);
             assert_eq!(state, before);
             update.exchange(&mut state);
-            assert_eq!(state, expected);
+            assert_eq!(state, after);
         }
     }
 
     #[test]
-    fn joins_report_each_independent_set_change() {
-        let mut target = Provenance::default();
+    fn joins_report_each_independent_set_change_without_mutating_predecessors() {
+        let mut state = State::new();
         let mut incoming = Provenance::default();
         incoming.roots.insert(Place::whole(Root::Local(1)));
-        assert!(join_provenance(&mut target, &incoming));
-        assert!(!join_provenance(&mut target, &incoming));
+        let source = Rc::new(incoming.clone());
+        assert!(join_slot(&mut state, 10000, &source));
+        assert!(Rc::ptr_eq(&state[&10000], &source));
+        assert!(!join_slot(&mut state, 10000, &source));
 
         incoming.roots.clear();
         incoming.loans.insert(LoanKey::Site(2));
-        assert!(join_provenance(&mut target, &incoming));
+        assert!(join_slot(&mut state, 10000, &Rc::new(incoming.clone())));
+        assert!(source.loans.is_empty());
+        assert!(!join_slot(&mut state, 10000, &source));
         incoming.loans.clear();
         incoming.own.insert(LoanKey::Site(2));
-        assert!(join_provenance(&mut target, &incoming));
-        assert!(!join_provenance(&mut target, &incoming));
+        assert!(join_slot(&mut state, 10000, &Rc::new(incoming.clone())));
+        assert!(!join_slot(&mut state, 10000, &Rc::new(incoming.clone())));
         incoming.roots.insert(Place::whole(Root::Local(1)));
         incoming.loans.insert(LoanKey::Site(2));
-        assert_eq!(target, incoming);
-        assert!(!join_provenance(&mut target, &Provenance::default()));
-        assert_eq!(target, incoming);
+        assert_eq!(*state[&10000], incoming);
+        assert_eq!(state.len(), 1);
+    }
+
+    #[test]
+    fn parallel_edge_arguments_match_dense_slot_union() {
+        // Every occupancy mask, including empty argument slots and slots
+        // that must be shadowed. Accumulate on top of a previous edge.
+        for mask in 0..32 {
+            let mut input = State::new();
+            let mut dense = [0u8; 5];
+            for (i, bits) in dense.iter_mut().enumerate() {
+                if mask & (1 << i) != 0 {
+                    *bits = 1 << i;
+                    input.insert(
+                        i,
+                        Rc::new(Provenance {
+                            loans: BTreeSet::from([LoanKey::Site(i as u32)]),
+                            ..Provenance::default()
+                        }),
+                    );
+                }
+            }
+            let mut target = State::new();
+            let mut expected = [0u8; 5];
+            for source in [Some(3), Some(0), None, Some(4)] {
+                let args = [(0, source), (1, None), (3, Some(0)), (4, Some(0))];
+                let mut edge = dense;
+                for (i, from) in args {
+                    edge[i] = from.map(|i| dense[i]).unwrap_or_default();
+                }
+                let before = expected;
+                for (slot, next) in expected.iter_mut().zip(edge) {
+                    *slot |= next;
+                }
+                assert_eq!(join_edge(&mut target, &input, &args), before != expected);
+                assert!(!join_edge(&mut target, &input, &args));
+                for (i, bits) in expected.iter().enumerate() {
+                    let loans: BTreeSet<_> = (0..5)
+                        .filter(|j| bits & (1 << j) != 0)
+                        .map(LoanKey::Site)
+                        .collect();
+                    assert_eq!(
+                        target.get(&i).map(|p| &p.loans),
+                        (!loans.is_empty()).then_some(&loans)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -748,9 +841,9 @@ mod tests {
         };
         let reachable = super::super::liveness::reachable(&function);
         let program = Program::default();
-        let (inputs, infos) = provenance(&program, &function, &reachable);
-        let mut state = inputs[0].clone();
         let consts = constants(&function);
+        let (inputs, infos) = provenance(&program, &function, &reachable, &consts);
+        let mut state = inputs[0].clone();
         for (index, instruction) in function.blocks[0].instructions.iter().enumerate() {
             // Each borrow creates one independent loan rooted at its owner.
             let before = state.clone();
@@ -765,14 +858,17 @@ mod tests {
             assert_eq!(info.access, Access::Borrow);
             assert_eq!(info.origin, instruction.span);
             assert!(!info.direct);
-            expected[function.locals.len() + index] = Provenance {
-                roots: BTreeSet::from([Place::whole(Root::Local(index as u32))]),
-                loans: BTreeSet::from([key]),
-                own: BTreeSet::from([key]),
-            };
+            expected.insert(
+                function.locals.len() + index,
+                Rc::new(Provenance {
+                    roots: BTreeSet::from([Place::whole(Root::Local(index as u32))]),
+                    loans: BTreeSet::from([key]),
+                    own: BTreeSet::from([key]),
+                }),
+            );
             let mut update = plan_update(&program, &function, instruction, &state, None, &consts);
             update.exchange(&mut state);
-            let live = vec![true; state.len()];
+            let live = vec![true; slot_count(&function)];
             assert_eq!(
                 active_loans(&state, &live, &infos),
                 active_loans(&expected, &live, &infos)
@@ -785,12 +881,34 @@ mod tests {
         let expected = BTreeSet::from([Place::whole(Root::Local(0)), Place::whole(Root::Local(1))]);
         // The entry supplies distinct roots. The self-edge swaps them, so
         // both parameters acquire both roots at the fixed point.
-        assert_eq!(inputs[1][4].roots, expected);
-        assert_eq!(inputs[1][5].roots, expected);
+        assert_eq!(inputs[1][&4].roots, expected);
+        assert_eq!(inputs[1][&5].roots, expected);
 
         let live = super::super::liveness::liveness(&function, &reachable);
         let boundaries = super::super::liveness::block_liveness(&function, &live, 1);
         assert_eq!(boundaries.len(), 1);
         assert!(boundaries[0][4] && boundaries[0][5]);
+
+        // Empty input is still a first delivery, including on backward
+        // edges to blocks which create their own loans.
+        let mut with_prefix = function;
+        for target in [0, 2] {
+            with_prefix.blocks.push(Block {
+                parameters: vec![],
+                instructions: vec![],
+                terminator: Terminator {
+                    span: Some(span),
+                    kind: TerminatorKind::Goto(Edge {
+                        target: BlockId(target),
+                        arguments: vec![],
+                    }),
+                },
+            });
+        }
+        with_prefix.entry = BlockId(3);
+        let reachable = super::super::liveness::reachable(&with_prefix);
+        let (prefixed, metadata) = provenance(&program, &with_prefix, &reachable, &consts);
+        assert_eq!(metadata, infos);
+        assert_eq!(prefixed[..2], inputs);
     }
 }

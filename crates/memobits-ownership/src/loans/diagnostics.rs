@@ -1,5 +1,5 @@
 use super::place::{LoanKey, Place, Root, Step};
-use super::provenance::{operand_provenance, transfer_provenance, Provenance};
+use super::provenance::{operand_provenance, transfer_provenance, State};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Label, Severity, Span};
 use memobits_ir::{
     Access, Function, InstructionKind, Operand, Program, Source, Type, TypeDefKind, ValueId,
@@ -201,7 +201,7 @@ pub(super) fn place_name(function: &Function, program: &Program, place: &Place) 
 pub(super) struct Explain<'a> {
     pub(super) function: &'a Function,
     pub(super) program: &'a Program,
-    pub(super) inputs: &'a [Vec<Provenance>],
+    pub(super) inputs: &'a [State],
     pub(super) consts: &'a [Option<u128>],
     pub(super) reachable: &'a [bool],
 }
@@ -301,7 +301,7 @@ impl Explain<'_> {
         }
     }
 
-    fn holds(&self, state: &[Provenance], operand: &Operand, key: LoanKey) -> bool {
+    fn holds(&self, state: &State, operand: &Operand, key: LoanKey) -> bool {
         operand_provenance(self.function, state, operand)
             .loans
             .contains(&key)

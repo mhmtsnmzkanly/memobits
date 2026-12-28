@@ -87,10 +87,11 @@ still validate independently. Only fixed-point propagation collects loan
 metadata. Diagnostic replay computes one reversible change per instruction.
 A change replaces one slot, swaps two slots or leaves the state unchanged.
 Replay observes the outgoing loans, restores the incoming state for conflict
-checks against the converged table, then commits the change. The full state
-is cloned at block entry. Joining an empty set of roots, loans and direct
-loans leaves a slot unchanged. First delivery to a successor still schedules
-that block, even when all slots are empty.
+checks against the converged table, then commits the change. A block
+copies an ordered map of nonempty slots. Roots, loans and direct loans are
+shared within this function check until a join grows them. Original IR slot
+numbers index the liveness bits. Omitting slots with three empty sets does
+not discard nonempty facts about holders that happen to be dead.
 
 Reference availability covers locals, temporary handles,
 and block arguments; joins require availability on every incoming path. Edge
@@ -120,10 +121,12 @@ remains available for the current diagnostic.
 
 Each edge reads all arguments from the unchanged predecessor. Validated
 block parameters have distinct destinations and can arrive in any slot
-order. A join only adds roots, loans and ownership facts. First delivery
-or growth in any of those sets requires another pass. The checker still
-compares loan metadata between passes. These invariants also apply to
-self-edges and to first delivery of an empty state.
+order. An empty argument masks the predecessor's old destination without
+erasing information from other paths. First delivery (even empty) and
+subsequent growth schedule the successor in forward sweep order. Self-edges
+and edges to earlier blocks can schedule the next sweep. Transfer reads the
+block input and immutable IR, never the accumulating loan metadata. Only
+diagnostic replay reads that converged metadata.
 
 List conflict labels retain the same index and field path as array labels.
 For example, `rows[_].a` denotes field a at a dynamic position. The

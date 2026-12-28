@@ -83,7 +83,7 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
     let liveness = liveness(function, &reachable);
     let consts = constants(function);
     let intermediates = intermediate_addresses(function);
-    let (inputs, infos) = provenance(program, function, &reachable);
+    let (inputs, infos) = provenance(program, function, &reachable, &consts);
     let context = InstructionContext {
         program,
         function,
@@ -259,10 +259,9 @@ mod tests {
         let counts = super::metrics::take();
         assert_eq!(counts.live_slots, 2);
         assert_eq!(counts.convergence_rounds, 1);
-        // One block input clone per fixed-point round and one for replay.
-        assert_eq!(counts.cloned_state_entries, 6);
-        // One initial boundary, two post-instruction boundaries and the terminator.
-        assert_eq!(counts.active_scan_slots, 12);
+        // Scalar liveness needs no reference facts, even at the terminator.
+        assert_eq!(counts.cloned_state_entries, 0);
+        assert_eq!(counts.active_scan_slots, 0);
     }
 
     #[test]

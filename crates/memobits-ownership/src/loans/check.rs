@@ -6,6 +6,7 @@ use super::liveness::{is_borrow_option, is_reference, type_at};
 use super::place::{places_may_overlap, LoanKey, Place, Root, Step};
 use super::provenance::{
     active_loans, address_provenance, operand_provenance, roots_for_owner, LoanInfo, Provenance,
+    State,
 };
 use memobits_diagnostics::{Label, Span};
 use memobits_ir::{
@@ -18,7 +19,7 @@ pub(super) fn check_terminator(
     program: &Program,
     function: &Function,
     block: &Block,
-    state: &[Provenance],
+    state: &State,
     live: &[bool],
     infos: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
@@ -105,7 +106,7 @@ pub(super) fn check_terminator(
 fn check_transport(
     program: &Program,
     function: &Function,
-    state: &[Provenance],
+    state: &State,
     operand: &Operand,
     active: &HashMap<LoanKey, LoanInfo>,
     infos: &HashMap<LoanKey, LoanInfo>,
@@ -201,7 +202,7 @@ fn first_overlap(left: &BTreeSet<Place>, right: &BTreeSet<Place>) -> Option<Plac
         .cloned()
 }
 
-fn source_provenance(function: &Function, state: &[Provenance], operand: &Operand) -> Provenance {
+fn source_provenance(function: &Function, state: &State, operand: &Operand) -> Provenance {
     if type_at(function, operand.source).is_some_and(is_reference) {
         operand_provenance(function, state, operand)
     } else {
@@ -213,7 +214,7 @@ fn source_provenance(function: &Function, state: &[Provenance], operand: &Operan
 fn check_reference_read(
     program: &Program,
     function: &Function,
-    state: &[Provenance],
+    state: &State,
     reference: &Operand,
     span: Option<Span>,
     active_before: &HashMap<LoanKey, LoanInfo>,
@@ -239,7 +240,7 @@ fn check_write_reference(
     function: &Function,
     instruction: &Instruction,
     reference: &Operand,
-    state: &[Provenance],
+    state: &State,
     active_before: &HashMap<LoanKey, LoanInfo>,
     infos: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
@@ -285,7 +286,7 @@ pub(super) struct InstructionContext<'a> {
 pub(super) fn check_instruction(
     context: &InstructionContext<'_>,
     instruction: &Instruction,
-    state: &[Provenance],
+    state: &State,
     active_before: &HashMap<LoanKey, LoanInfo>,
     active_after: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
@@ -777,7 +778,7 @@ fn check_call(
     function: &Function,
     callee: &Operand,
     arguments: &[Operand],
-    state: &[Provenance],
+    state: &State,
     active: &HashMap<LoanKey, LoanInfo>,
     instruction: &Instruction,
     diagnostics: &mut Vec<Pending>,
