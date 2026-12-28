@@ -1,0 +1,84 @@
+use portable;
+
+// Import a sequence of single ASCII digits. Code 1 is the first bad byte.
+fn digit(total: u32, byte: borrow u8) -> u32 ! Error {
+    let n := byte.copy() as u32;
+    if n < 48 || n > 57 { return Err(Error { code: 1 }); }
+    Ok(total + (n - 48))
+}
+
+fn ingest(rows: share List<u8>, batch: share List<u8>, limit: u32) -> u32 ! Error {
+    if rows.len() > limit || batch.len() > limit - rows.len() {
+        return Err(Error { code: 2 });
+    }
+    let total := portable::try_fold(batch.borrow(), 0u32, digit)?;
+    if !portable::try_append(rows.share(), batch.share(), limit) {
+        return Err(Error { code: 3 });
+    }
+    Ok(total)
+}
+
+fn project(byte: borrow u8) -> u32 { (byte.copy() as u32) - 48 }
+
+fn main() -> i32 {
+    var rows: List<u8> = List::with_capacity(32768);
+    var batch: List<u8> = [54, 55, 0, 99];
+    match ingest(rows.share(), batch.share(), 32768) {
+        Err(e) => assert(e.code == 1),
+        Ok(_) => assert(false),
+    }
+    assert(rows.len() == 0);
+    assert(batch.len() == 4);
+    assert(batch[2] == 0);
+    batch[2] = 56;
+    batch[3] = 57;
+    match ingest(rows.share(), batch.share(), 3) {
+        Err(e) => assert(e.code == 2),
+        Ok(_) => assert(false),
+    }
+    assert(batch.len() == 4);
+    assert(rows.len() == 0);
+    assert(!batch.try_reserve(4294967295u32));
+    assert(batch[3] == 57);
+    match ingest(rows.share(), batch.share(), 32768) {
+        Ok(n) => assert(n == 30),
+        Err(_) => assert(false),
+    }
+    assert(batch.len() == 0);
+    var preview: List<u32> = List::with_capacity(4);
+    assert(portable::map_into(rows.borrow(), preview.share(), project));
+    assert(preview[0] == 6);
+    assert(preview[3] == 9);
+    loop i in 4u32..32768u32 { rows.push(49); }
+    var seen := 0u32;
+    let finished := portable::stream(rows.borrow(), fn(x: borrow u8) => Some(project(x)),
+        fn(n: u32) -> bool {
+            seen += n;
+            seen < 42
+        });
+    assert(!finished);
+    assert(seen == 42);
+    match portable::try_fold(rows.borrow(), 0u32, digit) {
+        Ok(n) => assert(n == 32794),
+        Err(_) => assert(false),
+    }
+    // A two-page heap cannot fit this projection alongside the input.
+    let expanded := portable::map_into(rows.borrow(), preview.share(), project);
+    if expanded {
+        assert(preview.len() == 32768);
+        assert(preview[32767] == 1);
+    } else {
+        assert(preview.len() == 4);
+        assert(preview[3] == 9);
+    }
+    rows.clear();
+    batch.push(52);
+    match ingest(rows.share(), batch.share(), 32768) {
+        Ok(n) => assert(n == 4),
+        Err(_) => assert(false),
+    }
+    assert(portable::map_into(rows.borrow(), preview.share(), project));
+    assert(preview.len() == 1);
+    assert(preview[0] == 4);
+    if expanded { 43 } else { 42 }
+}

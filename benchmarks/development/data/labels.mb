@@ -1,0 +1,21 @@
+use portable;
+
+// Keep imported labels distinct by default. Normalize only in the search index.
+fn main() -> i32 {
+    let label := "é👩‍🚀";
+    let composed := "é👩‍🚀";
+    var exact: Map<string, i32> = Map::new();
+    exact.put(label.concat(""), 42);
+    assert(exact.get_or(composed.borrow(), -1) == -1);
+    assert(uc::grapheme_count(label.borrow()) == 2);
+    assert((uc::next_grapheme(label.borrow(), 0) ?? 0) == 3);
+    assert((portable::byte_to_utf16(label.borrow(), 3) ?? 0) == 2);
+    assert(portable::utf16_to_byte(label.borrow(), 3).is_none());
+    assert((portable::utf16_to_byte(label.borrow(), 7) ?? 0) == label.len());
+    var index: Map<string, i32> = Map::new();
+    index.put(uc::nfc(label.borrow()), 42);
+    let expanded := uc::nfd(composed.borrow());
+    assert(expanded.len() > composed.len());
+    assert(portable::equal(expanded.borrow(), label.borrow()));
+    index.get_or(composed.borrow(), -1)
+}

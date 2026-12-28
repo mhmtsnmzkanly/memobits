@@ -1,0 +1,13 @@
+[package]
+name = "bounded-import"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+fixed_heap_pages = 2
+stack_size = 1048576
+
+[dependencies.portable]
+type = "source"
+path = "../../../crates/memobits-core/portable"
+import = []
