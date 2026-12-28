@@ -98,6 +98,8 @@ fn edited_builds_check_declarations_and_reuse_only_matching_ir() {
     );
     let check = |signature: &str, expr: &str, valid: bool, reuse: bool| {
         f.write("src/main.mb",format!("fn id<T>(n:T)->T {{ n }} fn value(x:{signature})->{signature} {{ id(x) }} fn caller(x:i32)->i32 {{ value(x) }} fn main()->i32 {{ {expr} }}"));
+        let previous = ["cold.wasm", "warm.wasm", "cache/memobits-v1.bodies"]
+            .map(|file| (file, std::fs::read(f.0.join(file)).ok()));
         let cold = f.run(&["build", "--core", "--output", "cold.wasm"]);
         let warm = f.run(&[
             "build",
@@ -114,6 +116,9 @@ fn edited_builds_check_declarations_and_reuse_only_matching_ir() {
             assert_eq!(read("cold.wasm"), read("warm.wasm"));
         } else {
             assert_eq!(cold.stderr, warm.stderr);
+            for (file, saved) in previous {
+                assert_eq!(std::fs::read(f.0.join(file)).ok(), saved, "{file}");
+            }
         }
         assert_eq!(
             String::from_utf8_lossy(&warm.stderr).contains("Checked bodies reused: 1"),
@@ -217,11 +222,27 @@ fn damaged_sections_and_oversized_files_fall_back_independently() {
     assert!(!build(40).contains("Build cache hit"));
 
     let mut data = std::fs::read(&path).unwrap();
+    // A checksummed snapshot from a different compiler must still miss.
+    use sha2::{Digest, Sha256};
+    let header = b"MB-build-5".len();
+    assert!(data.starts_with(b"MB-build-5"));
+    let len = u32::from_le_bytes(data[header + 44..header + 48].try_into().unwrap()) as usize;
+    let offset = start + artifact.len() + 32;
+    let snapshot = &mut data[offset..offset + len];
+    assert!(snapshot.starts_with(b"MB-body-2"));
+    snapshot[b"MB-body-2".len()] ^= 1;
+    let (payload, checksum) = snapshot.split_at_mut(len - 32);
+    checksum.copy_from_slice(&Sha256::digest(payload));
+    std::fs::write(&path, data).unwrap();
+    let edited = build(41);
+    assert!(edited.contains("0/2"), "{edited}");
+    assert!(edited.contains("Checked bodies reused: 1"), "{edited}");
+    let mut data = std::fs::read(&path).unwrap();
     // The body snapshot follows the artifact and its SHA-256 checksum.
     data[start + artifact.len() + 32] ^= 1;
     std::fs::write(&path, data).unwrap();
-    assert!(build(40).contains("Build cache hit"));
-    let edited = build(41);
+    assert!(build(41).contains("Build cache hit"));
+    let edited = build(42);
     assert!(edited.contains("Checked bodies reused: 1"), "{edited}");
     assert!(edited.contains("0/2"), "{edited}");
 
@@ -231,5 +252,169 @@ fn damaged_sections_and_oversized_files_fall_back_independently() {
         .unwrap()
         .set_len(memobits_wasm::BodyCache::MAX_BYTES as u64 + 1)
         .unwrap();
-    assert!(build(41).contains("0/2"));
+    assert!(build(42).contains("0/2"));
+}
+
+#[test]
+fn cache_and_output_destinations_must_be_disjoint() {
+    let f = Fixture::new("cache-conflicts");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main()->i32 { 42 }");
+    let run = |dir: &str, output: &str| {
+        f.run(&["build", "--core", "--cache-dir", dir, "--output", output])
+    };
+    let reject = |dir: &str, output: &str| {
+        let result = run(dir, output);
+        assert!(
+            !result.status.success()
+                && String::from_utf8_lossy(&result.stderr).contains("conflicts"),
+            "{result:?}"
+        );
+    };
+    let file = "cache/memobits-v1.bodies";
+    reject("cache", file);
+    assert!(!f.0.join(file).exists());
+    reject("out.wasm.dependencies/cache", "out.wasm");
+    reject("cache", "cache/memobits-v1.bodies/out.wasm");
+    assert!(run("cache", "out.wasm").status.success());
+    let saved = std::fs::read(f.0.join(file)).unwrap();
+    reject("cache", "cache/new/../memobits-v1.bodies");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("cache", f.0.join("alias")).unwrap();
+        reject("alias", file);
+    }
+    assert_eq!(saved, std::fs::read(f.0.join(file)).unwrap());
+    let hit = run("cache", "out.wasm");
+    assert!(
+        hit.status.success() && String::from_utf8_lossy(&hit.stderr).contains("Build cache hit")
+    );
+}
+
+#[test]
+fn cache_case_aliases_follow_the_filesystem() {
+    let f = Fixture::new("cache-aliases");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main()->i32 { 42 }");
+    let folds = f.0.join("PROJECT.TOML").exists();
+    for (dir, output) in [
+        ("first", "first/MEMOBITS-V1.BODIES"),
+        ("second", "SECOND/memobits-v1.bodies"),
+        ("third", "THIRD/MEMOBITS-V1.BODIES"),
+        ("FOURTH.WASM.DEPENDENCIES/cache", "fourth.wasm"),
+    ] {
+        let cache = f.0.join(dir).join("memobits-v1.bodies");
+        let build =
+            |output: &str| f.run(&["build", "--core", "--cache-dir", dir, "--output", output]);
+        for warm in [false, true] {
+            let saved = std::fs::read(&cache).ok();
+            let result = build(output);
+            if folds {
+                assert!(
+                    !result.status.success()
+                        && String::from_utf8_lossy(&result.stderr).contains("conflicts"),
+                    "{result:?}"
+                );
+                assert_eq!(saved, std::fs::read(&cache).ok());
+            } else {
+                assert!(result.status.success(), "{result:?}");
+                assert!(std::fs::read(f.0.join(output))
+                    .unwrap()
+                    .starts_with(b"\0asm"));
+                assert_eq!(
+                    String::from_utf8_lossy(&result.stderr).contains("Build cache hit"),
+                    warm
+                );
+            }
+            if !warm {
+                assert!(build("other.wasm").status.success());
+            }
+        }
+    }
+    assert!(!std::fs::read_dir(&f.0).unwrap().any(|entry| entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".mb-case-")));
+}
+
+#[test]
+fn exact_hits_track_binary_bytes_host_and_permission_requests() {
+    let f = Fixture::new("cache-dependency");
+    let build = |host: &str, hit: bool| {
+        let mut args = vec!["build", "--core", "--host", host, "--output", "cold.wasm"];
+        let cold = f.run(&args);
+        assert!(cold.status.success(), "{cold:?}");
+        args[5] = "warm.wasm";
+        args.extend(["--cache-dir", "cache"]);
+        let warm = f.run(&args);
+        assert!(warm.status.success(), "{warm:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&warm.stderr).contains("Build cache hit"),
+            hit,
+            "{warm:?}"
+        );
+        let read = |file: &str| std::fs::read(f.0.join(file)).unwrap();
+        assert_eq!(read("cold.wasm"), read("warm.wasm"));
+        read("warm.wasm")
+    };
+    f.write("src/main.mb", "fn main()->i32 { 42 }");
+    for required in ["[]", "['console']"] {
+        f.write("project.toml", format!("[package]\nname='app'\n[host.cli]\nentry='main::main'\npermissions.required={required}\n[host.core]\nentry='main::main'\n"));
+        build("cli", false);
+        build("cli", true);
+    }
+    build("core", false);
+    build("core", true);
+    f.write("project.toml", "[package]\nname='app'\n[host.cli]\nentry='main::main'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::answer']\n");
+    f.write(
+        "src/main.mb",
+        "use codec::answer; fn main()->i32 { answer() }",
+    );
+    f.write(
+        "codec/project.toml",
+        "[package]\nname='codec'\n[exports]\nanswer='api::answer'\n",
+    );
+    let mut outputs = Vec::new();
+    for n in [41, 42] {
+        f.write(
+            "codec/src/api.mb",
+            format!("pub fn answer()->i32 {{ {n} }}"),
+        );
+        let lib = f.run(&[
+            "build",
+            "--lib",
+            "--core",
+            "--project",
+            "codec/project.toml",
+            "--output",
+            "codec.wasm",
+        ]);
+        assert!(lib.status.success(), "{lib:?}");
+        outputs.push(build("cli", false));
+        build("cli", true);
+    }
+    assert_ne!(outputs[0], outputs[1]);
+    let cache = f.0.join("cache/memobits-v1.bodies");
+    let saved = std::fs::read(&cache).unwrap();
+    f.write("codec.wasm", b"truncated");
+    let bad = f.run(&[
+        "build",
+        "--core",
+        "--host",
+        "cli",
+        "--cache-dir",
+        "cache",
+        "--output",
+        "warm.wasm",
+    ]);
+    assert!(!bad.status.success());
+    assert_eq!(std::fs::read(cache).unwrap(), saved);
+    assert_eq!(std::fs::read(f.0.join("warm.wasm")).unwrap(), outputs[1]);
 }

@@ -88,6 +88,40 @@ fn local_assignments_and_trapping_operations_are_not_discardable() {
 }
 
 #[test]
+fn manual_pass_cannot_change_a_nested_export_layout_under_the_same_id() {
+    let input = lower(
+        "type Leaf { n: i32 } type Envelope { item: Leaf } fn main(x: Envelope)->Envelope { x }",
+    );
+    let alter: passes::Pass = |p| {
+        *p = lower(
+            "type Leaf { n: i64 } type Envelope { item: Leaf } fn main(x: Envelope)->Envelope { x }",
+        );
+    };
+    let mut changed = input.clone();
+    alter(&mut changed);
+    assert_eq!(input.functions[0].signature, changed.functions[0].signature);
+    assert_ne!(input.types, changed.types);
+    memobits_wasm::validate_input(&changed).unwrap();
+
+    let exports = std::collections::BTreeMap::from([("echo".into(), FunctionId(0))]);
+    let errors = passes::emit(
+        &input,
+        Output::Library(&exports),
+        &Default::default(),
+        false,
+        &[alter, |_| {
+            panic!("changed declaration reached the next pass")
+        }],
+    )
+    .err()
+    .unwrap();
+    assert_eq!(
+        errors[0].message,
+        "invalid IR: optimization changed the declaration layout"
+    );
+}
+
+#[test]
 fn a_pass_cannot_redirect_an_entry_to_another_function_of_the_same_type() {
     let program = lower("fn main() -> i32 { 42 } fn other() -> i32 { 7 }");
     let exports = std::collections::BTreeMap::from([("run".into(), FunctionId(0))]);

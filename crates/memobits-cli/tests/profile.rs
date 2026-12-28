@@ -67,6 +67,19 @@ fn training_changes_a_cost_decision_and_keeps_public_artifacts_clean() {
         "{log}"
     );
     let hot = read("app.wasm");
+    ok(
+        &f,
+        &[
+            "build",
+            "--core",
+            "--optimize",
+            "--profile-use",
+            "counts",
+            "--output",
+            "clean.wasm",
+        ],
+    );
+    assert_eq!(hot, read("clean.wasm"));
     assert!(hot.len() < plain.len());
     assert!(!hot
         .windows(b"__mb_training".len())
@@ -206,11 +219,19 @@ fn edited_callee_and_damaged_plan_match_clean_builds() {
     let path = f.0.join("cache/memobits-v1.bodies");
     let mut bytes = fs::read(&path).unwrap();
     let pos = bytes.windows(8).position(|v| v == b"MBPLAN01").unwrap();
-    bytes[pos + 10] ^= 1;
-    fs::write(path, bytes).unwrap();
+    // A valid plan from another compiler is ineligible independently of its checksum.
+    bytes[pos - 1] ^= 1;
+    fs::write(&path, bytes).unwrap();
     let (log, c) = build("<");
     assert!(log.contains("Optimization cache: 0 hits"), "{log}");
     assert_eq!(a, c);
+    let mut bytes = fs::read(&path).unwrap();
+    let pos = bytes.windows(8).position(|v| v == b"MBPLAN01").unwrap();
+    bytes[pos + 10] ^= 1;
+    fs::write(path, bytes).unwrap();
+    let (log, d) = build(">");
+    assert!(log.contains("Optimization cache: 0 hits"), "{log}");
+    assert_eq!(b, d);
 }
 
 #[test]

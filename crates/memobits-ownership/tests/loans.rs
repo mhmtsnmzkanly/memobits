@@ -185,6 +185,24 @@ fn live_borrow_blocks_owner_write_until_last_use() {
         .unwrap();
     assert_eq!(errors, diagnostics);
 
+    assert!(errors.iter().any(|d| !d.labels.is_empty()));
+    let (restored, reused) =
+        memobits_ownership::CheckedRevision::check(baseline.clone(), Some(&previous)).unwrap();
+    assert_eq!(reused, 2);
+    let mut shifted = conflict.clone();
+    let instructions = &mut shifted.functions[0].blocks[0].instructions;
+    instructions[0].span = Some(span(40));
+    instructions[3].span = Some(span(43));
+    instructions[3].kind = InstructionKind::Load {
+        reference: value(0, UseMode::Borrow, 43),
+    };
+    let shifted_errors =
+        memobits_ownership::CheckedRevision::check(shifted.clone(), Some(&restored))
+            .err()
+            .unwrap();
+    assert_eq!(shifted_errors, check_loans(&shifted));
+    assert_ne!(shifted_errors[0].labels, errors[0].labels);
+
     let mut failed = memobits_ownership::OwnershipCache::new(&conflict);
     assert_eq!(failed.validate(&conflict).unwrap(), diagnostics);
     assert_eq!(failed.validate(&conflict.clone()).unwrap(), diagnostics);

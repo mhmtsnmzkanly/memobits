@@ -220,3 +220,50 @@ fn capture_parameter_mapping_invalidates_closure_and_indirect_call() {
         .unwrap();
     assert_eq!(errors, p.validate().unwrap_err());
 }
+
+#[test]
+fn adding_and_removing_an_address_taken_target_invalidates_the_caller() {
+    use common::*;
+    use memobits_ir::*;
+    let mut target = function();
+    target.path.name = "target".into();
+    let mut caller = function();
+    caller.values.push(Type::Function(target.signature.clone()));
+    caller.blocks[0].instructions = vec![
+        ins(
+            Some(1),
+            InstructionKind::Constant(Constant::Function(FunctionId(1))),
+        ),
+        ins(
+            Some(0),
+            InstructionKind::Call {
+                callee: val(1, UseMode::Read),
+                arguments: vec![],
+            },
+        ),
+    ];
+    let base = VerifiedRevision::check(
+        Program {
+            functions: vec![caller, target],
+            ..Program::default()
+        },
+        None,
+    )
+    .unwrap();
+    let mut extended = base.program().clone();
+    let mut extra = function();
+    extra.path.name = "extra".into();
+    extra.values.push(Type::Function(extra.signature.clone()));
+    extra.blocks[0].instructions.push(ins(
+        Some(1),
+        InstructionKind::Constant(Constant::Function(FunctionId(2))),
+    ));
+    extended.functions.push(extra);
+    let added = VerifiedRevision::check(extended, Some(&base)).unwrap();
+    let removed = VerifiedRevision::check(base.program().clone(), Some(&added)).unwrap();
+    for revision in [&added, &removed] {
+        assert!(!revision.reused(0));
+        assert!(revision.unchanged_inputs(0));
+        assert!(revision.reused(1));
+    }
+}

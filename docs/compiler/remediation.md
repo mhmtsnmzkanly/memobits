@@ -112,3 +112,39 @@ the control. The key count is measured, a byte saving is unproven.
 **R1 local gate.** Workspace 2901 passed, light 1608 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R2 · Proof boundaries and edit replay
+
+An injected pass changed a nested nominal definition under an unchanged ID
+and reached the next pass in the baseline. The [manual driver](../../crates/memobits-compiler/src/passes.rs)
+now shares the planner's full declaration comparison. This regression
+injects a bad transformation. No existing production rewrite was observed
+changing the layout.
+
+The baseline also successfully built Wasm at `cache/memobits-v1.bodies`
+while using that directory for the build cache. A pre-lookup check now
+rejects overlapping output sets. The [cache tests](../../crates/memobits-cli/tests/cache_tests.rs)
+include warm and cold paths, host and grant changes, corruption, foreign
+compiler data and case aliases. The actual volume was Linux case-sensitive.
+Neither checksums nor role separation make an untrusted cache safe.
+
+The [editor protocols](../../benchmarks/optimizer/dependencies.md)
+separate correctness, timing and the old mixed protocol. Replaying every
+revision covers both directions, including the even indices missed by
+the old probe. The fixtures compare diagnostics and warnings with fresh
+analysis. No nonempty warning was produced by these inputs. Validation
+keeps the global type, duplicate path and ownership gates. Alias,
+fan-out, nested, cyclic, captured, changed and disappearing edges have
+focused tests. Reproduce using the three commands in the protocol notes
+and the local gate above.
+
+On both release compiler libraries the updated probe replayed 36 revisions
+per project and mode across three projects and three edit modes, including
+the failed and repaired revision. All 648 comparisons succeeded. Timing
+and historical runs each produced nine scenario groups. The initial
+shared-target A/A run was excluded and the candidate compiler crate was
+explicitly rebuilt before collecting the matched runs.
+
+**R2 local gate.** Workspace 2909 passed, light 1611 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

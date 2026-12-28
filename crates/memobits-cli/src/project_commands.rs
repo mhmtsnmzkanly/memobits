@@ -12,7 +12,111 @@ use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_project::{DependencyKind, PackageGraph, Project};
 use memobits_resolve::Target;
-use std::{ffi::OsString, fmt::Write, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fmt::Write,
+    path::{Path, PathBuf},
+};
+
+// Compare destinations even on a cold build, before either file exists.
+// Resolve existing directory aliases before handling any missing/.. pairs.
+fn check_cache_destination(dir: &Path, output: &Path) -> CliResult<()> {
+    fn directory(path: &Path) -> CliResult<PathBuf> {
+        let path = if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            path
+        };
+        if let Ok(dir) = path.canonicalize() {
+            return Ok(dir);
+        }
+        let mut result = std::env::current_dir().map_err(|e| CliError::file(".", e))?;
+        for part in path.components() {
+            use std::path::Component;
+            match part {
+                Component::CurDir => continue,
+                Component::ParentDir => {
+                    result.pop();
+                }
+                _ => result.push(part),
+            }
+            if matches!(part, Component::Normal(_)) {
+                match result.canonicalize() {
+                    Ok(resolved) => result = resolved,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(CliError::file(result.display(), e)),
+                }
+            }
+        }
+        Ok(result)
+    }
+    // Only probe plausible aliases. Case handling can vary between mounted
+    // filesystems and even between directories on the same volume.
+    fn overlaps(a: &Path, b: &Path) -> CliResult<bool> {
+        if a.starts_with(b) || b.starts_with(a) {
+            return Ok(true);
+        }
+        if !a
+            .iter()
+            .zip(b)
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+        {
+            return Ok(false);
+        }
+        let mut parent = PathBuf::new();
+        for (left, right) in a.iter().zip(b) {
+            if left != right {
+                let l = parent.join(left);
+                let r = parent.join(right);
+                if l.exists() != r.exists() {
+                    return Ok(false);
+                }
+                #[cfg(unix)]
+                if let (Ok(x), Ok(y)) = (l.metadata(), r.metadata()) {
+                    use std::os::unix::fs::MetadataExt;
+                    if (x.dev(), x.ino()) != (y.dev(), y.ino()) {
+                        return Ok(false);
+                    }
+                    parent.push(left);
+                    continue;
+                }
+                if let Some(dir) = parent.ancestors().find(|p| p.is_dir()) {
+                    // A missing directory will inherit its parent's case behavior.
+                    // Never open an existing file for writing, including a symlink.
+                    let name = format!(".mb-case-{}", std::process::id());
+                    let probe = dir.join(&name);
+                    if let Ok(file) = std::fs::File::create_new(&probe) {
+                        drop(file);
+                        let alias = dir.join(name.to_ascii_uppercase()).try_exists();
+                        std::fs::remove_file(&probe)
+                            .map_err(|e| CliError::file(probe.display(), e))?;
+                        if matches!(alias, Ok(false)) {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+            parent.push(left);
+        }
+        Ok(true)
+    }
+    let cache = directory(dir)?.join(super::build_cache::FILE);
+    let Some(name) = output.file_name() else {
+        return Err(CliError::usage("expected an output file"));
+    };
+    let artifact = directory(output.parent().unwrap_or(Path::new(".")))?.join(name);
+    for destination in [
+        artifact.with_extension("json"),
+        artifact.with_extension("wit"),
+        super::artifacts::dependency_directory(&artifact),
+        artifact,
+    ] {
+        if overlaps(&cache, &destination)? {
+            return Err(CliError::usage("build cache conflicts with output"));
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn project_command(
     command: OsString,
@@ -369,6 +473,9 @@ pub(super) fn project_command(
                 return Err(CliError::usage(
                     "profiling requires an application without binary dependencies",
                 ));
+            }
+            if let Some(dir) = cache_dir.as_deref() {
+                check_cache_destination(dir, &output_path)?;
             }
             let profile = profile_path
                 .as_deref()

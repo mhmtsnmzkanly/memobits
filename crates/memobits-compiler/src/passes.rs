@@ -27,6 +27,17 @@ pub fn emit(
     emit_cached(program, output, options, component, passes, None)
 }
 
+// Nominal IDs in signatures resolve through the whole table, including nested fields.
+fn same_declarations(input: &Program, candidate: &Program) -> bool {
+    input.types == candidate.types
+        && input.functions.len() == candidate.functions.len()
+        && input
+            .functions
+            .iter()
+            .zip(&candidate.functions)
+            .all(|(a, b)| a.path == b.path && a.signature == b.signature)
+}
+
 /// The optional cache sees the verified program after all passes.
 pub fn emit_cached(
     program: &Program,
@@ -63,11 +74,15 @@ pub fn emit_cached(
                 exports.values().copied().all(unchanged)
             }
         };
-        if !preserved {
+        if !preserved || !same_declarations(program, &candidate) {
             return Err(vec![Diagnostic::new(
                 DiagnosticCode::new(Category::StaticOperation, 900).unwrap(),
                 Severity::Error,
-                "invalid IR: pass changed an export identity or signature",
+                if preserved {
+                    "invalid IR: optimization changed the declaration layout"
+                } else {
+                    "invalid IR: pass changed an export identity or signature"
+                },
             )]);
         }
     }

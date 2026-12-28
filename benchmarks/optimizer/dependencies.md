@@ -14,8 +14,9 @@ only a two-digit literal. The signature case alternates a helper result
 between `i32` and `u32`. The field case alternates the same types inside
 a record passed through the helper. This keeps original source offsets
 stable and exercises a change with many independent functions. It does
-not measure edits to a widely shared definition. Two revisions per process
-are compared against fresh analysis outside the timer.
+not measure edits to a widely shared definition. The historical runs checked indices 1 and 33 against fresh analysis
+outside the timer. Both were `u32` for alternating edits. The table below
+therefore supplies no fresh comparison for the `i32` direction.
 
 The [driver](dependencies.py) alternates process order over six pairs.
 Each process discards three initial edits and times 31 more. The time
@@ -95,6 +96,46 @@ a definition. [Pipeline tests](../../crates/memobits-compiler/tests/pipeline.rs)
 check heap results across two call edges. [Ownership tests](../../crates/memobits-ownership/tests/moves.rs)
 exercise mixed structural and loan reuse.
 
+### Dependency audit
+
+| Consumer | Inputs compared before reuse |
+| --- | --- |
+| Structural checks | Exact function equality including spans, local nominal dependencies, canonical callee paths, full signatures and parameter-local mappings, own and target heap summaries, matching indirect target slots on both sides |
+| Move checks | Local instructions, operand modes, control flow, locals and spans from the equal function |
+| Loan checks | Local IR plus direct signatures and nominal types for borrow options and projected places. Indirect calls use the local function signature. |
+| Global checks | Every revision validates the type table, function span ordering and duplicate paths before accepting reuse. |
+
+[Dependency comparison](../../crates/memobits-ir/src/program/dependencies.rs)
+visits direct operands including terminators, constants and closure
+constructors. [Nominal dependencies](../../crates/memobits-ir/src/type_dependencies.rs)
+include signatures, locals, values, aggregate constructors, closure enum
+IDs and switches. An unknown slot on a changed table prevents a hit.
+[CheckedRevision](../../crates/memobits-ownership/src/lib.rs) permits
+ownership hits after a heap or indirect target change only if local IR,
+declarations and referenced types remain equal. A failed revision supplies
+no checked baseline. [Loan tests](../../crates/memobits-ownership/tests/loans.rs)
+compare secondary locations after a conflict moves.
+
+## Current protocols
+
+The driver defaults to untimed replay. Each side checks all 34 edits in
+one session against independent fresh requests, then introduces a type
+error and restores the last good source. It compares IR or ordered errors,
+editor diagnostics including spans and secondary labels, and resolution
+warnings. The current parser has no production warning sites. The replay
+also requires the expected success or failure at each step and zero
+structural and ownership hits immediately after failure. Fresh checks
+share compiler logic, so [snapshot tests](../../crates/memobits-compiler/tests/snapshot.rs)
+also require independent outcomes.
+
+Run timing separately after both sides pass replay. Each timing process
+performs three warmups and 31 samples without fresh checks. Historical
+mode restores the two original fresh checks for comparison with old RSS
+and timings. Legacy positional probe calls still select historical mode.
+Use matching protocols for both sides and retain JSON lines with the raw
+samples. The timing rows record ownership hits and function count, plus
+structural hits for signature and field edits. They measure no emission.
+
 ## Reproduce on Linux
 
 Use the same probe source on both revisions. For the baseline copy the
@@ -105,7 +146,9 @@ to those binaries in the indicated shell variables.
 ```sh
 cargo build --locked --release -p memobits-cli
 cargo build --locked --release -p memobits-compiler --example verify_edits
-python3 benchmarks/optimizer/dependencies.py "$old_editor" "$new_editor"
+python3 benchmarks/optimizer/dependencies.py "$old_editor" "$new_editor" --protocol replay
+python3 benchmarks/optimizer/dependencies.py "$old_editor" "$new_editor" --protocol timing
+python3 benchmarks/optimizer/dependencies.py "$old_editor" "$new_editor" --protocol historical
 python3 benchmarks/optimizer/verification.py "$old_mb" "$new_mb" --repeat
 # Use an available logical CPU. The labels for this run are reversed.
 taskset -c 2 python3 benchmarks/optimizer/verification.py "$new_mb" "$old_mb" --repeat

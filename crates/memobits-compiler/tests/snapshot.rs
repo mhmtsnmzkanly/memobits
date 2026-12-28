@@ -618,7 +618,12 @@ fn splitting_shared_interpolation_rebuilds_both_producers() {
     let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
     let compilation = graph.compilation();
     let mut session = memobits_compiler::incremental::Session::default();
-    for prefix in ["abc", "xyz", "abc"] {
+    for (prefix, valid) in [
+        ("abc", true),
+        ("xyz", true),
+        ("{missing}", false),
+        ("abc", true),
+    ] {
         sources.insert(
             path.clone(),
             format!(
@@ -636,6 +641,118 @@ fn splitting_shared_interpolation_rebuilds_both_producers() {
         };
         let cold = request().check();
         let warm = session.check(request());
-        assert_eq!(warm.program().unwrap(), cold.program.as_ref().unwrap());
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert_eq!(warm.program().is_ok(), valid);
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+    }
+}
+
+#[test]
+fn reexported_generic_producer_tracks_fanout_and_shifted_diagnostics() {
+    let mut project = project();
+    for name in ["math", "facade"] {
+        project.modules.push(Module {
+            name: name.into(),
+            path: format!("virtual/src/{name}.mb").into(),
+        });
+    }
+    let main = project.modules[0].path.clone();
+    let math = project.modules[1].path.clone();
+    let facade = project.modules[2].path.clone();
+    let mut clients = String::new();
+    for i in 0..32 {
+        clients.push_str(&format!("fn client{i}()->i32 {{ call() }}\n"));
+    }
+    clients.push_str("fn main()->i32 { client0() }");
+    let mut sources = BTreeMap::from([
+        (main.clone(), clients.clone()),
+        (math.clone(), String::new()),
+        (facade, "pub use math::value as answer;".into()),
+    ]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for (prefix, ty, literal) in [
+        ("", "i32", "42"),
+        ("", "bool", "true"),
+        ("// π\n", "bool", "true"),
+        ("// π\n", "i32", "42"),
+        ("fn extra() {}\n", "i32", "42"),
+        ("", "i32", "42"),
+    ] {
+        sources.insert(
+            main.clone(),
+            format!("use facade::answer as call;\n{prefix}{clients}"),
+        );
+        sources.insert(
+            math.clone(),
+            format!("fn id<T>(x:T)->T {{ x }} pub fn value()->{ty} {{ id({literal}) }}"),
+        );
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let fresh = request().check();
+        let warm = session.check(request());
+        assert_eq!(
+            warm.program(),
+            fresh.program.as_ref().map_err(Vec::as_slice)
+        );
+        assert_eq!(warm.editor_diagnostics(), fresh.editor_diagnostics());
+        assert_eq!(warm.resolution().warnings, fresh.resolution.warnings);
+        assert_eq!(
+            warm.program().is_ok(),
+            ty == "i32",
+            "{:?}",
+            warm.editor_diagnostics()
+        );
+        if ty == "bool" {
+            assert!(warm
+                .editor_diagnostics()
+                .iter()
+                .any(|d| d.code.category() == Category::Type));
+        }
+    }
+}
+
+#[test]
+fn breaking_a_recursive_call_cycle_drops_heap_facts_across_callers() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let mut sources = BTreeMap::from([(path.clone(), String::new())]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    let cycle = r#"if stop { let s := "a".concat("b"); return s; } let s := first(true); s"#;
+    for (body, heap) in [(cycle, true), (r#""ab""#, false), (cycle, true)] {
+        sources.insert(
+            path.clone(),
+            format!(
+                r#"
+            fn main()->i32 {{ let s := outer(); s.len() as i32 }}
+            fn outer()->string {{ let s := first(false); s }}
+            fn first(stop:bool)->string {{ let s := second(stop); s }}
+            fn second(stop:bool)->string {{ {body} }}
+        "#
+            ),
+        );
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check().program.unwrap();
+        let warm = session.check(request()).program().unwrap();
+        assert_eq!(warm, &cold);
+        let facts = warm.heap_strings();
+        for name in ["main", "outer", "first"] {
+            let slot = warm
+                .functions
+                .iter()
+                .position(|f| f.path.name == name)
+                .unwrap();
+            assert_eq!(!facts[slot].locals.is_empty(), heap, "{name}");
+        }
     }
 }

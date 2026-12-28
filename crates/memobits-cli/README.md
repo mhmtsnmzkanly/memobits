@@ -129,6 +129,11 @@ source locations or generated registrations may require broader analysis.
 Functions that generate interpolation helpers are rechecked so changed text
 cannot redirect an unchanged call to a different helper.
 
+Keep the build cache file disjoint from the output, locator, WIT and
+dependency directory. The CLI rejects overlaps before lookup, including
+aliases through existing parent directories. For ambiguous ASCII case-only
+aliases it can create and remove an exclusive temporary file to test the
+volume's case behavior. A failed probe rejects the ambiguous destination.
 Use a private trusted directory per project and configuration. Anyone who can
 write it can supply executable code. Never import it from untrusted
 checkouts or build archives. The checksum detects accidental damage only.

@@ -538,6 +538,20 @@ fn editor_revisions_preserve_structural_and_move_diagnostics() {
     check_failure(&program);
     program.functions[1].entry = BlockId(100);
     check_failure(&program);
+    // Repair both the invalid entry and the double move, then change only
+    // the second use's span in the next invalid revision.
+    let (restored, count) =
+        CheckedRevision::check(baseline.program().clone(), Some(&changed)).unwrap();
+    assert_eq!(count, 1);
+    let mut shifted = changed.program().clone();
+    shifted.functions[0].blocks[0]
+        .instructions
+        .push(consume(local(0, UseMode::Consume, 90)));
+    let errors = CheckedRevision::check(shifted.clone(), Some(&restored))
+        .err()
+        .unwrap();
+    assert_eq!(errors, check_ownership(&shifted));
+    assert!(errors.iter().any(|d| d.span == Some(span(90))));
 }
 
 #[test]

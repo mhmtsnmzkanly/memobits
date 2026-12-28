@@ -6,7 +6,16 @@ use std::{collections::BTreeMap, time::Instant};
 
 fn main() {
     let root = std::env::args().nth(1).expect("project directory");
-    let mode = std::env::args().nth(2);
+    // Keep the original positional interface for verification.py.
+    let mut args = std::env::args().skip(2);
+    let first = args.next();
+    let (protocol, mode) = match first.as_deref() {
+        Some(protocol @ ("replay" | "timing" | "historical")) => {
+            (protocol, args.next().unwrap_or_else(|| "body".into()))
+        }
+        mode => ("historical", mode.unwrap_or("body").to_owned()),
+    };
+    assert!(args.next().is_none());
     let project = Project::load(root, None).unwrap();
     let path = project
         .modules
@@ -19,13 +28,17 @@ fn main() {
     let graph = PackageGraph::load(project).unwrap();
     let compilation = graph.compilation();
     let mut session = Session::default();
-    for i in 0..34 {
+    let replay = protocol == "replay";
+    // Replay also breaks the helper and restores the exact last valid source.
+    for index in 0..if replay { 36 } else { 34 } {
+        let i = index.min(33);
         let ty = if i % 2 == 0 { "i32" } else { "u32" };
-        let edit = match mode.as_deref() {
-            None => format!("fn measure_revision()->i32 {{ {} }}", 40 + i),
-            Some("signature") => format!("fn measure_revision()->{ty} {{ 42 }}"),
-            Some("type") => format!("type MeasureRow {{ number: {ty} }} fn measure_revision(row: MeasureRow)->MeasureRow {{ row }}"),
-            _ => panic!("expected signature or type"),
+        let edit = match mode.as_str() {
+            _ if index == 34 => "fn measure_revision()->i32 { true }".into(),
+            "body" => format!("fn measure_revision()->i32 {{ {} }}", 40 + i),
+            "signature" => format!("fn measure_revision()->{ty} {{ 42 }}"),
+            "type" => format!("type MeasureRow {{ number: {ty} }} fn measure_revision(row: MeasureRow)->MeasureRow {{ row }}"),
+            _ => panic!("expected body, signature or type"),
         };
         let text = format!("{source}\n{edit}\n");
         let sources = BTreeMap::from([(path.clone(), text)]);
@@ -34,17 +47,45 @@ fn main() {
             target: Target::Application,
             sources: &sources,
         };
+        if replay {
+            let revision = session.check(request());
+            let fresh = request().check();
+            assert_eq!(
+                revision.program(),
+                fresh.program.as_ref().map_err(Vec::as_slice),
+                "revision {index}"
+            );
+            assert_eq!(
+                revision.editor_diagnostics(),
+                fresh.editor_diagnostics(),
+                "revision {index}"
+            );
+            assert_eq!(
+                revision.resolution().warnings,
+                fresh.resolution.warnings,
+                "revision {index}"
+            );
+            assert_eq!(revision.program().is_err(), index == 34, "revision {index}");
+            if index == 34 {
+                assert!(!revision.editor_diagnostics().is_empty());
+            }
+            if index == 35 {
+                assert_eq!(session.reuse.structural_functions, 0);
+                assert_eq!(session.reuse.ownership_functions, 0);
+            }
+            continue;
+        }
         let start = Instant::now();
         let revision = session.check(request());
         let micros = start.elapsed().as_micros();
         let program = revision.program().unwrap();
         let count = program.functions.len();
-        if i == 1 || i == 33 {
+        if protocol == "historical" && (i == 1 || i == 33) {
             assert_eq!(program, &request().check().program.unwrap());
         }
         assert!(!session.reuse.semantic);
         if i >= 3 {
-            if mode.is_some() {
+            if mode != "body" {
                 println!(
                     "{micros} {} {count} {}",
                     session.reuse.ownership_functions, session.reuse.structural_functions
@@ -53,5 +94,8 @@ fn main() {
                 println!("{micros} {} {count}", session.reuse.ownership_functions);
             }
         }
+    }
+    if replay {
+        println!("replayed 36");
     }
 }

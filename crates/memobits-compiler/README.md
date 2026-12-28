@@ -42,8 +42,9 @@ policy and presentation. No stable third-party API is promised.
 `passes::emit` accepts an ordered slice of internal pass functions.
 An empty slice calls `emit` without allocating a second program. Otherwise
 the driver checks the input, clones it once and verifies the result of
-each pass before the next one runs. Original function indices must keep
-their application or library export identity and signature. The backend
+each pass before the next one runs. Manual and automatic passes must keep
+the complete nominal type table, function count, ordered paths and signatures.
+A layout change under an unchanged type ID fails before the next pass. The backend
 checks the final revision independently. Caller-owned IR remains available
 for diagnostics and a disabled comparison.
 

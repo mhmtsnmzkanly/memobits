@@ -653,3 +653,39 @@ fn appended_definition_can_change_nested_function_type_validation() {
     assert!(errors.iter().any(|e| e.message.contains("borrow Option")));
     assert_eq!(cache.validate(&next).unwrap_err(), errors);
 }
+
+#[test]
+fn derived_error_users_follow_ancestor_edits_and_cycles() {
+    let mut types = ["Error", "Parent", "Leaf"]
+        .map(|name| struct_def(name, vec![("code", Type::Primitive(Primitive::U32))]));
+    types[0].path.module = vec!["__prelude".into()];
+    types[0].error_ancestry = Some(ErrorAncestry::Root);
+    types[1].error_ancestry = Some(ErrorAncestry::Derived(TypeId(0)));
+    types[2].error_ancestry = Some(ErrorAncestry::Derived(TypeId(1)));
+    let mut user = function();
+    user.locals.push(Local {
+        name: "error".into(),
+        ty: Type::Struct(TypeId(2)),
+        mutable: false,
+        kind: LocalKind::Ordinary,
+        span: span(),
+    });
+    let mut program = Program {
+        types: types.into(),
+        functions: vec![user],
+    };
+    let before = VerifiedRevision::check(program.clone(), None).unwrap();
+    program.types[1].path.name = "Renamed".into();
+    let renamed = VerifiedRevision::check(program.clone(), Some(&before)).unwrap();
+    assert!(!renamed.unchanged_inputs(0));
+    program.types[1].error_ancestry = Some(ErrorAncestry::Derived(TypeId(2)));
+    let expected = program.validate().unwrap_err();
+    assert!(expected
+        .iter()
+        .any(|e| e.message.contains("no valid Error ancestor")));
+    let (_, errors) = VerifiedRevision::check(program, Some(&renamed))
+        .err()
+        .unwrap();
+    assert_eq!(errors, expected);
+    VerifiedRevision::check(before.program().clone(), Some(&renamed)).unwrap();
+}

@@ -281,14 +281,7 @@ fn run_planned<'a>(
                     .as_mut()
                     .expect("Apply verifies the input")
                     .check(p)?;
-                if input.types != p.types
-                    || input.functions.len() != p.functions.len()
-                    || input
-                        .functions
-                        .iter()
-                        .zip(&p.functions)
-                        .any(|(a, b)| a.path != b.path || a.signature != b.signature)
-                {
+                if !same_declarations(input, p) {
                     return Err(vec![Diagnostic::new(
                         DiagnosticCode::new(Category::StaticOperation, 900).unwrap(),
                         Severity::Error,

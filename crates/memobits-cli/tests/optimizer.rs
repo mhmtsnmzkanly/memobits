@@ -44,7 +44,15 @@ fn automatic_rules_are_explicit_and_cache_separated() {
             );
         }
         assert_eq!(f.run(&["run", "test.wasm"]).stdout, b"Result: i32(42)\n");
-        std::fs::read(f.0.join("test.wasm")).unwrap()
+        let mut clean = vec!["build", "--core", "--output", "clean.wasm"];
+        if automatic {
+            clean.push("--optimize");
+        }
+        let fresh = f.run(&clean);
+        assert!(fresh.status.success(), "{fresh:?}");
+        let bytes = std::fs::read(f.0.join("test.wasm")).unwrap();
+        assert_eq!(bytes, std::fs::read(f.0.join("clean.wasm")).unwrap());
+        bytes
     };
     let before = build(false, false);
     let after = build(true, false);
