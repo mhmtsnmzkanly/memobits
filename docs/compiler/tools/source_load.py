@@ -22,7 +22,7 @@ def summary(values):
     return dict(median=median(values), minimum=min(values), maximum=max(values), raw=values)
 
 
-def build(mb, source_root, app, directory, cached, expect_hit):
+def build(mb, source_root, app, directory, cached, expect_hit, *, logs=None):
     artifact = directory / "app.wasm"
     # Build from a clean output directory while retaining this side's cache.
     # The CLI rejects orphaned locators to protect unrelated output files.
@@ -37,6 +37,8 @@ def build(mb, source_root, app, directory, cached, expect_hit):
     result = subprocess.run(command, cwd=source_root, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True, timeout=60)
     elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+    if logs is not None:
+        logs.append(result.stderr)
     hit = HIT.search(result.stderr)
     if result.returncode or bool(hit) != expect_hit:
         raise RuntimeError(f"{command} exited {result.returncode}, expected hit={expect_hit}\n"

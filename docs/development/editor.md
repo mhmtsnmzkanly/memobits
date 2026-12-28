@@ -80,8 +80,10 @@ semantic processing, graph loading and workspace refresh together.
 
 ## When to use the build cache
 
-With `--cache-dir`, an exact artifact avoids code generation. Edited
-builds separately report checked bodies and encoded bodies. Add
+With `--cache-dir`, an exact artifact avoids code generation. Current
+builds also report [syntax reuse](syntax-reuse.md), separately from
+checked bodies and encoded bodies. The following break-even estimates
+describe the earlier compiler without persistent syntax. Add
 `--optimize --explain-optimizations` to see function/rule evidence and
 which proofs were rechecked. Disk records cannot supply verification.
 

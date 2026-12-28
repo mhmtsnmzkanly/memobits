@@ -276,5 +276,7 @@ explain most of the change in this sample. A full body-cache hit still
 includes package resolution. The cache is opt-in and some timings were
 noisy, especially Collection Report. This is compilation overhead, separate
 from [guest hash performance](hash-table.md#verification-and-measurements).
-The follow-up separates dependency validation from test body costs
-and exercises invalid unused declarations on warm builds.
+The [graph loading study](source-loading.md) separates dependency
+validation from test body costs and exercises invalid unused declarations
+on warm builds. The [next comparison](syntax-reuse.md) measures the effect
+of reusing successful parses between processes.

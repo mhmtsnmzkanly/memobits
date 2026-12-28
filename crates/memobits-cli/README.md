@@ -167,11 +167,13 @@ instead of a linkable package. Choose a separate output path when keeping
 both forms. The flag only applies to Core library builds.
 
 For repeated builds, append `--cache-dir DIR` to reserve
-`DIR/memobits-v1.bodies` for one generation of compiled functions and
-their built artifact. An exact hit reuses a previously checked build after
-resolving sources and expanding resources. Exact hits read only the header,
-artifact and its checksum. Edited builds skip the artifact and can reuse
-matching checked IR and Wasm bodies across processes. The compiler
+`DIR/memobits-v1.bodies` for one generation of syntax, compiled functions
+and their built artifact. A new CLI process reads the current sources and
+can [reuse their parses](../../docs/development/syntax-reuse.md). An exact
+hit reuses a previously checked build after resolving sources and expanding
+resources. It reads the header, syntax section, artifact and relevant
+checksums. Edited builds skip the artifact and can reuse matching checked
+IR and Wasm bodies across processes. The compiler
 validates the rebuilt program and checks ownership. Changed declarations,
 source locations or generated registrations may require broader analysis.
 Functions that generate interpolation helpers are rechecked so changed text
@@ -179,10 +181,12 @@ cannot redirect an unchanged call to a different helper.
 
 Even an exact hit validates the current dependency exports, applicable
 lock and resources. The [source loader](../../docs/development/source-loading.md)
-shares a module's declaration visibility across exports and aliases
-during a single graph load. This index is independent of `--cache-dir`.
-Normal internal source builds reuse the declared graph. Isolated source
-builds still prepare library artifacts and check the resulting interfaces.
+shares declaration visibility across exports and aliases during one graph
+load, even without a cache. With `--cache-dir` an identical full text digest
+also permits reuse between builds. Raw module trees require a matching
+source ID as well. A stale ID forces reparsing to keep diagnostic spans
+correct. Isolated source builds still compile the separate libraries and
+check the resulting interfaces.
 
 Keep the build cache file disjoint from the output, locator, WIT and
 dependency directory. The CLI rejects overlaps before lookup, including
@@ -193,11 +197,15 @@ Use a private trusted directory per project and configuration. Anyone who can
 write it can supply executable code. Never import it from untrusted
 checkouts or build archives. The checksum detects accidental damage only.
 A missing, oversized (over 64 MiB) or incompatible file causes a cold build.
-Corruption invalidates the affected section. Up to 8 MiB of the total can
-hold checked functions. With `--optimize`, up to another 8 MiB of payload
-can hold compiler-specific function-level optimization evidence. Use
+Corruption invalidates the affected section. Within the file limit, up to
+2 MiB can hold export indexes and 6 MiB can hold raw trees for up to
+4,096 modules. Protect this directory like source code. Parsed literals
+and names can be present. Up to 8 MiB can hold checked functions. With
+`--optimize`, up to another 8 MiB of payload can hold compiler-specific
+function-level optimization evidence. Use
 `--explain-optimizations` to see rule hits and misses after an edit. File access errors and non-regular entries are errors.
-Builds report exact hits, checked body reuse and Wasm counts on stderr. The option excludes
+Builds report reused export indexes and module trees, exact hits, checked
+body reuse and Wasm counts on stderr. The option excludes
 `--tests`. Other commands never consult it. See the [invalidation rules and
 measurements](../memobits-compiler/README.md#wasm-body-cache).
 

@@ -62,6 +62,12 @@ Before publishing diagnostics the server refreshes the workspace inventory,
 checks closed files by content and clears removed files. Open buffers take
 precedence. The server resolves dependencies and resources on each publication.
 Each active root has a [single-revision session](../../crates/memobits-compiler/README.md#incremental-sessions).
+For source dependencies each root can also keep one in-memory
+[export index generation](../../crates/memobits-project/README.md).
+Inventory, diagnostics and navigation recheck the full text of each
+selected module, including the request's own overrides. Concurrent
+queries can fall back to a fresh parse when the session is busy. The
+editor never writes these indexes or unsaved trees to the CLI build cache.
 Unchanged modules reuse raw parses, and identical resolved inputs reuse
 checked results. [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse) skips repeated typing and lowering of independent computations and unchanged ordinary callers under stable declarations. Generic and closure producers are checked again while ordinary callers can still reuse their bodies. Changes to declarations and unsupported bodies trigger broader analysis.
 Previously validated functions can reuse move and loan results when their

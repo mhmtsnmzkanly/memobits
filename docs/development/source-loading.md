@@ -1,5 +1,9 @@
 # Source dependency loading after V3
 
+This report measures graph loading through `5bb1d216`. The subsequent
+[syntax cache](syntax-reuse.md) extends reuse to independent builds with
+`--cache-dir` and to successive in-memory editor graphs.
+
 The [V3 review](core.md#compile-cost) measured an extra 59–62 ms per
 uncached build of three existing applications with the compiler held
 constant. Even a full body-cache hit paid most of the extra cost.
@@ -32,8 +36,9 @@ hashing. The application keeps access to all selected exports.
    first matching top-level function, type or interface per name.
    Repeated aliases share the index. Syntax errors still fail immediately.
    Lazy indexing preserves the first failure across different modules.
-2. The graph loader drops its index after each load. There is no timestamp
-   shortcut or cross-command source cache. The resolver still assigns
+2. The original graph loader dropped its index after each load. This
+   remains the default without a caller-owned export cache. No timestamp
+   shortcut is used. The resolver still assigns
    source IDs, expands resources and checks the relevant modules. Parser
    diagnostics in unused selected modules still matter. Semantic checks
    follow the existing target reachability rules.
@@ -210,8 +215,8 @@ to V3 sources. These are separate runs of the paired script.
 
 The larger package still costs about 9–14 ms on these three applications
 with the new compiler. Each newly selected module must be read and checked
-and the target may resolve more declarations. A cross-build syntax cache
-would require a separate design for invalidation and source identity.
+and the target may resolve more declarations. The [follow-up](syntax-reuse.md)
+measures cross-build reuse with content and source identity checks.
 
 ### Reading Parser probes
 

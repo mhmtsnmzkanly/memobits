@@ -192,8 +192,13 @@ producers of generated functions are excluded. A second check compares
 the complete ordered type and function tables. Any mismatch triggers
 fresh analysis. Validation and ownership run on the rebuilt program.
 
-Each retained section has its own checksum. Exact hits read the header,
-artifact and its checksum. On edits the reader seeks past the executable.
+Each retained section has its own checksum. The CLI reads an optional
+[syntax section](../../docs/development/syntax-reuse.md) before graph
+validation. Its compiler identity applies to both the selected export
+indexes and successful raw file parses. Resolution and expansion run on
+fresh trees. A syntax hit alone never certifies a semantically valid build.
+Exact artifact hits read the header, syntax, artifact and their checksums.
+On edits the reader seeks past the executable.
 A declaration index selects matching IR records for decoding only when
 the checker reaches the corresponding function slot. Lowering takes
 ownership of the decoded body. Accepted records can be copied into the
@@ -203,6 +208,9 @@ The IR serialization feature is private to the build cache. Never accept
 a cache from an untrusted source. Checksums detect accidental damage.
 
 ### Cross-process measurements
+
+For the current CLI see [cross-build syntax measurements](../../docs/development/syntax-reuse.md#measurements).
+The following earlier experiments predate syntax reuse.
 
 Run `python3 benchmarks/build-cache/measure.py /path/to/previous/mb`
 from the workspace root with the current CLI in `target/debug/mb`.
