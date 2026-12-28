@@ -1,5 +1,7 @@
 # Compatibility contract
 
+The [local rehearsal](../benchmarks/development/verify/README.md#compatibility-rehearsal) checks both reader directions when a prior installation is supplied.
+
 Memobits is pre-1.0. Pin the compiler, runner and dependency sources for
 reproducible builds. These guarantees describe the supported inputs and
 observable behavior of this checkout. Pre-1.0 changes may require rebuilding from source.

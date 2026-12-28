@@ -79,3 +79,54 @@ The three-way comparison rotates reference, current and current with
 explanations. Each cell has 31 measured fresh processes after three
 warmups. It checks artifact identity on every build and reproducible
 explanations for each project. Times include startup and output writes.
+
+## Linux x86-64 results at b90f02ec
+
+Times below are median wall milliseconds with p95 in parentheses for
+fresh CLI optimized builds. The comparison uses the R9 release-profile
+CLI as reference. All three paths produced identical bytes in every
+trial. Median peak RSS stayed within 256 KiB of the reference.
+
+| Project | Reference | Current, trace off | Current, trace on |
+| --- | --- | --- | --- |
+| Event Replay | 18.24 (21.52) | 17.87 (23.44) | 18.02 (20.62) |
+| Stock Ledger | 16.22 (18.33) | 16.01 (17.98) | 16.32 (17.94) |
+| N-body | 34.25 (44.20) | 34.76 (39.89) | 34.63 (42.24) |
+| Guide | 22.33 (25.73) | 22.38 (24.52) | 22.40 (26.21) |
+
+For warm execution each cell gives the percent change in median time
+on the first run and a second run with before/after files exchanged.
+Both numbers use the same direction, positive means slower. Chromium
+161.0.8219.4 ran the same bytes as the native harness. The page counts
+remained 17 except for async at 18. Only the two PGO cases compare
+static planning with entry weighting. All others isolate the dense
+dispatch gate, including byte-identical arms4 and scalar controls.
+
+| Input | Byte change | Wasmi | Wasmtime | Page | Worker |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| arms4 | 0 | -0.0 / -1.1 | +0.7 / -1.7 | -0.9 / +0.8 | +0.0 / +0.0 |
+| arms5 | -33 | +11.8 / +4.5 | +0.2 / -0.2 | -0.7 / -0.7 | -0.7 / -2.0 |
+| arms6 | -42 | +5.1 / +2.5 | -0.7 / +2.7 | +9.5 / +10.1 | +11.8 / +11.0 |
+| async | -601 | -1.3 / -1.8 | +1.6 / -4.5 | +6.0 / +4.5 | +4.7 / +7.1 |
+| first | -42 | +17.8 / +14.7 | +3.2 / -8.4 | +16.5 / +67.7 | +20.6 / +18.5 |
+| held | -70 | -15.3 / -5.9 | +5.6 / +0.0 | +14.0 / +0.0 | +0.0 / +0.0 |
+| last | -42 | +3.3 / -1.3 | +1.1 / -10.8 | -2.7 / +4.0 | +57.0 / +4.4 |
+| pgo | -70 | -13.9 / -13.8 | +2.5 / -2.7 | +3.3 / -1.6 | +6.4 / +0.0 |
+| scalar | 0 | +0.0 / +0.3 | -1.1 / +2.2 | -3.6 / +0.0 | +12.3 / +0.0 |
+
+The six-arm table reduces bytes but regresses Chromium in both orders.
+A frequent first arm favors a short comparison path. The 12.3% scalar
+Worker swing on identical bytes cautions against interpreting single
+runs. The real log analyzer shrank from 50,632 to 50,506 bytes. Native
+CLI medians including startup were 4.89 → 4.95 ms on Wasmi and
+44.52 → 43.69 ms on Wasmtime. Those results do not justify a new threshold.
+
+Profile training took 8.47 ms median with 16,128 KiB median peak RSS.
+The held-out result confirms a Wasmi gain for this one function and
+no repeatable portable gain. Keep PGO and the existing automatic planner
+opt-in. No release defaults or execution permissions changed.
+
+To repeat the second order, create a fresh directory with copies of
+each `NAME.before.wasm` named `NAME.after.wasm` and vice versa. Point
+both execution harnesses to it without retraining or rebuilding. Reverse
+the labels when computing the ratio. Keep both byte hashes per case.

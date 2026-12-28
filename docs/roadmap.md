@@ -1,5 +1,7 @@
 # Memobits roadmap
 
+See the [D0–D7 local review](development/README.md) for the offline inventory, editor and compiler experiments and release boundaries.
+
 The [compiler and host refactor](compiler/refactor/README.md) completed
 phases 0 through 8. The reports record independent review, measurements
 and remaining limits.
