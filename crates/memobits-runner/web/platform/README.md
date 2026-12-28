@@ -7,14 +7,26 @@ authors do not need to write JavaScript or HTML.
 
 ## Start with the notebook
 
-Run these commands in the workspace root with Python 3 and a Rust toolchain.
-Choose new output directories for each build. Serve only the generated
-application directory on a dedicated origin.
+With the [installed Web SDK](build.md#installed-tools) and Python 3.8 or
+newer, start in a fresh directory.
+
+```sh
+mb init --web notebook
+mb build --web --project notebook --output site
+mb serve site
+```
+
+Open the `notebook` directory in the editor. Choose new output directories
+for each build. Serve only the generated application directory on a
+dedicated origin.
 
 The builder copies into a temporary sibling and renames the complete
 distribution into place. Use a new or empty directory with one writer.
 A failed copy leaves the destination untouched. Symlinks and nonempty
 destinations are refused. The builder does not provide crash recovery.
+
+Alternatively, run these commands in the workspace root with Python 3
+and a Rust toolchain.
 
 ```sh
 web=crates/memobits-runner/web/platform
@@ -34,7 +46,7 @@ Correct the policy or stored value and reload to try again. Failed saves and
 deletions keep the draft in the editor for a manual retry. Reloading
 discards unsaved edits.
 
-To create an application, copy [example](example) to a new project directory.
+The template also lives in [example](example) in a source checkout.
 Edit [src/main.mb](example/src/main.mb) and [policy.json](example/policy.json).
 Build that directory with the same command and a fresh output path.
 See the [builder](build.md) for inputs, generated files and offline updates.

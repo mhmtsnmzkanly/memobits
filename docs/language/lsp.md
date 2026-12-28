@@ -9,7 +9,12 @@ separator have an 8 KiB aggregate limit. A duplicate Content-Length or a
 truncated header ends the session with a framing error. The LSP client's
 `workspaceFolders` select the workspace roots; if absent, `rootUri` supplies one
 root. For each root, if its directory contains `project.toml`, the server loads
-its discovered Memobits source modules. Otherwise it scans the workspace for
+its discovered Memobits source modules. With no manifest, a
+[Web project](../../crates/memobits-runner/web/platform/build.md) uses
+`policy.json`, `src/main.mb` and SDK modules from the tool installation.
+The SDK is available for navigation. Project rename edits and project-wide
+formatting exclude those SDK files. The policy is read from disk.
+Otherwise the server scans the workspace for
 `.mb` modules using the project module-path rules. The server accepts folder
 additions and removals while running.
 

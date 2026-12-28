@@ -151,8 +151,8 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
         take_project(&mut selected, &mut args)?;
     }
     let run_options = fuel.options()?;
-    let root_project =
-        Project::load_host(".", selected.as_deref(), host.as_deref()).map_err(project_error)?;
+    let root_project = crate::web_project::load(".", selected.as_deref(), host.as_deref())
+        .map_err(project_error)?;
     super::lockfile::validate_source(&root_project, locked)?;
     let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
     let graph = PackageGraph::load_with_external_source_artifacts(

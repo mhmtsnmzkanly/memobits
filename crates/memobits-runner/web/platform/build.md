@@ -5,24 +5,80 @@ through the SDK, saves each note in IndexedDB and restores it on reload.
 Each slot accepts up to 4096 UTF-8 bytes. Delete removes the saved note.
 The host supplies the HTML shell, styling and Worker bridge.
 
-From the repository root, with the CLI and descriptor executable built, run
+## Installed tools
+
+Keep the installed `share/memobits/web` tree beside the `mb` executable.
+The builder uses only the Python standard library. Install Python 3.8 or
+newer on an absolute PATH entry as `python3` on Linux and macOS or
+`python.exe` on Windows. Start in an empty working directory.
+
+```sh
+mb init --web notebook
+cd notebook
+mb check
+mb test
+mb build --web --output ../site
+mb serve ../site
+```
+
+The starter tests the 4,096-byte limit. The CLI runs unit tests only if
+the compiled test module contains no imports. A test that calls a browser
+function requires an actual browser harness. Use the installed tools to
+build from the parent directory with
+`mb build --web --project notebook --output site`.
+The output directory is required. The command selects the current compiler
+for both the Core build and `mb web-descriptor`. Neither a project-local
+Python module nor `MEMOBITS_MB` or `MEMOBITS_DESCRIPTOR` overrides are
+used by the CLI. Keep the SDK and compiler from the same distribution.
+
+## Source checkout
+
+From the repository root, with `target/debug/mb` built, run
 
 ```sh
 python3 crates/memobits-runner/web/platform/build.py \
   crates/memobits-runner/web/platform/example /tmp/notebook-site
-python3 -m http.server 8000 --bind 127.0.0.1 --directory /tmp/notebook-site
+target/debug/mb serve /tmp/notebook-site
 ```
 
 Open [the local app](http://127.0.0.1:8000/). The output directory must be absent
 or empty. The builder never removes a populated output directory. It stages
 sources in a temporary directory and leaves project inputs untouched.
-Set `MEMOBITS_MB` and `MEMOBITS_DESCRIPTOR` to override executable paths.
+When running the Python script directly, set `MEMOBITS_MB` to override
+the compiler path. It invokes `mb web-descriptor` by default. Supply
+`MEMOBITS_DESCRIPTOR` to use the standalone descriptor tool instead.
 Serialize builds externally when sharing a constrained build machine.
+
+## Local preview
+
+`mb serve DIRECTORY [--port N]` prints a loopback URL on startup. Open
+that exact address, including the port. The default is 8000. Use port 0
+to request a free port. Changing ports changes the browser storage origin.
+Use distinct origins for different apps, especially with service workers.
+Stop the preview with Ctrl+C. Rebuild into a fresh directory and restart
+the preview to pick up changes.
+
+The preview reads the generated `.mb-preview.json` inventory and checks
+the SHA-256 of each listed file. It accepts at most 4,096 site files
+totaling 128 MiB and a 1 MiB inventory. It keeps this snapshot in memory.
+The server handles GET and HEAD on 127.0.0.1 for exact generated routes.
+It exposes no directory listing, inventory, or files added after the build.
+Preview requires a trusted, completed build with regular files. Hashes cannot
+authenticate the party that generated the site and its inventory. Keep the
+preview local and use a dedicated static host for deployment.
 
 ## Project layout
 
 A project contains `src/main.mb`, optional additional `src/*.mb` modules,
-and `policy.json`. The SDK modules are copied into the staged project.
+and `policy.json`. Open this folder directly in the editor. The CLI and
+language server resolve SDK modules and imports from the same installation.
+The CLI builder stages the flat source files and policy in a temporary
+directory. The compiler resolves the SDK and supplies the implicit manifest.
+The standalone script's compatibility mode with `MEMOBITS_DESCRIPTOR`
+instead copies the SDK and writes a temporary manifest for older compilers.
+A physical `project.toml` in the source project would select a different
+project in the editor and is rejected by the builder. Files outside the staged
+inputs are unavailable to compile-time embedding. Use `public/` for site assets.
 Module names must be unique. Optional `public/` files may be PNG, JPEG, WebP,
 text, JSON, MP3, WAV, Ogg, MP4 or WebM assets with URL-safe names. Nested
 directories, symlinks, executable scripts and duplicate output names are
@@ -33,7 +89,9 @@ The policy lists grants such as `ui`, `storage` and `state`. Storage requires
 an explicit namespace and numeric keys. See [services](services.md) and
 [UI](ui.md) for the service contracts. Grant only the capabilities the app
 needs. The app runs in a persistent Worker. The host checks the artifact
-against its descriptor before execution.
+against its descriptor before execution. All accepted policy fields become
+public. The builder rejects known native settings including storage paths
+and SQL statements, but cannot recognize secrets in other fields.
 
 ## Optional workers and host routes
 
@@ -80,10 +138,14 @@ to external services.
 
 ## Verification
 
-With the same prebuilt tools, run `python3 crates/memobits-runner/web/platform/builder_test.py`.
+From the repository root with the compiler built in `target/debug`, run
+`python3 crates/memobits-runner/web/platform/builder_test.py`.
 The integration tests require Node.js for the generated service worker syntax
-check. They build into temporary directories and check cache version changes,
-PWA opt-out, invalid inputs and output preservation.
+check. They build into temporary directories and check CLI tool selection,
+descriptor integrity, compiler diagnostics, cache version changes, PWA opt-out,
+invalid inputs and output preservation.
+Run `python3 crates/memobits-runner/web/platform/preview_test.py` for
+loopback startup, route restrictions, snapshot integrity and shutdown.
 
 ## Hosting boundaries
 

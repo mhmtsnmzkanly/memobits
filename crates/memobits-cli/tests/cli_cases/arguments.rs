@@ -7,6 +7,42 @@ fn usage_error(f: &Fixture, args: &[&str], message: &str) {
 }
 
 #[test]
+fn version_reports_the_compiled_installation_without_a_project() {
+    let f = Fixture::new("memobits-version");
+    let text = f.run(&["--version"]);
+    assert!(text.status.success() && text.stderr.is_empty());
+    assert!(text
+        .stdout
+        .starts_with(concat!("mb ", env!("CARGO_PKG_VERSION"), " ").as_bytes()));
+    let result = f.run(&["--version", "--json"]);
+    assert!(result.status.success() && result.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["tool"], "mb");
+    assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
+    let (profile, engines) = if cfg!(feature = "wasmtime") {
+        ("default", serde_json::json!(["wasmi", "wasmtime"]))
+    } else {
+        ("light", serde_json::json!(["wasmi"]))
+    };
+    assert_eq!(report["profile"], profile);
+    assert_eq!(report["engines"], engines);
+    assert_eq!(
+        report["formats"]["artifact"],
+        memobits_package_abi::artifact::VERSION
+    );
+    assert_eq!(
+        report["formats"]["package"],
+        memobits_package_abi::FORMAT_VERSION
+    );
+    for args in [
+        &["--version", "extra"][..],
+        &["--version", "--json", "--json"],
+    ] {
+        usage_error(&f, args, "expected mb --version");
+    }
+}
+
+#[test]
 fn help_aliases_match_the_root_help_for_every_command() {
     let f = Fixture::new("memobits-cli");
     let root = f.run(&["--help"]);
@@ -268,4 +304,22 @@ fn build_and_run_accept_native_output_paths_without_lossy_conversion() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"Result: i32(42)\n");
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn library_starter_checks_tests_and_builds_its_declared_export() {
+    let f = Fixture::new("init-lib");
+    for args in [
+        &["init", "--lib"][..],
+        &["check", "--lib"],
+        &["test"],
+        &["build", "--core", "--lib", "--output", "answer.wasm"],
+    ] {
+        let output = f.run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        if args == ["test"] {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+    }
+    assert!(f.0.join("answer.wasm").is_file());
 }

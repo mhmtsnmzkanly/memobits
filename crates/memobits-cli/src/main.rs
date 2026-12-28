@@ -9,6 +9,7 @@ mod build_cache;
 mod compiler;
 mod component;
 mod diagnostics;
+mod doctor;
 mod errors;
 mod execution;
 mod external_sources;
@@ -28,6 +29,9 @@ mod standalone;
 mod test_report;
 mod testing;
 mod training;
+mod web_build;
+mod web_preview;
+mod web_project;
 
 use args::{ensure_help_end, is_help};
 use errors::{CliError, CliResult};
@@ -38,6 +42,12 @@ const HELP: &str = r"Memobits project tools
 
 Usage: mb project [--project PATH]
        mb init [DIRECTORY]
+       mb init --lib [DIRECTORY]
+       mb init --web [DIRECTORY]
+       mb build --web [--project DIRECTORY] --output DIRECTORY
+       mb doctor
+       mb web-descriptor FILE.wasm
+       mb serve DIRECTORY [--port N]
        mb info|deps|clean [--project PATH] [--host NAME]
        mb check syntax|analyze|ownership FILE
        mb check ownership-project|lock [--project PATH]
@@ -60,10 +70,13 @@ Usage: mb project [--project PATH]
        mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]
        mb fmt [--check] [--project PATH | FILE...]
        mb lsp
+       mb --version [--json]
        mb --help
 
 Commands:
-  init             Create a project and entry file
+  doctor           Inspect installation files without running external tools
+  init             Create a CLI, library or Web starter with a test
+  serve            Preview a generated Web distribution on loopback
   info             Display the selected project
   deps             Show resolved dependency edges
   clean            Remove verified default artifacts for the selected host
@@ -119,6 +132,7 @@ Options:
   --exit-code      run or platform: use the guest status and omit the result line
   --fuel N         Run with at most N fuel units (positive integer; default 10000000000)
   --no-fuel-limit  Run without an execution fuel limit
+  --version        Show tool version, target, engines and format versions
   -h, --help       Show this help
 
 Build emits a Component, WIT and JSON at target/<host>/<name>.component.* or target/<host>/<name>.lib.component.* beside the manifest. Use --core for a Core module and JSON without the .component suffix. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, scalar options through 32 levels, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support scalar signatures, primitive options and outcomes with owned scalar parameters, and supported aggregate and borrowed String result shapes. The CLI host profile supports typed console imports for integer output (`write_i32`), Unicode scalar input (`read_scalar`; EOF is 0x110000), Unicode scalar output (`write_scalar`), UTF-8 string output (`write_str`), line input as an owned string (`read_line`, needs the alloc layer), and alloc-free line or raw byte input into a fixed `array<u8, N>` buffer (`read_line_into`, `read_into`); text input rejects invalid and truncated UTF-8 (the buffer reads leave validation to `view_str`). Run selects the engine from the Wasm encoding, applies a fuel budget and prints results by default. Use --exit-code to return the guest status. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check validates resolution, types, lowering, IR and Core Wasm layout without publishing an artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/<host>/<name>.tests.wasm) and `mb test FILE.wasm` runs it with the same report.
@@ -141,6 +155,14 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport
         ensure_help_end(args.next().is_some())?;
         return Ok(CommandReport::Plain(CommandOutcome::success(help())));
     }
+    if command == "doctor" {
+        return doctor::report(args).map(CommandReport::Plain);
+    }
+    if command == "--version" {
+        let report = memobits_runner::version_report("mb", env!("CARGO_PKG_VERSION"), args)
+            .map_err(CliError::usage)?;
+        return Ok(CommandReport::Plain(CommandOutcome::success(report + "\n")));
+    }
     if command == "check"
         && args.peek().is_some_and(|a| {
             matches!(
@@ -161,7 +183,25 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport
     if command == "info" {
         command = "project".into();
     }
+    if command == "serve" {
+        return web_preview::serve(args).map(CommandReport::Plain);
+    }
+    if command == "web-descriptor" {
+        return web_build::descriptor(args).map(CommandReport::Plain);
+    }
+    if command == "build" {
+        let options = args.collect::<Vec<_>>();
+        if options.iter().any(|arg| arg == "--web") {
+            return web_build::build(options.into_iter()).map(CommandReport::Plain);
+        }
+        return project_commands::project_command(command, options.into_iter())
+            .map(CommandReport::Plain);
+    }
     if command == "init" {
+        if args.peek().is_some_and(|arg| arg == "--web") {
+            args.next();
+            return web_project::init(args).map(CommandReport::Plain);
+        }
         return project_files::init(args).map(CommandReport::Plain);
     }
     if command == "fmt" {

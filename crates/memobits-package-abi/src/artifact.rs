@@ -6,7 +6,8 @@ use sha2::{Digest, Sha256};
 use wasmparser::{Parser, Payload};
 
 pub const SECTION: &str = "memobits.artifact";
-const VERSION: u8 = 2;
+/// Version accepted by both the artifact header and its JSON locator.
+pub const VERSION: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

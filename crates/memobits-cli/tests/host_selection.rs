@@ -3,6 +3,24 @@ use common::Fixture;
 use std::fs;
 
 #[test]
+fn initialized_application_runs_and_tests_its_entry() {
+    let f = Fixture::new("memobits-starter");
+    assert!(f.run(&["init"]).status.success());
+    assert!(f.run(&["fmt", "--check"]).status.success());
+    assert!(f.run(&["check"]).status.success());
+    assert_eq!(f.run(&["run"]).stdout, b"Result: i32(42)\n");
+    let tested = f.run(&["test"]);
+    assert!(tested.status.success(), "{tested:?}");
+    assert!(String::from_utf8_lossy(&tested.stdout).contains("1 passed"));
+
+    let starter = fs::read_to_string(f.0.join("src/main.mb")).unwrap();
+    f.write("src/main.mb", starter.replacen("42", "41", 1));
+    let failed = f.run(&["test"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(String::from_utf8_lossy(&failed.stdout).contains("1 failed"));
+}
+
+#[test]
 fn host_selection_changes_output_entry_and_transitive_source_policy() {
     let f = Fixture::new("memobits-host-selection");
     f.write(

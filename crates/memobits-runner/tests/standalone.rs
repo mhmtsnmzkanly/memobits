@@ -5,6 +5,41 @@ use memobits_package_abi::{
 use std::{fs, process::Command};
 
 #[test]
+fn standalone_reports_its_target_and_provider_without_an_artifact() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
+            .arg("--version")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let text = run(&[]);
+    assert!(text.status.success() && text.stderr.is_empty());
+    assert!(text
+        .stdout
+        .starts_with(concat!("mb-runtime ", env!("CARGO_PKG_VERSION"), " ").as_bytes()));
+    let result = run(&["--json"]);
+    assert!(result.status.success() && result.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["tool"], "mb-runtime");
+    assert_eq!(report["target"], env!("MEMOBITS_TARGET"));
+    assert_eq!(
+        report["formats"]["provider"],
+        memobits_host::PROVIDER_VERSION
+    );
+    assert_eq!(
+        report["profile"],
+        if cfg!(feature = "wasmtime") {
+            "default"
+        } else {
+            "light"
+        }
+    );
+    let invalid = run(&["--json", "extra"]);
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+}
+
+#[test]
 fn standalone_checks_the_envelope_and_denied_imports_cannot_do_io() {
     let dir = std::env::temp_dir().join(format!("mb-runner-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -808,9 +843,10 @@ fn runtime_detects_components_without_executing_on_an_incompatible_engine() {
     #[cfg(feature = "wasmtime")]
     assert_eq!(selected.stdout, b"Result: i32(42)\n", "{selected:?}");
     #[cfg(not(feature = "wasmtime"))]
-    assert!(
-        !selected.status.success()
-            && String::from_utf8_lossy(&selected.stderr).contains("Components require Wasmtime"),
-        "{selected:?}"
-    );
+    for result in [selected, denied] {
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success() && result.stdout.is_empty());
+        assert!(error.contains("Components require Wasmtime"));
+        assert!(error.contains("mb build --core"));
+    }
 }

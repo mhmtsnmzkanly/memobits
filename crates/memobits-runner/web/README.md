@@ -46,14 +46,14 @@ SHA-256 digest before and after execution.
 
 For trusted bounded, capability-free applications returning a plain i32,
 build once with `mb build --core` and create the descriptor using
-`target/debug/examples/web_descriptor`. Pass the same artifact and descriptor
+`mb web-descriptor FILE.wasm`. Pass the same artifact and descriptor
 to the CLI and Chromium comparison. For example, after building the parser
 into a temporary directory:
 
 ```sh
 artifact_dir=$(mktemp -d)
 target/debug/mb build --core --project examples/apps/reading-parser/project.toml --output "$artifact_dir/parser.wasm"
-target/debug/examples/web_descriptor "$artifact_dir/parser.wasm" > "$artifact_dir/parser.web.json"
+target/debug/mb web-descriptor "$artifact_dir/parser.wasm" > "$artifact_dir/parser.web.json"
 node crates/memobits-runner/web/verify-core.cjs "$artifact_dir/parser.wasm" "$artifact_dir/parser.web.json" 42
 ```
 
@@ -64,7 +64,8 @@ their temporary storage to keep succeeding across calls.
 
 ## Shared semantics
 
-The [descriptor builder](../examples/web_descriptor.rs) uses the native
+The CLI and [standalone descriptor tool](../examples/web_descriptor.rs)
+share the [descriptor builder](../src/lib.rs). It uses the native
 loader to verify the application header and any locator. It projects the
 startup requests and Wasm digest into a separate trusted build file.
 The page supplies grants. The [adapter](host.mjs) snapshots the intersection

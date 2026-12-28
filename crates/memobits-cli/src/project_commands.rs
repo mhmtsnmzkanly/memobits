@@ -10,7 +10,7 @@ use super::external_sources::ExternalSourceBuilds;
 use super::outcome::CommandOutcome;
 use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
-use memobits_project::{DependencyKind, PackageGraph, Project};
+use memobits_project::{DependencyKind, PackageGraph};
 use memobits_resolve::Target;
 use std::{
     ffi::OsString,
@@ -324,8 +324,9 @@ pub(super) fn project_command(
         return Err(CliError::usage("--session requires --lib --core"));
     }
     let component_output = command == "build" && !core_output && !tests;
-    let root_project =
-        Project::load_host(".", selected.as_deref(), host.as_deref()).map_err(project_error)?;
+    let (root_project, web) =
+        crate::web_project::resolve(Path::new("."), selected.as_deref(), host.as_deref())
+            .map_err(project_error)?;
     strip |= root_project
         .manifest
         .host
@@ -373,6 +374,7 @@ pub(super) fn project_command(
     if tests {
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
         let (bytes, count) = compile_tests(&compilation, false)?;
+        let test_target = crate::web_project::test_target(project, web, &bytes)?;
         if command == "check" {
             let output = format!(
                 "Check passed: {}, {} bytes of Wasm validated; no artifact written\n",
@@ -388,7 +390,7 @@ pub(super) fn project_command(
             bytes
         };
         let bytes = super::publication::describe(
-            project,
+            &test_target,
             memobits_package_abi::artifact::Kind::Tests,
             &bytes,
             &compilation.binary_artifacts,
@@ -671,7 +673,8 @@ pub(super) fn project_command(
                 // `check` covers the whole project: every module (reachable
                 // from the roots or not) and every test. `build` only
                 // compiles what the root reaches and ignores tests.
-                compile_tests(&compilation, false)?;
+                let (bytes, _) = compile_tests(&compilation, false)?;
+                crate::web_project::test_target(project, web, &bytes)?;
             }
             if command == "check" {
                 let output = format!(

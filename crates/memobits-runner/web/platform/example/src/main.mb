@@ -141,7 +141,7 @@ fn invalid_edit(key: i32, status_node: i32) {
 }
 
 fn edit(key: i32, status_node: i32) {
-    if wire::len() > 4096 {
+    if exceeds_note_limit(wire::len()) {
         invalid_edit(key, status_node);
     } else {
         system::state_set(key + 40, "");
@@ -161,7 +161,7 @@ fn loaded(input: i32, status_node: i32, key: i32, status: i32) {
         ui::update(status_node, "Load failed");
         return;
     }
-    if wire::len() > 4096 {
+    if exceeds_note_limit(wire::len()) {
         ui::update(status_node, "Stored note exceeds 4096 bytes");
         return;
     }
@@ -186,4 +186,13 @@ fn cleared(input: i32, status_node: i32, key: i32) {
     system::state_set(key, "");
     system::state_set(key + 40, "");
     ui::update(status_node, "Deleted");
+}
+
+fn exceeds_note_limit(bytes: i32) -> bool {
+    bytes > 4096
+}
+
+test fn note_limit_counts_bytes() {
+    assert(!exceeds_note_limit(4096));
+    assert(exceeds_note_limit(4097));
 }

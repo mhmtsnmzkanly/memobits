@@ -269,7 +269,7 @@ impl Server {
         let Some(root) = self.workspace_for_file(&path) else {
             return false;
         };
-        let Ok(mut project) = Project::load(root, None) else {
+        let Ok(mut project) = crate::web_project::load(root, None, None) else {
             return false;
         };
         let mut overrides = self.source_overrides();
@@ -294,6 +294,7 @@ impl Server {
         let allowed = project
             .modules
             .iter()
+            .filter(|m| m.path.starts_with(&project.source_root))
             .filter_map(|m| path_to_uri(&m.path).ok())
             .collect::<BTreeSet<_>>();
         if sites
@@ -380,7 +381,7 @@ impl Server {
     ) -> Option<Vec<Occurrence>> {
         let path = uri_to_path(uri)?;
         let root = self.workspace_for_file(&path)?;
-        let mut project = Project::load(root, None).ok()?;
+        let mut project = crate::web_project::load(root, None, None).ok()?;
         let overrides = self.source_overrides();
         self.add_open_modules(&mut project, &overrides);
         let graph = PackageGraph::declared_with_overrides(project, overrides.clone()).ok()?;
@@ -496,7 +497,7 @@ impl Server {
             // contract, host binding or references in another package.
             let manifest = &graph.root.project.manifest;
             let full = format!("{}::{}", symbol.module, symbol.name);
-            let input = fs::read_to_string(&graph.root.project.manifest_path).ok()?;
+            let input = crate::web_project::manifest_text(&graph.root.project)?;
             if memobits_project::Manifest::names_definition(&input, &full).ok()?
                 || compilation
                     .namespace_for_module

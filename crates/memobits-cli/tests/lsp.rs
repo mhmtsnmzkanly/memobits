@@ -1612,3 +1612,48 @@ fn formatting_burst_observes_ordered_snapshots_and_drains_after_exit() {
         assert!(matching.next().is_none());
     }
 }
+
+#[test]
+fn web_project_without_a_manifest_resolves_sdk_and_unsaved_type_errors() {
+    let f = Fixture::new("web-lsp");
+    let init = f.run(&["init", "--web"]);
+    assert!(init.status.success(), "{init:?}");
+    let path = f.0.join("src/main.mb");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let uri = path_to_uri(&path).unwrap();
+    let line = source
+        .lines()
+        .position(|l| l.contains("ui::padding(base, 16)"))
+        .unwrap();
+    let pos = json!({"line":line, "character":10});
+    let typo = source.replacen("padding(base, 16)", "padding(base, false)", 1);
+    let root = path_to_uri(&f.0).unwrap();
+    let doc = json!({"uri":uri});
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":source,"version":1}}}),
+            json!({"id":2,"method":"textDocument/definition","params":{"textDocument":doc,"position":pos}}),
+            json!({"id":3,"method":"textDocument/rename","params":{"textDocument":doc,"position":pos,"newName":"privatePadding"}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":typo}]}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":doc}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":source}]}}),
+        ],
+    );
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert!(result(2)["uri"].as_str().unwrap().ends_with("/ui.mb"));
+    assert!(result(3).is_null());
+    let published = |version: i32| {
+        &messages
+            .iter()
+            .find(|m| m["params"]["uri"] == uri && m["params"]["version"] == version)
+            .unwrap_or_else(|| panic!("missing version {version}: {messages:?}"))["params"]
+            ["diagnostics"]
+    };
+    assert_eq!(published(1), &json!([]));
+    assert_eq!(published(2)[0]["code"], "TE002");
+    assert_eq!(published(2)[0]["range"]["start"]["line"], line);
+    assert_eq!(published(3), &json!([]));
+    assert!(!f.0.join("project.toml").exists());
+}

@@ -6,7 +6,11 @@ use memobits_project::Project;
 use std::{ffi::OsString, fs, io::Write, path::Path};
 
 pub(super) fn init(mut args: impl Iterator<Item = OsString>) -> CliResult<CommandOutcome> {
-    let first = args.next();
+    let mut first = args.next();
+    let library = first.as_deref().is_some_and(|arg| arg == "--lib");
+    if library {
+        first = args.next();
+    }
     if first.as_deref().is_some_and(super::args::is_help) {
         super::args::ensure_help_end(args.next().is_some())?;
         return Ok(CommandOutcome::success(super::help()));
@@ -44,9 +48,18 @@ pub(super) fn init(mut args: impl Iterator<Item = OsString>) -> CliResult<Comman
             CliError::file(path.display(), e)
         })
     };
-    let settings = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\ndefault_host = \"cli\"\n\n[host.cli]\nentry = \"main::main\"\n");
+    let settings = if library {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[exports]\nanswer = \"main::answer\"\n")
+    } else {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\ndefault_host = \"cli\"\n\n[host.cli]\nentry = \"main::main\"\n")
+    };
     create(&manifest, &settings)?;
-    create(&source.join("main.mb"), "fn main() -> i32 { 42 }\n").inspect_err(|_| {
+    let starter = if library {
+        "pub fn answer() -> i32 {\n    42\n}\n\ntest fn exported_answer() {\n    assert(answer() == 42);\n}\n"
+    } else {
+        "fn main() -> i32 {\n    42\n}\n\ntest fn main_returns_the_answer() {\n    assert(main() == 42);\n}\n"
+    };
+    create(&source.join("main.mb"), starter).inspect_err(|_| {
         let _ = fs::remove_file(&manifest);
     })?;
     Ok(CommandOutcome::success(format!("Initialized {name}\n")))

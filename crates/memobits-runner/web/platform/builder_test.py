@@ -1,5 +1,7 @@
 """Integration tests for the browser distribution builder. Requires prebuilt tools."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +27,44 @@ class BuilderTests(unittest.TestCase):
                                  str(self.root / dest)], capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return self.root / dest
+
+    def test_cli_uses_its_own_tools_and_isolates_python(self):
+        compiler = runpy.run_path(str(HERE / "build.py"))["compiler"]
+        mb = Path(compiler()).resolve()
+        # Neither a project-local Python module nor a stale script override
+        # should be able to supply build tools to the installed command.
+        (self.project / "json.py").write_text('raise RuntimeError("project module imported")')
+        env = dict(os.environ, PYTHONPATH=str(self.project),
+                   MEMOBITS_MB="missing-compiler", MEMOBITS_DESCRIPTOR="missing-descriptor")
+        output = self.root / "Web site"
+
+        def run():
+            return subprocess.run([mb, "build", "--web", "--output", "../Web site"],
+                                  cwd=self.project, env=env, capture_output=True, text=True)
+
+        built = run()
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        wasm = (output / "app.wasm").read_bytes()
+        descriptor = json.loads((output / "app.web.json").read_bytes())
+        self.assertEqual(descriptor["sha256"], hashlib.sha256(wasm).hexdigest())
+        self.assertEqual(descriptor["required"], ["custom"])
+        self.assertFalse((self.project / "project.toml").exists())
+        self.assertNotEqual(run().returncode, 0)
+        self.assertEqual((output / "app.wasm").read_bytes(), wasm)
+        shutil.rmtree(output)
+        source = self.project / "src/main.mb"
+        source.write_bytes(source.read_bytes() + b"\n@")
+        rejected = run()
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("main.mb", rejected.stderr)
+        self.assertEqual(rejected.stdout, "")
+        self.assertFalse(output.exists())
+
+    def test_private_native_policy_is_never_published(self):
+        for field in ({"storage": {"path": "local.sqlite"}}, {"storage": {"statements": {}}},
+                      {"commands": {}}, {"nativeNetwork": {}}, {"dirs": {}}, {"tlsRoots": []}):
+            (self.project / "policy.json").write_text(json.dumps({"grants": [], **field}))
+            self.assertFalse(self.build("private", False).exists())
 
     def test_publication_failures(self):
         publish = runpy.run_path(str(HERE / "build.py"))["publish"]
@@ -99,6 +139,10 @@ class BuilderTests(unittest.TestCase):
         self.assertFalse((out / "manifest.webmanifest").exists())
 
     def test_invalid_inputs(self):
+        manifest = self.project / "project.toml"
+        manifest.write_text("[package]")
+        self.build("ambiguous", False)
+        manifest.unlink()
         policy = self.project / "policy.json"
         original = policy.read_text()
         policy.write_text('{"grants": "ui"}')
@@ -116,6 +160,9 @@ class BuilderTests(unittest.TestCase):
         (public / "link.txt").symlink_to(policy)
         self.build("symlink-asset", False)
         (public / "link.txt").unlink()
+        (public / "APP.JSON").write_text("{}")
+        self.build("locator-alias", False)
+        (public / "APP.JSON").unlink()
         (public / "bad name.txt").write_text("bad")
         self.build("bad-name", False)
         self.assertFalse((self.root / "script").exists())

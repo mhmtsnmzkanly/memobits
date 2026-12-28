@@ -12,6 +12,54 @@ Both runners read the encoding from the file bytes. Use `--engine wasmtime`
 for a Core module or source project. Use `--engine wasmi` to require Core.
 Engine selection happens once. Traps and permission errors stop the run.
 The light build can produce Components but cannot run them.
+For local execution in that installation, use `mb build --core` and run
+the resulting Core module. Install the default pair to run a Component.
+
+`mb --version` and `mb-runtime --version` report the tool version, native
+target triple, installed profile, enabled engines and supported artifact,
+package and provider versions. Append `--json` to either command to obtain
+one JSON object without loading a project. The `profile` field is `default`
+or `light` regardless of optimization level. The optional build-time
+`MEMOBITS_REVISION` value supplies a 7–64 digit hexadecimal revision.
+Missing or invalid values appear as `unknown` in text and `null` in JSON.
+
+`mb doctor` reports the compiled profile and engines, a sibling `mb-runtime`,
+key Web SDK files and a Python candidate on absolute PATH entries. Web builds
+need Python 3.8 or later. The command reads file metadata without executing
+the runner, Python or a guest. It does not verify versions, permissions or
+SDK integrity. Compare the two `--version --json` reports separately.
+The report exits 0 even when optional files are missing because `mb run`
+can still execute Core. Invalid arguments or failure to locate the current
+executable exit 1. Use `mb doctor --help` for CLI help.
+
+## Starter projects
+
+Create each starter in a separate directory. Run the remaining commands
+from that project directory.
+
+| Create | Validate | Build |
+| --- | --- | --- |
+| `mb init hello` | `mb check` and `mb test` | `mb build --core` |
+| `mb init --lib library` | `mb check --lib` and `mb test` | `mb build --lib --core` |
+| `mb init --web notebook` | `mb check` and `mb test` | `mb build --web --output ../site` |
+
+The [Web starter](../memobits-runner/web/platform/build.md) requires the
+matching SDK. Preview the new site with `mb serve ../site` on loopback.
+Use a fresh destination outside the project. `mb web-descriptor FILE.wasm`
+checks a published Core application and prints its browser descriptor.
+The corresponding JSON locator must still be available.
+
+Open the directory containing `policy.json` and `src/main.mb` as the
+language server workspace. A physical manifest takes precedence and the Web
+packager will reject it. Web discovery never grants a host permission.
+Source unit tests on an implicit Web project must compile without imports.
+Use browser integration tests for calls into the host. Native manifest
+requirements continue to apply to all ordinary projects.
+The editor checks Core record layouts and internal record call signatures
+for well-typed programs. Full code emission, stack frames and export adapters
+still require the appropriate check or build.
+
+## Standalone execution
 
 Build the standalone runner with `cargo build --locked -p memobits-runner`.
 `mb-runtime run FILE.wasm` requires a
@@ -607,8 +655,10 @@ header even when given a project. For a supported headerless module,
 it supplies no capabilities. A request still requires a grant. The
 separate `mb-runtime` command always requires the header.
 
-Use `mb init [DIRECTORY]` to create a minimal CLI application, `mb info` to
-inspect the selected project and `mb deps` for the dependency graph.
+Use `mb init [DIRECTORY]` to create a minimal CLI application. In that
+directory, `mb run` returns 42 and `mb test` checks the entry result with
+one assertion. Use `mb info` to inspect the selected project and `mb deps`
+for the dependency graph.
 `mb clean` removes recognized default outputs of the selected project and
 host. It preserves unrelated files and custom output paths. Use
 `mb check syntax FILE`, `mb check analyze FILE`, `mb check ownership FILE`,

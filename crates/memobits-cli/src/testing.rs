@@ -105,8 +105,12 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
         let capabilities = grants.resolve(project.as_ref(), header.as_ref())?;
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
     }
-    let root_project =
-        Project::load_host(".", selected.as_deref(), host.as_deref()).map_err(project_error)?;
+    let (root_project, web) = crate::web_project::resolve(
+        std::path::Path::new("."),
+        selected.as_deref(),
+        host.as_deref(),
+    )
+    .map_err(project_error)?;
     super::lockfile::validate_source(&root_project, locked)?;
     let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
     let graph = PackageGraph::load_with_external_source_artifacts(
@@ -118,6 +122,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
     super::artifacts::include_external_dependency_closures(&mut compilation.binary_artifacts)?;
     let project = &compilation.project;
     let (bytes, _) = compile_tests(&compilation, true)?;
-    let capabilities = grants.resolve(Some(project), None)?;
+    let target = crate::web_project::test_target(project, web, &bytes)?;
+    let capabilities = grants.resolve(Some(&target), None)?;
     run_test_artifact(&bytes, filter, &run_options, &capabilities)
 }

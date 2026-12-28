@@ -569,7 +569,7 @@ impl Server {
         let mut paths = Vec::new();
         let mut projects = Vec::new();
         for root in self.roots.values() {
-            let loaded = Project::load(root, None);
+            let loaded = crate::web_project::load(root, None, None);
             if let Ok(project) = &loaded {
                 // The root inventory already contains every local module.
                 // Only a source dependency can contribute other files.
@@ -816,7 +816,10 @@ impl Server {
             .published
             .keys()
             .chain(semantic.keys())
-            .filter(|uri| uri.ends_with("/project.toml") && !self.documents.contains_key(*uri))
+            .filter(|uri| {
+                (uri.ends_with("/project.toml") || uri.ends_with("/policy.json"))
+                    && !self.documents.contains_key(*uri)
+            })
             .cloned()
             .collect::<BTreeSet<_>>();
         for uri in manifests {
@@ -872,7 +875,9 @@ impl Server {
     ) -> BTreeMap<String, Vec<Value>> {
         let mut project = match loaded {
             Ok(project) => project,
-            Err(error) if root.join("project.toml").is_file() => {
+            Err(error)
+                if root.join("project.toml").is_file() || root.join("policy.json").is_file() =>
+            {
                 return project_diagnostic(root, CliError::project(error));
             }
             Err(_) => return BTreeMap::new(),
@@ -1161,6 +1166,15 @@ impl Server {
         let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
             return Vec::new();
         };
+        if let Some(path) = uri_to_path(uri).and_then(|p| canonicalize_file_path(&p)) {
+            if crate::web_project::sdk()
+                .ok()
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|sdk| path.parent() == Some(sdk.as_path()))
+            {
+                return Vec::new();
+            }
+        }
         let text = if let Some(document) = self.documents.get(uri) {
             document.text.clone()
         } else if let Some(path) = uri_to_path(uri) {
@@ -1544,7 +1558,7 @@ impl Server {
 
     fn inventory(&self, root: &Path) -> BTreeMap<PathBuf, Vec<String>> {
         let mut result: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-        let modules = match Project::load(root, None) {
+        let modules = match crate::web_project::load(root, None, None) {
             Ok(project) => {
                 if let Ok(graph) =
                     PackageGraph::declared_with_overrides(project.clone(), self.source_overrides())
@@ -1577,7 +1591,7 @@ impl Server {
         if self.workspace_root_for(&path) != Some(root) {
             return None;
         }
-        let source = Project::load(root, None)
+        let source = crate::web_project::load(root, None, None)
             .map(|p| p.source_root)
             .unwrap_or_else(|_| root.to_owned());
         let relative = path.strip_prefix(source).ok()?;
@@ -1607,7 +1621,7 @@ struct ImportScope {
 impl ImportScope {
     fn new(server: &Server, root: Option<&Path>, current: Option<&str>) -> Self {
         let compilation = root
-            .and_then(|r| Project::load(r, None).ok())
+            .and_then(|r| crate::web_project::load(r, None, None).ok())
             .and_then(|project| {
                 PackageGraph::declared_with_overrides(project, server.source_overrides()).ok()
             })
@@ -2195,7 +2209,11 @@ fn project_diagnostic(root: &Path, error: CliError) -> BTreeMap<String, Vec<Valu
     let CliError::Project { kind, message } = error else {
         return BTreeMap::new();
     };
-    let Ok(uri) = path_to_uri(&root.join("project.toml")) else {
+    let mut manifest = root.join("project.toml");
+    if !manifest.exists() && root.join("policy.json").is_file() {
+        manifest = root.join("policy.json");
+    }
+    let Ok(uri) = path_to_uri(&manifest) else {
         return BTreeMap::new();
     };
     // Graph errors have no source span. Anchor at the manifest start.

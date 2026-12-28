@@ -1,5 +1,7 @@
 //! Artifact loading and startup policy shared by the compiler CLI and the standalone runner.
 mod launch;
+mod version;
+pub use version::version_report;
 pub mod platform;
 pub use launch::Launch;
 pub use memobits_host::custom::{Kind as Scalar, Registry, Value};
@@ -54,14 +56,15 @@ impl Engine {
         let component = bytes.starts_with(b"\0asm\x0d\0\x01\0");
         match (self, component) {
             (Self::Auto | Self::Interpreter, false) => Ok(memobits_runtime::run_with_host),
+            #[cfg(feature = "wasmtime")]
             (Self::Interpreter, true) => Err(LoadError::usage(
                 "Components require Wasmtime, remove --engine wasmi",
             )),
             #[cfg(feature = "wasmtime")]
             (Self::Auto, true) | (Self::Wasmtime, _) => Ok(memobits_runtime::exec_with_host),
             #[cfg(not(feature = "wasmtime"))]
-            (Self::Auto, true) => Err(LoadError::usage(
-                "Components require Wasmtime, built without the wasmtime feature",
+            (Self::Auto | Self::Interpreter, true) => Err(LoadError::usage(
+                "Components require Wasmtime, built without the wasmtime feature. Install the default runner or rebuild from source with mb build --core",
             )),
         }
     }
@@ -525,6 +528,28 @@ pub fn load(path: &Path, tests: bool) -> LoadResult<(Vec<u8>, Option<Header>)> {
         ));
     }
     Ok((wasm, header))
+}
+
+/// Project a standalone application into the browser SDK's trusted descriptor.
+/// The descriptor records requested capabilities, never host grants.
+pub fn web_descriptor(path: &Path) -> LoadResult<String> {
+    let (bytes, header) = load(path, false)?;
+    let header = header.ok_or_else(|| LoadError::usage("missing Memobits header"))?;
+    if !bytes.starts_with(b"\0asm\x01\0\0\0")
+        || header.kind != Kind::Application
+        || !header.dependencies.is_empty()
+        || header.entry.as_deref() != Some("main::main")
+    {
+        return Err(LoadError::usage(
+            "expected a standalone core Wasm application with main::main",
+        ));
+    }
+    Ok(serde_json::json!({
+        "sha256": sha256_hex(&bytes),
+        "required": header.required,
+        "optional": header.optional
+    })
+    .to_string())
 }
 
 /// Interpret a completed entry only when the caller requested process status.

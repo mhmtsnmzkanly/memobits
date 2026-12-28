@@ -6,7 +6,7 @@ use super::format_report::{FileOutcome, FormatReport};
 use super::help;
 use super::outcome::{CommandOutcome, CommandReport};
 use memobits_diagnostics::{SourceFile, SourceId};
-use memobits_project::Project;
+
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -67,10 +67,12 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandReport> 
         ));
     }
     if files.is_empty() {
-        let project = Project::load(".", selected.as_deref()).map_err(project_error)?;
+        let project =
+            crate::web_project::load(".", selected.as_deref(), None).map_err(project_error)?;
         files = project
             .modules
             .iter()
+            .filter(|module| module.path.starts_with(&project.source_root))
             .map(|module| module.path.clone())
             .collect();
     }
