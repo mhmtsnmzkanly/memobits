@@ -38,6 +38,17 @@ positions; aggregates and reference handles move. Run
 `memobits-ownership::check_moves` on the resulting program to check supported
 move and loan rules. A successful type check alone is not an ownership check.
 
+For editor sessions, [`check_body_edits`](src/lower/reuse.rs) compares
+resolved declarations and spans with the last checked program. It accepts
+a verifier callback for the assembled candidate. The
+[compiler session](../memobits-compiler/src/incremental.rs) runs incremental
+structural validation and ownership checks there. Failed attempts return to
+the normal recovery path. The standalone `relower_local_changes` and
+`relower_body_edits` functions still validate the assembled IR themselves.
+The declaration lookup skips non-function items and checks the next
+function's name and complete span. A mismatch falls back to the regular
+search, including extension methods and specializations.
+
 The analysis and lowering passes intentionally reject language forms that are
 not implemented yet. Errors use source-spanned diagnostics; type-pass codes are
 `TE001`–`TE017` and `TE022`–`TE032`, while `TE020` and `TE021` are control-flow

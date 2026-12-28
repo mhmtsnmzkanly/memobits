@@ -88,7 +88,10 @@ fn main() {
             Err(e) => (0, e.len()),
         };
         let r = session.reuse;
-        assert_eq!(r.semantic, scenario == "exact" && i > 0);
+        assert_eq!(
+            r.semantic,
+            matches!(scenario.as_str(), "exact" | "trivia") && i > 0
+        );
         println!(
             "{i},{v},{ns},{},{count},{errors},{},{},{},{},{},{},{}",
             rss(),

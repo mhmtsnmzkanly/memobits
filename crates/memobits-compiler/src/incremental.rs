@@ -1,12 +1,15 @@
 //! A caller-owned, single-revision compiler session. Always re-resolve the
 //! graph so imports, changed resources and disk errors remain observable.
 use super::*;
+use memobits_analysis::BodyEdit;
 use memobits_ownership::CheckedRevision;
 use memobits_wasm::{CompileOptions, Compiled};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reuse {
     pub modules: usize,
+    /// Whole parse hits moved to a different source ID, included in modules.
+    pub rebased_modules: usize,
     pub semantic: bool,
     pub local_edit: bool,
     pub body_edit: bool,
@@ -78,6 +81,7 @@ impl Session {
             .resolve(request.compilation, target, request.sources);
         self.reuse = Reuse {
             modules: self.parses.hits(),
+            rebased_modules: self.parses.rebased(),
             ..Reuse::default()
         };
         if self.last.as_ref().is_some_and(|old| {
@@ -85,51 +89,54 @@ impl Session {
         }) {
             self.reuse.semantic = true;
         } else {
-            self.artifact = None;
             let old = self.last.as_ref().and_then(|r| r.checked.as_ref().ok());
             let checked = if resolution.diagnostics.is_empty() {
-                let previous = self
+                let edits = self
                     .last
                     .as_ref()
-                    .filter(|r| r.target == target && r.project == *project);
-                let local = previous.and_then(|r| {
-                    memobits_analysis::relower_local_changes(
-                        &r.resolution,
-                        &resolution,
-                        r.program().ok()?,
-                    )
-                });
-                let program = if let Some((program, count)) = local {
-                    self.reuse.checked_bodies = count;
-                    self.reuse.local_edit = true;
-                    Ok(program)
-                } else if let Some((program, count)) = previous.and_then(|r| {
-                    memobits_analysis::relower_body_edits(
-                        project,
-                        &r.resolution,
-                        &resolution,
-                        r.program().ok()?,
-                    )
-                }) {
-                    self.reuse.body_edit = true;
-                    self.reuse.checked_bodies = count;
-                    Ok(program)
-                } else {
-                    let program = self.bodies.lower(project, &resolution, check_ownership);
-                    self.reuse.checked_bodies = self.bodies.hits();
-                    program
+                    .filter(|r| r.target == target && r.project == *project)
+                    .and_then(|r| {
+                        memobits_analysis::check_body_edits(
+                            project,
+                            &r.resolution,
+                            &resolution,
+                            r.program().ok()?,
+                            |program| CheckedRevision::check(program, old).ok(),
+                        )
+                    });
+                let result = match edits {
+                    Some(BodyEdit::TextOnly) => {
+                        self.reuse.semantic = true;
+                        let revision = self.last.as_mut().expect("matched revision");
+                        revision.resolution = resolution;
+                        return revision;
+                    }
+                    Some(BodyEdit::Local(checked, count)) => {
+                        self.reuse.checked_bodies = count;
+                        self.reuse.local_edit = true;
+                        Ok(checked)
+                    }
+                    Some(BodyEdit::Ordinary(checked, count)) => {
+                        self.reuse.checked_bodies = count;
+                        self.reuse.body_edit = true;
+                        Ok(checked)
+                    }
+                    None => {
+                        let program = self.bodies.lower(project, &resolution, check_ownership);
+                        self.reuse.checked_bodies = self.bodies.hits();
+                        program.and_then(|program| CheckedRevision::check(program, old))
+                    }
                 };
-                program.and_then(|program| {
-                    CheckedRevision::check(program, old).map(|(checked, reused)| {
-                        self.reuse.structural_functions = checked.structural_reuse();
-                        self.reuse.ownership_functions = reused;
-                        checked
-                    })
+                result.map(|(checked, reused)| {
+                    self.reuse.structural_functions = checked.structural_reuse();
+                    self.reuse.ownership_functions = reused;
+                    checked
                 })
             } else {
                 self.bodies = Default::default();
                 Err(resolution.diagnostics.clone())
             };
+            self.artifact = None;
             self.last = Some(Revision {
                 project: project.clone(),
                 target,

@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-LIVE = "early middle end signature field fanout recovery closure generic resource shift all exact"
+LIVE = "early middle end signature field fanout recovery closure generic resource shift all exact trivia"
 DISK = "end all resource"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
@@ -81,7 +81,8 @@ def variants(n, case):
         elif case == "resource":
             funcs[last] = f'fn h{last}()->i32 {{ let data := embed_bytes("tag.bin"); (data.byte_at(0) ?? 0) as i32 }}'
         main = "fn main()->i32 { var total := 0; " + "".join(f"total += {c}; " for c in calls) + "total }"
-        yield prefix + "\n".join(funcs + [main]) + "\n"
+        suffix = f"// revision {v}\n" if case == "trivia" else ""
+        yield prefix + "\n".join(funcs + [main]) + "\n" + suffix
 
 def tools(path):
     result = {"candidate": path.resolve()}

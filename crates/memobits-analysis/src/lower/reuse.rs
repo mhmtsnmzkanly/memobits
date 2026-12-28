@@ -190,6 +190,69 @@ fn local_expr<'a>(expr: &'a Expr, names: &mut Vec<&'a str>) -> bool {
     }
 }
 
+/// The result of a checked edit relative to the previous successful revision.
+pub enum BodyEdit<T> {
+    /// Only source text changed. Every resolved node and span still matches.
+    TextOnly,
+    Local(T, usize),
+    Ordinary(T, usize),
+}
+
+/// Rebuild an editor revision after the caller has matched project and target.
+/// The verifier must check the assembled program structurally and for ownership.
+/// A failed verifier or a changed declaration environment requests a cold retry.
+pub fn check_body_edits<T>(
+    project: &Project,
+    previous: &Resolution,
+    current: &Resolution,
+    program: &Program,
+    verify: impl FnOnce(Program) -> Option<T>,
+) -> Option<BodyEdit<T>> {
+    if let Some(changes) = local_changes(previous, current, program) {
+        if changes.is_empty() {
+            return Some(BodyEdit::TextOnly);
+        }
+        let (next, reused) = replace_functions(program, changes)?;
+        return Some(BodyEdit::Local(verify(next)?, reused));
+    }
+    let (next, reused) = body_candidate(project, previous, current, program)?;
+    Some(BodyEdit::Ordinary(verify(next)?, reused))
+}
+
+// Keep this exhaustive so adding a declaration field forces an explicit
+// reuse decision. Only the body and the end of the enclosing span may vary.
+fn header(item: &Item) -> Option<impl PartialEq + '_> {
+    let ItemKind::Function {
+        public,
+        constant: false,
+        external: false,
+        test,
+        name,
+        generic_parameters,
+        bounds,
+        parameters,
+        result,
+        return_source,
+        default_result,
+        body: _,
+    } = &item.kind
+    else {
+        return None;
+    };
+    generic_parameters.is_empty().then_some((
+        item.span.source,
+        item.span.start,
+        public,
+        test,
+        name,
+        bounds,
+        parameters,
+        result,
+        return_source,
+        default_result,
+    ))
+}
+
 /// Relower a set of local scalar edits against a previously checked program.
 /// The caller checks project and target equality. This path preserves every
 /// unchanged function, including generated helpers. Decline any change that
@@ -199,6 +262,17 @@ pub fn relower_local_changes(
     current: &Resolution,
     program: &Program,
 ) -> Option<(Program, usize)> {
+    let changes = local_changes(previous, current, program)?;
+    let (next, reused) = replace_functions(program, changes)?;
+    next.validate().ok()?;
+    Some((next, reused))
+}
+
+fn local_changes(
+    previous: &Resolution,
+    current: &Resolution,
+    program: &Program,
+) -> Option<Vec<(usize, Function)>> {
     let Resolution {
         package,
         module_packages,
@@ -224,76 +298,122 @@ pub fn relower_local_changes(
     {
         return None;
     }
-    let mut index_by_span = None;
-    let mut changes = Vec::new();
+    let mut edits = Vec::new();
     for (module, old) in modules {
+        let memobits_resolve::SourceModule {
+            id,
+            path,
+            qualified_overrides,
+            syntax,
+            text: _,
+        } = old;
         let new = current.modules.get(module)?;
-        if old.id != new.id
-            || old.path != new.path
-            || old.qualified_overrides != new.qualified_overrides
-            || old.syntax.items.len() != new.syntax.items.len()
+        if *id != new.id
+            || *path != new.path
+            || *qualified_overrides != new.qualified_overrides
+            || syntax.items.len() != new.syntax.items.len()
         {
             return None;
         }
-        for (before, after) in old.syntax.items.iter().zip(&new.syntax.items) {
+        for (before, after) in syntax.items.iter().zip(&new.syntax.items) {
             if before == after {
                 continue;
             }
-            if !eligible(before) || !eligible(after) {
+            if before.span != after.span
+                || !eligible(before)
+                || !eligible(after)
+                || header(before)? != header(after)?
+            {
                 return None;
             }
-            let mut header = after.clone();
-            let ItemKind::Function {
-                body: prior, name, ..
-            } = &before.kind
-            else {
+            let ItemKind::Function { name, .. } = &before.kind else {
                 return None;
             };
-            let ItemKind::Function { body, .. } = &mut header.kind else {
-                return None;
-            };
-            body.clone_from(prior);
-            if header != *before {
-                return None;
-            }
-            let indices = index_by_span.get_or_insert_with(|| {
-                program
+            edits.push((module, after, name.as_str()));
+        }
+    }
+    // A single edit only needs one scan. Build a shared index for a batch,
+    // rejecting ambiguous anchors rather than choosing one by hash order.
+    let mut indices = HashMap::new();
+    if edits.len() > 1 {
+        for (i, f) in program.functions.iter().enumerate() {
+            indices
+                .entry((f.span, f.path.name.as_str()))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(i));
+        }
+    }
+    let mut changes = Vec::with_capacity(edits.len());
+    for batch in edits.chunk_by(|a, b| a.0 == b.0) {
+        let mut slots = Vec::with_capacity(batch.len());
+        for &(_, item, name) in batch {
+            let index = if edits.len() == 1 {
+                let mut matches = program
                     .functions
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| ((f.span, f.path.name.as_str()), i))
-                    .collect::<HashMap<_, _>>()
-            });
-            let index = *indices.get(&(before.span, name.as_str()))?;
+                    .filter(|(_, f)| f.span == item.span && f.path.name == name);
+                let (i, _) = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                i
+            } else {
+                indices.remove(&(item.span, name))??
+            };
+            slots.push(index);
+        }
+        let path = &program.functions[slots[0]].path;
+        let replacement = lower_module(
+            &Module {
+                items: batch.iter().map(|(_, item, _)| (*item).clone()).collect(),
+            },
+            &path.package,
+            &path.module,
+        )
+        .ok()?;
+        if replacement.functions.len() != slots.len() || !replacement.types.is_empty() {
+            return None;
+        }
+        for (index, function) in slots.into_iter().zip(replacement.functions) {
             let original = &program.functions[index];
-            let mut replacement = lower_module(
-                &Module {
-                    items: vec![after.clone()],
-                },
-                &original.path.package,
-                &original.path.module,
-            )
-            .ok()?;
-            if replacement.functions.len() != 1 || !replacement.types.is_empty() {
-                return None;
-            }
-            let function = replacement.functions.pop()?;
-            if function.path != original.path || function.signature != original.signature {
+            if function.span != original.span
+                || function.path != original.path
+                || function.signature != original.signature
+            {
                 return None;
             }
             changes.push((index, function));
         }
     }
+    Some(changes)
+}
+
+fn replace_functions(
+    program: &Program,
+    mut changes: Vec<(usize, Function)>,
+) -> Option<(Program, usize)> {
     if changes.is_empty() {
         return None;
     }
     let reused = program.functions.len().checked_sub(changes.len())?;
-    let mut next = program.clone();
-    for (index, function) in changes {
-        next.functions[index] = function;
+    changes.sort_unstable_by_key(|&(i, _)| i);
+    let mut changes = changes.into_iter().peekable();
+    let mut functions = Vec::with_capacity(program.functions.len());
+    for (i, function) in program.functions.iter().enumerate() {
+        functions.push(if changes.peek().is_some_and(|&(index, _)| index == i) {
+            changes.next()?.1
+        } else {
+            function.clone()
+        });
     }
-    next.validate().ok()?;
-    Some((next, reused))
+    Some((
+        Program {
+            functions,
+            types: program.types.clone(),
+        },
+        reused,
+    ))
 }
 
 /// A changed ordinary body cannot change another body's meaning when
@@ -302,6 +422,17 @@ pub fn relower_local_changes(
 /// Registrations (closures, helpers, specializations) may change ordering,
 /// so any discrepancy must retry the regular path with fresh node facts.
 pub fn relower_body_edits(
+    project: &Project,
+    previous: &Resolution,
+    current: &Resolution,
+    program: &Program,
+) -> Option<(Program, usize)> {
+    let (next, reused) = body_candidate(project, previous, current, program)?;
+    next.validate().ok()?;
+    Some((next, reused))
+}
+
+fn body_candidate(
     project: &Project,
     previous: &Resolution,
     current: &Resolution,
@@ -318,6 +449,9 @@ pub fn relower_body_edits(
     {
         return None;
     }
+    // Generated declarations may share a span. Record exact items in this
+    // immutable resolution only. No address is dereferenced or retained by
+    // another revision, and a different node always misses.
     let mut stable = HashSet::new();
     let mut edited = false;
     for (module, old) in &previous.modules {
@@ -331,32 +465,12 @@ pub fn relower_body_edits(
         }
         for (a, b) in old.syntax.items.iter().zip(&new.syntax.items) {
             if a == b {
-                if matches!(&b.kind,ItemKind::Function{external:false,constant:false,generic_parameters,..} if generic_parameters.is_empty())
-                {
-                    stable.insert(b.span);
+                if header(b).is_some() {
+                    stable.insert(std::ptr::from_ref(b));
                 }
                 continue;
             }
-            let ItemKind::Function {
-                body: before,
-                constant: false,
-                external: false,
-                generic_parameters,
-                ..
-            } = &a.kind
-            else {
-                return None;
-            };
-            if !generic_parameters.is_empty() {
-                return None;
-            }
-            let mut header = b.clone();
-            let ItemKind::Function { body, .. } = &mut header.kind else {
-                return None;
-            };
-            body.clone_from(before);
-            header.span.end = a.span.end;
-            if header != *a {
+            if header(a)? != header(b)? {
                 return None;
             }
             edited = true;
@@ -369,12 +483,12 @@ pub fn relower_body_edits(
     // Their ordinary callers need only the unchanged signature. If any
     // registration changes the tables, the final equality gate retries cold.
     let generated = generated_ids(program);
-    let (next, count) = relower_trusted_bodies(project, current, |item, id| {
-        if !stable.contains(&item.span) {
+    let (next, count) = trusted_body_candidate(project, current, |item, id| {
+        if !stable.contains(&std::ptr::from_ref(item)) {
             return None;
         }
         let old = program.functions.get(id.0 as usize)?;
-        (!registers_functions(old, &generated)).then_some(old)
+        (!registers_functions(old, &generated)).then(|| old.clone())
     })?;
     if next.types != program.types
         || next.functions.len() != program.functions.len()
@@ -406,6 +520,16 @@ pub fn relower_trusted_bodies<'a>(
 pub fn relower_trusted_owned_bodies(
     project: &Project,
     current: &Resolution,
+    find: impl FnMut(&Item, FunctionId) -> Option<Function>,
+) -> Option<(Program, usize)> {
+    let (next, count) = trusted_body_candidate(project, current, find)?;
+    next.validate().ok()?;
+    Some((next, count))
+}
+
+fn trusted_body_candidate(
+    project: &Project,
+    current: &Resolution,
     mut find: impl FnMut(&Item, FunctionId) -> Option<Function>,
 ) -> Option<(Program, usize)> {
     let mut reused = HashMap::new();
@@ -427,7 +551,8 @@ pub fn relower_trusted_owned_bodies(
         return None;
     }
     let count = reused.len();
-    let next = lower_checked_project(project, current, typed, &Default::default(), reused).ok()?;
+    let next =
+        assemble_checked_project(project, current, typed, &Default::default(), reused).ok()?;
     Some((next, count))
 }
 

@@ -73,8 +73,13 @@ Use `session.check(request)` for a borrowed revision or
 `session.compile(request, output, options, component)` for a borrowed
 emission. Inspect `session.reuse` after releasing the borrow.
 
-- Each request resolves the graph again. Whole-module hits require the same
-  source ID and identical text. On edits the [parser](../memobits-syntax/src/parser/revision.rs)
+- Each request resolves the graph again. A whole-module hit requires identical
+  text for the same module name. If adding or removing another file changes
+  the numeric source ID, the [parser](../memobits-syntax/src/rebase.rs)
+  rebinds every span in the saved parse, including diagnostics and labels.
+  Offsets stay in bytes. A foreign span forces a fresh parse. The
+  `reuse.rebased_modules` count is included in `reuse.modules`. On a text
+  edit with the same ID the [parser](../memobits-syntax/src/parser/revision.rs)
   can keep a byte-identical prefix of complete imports and ordinary
   brace-bodied functions. It lexes and parses from the first changed or
   ineligible declaration through EOF at the original byte offsets. A change
@@ -85,6 +90,12 @@ emission. Inspect `session.reuse` after releasing the borrow.
   Unreachable parse entries are evicted. Only whole hits count in `reuse.modules`.
 - The session keeps one resolved revision, including editor diagnostics.
   Target, project and complete resolution equality permit a semantic hit.
+  After a successful check the session can also retain checked IR and
+  matching output across a comment or whitespace edit. The resolved
+  syntax, every span, all source IDs, paths, warnings, symbols and module
+  environments must still match. The revision exposes the latest source
+  text. A shifted byte offset or a changed embedded resource invalidates
+  this shortcut even when raw syntax was reused.
   On edits, `reuse.structural_functions` counts functions whose local IR
   checks were reused from the previous successful snapshot. See the
   [invalidation rules](../memobits-ir/README.md#incremental-validation).
@@ -111,9 +122,11 @@ primitive parameters and results, local arithmetic, conditions or loops.
 The session tries three paths when the resolved revision changes.
 
 1. If only such bodies changed in place, the session checks the exact
-   declaration headers, locations and resolution metadata. It lowers the
-   edited bodies independently, keeping unchanged callers and generated
-   functions. `reuse.local_edit` records this path.
+   declaration headers, locations and resolution metadata. It checks
+   changed local computations in one batch per module, requiring an
+   unambiguous source span and name, matching canonical path and unchanged
+   signature for each slot. The session retains unchanged callers and
+   generated functions. `reuse.local_edit` records this path.
 2. With unchanged module environments and declaration headers, ordinary
    body edits can retain unchanged callers and aggregate operations.
    Item locations must match for reuse. The new type table, function paths
@@ -131,12 +144,14 @@ The session tries three paths when the resolved revision changes.
    spans and current signature match. Cached IR is independent of syntax
    addresses. The current declaration supplies the canonical path.
 
-`reuse.checked_bodies` counts reused functions. All paths validate the
-assembled program. Validation can skip independent functions even if
+`reuse.checked_bodies` counts reused functions. For both edit paths the
+incremental verifier checks the assembled program structurally before
+checking ownership. A failed attempt retries normal checking and diagnostic
+recovery. The standalone lowering APIs still validate the entire program.
+Validation can skip independent functions even if
 the preceding lowering step had to rebuild the whole program. Changing a
 called signature, a referenced nominal definition or a propagated heap
-fact can invalidate an unchanged caller. Unsupported edits and failed attempts fall back to the
-regular checks and error recovery. Calls, closures, generic instantiations,
+fact can invalidate an unchanged caller. Calls, closures, generic instantiations,
 aggregates and external data require the ordinary checker when edited.
 The cache retains syntax and IR for eligible bodies in memory. Source edits
 that shift locations can invalidate otherwise identical bodies.
@@ -184,7 +199,10 @@ at the requested destination. This skips type checking, ownership analysis,
 lowering and code generation for identical inputs. A partial hit can
 reuse ordinary typed function bodies across CLI processes. The semantic
 section has an 8 MiB budget within the 64 MiB file. Its declaration key
-includes the compiler, options, module environments and all declarations.
+includes the compiler, project, target kind, binary dependencies, module
+environments and all declarations. Output switches and training profiles
+affect the artifact key only. A packaging or optimization change can reuse
+eligible checked bodies while requiring new output.
 Only the contents of ordinary non-constant, non-generic function bodies
 can change independently. Each candidate must match its resolved body,
 source span, function slot, name and signature. Ambiguous anchors and
@@ -195,8 +213,11 @@ fresh analysis. Validation and ownership run on the rebuilt program.
 Each retained section has its own checksum. The CLI reads an optional
 [syntax section](../../docs/development/syntax-reuse.md) before graph
 validation. Its compiler identity applies to both the selected export
-indexes and successful raw file parses. Resolution and expansion run on
-fresh trees. A syntax hit alone never certifies a semantically valid build.
+indexes and successful raw file parses. Identical file contents can share
+one encoded tree. On decode each consumer gets its own source ID. Reusing
+a parse across source IDs supplies no proof about the old IR, which still
+requires matching declaration and body spans. Resolution and expansion run
+on fresh trees. A syntax hit alone never certifies a semantically valid build.
 Exact artifact hits read the header, syntax, artifact and their checksums.
 On edits the reader seeks past the executable.
 A declaration index selects matching IR records for decoding only when

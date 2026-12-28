@@ -27,8 +27,8 @@ mod recovery;
 mod reuse;
 use operations::{binary_op, primitive_type, unary_op};
 pub use reuse::{
-    independent_registrations, relower_body_edits, relower_local_changes, relower_trusted_bodies,
-    relower_trusted_owned_bodies, BodyCache,
+    check_body_edits, independent_registrations, relower_body_edits, relower_local_changes,
+    relower_trusted_bodies, relower_trusted_owned_bodies, BodyCache, BodyEdit,
 };
 
 fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
@@ -391,6 +391,42 @@ fn lower_checked_project(
     resolution: &Resolution,
     typed: TypedModule,
     skipped: &std::collections::HashSet<memobits_ir::FunctionId>,
+    reused: HashMap<memobits_ir::FunctionId, Function>,
+) -> Result<Program, Vec<Diagnostic>> {
+    let program = assemble_checked_project(project, resolution, typed, skipped, reused)?;
+    if let Err(errors) = program.validate() {
+        let fallback = program
+            .functions
+            .first()
+            .map(|function| function.span)
+            .unwrap_or(Span {
+                source: memobits_diagnostics::SourceId(0),
+                start: 0,
+                end: 0,
+            });
+        return Err(errors
+            .into_iter()
+            .map(|failure| {
+                error(
+                    failure
+                        .function
+                        .and_then(|id| program.functions.get(id.0 as usize))
+                        .map_or(fallback, |f| f.span),
+                    format!("IR lowering failed validation: {}", failure.message),
+                )
+            })
+            .collect());
+    }
+    Ok(program)
+}
+
+// An editor revision can perform this validation in its own incremental
+// verifier. All other callers must validate before accepting the program.
+fn assemble_checked_project(
+    project: &Project,
+    resolution: &Resolution,
+    typed: TypedModule,
+    skipped: &std::collections::HashSet<memobits_ir::FunctionId>,
     mut reused: HashMap<memobits_ir::FunctionId, Function>,
 ) -> Result<Program, Vec<Diagnostic>> {
     for (module_name, source) in &resolution.modules {
@@ -541,6 +577,11 @@ fn lower_checked_project(
     let interpolations = interpolation::Interpolations::new(typed.functions.len());
     let anonymous = AnonymousFunctions::new(&typed.functions);
     let mut functions = Vec::with_capacity(typed.functions.len());
+    // Ordinary functions arrive in declaration order. Skip non-function
+    // items, but always require the complete anchor and keep the original
+    // fallback for extensions, specializations and out-of-order facts.
+    let mut previous_module = None;
+    let mut next_item = 0;
     for fact in &typed.functions {
         if let Some(info) = &fact.anonymous {
             if fact.id.0 as usize != functions.len() {
@@ -666,30 +707,50 @@ fn lower_checked_project(
                 "typed project function ID differs from canonical program order",
             )]);
         }
-        let source_function = source.syntax.items.iter().find_map(|item| {
-            if item.span != fact.span {
-                return None;
-            }
-            if let ItemKind::Function {
-                external,
-                name,
-                body,
-                parameters,
-                default_result,
-                ..
-            } = &item.kind
-            {
-                (name == &fact.source_name).then_some((
-                    name.as_str(),
+        let matches_fact = |item: &memobits_syntax::Item| {
+            item.span == fact.span
+                && matches!(&item.kind, ItemKind::Function { name, .. } if *name == fact.source_name)
+        };
+        let items = &source.syntax.items;
+        if previous_module != Some(module_name) {
+            previous_module = Some(module_name);
+            next_item = 0;
+        }
+        while items
+            .get(next_item)
+            .is_some_and(|item| !matches!(item.kind, ItemKind::Function { .. }))
+        {
+            next_item += 1;
+        }
+        let source_function = items
+            .get(next_item)
+            .filter(|item| matches_fact(item))
+            .or_else(|| {
+                next_item = items.iter().position(matches_fact)?;
+                items.get(next_item)
+            })
+            .and_then(|item| {
+                next_item += 1;
+                if let ItemKind::Function {
+                    external,
+                    name,
                     body,
-                    parameters.len(),
-                    *external,
-                    default_result.as_ref(),
-                ))
-            } else {
-                None
-            }
-        });
+                    parameters,
+                    default_result,
+                    ..
+                } = &item.kind
+                {
+                    Some((
+                        name.as_str(),
+                        body,
+                        parameters.len(),
+                        *external,
+                        default_result.as_ref(),
+                    ))
+                } else {
+                    None
+                }
+            });
         let (ir_name, body, parameter_count, external, default_result) =
             if let Some((name, body, count, external, default_result)) = source_function {
                 let ir_name = fact.specialization_key.as_ref().map_or_else(
@@ -894,29 +955,6 @@ fn lower_checked_project(
             },
         ),
     };
-    if let Err(errors) = program.validate() {
-        let fallback = program
-            .functions
-            .first()
-            .map(|function| function.span)
-            .unwrap_or(Span {
-                source: memobits_diagnostics::SourceId(0),
-                start: 0,
-                end: 0,
-            });
-        return Err(errors
-            .into_iter()
-            .map(|failure| {
-                error(
-                    failure
-                        .function
-                        .and_then(|id| program.functions.get(id.0 as usize))
-                        .map_or(fallback, |f| f.span),
-                    format!("IR lowering failed validation: {}", failure.message),
-                )
-            })
-            .collect());
-    }
     Ok(program)
 }
 

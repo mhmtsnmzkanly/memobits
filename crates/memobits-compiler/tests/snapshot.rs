@@ -816,3 +816,225 @@ fn breaking_a_recursive_call_cycle_drops_heap_facts_across_callers() {
         }
     }
 }
+
+#[test]
+fn rebased_modules_refresh_ir_traps_and_diagnostics() {
+    for body in ["let n := 2; 84 / n", "true"] {
+        let mut session = memobits_compiler::incremental::Session::default();
+        for (i, shifted) in [false, true, false].into_iter().enumerate() {
+            let mut project = project();
+            let path = project.modules[0].path.clone();
+            let text = format!("// π\nfn main() -> i32 {{ {body} }}");
+            let mut sources = BTreeMap::from([(path, text)]);
+            if shifted {
+                let path = std::path::PathBuf::from("virtual/src/extra.mb");
+                sources.insert(path.clone(), "fn extra() {}".to_owned());
+                project.modules.insert(
+                    0,
+                    Module {
+                        name: "extra".into(),
+                        path,
+                    },
+                );
+            }
+            let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+            let compilation = graph.compilation();
+            let request = || Request {
+                compilation: &compilation,
+                target: Target::Application,
+                sources: &sources,
+            };
+            let cold = request().check();
+            let warm = session.check(request());
+            assert!(warm.resolution() == &cold.resolution);
+            let source = cold.resolution.modules["main"].id;
+            assert_eq!(source.0, u32::from(shifted));
+            assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+            assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+            assert_eq!(warm.program().is_err(), body == "true");
+            assert!(!session.reuse.semantic);
+            assert_eq!(session.reuse.rebased_modules, usize::from(i > 0));
+            match cold.program {
+                Ok(program) => {
+                    let output = || Output::Application(FunctionId(0));
+                    let options = memobits_wasm::CompileOptions::default();
+                    let expected = emit(&program, output(), &options, false).unwrap();
+                    let wasm = session
+                        .compile(request(), output(), options, false)
+                        .unwrap();
+                    assert_eq!(wasm, &expected);
+                    assert!(!wasm.trap_sites.is_empty());
+                    assert!(wasm.trap_sites.iter().all(|span| span.source == source));
+                    assert!(!session.reuse.artifact);
+                }
+                Err(errors) => assert!(errors
+                    .iter()
+                    .any(|e| e.span.is_some_and(|s| s.source == source))),
+            }
+        }
+    }
+}
+
+#[test]
+fn comment_edits_refresh_text_and_keep_artifacts_only_at_matching_offsets() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for (prefix, suffix, hit) in [
+        ("// π\n", "", false),
+        ("// μ\n", "// longer trailing comment", true),
+        ("// shifted\n", "", false),
+    ] {
+        let text = format!("{prefix}fn main() -> i32 {{ let n := 2; 84 / n }} {suffix}");
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let output = || Output::Application(FunctionId(0));
+        let options = memobits_wasm::CompileOptions::default();
+        let expected = emit(cold.program.as_ref().unwrap(), output(), &options, false).unwrap();
+        assert_eq!(
+            session
+                .compile(request(), output(), options, false)
+                .unwrap(),
+            &expected
+        );
+        assert_eq!(session.reuse.semantic, hit);
+        assert_eq!(session.reuse.artifact, hit);
+        let warm = session.check(request());
+        assert!(warm.resolution() == &cold.resolution);
+        assert_eq!(warm.resolution().modules["main"].text, sources[&path]);
+        assert_eq!(warm.program().unwrap(), cold.program.as_ref().unwrap());
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+    }
+}
+
+#[test]
+fn batched_scalar_edits_preserve_module_slots_and_retry_invalid_bodies() {
+    let mut project = project();
+    let path = project.modules[0].path.clone();
+    let helper = std::path::PathBuf::from("virtual/src/helper.mb");
+    project.modules.push(Module {
+        name: "helper".into(),
+        path: helper.clone(),
+    });
+    let mut sources = BTreeMap::from([
+        (path.clone(), String::new()),
+        (helper.clone(), String::new()),
+    ]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for (i, n) in [1, 2, 0, 3].into_iter().enumerate() {
+        sources.insert(
+            path.clone(),
+            format!(
+                "use helper::value; fn add()->i32 {{ {n} }} fn main()->i32 {{ value()+add() }}"
+            ),
+        );
+        sources.insert(
+            helper.clone(),
+            format!("fn add()->i32 {{ 8/{n} }} pub fn value()->i32 {{ {n} }}"),
+        );
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert!(warm.resolution() == &cold.resolution);
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(warm.program().is_err(), n == 0);
+        assert_eq!(session.reuse.local_edit, i == 1);
+        if i == 1 {
+            assert_eq!(session.reuse.checked_bodies, 1);
+            assert_eq!(session.reuse.structural_functions, 1);
+            assert_eq!(session.reuse.ownership_functions, 1);
+        }
+    }
+}
+
+#[test]
+fn failed_ordinary_edit_reports_ownership_errors_and_withholds_evidence() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for read in ["b", "a", "b"] {
+        let text = format!(
+            r#"fn stable()->i32 {{ 1 }} fn main()->i32 {{ let a := "x".concat("y"); let b := a; {read}.len() as i32 }}"#
+        );
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(warm.program().is_err(), read == "a");
+        if read == "a" {
+            assert!(warm
+                .editor_diagnostics()
+                .iter()
+                .any(|e| e.code.category() == Category::Borrow));
+        }
+        assert_eq!(session.reuse.structural_functions, 0);
+        assert_eq!(session.reuse.ownership_functions, 0);
+    }
+}
+
+#[test]
+fn an_unchanged_item_cannot_certify_a_different_body_at_the_same_span() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let resolve = |n| {
+        let text =
+            format!("fn a()->i32 {{ 40 }} type Row {{ n: i32 }} fn b()->i32 {{ a()+{n} }} fn main()->i32 {{ b() }}");
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let mut resolution = Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        }
+        .resolve();
+        // Model two generated declarations that share one source extent.
+        let items = &mut resolution.modules.get_mut("main").unwrap().syntax.items;
+        items[2].span = items[0].span;
+        resolution
+    };
+    let previous = resolve(1);
+    let current = resolve(2);
+    let project = &compilation.project;
+    let old = memobits_compiler::check(project, &previous).unwrap();
+    let cold = memobits_compiler::check(project, &current).unwrap();
+    assert_ne!(old, cold);
+    let (warm, count) =
+        memobits_analysis::relower_body_edits(project, &previous, &current, &old).unwrap();
+    assert_eq!(warm, cold);
+    assert_eq!(count, 2);
+}
