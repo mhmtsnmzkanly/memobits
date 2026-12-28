@@ -6,6 +6,11 @@ parse. Both the live compiler and `mb build --cache-dir DIR` can now
 reuse those trees. The compiler still checks the current graph, target,
 resources, declarations and locations before accepting later results.
 
+The measurements below describe `77b9fb89`. The
+[follow-up on declaration edits and CLI costs](declaration-reuse.md)
+adds checks for changed scalar signatures and record field types, including
+callers and field readers. It uses this report's final compiler as its baseline.
+
 ## Which evidence survives
 
 | Change | Raw syntax | Checked program and output |

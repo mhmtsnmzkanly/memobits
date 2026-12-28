@@ -73,7 +73,13 @@ All locations, including related diagnostics, follow the new ID.
 Checked results can survive an edit to a comment when the project, target,
 resolved syntax, spans and other semantic inputs still match. Navigation
 uses the current text. See the [revision checks](../development/revision-reuse.md).
-[Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse) skips repeated typing and lowering of independent computations and unchanged ordinary callers under stable declarations. Generic and closure producers are checked again while ordinary callers can still reuse their bodies. Changes to declarations and unsupported bodies trigger broader analysis.
+[Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse)
+can skip repeated typing and lowering of independent computations and
+unchanged ordinary callers. For [eligible declaration edits](../development/declaration-reuse.md)
+the editor follows uses of a changed private scalar signature or record field
+type, including inferred uses and expressions after an early return. The
+locations and resolution environment must stay stable. Unsupported cases
+return to broader analysis. A failed revision cannot certify the next edit.
 Previously validated functions can reuse move and loan results when their
 IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
 trigger a publication. There is no background file watcher or atomic

@@ -7,6 +7,10 @@ The only intervening crate change was that test command. We retained the
 binaries before rebuilding and measured them again on this machine.
 No language, guest ABI, default fuel or host permission rules changed.
 
+For the later switch to sparse loan facts and scheduled propagation, see
+[declaration edits and CLI costs](../../development/declaration-reuse.md).
+The ownership measurements here describe the Phase 2 implementation.
+
 ## Ownership
 
 The [loan checker](../../../crates/memobits-ownership/README.md#loan-dataflow)

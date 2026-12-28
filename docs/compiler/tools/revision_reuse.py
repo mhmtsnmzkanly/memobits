@@ -15,7 +15,7 @@ MOVED = re.compile(r"^Source IDs reassigned: (\d+) module trees$", re.M)
 CHECKED = re.compile(r"^Checked bodies reused: (\d+)$", re.M)
 
 
-def measure(root, app, compilers, mode, writer, reference_rebinds):
+def measure(root, app, compilers, mode, writer, reference_rebinds, trials):
     source = root / "examples/apps" / app / "src"
     entry = source / "main.mb"
     original = entry.read_bytes()
@@ -30,7 +30,8 @@ def measure(root, app, compilers, mode, writer, reference_rebinds):
     cold = root / "out" / app / mode / "cold"
     cold.mkdir()
     references = {}
-    for i, side in enumerate(ORDER * 7):
+    # Each ABBA group contains two trials per compiler, including warmups.
+    for i, side in enumerate(ORDER * (2 + trials // 2)):
         trial = i // 2
         alternate = trial % 2 == 1
         # Encode at the original ID once, then alternate two different
@@ -86,7 +87,13 @@ def main():
                         default=["reading-parser", "stream-report", "semver-resolver", "batch-summary"])
     parser.add_argument("--reference-rebinds", action="store_true",
                         help="the baseline already supports source ID moves and checked bodies")
+    modes = ("move", "strip", "edit", "hit")
+    parser.add_argument("--modes", nargs="+", choices=modes, default=modes)
+    parser.add_argument("--trials", type=int, default=10,
+                        help="measured trials per compiler after four warmups, positive and even")
     args = parser.parse_args()
+    if args.trials <= 0 or args.trials % 2:
+        parser.error("--trials must be a positive even number to balance execution order")
     compilers = {side: getattr(args, side).resolve(strict=True) for side in ("before", "after")}
 
     def digests():
@@ -101,9 +108,10 @@ def main():
         apps = list(dict.fromkeys(args.projects))
         copy_sources(Path(tmp), apps)
         for app in apps:
-            for mode in ("move", "strip", "edit", "hit"):
+            for mode in dict.fromkeys(args.modes):
                 if mode != "edit" or app in EDITS:
-                    measure(Path(tmp), app, compilers, mode, writer, args.reference_rebinds)
+                    measure(Path(tmp), app, compilers, mode, writer,
+                            args.reference_rebinds, args.trials)
                     sys.stdout.flush()
     if digests() != initial:
         raise ValueError("A compiler changed during the run")

@@ -29,6 +29,15 @@ Compare raw trap spans, diagnostics and recovered revisions with fresh checks.
 Use the editor and CLI release probes separately to distinguish time inside
 `Session::check` from the cost of launching a process and publishing files.
 
+For [declaration edits and CLI costs](../development/declaration-reuse.md),
+run the snapshot suite in debug and release. Compare inferred callers,
+field projections, shadowed names, unreachable uses and recovery against
+a fresh check. Record `declaration_edit` separately from body reuse,
+structural checks and ownership checks. Run `cargo test --locked -p memobits-ownership`
+and compare diagnostics with `docs/compiler/refactor/ownership_parity.py`.
+Check `--strip`, trap locations and cache publication with
+`cargo test --locked -p memobits-cli --bin mb --test cache_tests --test f1_followups --test trap_reports_cli`.
+
 See [portable library and compiler verification](portable-phases.md) for
 collection, browser, editor and Component evidence and scope limits.
 
