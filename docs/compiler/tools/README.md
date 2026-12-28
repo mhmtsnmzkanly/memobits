@@ -5,10 +5,10 @@ Helper scripts used while developing the compiler. They are not part of the
 
 | Script | Purpose |
 | --- | --- |
-| [v3-matrix.sh](v3-matrix.sh) | Verify five [portable workloads](../../development/core.md) across source, Wasmi, Wasmtime, Component and Chromium page and Worker. Set `MBBIN` to choose a default-profile compiler. |
+| [v3-matrix.sh](v3-matrix.sh) | Verify seven [portable workloads](../../development/v4-v12.md) across source, Wasmi, Wasmtime, Component and Chromium page and Worker. Set `MBBIN` to choose a default-profile compiler. |
 | [source_load.py](source_load.py) | Measure [source dependency loading](../../development/source-loading.md) with two release CLIs. Requires Linux, Python and GNU time. Checks exact cache hits, Wasm equality and accompanying JSON digests. |
 | [syntax_reuse.py](syntax_reuse.py) | Compare [parse reuse](../../development/syntax-reuse.md) in fresh processes with the cache off, during population, on hits and after a single-file edit. |
-| [revision_reuse.py](revision_reuse.py) | Measure [source ID changes and checked body reuse](../../development/revision-reuse.md) with two release CLIs, GNU time and cold output checks. Use `--reference-rebinds` when [both builds rebind trees](../../development/declaration-reuse.md). Use `--modes hit --trials 120` for the longer exact-hit check. |
+| [revision_reuse.py](revision_reuse.py) | Measure [source ID changes and checked body reuse](../../development/revision-reuse.md) with two release CLIs, GNU time and cold output checks. Use `--reference-rebinds` when [both builds rebind trees](../../development/declaration-reuse.md). Use `--modes hit retained --trials 120` to compare fresh destinations and intact outputs on exact hits. |
 | [syntax_matrix.sh](syntax_matrix.sh) | Compare cached Core and Component outputs of each example with an uncached reference tool. Append `--renumber` to insert an earlier module in temporary copies and compare the rebuilt artifacts again. |
 | `editor_projects.py` | [Project publication and navigation replay](../../development/editor.md) with ordered diagnostics, timing counters and Linux memory samples. |
 | `owner-matrix.sh` | [Mixed-owner examples](../../development/owners.md) on source, both Core engines, Component, Chromium page and Worker. Requires the default CLI, Node and Playwright. |

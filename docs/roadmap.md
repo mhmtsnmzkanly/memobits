@@ -21,6 +21,12 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [V4–V12 engineering review](development/v4-v12.md) covers verified
+incremental edits, the opt-in scalar pass, portable collections and JSON,
+bounded browser tasks, editor and package tooling, and release rehearsals.
+The review distinguishes measured behavior from open platform and stability
+decisions. Use the [compatibility contract](compatibility.md) when upgrading.
+
 The [V2 ownership report](development/owners.md) covers internal aggregate
 transfer, named loans, partial initialization and Wasm cleanup. Host and
 package compatibility remain separate release decisions.

@@ -1,7 +1,9 @@
 # Beta readiness and proposed 1.x scope
 
 Memobits remains pre-1.0. This checklist compares the tools at `1061e389`
-with the candidate in this tree. The [current compatibility contract](../compatibility.md)
+with the first beta tooling candidate. For subsequent work see the
+[V4–V12 review](v4-v12.md), including the Linux installation rehearsal
+and current constraints. The [current compatibility contract](../compatibility.md)
 applies today. The owner has yet to approve a 1.x support policy or a stable ABI.
 
 ## Proposed support boundaries

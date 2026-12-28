@@ -22,12 +22,14 @@ def summary(values):
     return dict(median=median(values), minimum=min(values), maximum=max(values), raw=values)
 
 
-def build(mb, source_root, app, directory, cached, expect_hit, *, logs=None, strip=False):
+def build(mb, source_root, app, directory, cached, expect_hit, *, logs=None, strip=False,
+          keep_output=False):
     artifact = directory / "app.wasm"
     # Build from a clean output directory while retaining this side's cache.
     # The CLI rejects orphaned locators to protect unrelated output files.
-    for path in (artifact, artifact.with_suffix(".json")):
-        path.unlink(missing_ok=True)
+    if not keep_output:
+        for path in (artifact, artifact.with_suffix(".json")):
+            path.unlink(missing_ok=True)
     rss = directory / "rss"
     command = ["/usr/bin/time", "-f", "%M", "-o", rss, mb, "build", "--core",
                "--project", f"examples/apps/{app}/project.toml", "--output", artifact]

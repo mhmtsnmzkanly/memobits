@@ -1,5 +1,8 @@
 # Browser host
 
+[Cooperative task groups](task-group.md) run independent roots in trusted
+state sessions. The Worker option adds a deadline to each guest operation.
+
 [Retained numeric list sessions](list-session.md) let a trusted Core library keep state in Wasm and return selected ranges or borrowed-query results.
 [Typed state sessions](state-session.md) retain records, row lists and nested numeric lists in Wasm. They support exclusive updates, reusable fixed-array projections and restoring application-defined saves in a fresh instance.
 

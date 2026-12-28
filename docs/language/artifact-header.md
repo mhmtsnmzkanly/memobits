@@ -147,10 +147,15 @@ Building a Component writes a sibling `.wit` containing the decoded world
 and the interface packages it references. The runner reads the executable.
 The WIT file is for consumers and tooling. A Core build publishes Wasm
 and JSON, plus sidecars for external libraries. Switching a destination
-to Core removes its generated WIT after verifying the previous world. A modified WIT blocks replacement.
+to Core removes its generated WIT after verifying the previous world.
+A modified generated WIT blocks replacement. Rebuilding Core over Core
+leaves an unrelated WIT file alone.
 
-Use one writer per destination. Publication stages files in a new sibling
-directory, checks the destination again and journals backup and install
+Use one writer per destination. For a self-contained build with no existing
+dependency directory, the CLI preserves files and modification times when
+the Wasm, JSON locator and any required WIT already match. Missing generated
+companions are restored. When installing files, the CLI stages them in a new
+sibling directory, checks the destination again and journals backup and install
 renames. A failed installation reverses completed moves. If restoration
 itself fails, the CLI reports the original failure and the recovery directory.
 Keep that directory until you reconcile the output and remaining backups.

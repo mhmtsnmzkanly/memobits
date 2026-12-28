@@ -6,6 +6,13 @@ with identical import-free bytes. Run the deadline command separately for
 the intentionally nonterminating variant. The original single-request
 `advance` convention remains local to that fixture.
 
+For multiple independent roots, see [task groups](../../crates/memobits-runner/web/task-group.md).
+The browser SDK schedules one session per root. It bounds outstanding work,
+retires late replies and closes valid sessions on completion or cancellation.
+Traps can invalidate a session. Forced Worker termination discards the
+instance without running guest cleanup.
+Use the Worker option when a trusted synchronous guest might fail to return.
+
 ## Three timers, two polling conventions
 
 The [guest](../../benchmarks/async-session/src/jobs.mb) keeps one root in

@@ -52,7 +52,8 @@ def measure(root, app, compilers, mode, writer, reference_rebinds, trials):
         logs = []
         start = child_cpu_ms()
         wasm, wall, rss, _ = build(compilers[side], root, app, outputs[side], True,
-                                    mode == "hit" and trial > 0, logs=logs, strip=strip)
+                                    mode in ("hit", "retained") and trial > 0, logs=logs,
+                                    strip=strip, keep_output=mode == "retained")
         cpu = child_cpu_ms() - start
         if wasm != references[variant]:
             raise ValueError(f"Wasm changed for {app} {mode} {side} {trial}")
@@ -88,7 +89,8 @@ def main():
     parser.add_argument("--reference-rebinds", action="store_true",
                         help="the baseline already supports source ID moves and checked bodies")
     modes = ("move", "strip", "edit", "hit")
-    parser.add_argument("--modes", nargs="+", choices=modes, default=modes)
+    parser.add_argument("--modes", nargs="+", choices=(*modes, "retained"), default=modes,
+                        help="hit clears output before each build, retained keeps the Wasm and locator")
     parser.add_argument("--trials", type=int, default=10,
                         help="measured trials per compiler after four warmups, positive and even")
     args = parser.parse_args()

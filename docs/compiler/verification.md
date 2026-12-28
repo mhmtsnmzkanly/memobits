@@ -10,10 +10,16 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+The [V4–V12 review](../development/v4-v12.md) links the changed contracts,
+release probes, scale limits and browser checks. For cache measurements
+distinguish a fresh output path from an intact destination. Pass
+`--modes hit retained` to
+[revision_reuse.py](tools/revision_reuse.py) to measure both.
+
 For package loading changes, check the
 [source dependency cases and release comparison](../development/source-loading.md).
 Run `cargo test --locked -p memobits-project` and
-`cargo test --locked -p memobits-cli --test cli --test cache_tests --test lsp`.
+`cargo test --locked -p memobits-cli --test cli --test cache_tests --test lock_diff --test lsp`.
 Preserve the order of graph and lock errors, source locations, artifact
 companions and the result of closing an unsaved dependency buffer.
 Measure export validation separately from target resolution.
@@ -54,7 +60,9 @@ For the [portable source package](../../crates/memobits-core/portable/README.md)
 `cargo test --locked -p memobits-cli --test portable --test portable_v3`.
 This covers the package tests, owned records and one-page refusal and
 cleanup. Run `bash docs/compiler/tools/v3-matrix.sh` with a default debug
-build and Playwright for [source and standalone checks](../development/core.md).
+build and Playwright for [source and standalone checks](../development/core.md),
+including [pointer projection](../../benchmarks/development/projection/README.md)
+and [ring growth](../../benchmarks/development/ring-reserve/README.md).
 Use the [Unicode verifier](../../crates/memobits-core/unicode/README.md)
 for full data conformance. Check the [isolated Web SDK](../../crates/memobits-runner/web/README.md#isolated-execution)
 separately with Chromium for deadlines, import checks and memory budgets.

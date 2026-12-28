@@ -1,5 +1,11 @@
 # V3 · Portable Core applications
 
+The measurements and export counts below describe the original V3 build.
+The [later review](v4-v12.md) adds two named portable exports for 99 total,
+validated JSON skipping and key selection, and shorter queue moves. Its
+seven standalone cases include [pointer projection](../../benchmarks/development/projection/README.md)
+and [ring growth](../../benchmarks/development/ring-reserve/README.md).
+
 The baseline is [V2](owners.md), code `483e1a86` with documentation at
 `8fd7beb3`. V3 adds one built-in operation and extends two local source
 packages. It keeps the CLI and browser hosts, artifact versions, existing

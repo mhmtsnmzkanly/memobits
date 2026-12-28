@@ -32,8 +32,11 @@ complete value/type namespace validation remains for semantic analysis.
 
 ## Parse reuse
 
-Editor sessions use `ParseCache` to keep one revision per visited module
-name, including unsaved text. When a new file sorts before an existing one,
+Editor sessions use `ParseCache` to keep at most one raw syntax revision
+per visited module name, including unsaved text. Modules at or above 1 MiB
+of UTF-8 input bypass that cache and evict any previous entry for the name.
+The [compiler session](../memobits-compiler/README.md) can still reuse the
+resolved program. When a new file sorts before an existing one,
 the old revision remains available even if its numeric ID has already been
 assigned to another file. A whole-file hit requires identical text. For edits
 to a file with the same ID, the parser can also reuse a clean declaration

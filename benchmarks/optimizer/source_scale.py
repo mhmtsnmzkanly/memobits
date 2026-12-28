@@ -36,7 +36,7 @@ def trial(directory, binary, mode, scenario, rounds):
     return rows
 
 
-def measure(directory, binaries, lines, rounds, cases, cold_only):
+def measure(directory, binaries, lines, rounds, cases, cold_only, live_only):
     count = (lines - 10) // 10
     source = "".join(partition(i) for i in range(count))
     source += f"""fn main()->i32 {{
@@ -68,7 +68,7 @@ def measure(directory, binaries, lines, rounds, cases, cold_only):
         (directory / "input1").write_text(edited)
         for name, binary in binaries.items():
             # Equality runs are deliberately separate from timing.
-            if not cold_only:
+            if not cold_only and not live_only:
                 trial(directory, binary, "oracle", case, 3)
             for row in trial(directory, binary, "fresh" if cold_only else "live", case, rounds):
                 print(lines, case, name, row["iteration"], row["ns"], row["rss_kib"],
@@ -82,7 +82,11 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("--lines", type=int, nargs="+", default=[1000, 10000, 50000, 100000])
     parser.add_argument("--sides", nargs="+", choices=["before", "after"], default=["before", "after"])
-    parser.add_argument("--cold-only", action="store_true", help="repeat fresh checks without a live session or equality oracle")
+    isolated = parser.add_mutually_exclusive_group()
+    isolated.add_argument("--cold-only", action="store_true",
+                          help="repeat fresh checks without a live session or equality oracle")
+    isolated.add_argument("--live-only", action="store_true",
+                          help="measure the live session alone, without establishing parity")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--cases", nargs="+", choices=["prefix", "digit", "recovery", "dependency"],
                         default=["prefix", "digit", "recovery", "dependency"])
@@ -96,7 +100,7 @@ def main():
         (root / "project.toml").write_text("[package]\nname='pricing'\n[host.cli]\nentry='main::main'\n")
         (root / "src").mkdir()
         for lines in args.lines:
-            measure(root, binaries, lines, args.rounds, args.cases, args.cold_only)
+            measure(root, binaries, lines, args.rounds, args.cases, args.cold_only, args.live_only)
 
 
 if __name__ == "__main__":

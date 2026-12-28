@@ -68,11 +68,14 @@ Inventory, diagnostics and navigation recheck the full text of each
 selected module, including the request's own overrides. Concurrent
 queries can fall back to a fresh parse when the session is busy. The
 editor never writes these indexes or unsaved trees to the CLI build cache.
-An unchanged module can reuse its raw parse when its source ID moves.
-All locations, including related diagnostics, follow the new ID.
-Checked results can survive an edit to a comment when the project, target,
-resolved syntax, spans and other semantic inputs still match. Navigation
-uses the current text. See the [revision checks](../development/revision-reuse.md).
+The compiler session can reuse an unchanged module's raw parse after a
+source ID change. Modules of 1 MiB or more of UTF-8 source bypass this
+parse cache but still qualify for semantic reuse. All locations, including
+related diagnostics, follow the new ID. A comment edit can preserve a
+checked revision when resolved syntax, spans and other inputs still match.
+When comments or whitespace move later declarations, the session can also
+relocate spans within unchanged items. Navigation uses the current text.
+See the [revision checks](../development/revision-reuse.md).
 [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse)
 can skip repeated typing and lowering of independent computations and
 unchanged ordinary callers. For [eligible declaration edits](../development/declaration-reuse.md)
