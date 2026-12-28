@@ -930,6 +930,12 @@ impl Server {
                 let Some(path) = uri_to_path(uri) else {
                     continue;
                 };
+                // File URIs omit the verbatim prefix used in Windows module
+                // paths. Use the same identity as the source override map.
+                #[cfg(windows)]
+                let Some(path) = canonicalize_file_path(&path) else {
+                    continue;
+                };
                 if resolution
                     .modules
                     .values()

@@ -30,7 +30,11 @@ fn check_cache_destination(dir: &Path, output: &Path) -> CliResult<()> {
         if let Ok(dir) = path.canonicalize() {
             return Ok(dir);
         }
-        let mut result = std::env::current_dir().map_err(|e| CliError::file(".", e))?;
+        // Match the prefix of existing destinations even when the first
+        // component is missing (Windows canonical paths are verbatim).
+        let mut result = Path::new(".")
+            .canonicalize()
+            .map_err(|e| CliError::file(".", e))?;
         for part in path.components() {
             use std::path::Component;
             match part {

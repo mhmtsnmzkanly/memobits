@@ -277,6 +277,10 @@ fn cache_and_output_destinations_must_be_disjoint() {
     let file = "cache/memobits-v1.bodies";
     reject("cache", file);
     assert!(!f.0.join(file).exists());
+    // A cold relative cache must also match an existing absolute output parent.
+    let absolute = f.0.join("cold.wasm");
+    reject("cold.wasm.dependencies/cache", absolute.to_str().unwrap());
+    assert!(!absolute.with_extension("wasm.dependencies").exists());
     reject("out.wasm.dependencies/cache", "out.wasm");
     reject("cache", "cache/memobits-v1.bodies/out.wasm");
     assert!(run("cache", "out.wasm").status.success());
