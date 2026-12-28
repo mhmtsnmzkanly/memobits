@@ -6,23 +6,111 @@ use super::compiler::{backend_options, build_exports, compile_with_locations, pa
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
 use memobits_project::{
-    ExternalSourceArtifact, PackageDependency, PackageGraph, PackageNode, Project,
+    ExternalSourceArtifact, PackageCompilation, PackageDependency, PackageGraph, PackageNode,
+    Project,
 };
 use memobits_resolve::Target;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(0);
 
-/// Prebuilds every source dependency with isolated memory into a
-/// package artifact and keeps its sidecars alive for the caller's graph build.
-pub(super) struct ExternalSourceBuilds {
-    workspace: PathBuf,
+/// Keeps isolated dependency sidecars alive while compilation and publication
+/// use the artifact paths in this graph.
+pub(super) struct PreparedGraph {
+    graph: PackageGraph,
+    _workspace: Option<Workspace>,
+}
+
+impl PreparedGraph {
+    /// Inspection commands pass None. Builds and runs validate any lock file
+    /// against the full source graph before compiling isolated dependencies.
+    pub(super) fn load(root: Project, locked: Option<bool>) -> CliResult<Self> {
+        let declared = match locked {
+            Some(required) => super::lockfile::load_source(root, required)?,
+            None => PackageGraph::declared(root).map_err(project_error)?,
+        };
+        Self::prepare(declared, &BTreeMap::new())
+    }
+
+    pub(super) fn for_editor(
+        root: Project,
+        overrides: &BTreeMap<PathBuf, String>,
+    ) -> CliResult<Self> {
+        let declared = PackageGraph::declared_with_overrides(root, overrides.clone())
+            .map_err(project_error)?;
+        Self::prepare(declared, overrides)
+    }
+
+    fn prepare(
+        declared: PackageGraph,
+        source_overrides: &BTreeMap<PathBuf, String>,
+    ) -> CliResult<Self> {
+        let mut builds = ExternalSourceBuilds {
+            workspace: None,
+            artifacts: BTreeMap::new(),
+            source_overrides,
+            visited: BTreeSet::new(),
+            next_artifact: 0,
+        };
+        // Every source edge still needs its inherited memory policy checked.
+        builds.visit_project(&declared.root, None)?;
+        let ExternalSourceBuilds {
+            workspace,
+            artifacts,
+            ..
+        } = builds;
+        let graph = if artifacts.is_empty() {
+            declared
+        } else {
+            // Only isolated source edges change from declarations to binary
+            // imports. Revalidate their interfaces against the original root.
+            PackageGraph::load_with_source_overrides_and_external_artifacts(
+                declared.root.project.as_ref().clone(),
+                source_overrides.clone(),
+                artifacts,
+            )
+            .map_err(project_error)?
+        };
+        Ok(Self {
+            graph,
+            _workspace: workspace,
+        })
+    }
+
+    pub(super) fn compilation(&self) -> PackageCompilation {
+        self.graph.compilation()
+    }
+}
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn create() -> CliResult<Self> {
+        let parent = std::env::temp_dir();
+        fs::create_dir_all(&parent).map_err(|error| CliError::file(parent.display(), error))?;
+        loop {
+            let sequence = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!(
+                "memobits-external-source-{}-{sequence}",
+                std::process::id()
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(CliError::file(path.display(), error)),
+            }
+        }
+    }
+}
+
+struct ExternalSourceBuilds<'a> {
+    workspace: Option<Workspace>,
     artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
-    source_overrides: BTreeMap<PathBuf, String>,
-    visited: Vec<PathBuf>,
+    source_overrides: &'a BTreeMap<PathBuf, String>,
+    visited: BTreeSet<&'a Path>,
     next_artifact: u64,
 }
 
@@ -39,50 +127,16 @@ impl MemoryPolicy {
     }
 }
 
-impl ExternalSourceBuilds {
-    pub(super) fn prepare(root: &Project) -> CliResult<Self> {
-        Self::prepare_with_source_overrides(root, BTreeMap::new())
-    }
-
-    pub(super) fn prepare_with_source_overrides(
-        root: &Project,
-        source_overrides: BTreeMap<PathBuf, String>,
-    ) -> CliResult<Self> {
-        let sequence = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
-        let workspace = std::env::temp_dir().join(format!(
-            "memobits-external-source-{}-{sequence}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&workspace)
-            .map_err(|error| CliError::file(workspace.display(), error))?;
-        let mut builds = Self {
-            workspace,
-            artifacts: BTreeMap::new(),
-            source_overrides,
-            visited: Vec::new(),
-            next_artifact: 0,
-        };
-        // Check identity, selections and placement across the entire graph
-        // before replacing external source edges with their ABI artifacts.
-        let declared =
-            PackageGraph::declared_with_overrides(root.clone(), builds.source_overrides.clone())
-                .map_err(project_error)?;
-        builds.visit_project(&declared.root, None)?;
-        Ok(builds)
-    }
-
-    pub(super) fn artifacts(&self) -> BTreeMap<PathBuf, ExternalSourceArtifact> {
-        self.artifacts.clone()
-    }
-
+impl<'a> ExternalSourceBuilds<'a> {
     fn visit_project(
         &mut self,
-        node: &PackageNode,
+        node: &'a PackageNode,
         inherited_policy: Option<MemoryPolicy>,
     ) -> CliResult<()> {
         let policy = memory_policy_for_project(&node.project, inherited_policy)?;
-        let manifest = node.project.manifest_path.clone();
-        if self.visited.contains(&manifest) {
+        // Check each incoming edge's policy even when a different alias
+        // has already prepared this package's children.
+        if !self.visited.insert(&node.project.manifest_path) {
             return Ok(());
         }
         for (alias, dependency) in &node.dependencies {
@@ -98,7 +152,6 @@ impl ExternalSourceBuilds {
                 self.artifacts.insert(child.manifest_path.clone(), built);
             }
         }
-        self.visited.push(manifest);
         Ok(())
     }
 
@@ -132,7 +185,12 @@ impl ExternalSourceBuilds {
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
         validate_fixed_dependencies(policy.is_fixed(), &compilation.binary_artifacts)?;
         let project = &compilation.project;
-        let resolution = memobits_compiler::resolve(&compilation, Target::Library);
+        let resolution = memobits_compiler::Request {
+            compilation: &compilation,
+            target: Target::Library,
+            sources: self.source_overrides,
+        }
+        .resolve();
         print_warnings(&resolution.warnings, &resolution);
         if !resolution.diagnostics.is_empty() {
             return Err(source_error(resolution.diagnostics.clone(), &resolution));
@@ -183,8 +241,12 @@ impl ExternalSourceBuilds {
             &bytes,
             &compilation.binary_artifacts,
         )?;
-        let artifact_path = self
-            .workspace
+        let workspace = match &mut self.workspace {
+            Some(workspace) => workspace,
+            slot @ None => slot.insert(Workspace::create()?),
+        };
+        let artifact_path = workspace
+            .0
             .join(format!("source-package-{:04}.wasm", self.next_artifact));
         self.next_artifact += 1;
         let external = compilation
@@ -241,8 +303,8 @@ fn memory_policy_for_project(
     })
 }
 
-impl Drop for ExternalSourceBuilds {
+impl Drop for Workspace {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.workspace);
+        let _ = fs::remove_dir_all(&self.0);
     }
 }

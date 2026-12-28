@@ -12,22 +12,22 @@ pub(super) fn path(graph: &PackageGraph) -> PathBuf {
         .join("memobits.lock")
 }
 
-pub(super) fn validate_source(
-    project: &memobits_project::Project,
+/// Keep the graph whose inputs were compared to the lock for compilation.
+pub(super) fn load_source(
+    project: memobits_project::Project,
     required: bool,
-) -> CliResult<()> {
-    if !required
-        && !project
+) -> CliResult<PackageGraph> {
+    let check = required
+        || project
             .manifest_path
             .with_file_name("memobits.lock")
             .try_exists()
-            .map_err(|e| CliError::file("memobits.lock", e))?
-    {
-        return Ok(());
+            .map_err(|error| CliError::file("memobits.lock", error))?;
+    let graph = PackageGraph::declared(project).map_err(super::diagnostics::project_error)?;
+    if check {
+        validate(&graph, required)?;
     }
-    let graph =
-        PackageGraph::declared(project.clone()).map_err(super::diagnostics::project_error)?;
-    validate(&graph, required)
+    Ok(graph)
 }
 
 pub(super) fn validate(graph: &PackageGraph, required: bool) -> CliResult<()> {

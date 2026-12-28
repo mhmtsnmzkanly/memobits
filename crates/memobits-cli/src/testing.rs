@@ -2,12 +2,12 @@ use super::args::{ensure_help_end, is_help, set_flag, take_project, FuelArgs};
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{project_error, runtime_error};
 use super::errors::{CliError, CliResult};
-use super::external_sources::ExternalSourceBuilds;
+use super::external_sources::PreparedGraph;
 use super::help;
 use super::outcome::{CommandOutcome, CommandReport};
 use super::permissions::Grants;
 use super::test_report::TestReport;
-use memobits_project::{PackageGraph, Project};
+use memobits_project::Project;
 use memobits_runtime::Host;
 use std::ffi::OsString;
 
@@ -111,13 +111,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
         host.as_deref(),
     )
     .map_err(project_error)?;
-    super::lockfile::validate_source(&root_project, locked)?;
-    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
-    let graph = PackageGraph::load_with_external_source_artifacts(
-        root_project,
-        _external_source_builds.artifacts(),
-    )
-    .map_err(project_error)?;
+    let graph = PreparedGraph::load(root_project, Some(locked))?;
     let mut compilation = graph.compilation();
     super::artifacts::include_external_dependency_closures(&mut compilation.binary_artifacts)?;
     let project = &compilation.project;

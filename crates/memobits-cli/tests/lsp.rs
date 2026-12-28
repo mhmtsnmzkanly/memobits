@@ -1063,6 +1063,94 @@ fn queued_feature_cancellations_return_no_edits_or_tokens() {
 }
 
 #[test]
+fn dependency_overlays_recheck_aliased_calls_and_report_invalid_bodies() {
+    for memory in ["internal", "isolated"] {
+        let f = Fixture::new("mb-aliased-overlay");
+        let dependency = format!("type='source'\npath='lib'\nimport=[]\nmemory='{memory}'\n");
+        f.write(
+            "project.toml",
+            format!(
+                "[package]\nname='app'\n[host.cli]\nentry='main::main'\n\
+                 [dependencies.left]\n{dependency}[dependencies.right]\n{dependency}"
+            ),
+        );
+        f.write(
+            "lib/project.toml",
+            "[package]\nname='common'\n[exports]\nanswer='api::answer'\n",
+        );
+        let saved = "pub fn answer() -> i32 { 42 }";
+        f.write("lib/src/api.mb", saved);
+        f.write(
+            "src/main.mb",
+            "fn main() -> i32 { left::answer(); right::answer() }",
+        );
+        let root = path_to_uri(&f.0).unwrap();
+        let main = format!("{root}/src/main.mb");
+        let api = format!("{root}/lib/src/api.mb");
+        let hover = |id| {
+            json!({"id":id,"method":"textDocument/hover","params":{
+                "textDocument":{"uri":main},"position":{"line":0,"character":4}
+            }})
+        };
+        let edit = |version, text: &str| {
+            json!({"method":"textDocument/didChange","params":{
+                "textDocument":{"uri":api,"version":version},"contentChanges":[{"text":text}]
+            }})
+        };
+        let messages = session(
+            &f,
+            vec![
+                json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                    "uri":api,"version":1,"text":"pub fn answer() -> bool { true }"
+                }}}),
+                hover(2),
+                edit(2, "pub fn answer() -> i32 { false }"),
+                hover(3),
+                edit(3, "pub fn answer() -> i32 { 43 }"),
+                hover(4),
+                json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":api}}}),
+                hover(5),
+            ],
+        );
+        let reports = |uri: &str| {
+            messages
+                .iter()
+                .filter(|m| {
+                    m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri
+                })
+                .map(|m| &m["params"])
+                .collect::<Vec<_>>()
+        };
+        let mismatch = |p: &Value| {
+            p["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "TE002")
+        };
+        let client = reports(&main);
+        assert!(client.iter().any(|p| mismatch(p)), "{memory}: {client:?}");
+        assert_eq!(client.last().unwrap()["diagnostics"], json!([]));
+        let dependency = reports(&api);
+        assert!(
+            dependency.iter().any(|p| p["version"] == 2 && mismatch(p)),
+            "{memory}: {dependency:?}"
+        );
+        assert!(
+            dependency
+                .iter()
+                .any(|p| p["version"] == 3 && p["diagnostics"] == json!([])),
+            "{memory}: {dependency:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.0.join("lib/src/api.mb")).unwrap(),
+            saved
+        );
+    }
+}
+
+#[test]
 fn shared_dependency_preserves_aliases_and_keeps_roots_isolated() {
     let f = Fixture::new("memobits-lsp-shared");
     f.write(

@@ -6,7 +6,7 @@ use super::artifacts::{
 use super::compiler::{backend_options, build_exports, compile_tests, package_interface};
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
-use super::external_sources::ExternalSourceBuilds;
+use super::external_sources::PreparedGraph;
 use super::outcome::CommandOutcome;
 use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
@@ -360,15 +360,8 @@ pub(super) fn project_command(
         super::lockfile::write(&graph)?;
         return Ok(CommandOutcome::success("Updated memobits.lock\n".into()));
     }
-    if command == "build" || command == "check" {
-        super::lockfile::validate_source(&root_project, locked)?;
-    }
-    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
-    let graph = PackageGraph::load_with_external_source_artifacts(
-        root_project,
-        _external_source_builds.artifacts(),
-    )
-    .map_err(project_error)?;
+    let lock = (command == "build" || command == "check").then_some(locked);
+    let graph = PreparedGraph::load(root_project, lock)?;
     let mut compilation = graph.compilation();
     let project = &compilation.project;
     if tests {

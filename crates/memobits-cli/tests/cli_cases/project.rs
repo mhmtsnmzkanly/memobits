@@ -57,6 +57,90 @@ fn local_lock_refresh_check_and_locked_build_validate_package_inputs() {
 }
 
 #[test]
+fn stale_lock_precedes_isolated_source_compilation() {
+    let f = Fixture::new("mb-lock-before-package");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\n[host.cli]\nentry='main::main'\n\
+         [dependencies.lib]\ntype='source'\npath='lib'\nimport=[]\nmemory='isolated'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { lib::answer() }");
+    f.write(
+        "lib/project.toml",
+        "[package]\nname='common'\n[exports]\nanswer='api::answer'\n",
+    );
+    f.write("lib/src/api.mb", "pub fn answer() -> i32 { 42 }");
+    assert!(f.run(&["lock"]).status.success());
+    let build = ["build", "--core", "--locked", "--output", "app.wasm"];
+    let ok = f.run(&build);
+    assert!(ok.status.success(), "{ok:?}");
+    let original = fs::read(f.0.join("app.wasm")).unwrap();
+
+    // Graph construction can still validate the public declaration. Its body
+    // must not be compiled until the lock covers this new source revision.
+    f.write("lib/src/api.mb", "pub fn answer() -> i32 { false }");
+    for command in [&build[..], &["check"], &["run", "--locked"], &["test"]] {
+        let out = f.run(command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{command:?}: {out:?}");
+        assert!(stderr.contains("memobits.lock does not match"), "{stderr}");
+        assert!(!stderr.contains("TE002"), "{stderr}");
+    }
+    assert!(f.run(&["lock"]).status.success());
+    let out = f.run(&build);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("TE002"),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(f.0.join("app.wasm")).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn only_isolated_source_builds_create_a_temporary_workspace() {
+    let f = Fixture::new("mb-source-workspace");
+    f.write("src/main.mb", "fn main() -> i32 { lib::answer() }");
+    f.write(
+        "lib/project.toml",
+        "[package]\nname='common'\n[exports]\nanswer='api::answer'\n",
+    );
+    f.write("lib/src/api.mb", "pub fn answer() -> i32 { 42 }");
+    let tmp = f.0.join("missing").join("temp");
+    let run = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_mb"))
+            .current_dir(&f.0)
+            .env("TMPDIR", &tmp)
+            .arg("run")
+            .output()
+            .unwrap()
+    };
+    for memory in ["internal", "isolated"] {
+        f.write(
+            "project.toml",
+            format!(
+                "[package]\nname='app'\n[host.cli]\nentry='main::main'\n\
+                 [dependencies.lib]\ntype='source'\npath='lib'\nimport=[]\nmemory='{memory}'\n"
+            ),
+        );
+        let out = run();
+        assert!(out.status.success(), "{memory}: {out:?}");
+        assert_eq!(out.stdout, b"Result: i32(42)\n");
+        if memory == "internal" {
+            assert!(!tmp.exists());
+        } else {
+            assert_eq!(fs::read_dir(&tmp).unwrap().count(), 0);
+            // Fail in the root after the package has written its sidecars.
+            f.write("src/main.mb", "fn main() -> i32 { false }");
+            let failed = run();
+            assert!(!failed.status.success());
+            assert!(String::from_utf8_lossy(&failed.stderr).contains("TE002"));
+            assert_eq!(fs::read_dir(&tmp).unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
 fn override_uses_manifest_parent_for_sources() {
     let f = Fixture::new("memobits-cli");
     f.write(

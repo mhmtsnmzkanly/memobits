@@ -3,12 +3,12 @@ use super::artifacts::{include_external_dependency_closures, validate_fixed_depe
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{print_warnings, project_error, runtime_error, source_error};
 use super::errors::{CliError, CliResult};
-use super::external_sources::ExternalSourceBuilds;
+use super::external_sources::PreparedGraph;
 use super::help;
 use super::outcome::CommandOutcome;
 use super::permissions::Grants;
 use memobits_ir::{Primitive, Type};
-use memobits_project::{PackageGraph, Project};
+use memobits_project::Project;
 use memobits_resolve::Target;
 use std::{ffi::OsString, path::PathBuf};
 
@@ -153,13 +153,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
     let run_options = fuel.options()?;
     let root_project = crate::web_project::load(".", selected.as_deref(), host.as_deref())
         .map_err(project_error)?;
-    super::lockfile::validate_source(&root_project, locked)?;
-    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
-    let graph = PackageGraph::load_with_external_source_artifacts(
-        root_project,
-        _external_source_builds.artifacts(),
-    )
-    .map_err(project_error)?;
+    let graph = PreparedGraph::load(root_project, Some(locked))?;
     let mut compilation = graph.compilation();
     include_external_dependency_closures(&mut compilation.binary_artifacts)?;
     validate_fixed_dependencies(

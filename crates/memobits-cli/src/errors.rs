@@ -68,21 +68,25 @@ impl SourceDiagnostics {
         }
     }
 
+    pub(super) fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    pub(super) fn source(&self, id: SourceId) -> Option<SourceFile<'_>> {
+        self.sources
+            .iter()
+            .find(|source| source.id == id)
+            .map(|source| SourceFile {
+                id: source.id,
+                name: &source.name,
+                text: &source.text,
+            })
+    }
+
     fn render(&self) -> String {
         self.diagnostics
             .iter()
-            .map(|diagnostic| {
-                render_with(diagnostic, &|id| {
-                    self.sources
-                        .iter()
-                        .find(|source| source.id == id)
-                        .map(|source| SourceFile {
-                            id: source.id,
-                            name: &source.name,
-                            text: &source.text,
-                        })
-                })
-            })
+            .map(|diagnostic| render_with(diagnostic, &|id| self.source(id)))
             .collect()
     }
 }

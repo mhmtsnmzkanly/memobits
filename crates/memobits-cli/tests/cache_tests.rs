@@ -2,6 +2,96 @@ mod common;
 use common::Fixture;
 
 #[test]
+fn warm_source_builds_still_validate_selected_exports_and_unused_bodies() {
+    let f = Fixture::new("cache-source-exports");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\n[host.cli]\nentry='main::main'\n\
+         [dependencies.code]\ntype='source'\npath='lib'\nimport=[]\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { code::answer() }");
+    f.write(
+        "lib/project.toml",
+        "[package]\nname='codec'\n[exports]\nanswer='api::answer'\n\
+         helper='api::helper'\nspare='other::spare'\n",
+    );
+    let api = "pub fn answer() -> i32 { 42 } pub fn helper() -> i32 { 1 }";
+    let other = "pub fn spare() -> i32 { 99 }";
+    f.write("lib/src/api.mb", api);
+    f.write("lib/src/other.mb", other);
+    let args = [
+        "build",
+        "--core",
+        "--output",
+        "app.wasm",
+        "--cache-dir",
+        "cache",
+    ];
+    let build = |hit| {
+        let output = f.run(&args);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).contains("Build cache hit"),
+            hit,
+            "{output:?}"
+        );
+    };
+    build(false);
+    build(true);
+    let snapshot = || {
+        ["app.wasm", "app.json", "cache/memobits-v1.bodies"]
+            .map(|file| std::fs::read(f.0.join(file)).unwrap())
+    };
+    let saved = snapshot();
+    for (path, invalid, diagnostic, original) in [
+        (
+            "lib/src/api.mb",
+            api.replace("pub fn helper", "fn helper"),
+            "export 'api::helper': declaration is private",
+            api,
+        ),
+        (
+            "lib/src/api.mb",
+            api.replace("{ 1 }", "{ false }"),
+            "TE002",
+            api,
+        ),
+        (
+            "lib/src/api.mb",
+            format!("{api} test fn broken() {{ assert( }}"),
+            "export 'api::answer': module 'api' has syntax errors",
+            api,
+        ),
+        // No call reaches this module. It still participates in export validation.
+        (
+            "lib/src/other.mb",
+            "pub fn spare() -> i32 {".to_owned(),
+            "export 'other::spare': module 'other' has syntax errors",
+            other,
+        ),
+    ] {
+        f.write(path, invalid);
+        let rejected = f.run(&args);
+        let cold = f.run(&["build", "--core", "--output", "cold.wasm"]);
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert_eq!(rejected.status, cold.status);
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains(diagnostic),
+            "{rejected:?}"
+        );
+        assert_eq!(rejected.stderr, cold.stderr);
+        assert_eq!(snapshot(), saved);
+        f.write(path, original);
+        build(true);
+    }
+    f.write("lib/src/api.mb", api.replace("42", "41"));
+    build(false);
+    let run = f.run(&["run", "app.wasm"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: i32(41)\n");
+}
+
+#[test]
 fn persistent_bodies_match_cold_output_across_processes() {
     let f = Fixture::new("body-cache");
     f.write(

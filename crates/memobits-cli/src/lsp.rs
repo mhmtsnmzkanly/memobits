@@ -1,5 +1,5 @@
 use super::errors::CliError;
-use super::external_sources::ExternalSourceBuilds;
+use super::external_sources::PreparedGraph;
 #[path = "lsp_features.rs"]
 mod features;
 #[path = "file_uri.rs"]
@@ -884,28 +884,18 @@ impl Server {
         };
         let source_overrides = self.source_overrides();
         self.add_open_modules(&mut project, &source_overrides);
-        // A root without dependencies has no external artifacts or
-        // inherited memory policy. Load it once, with the same overrides.
-        let external_source_builds;
-        let graph = if project.manifest.dependencies.is_empty() {
-            PackageGraph::load_with_source_overrides(project, source_overrides.clone())
-        } else {
-            external_source_builds = match ExternalSourceBuilds::prepare_with_source_overrides(
-                &project,
-                source_overrides.clone(),
-            ) {
-                Ok(builds) => builds,
-                Err(error) => return project_diagnostic(root, error),
-            };
-            PackageGraph::load_with_source_overrides_and_external_artifacts(
-                project,
-                source_overrides.clone(),
-                external_source_builds.artifacts(),
-            )
-        };
-        let graph = match graph {
+        let graph = match PreparedGraph::for_editor(project, &source_overrides) {
             Ok(graph) => graph,
-            Err(error) => return project_diagnostic(root, CliError::project(error)),
+            // Isolated packages are checked before the root session. Use
+            // their own source IDs and the exact text that produced the spans.
+            Err(CliError::Source(errors)) => {
+                return self.render_diagnostics(errors.diagnostics(), |id| {
+                    errors
+                        .source(id)
+                        .map(|file| (Path::new(file.name), file.text))
+                });
+            }
+            Err(error) => return project_diagnostic(root, error),
         };
         let compilation = graph.compilation();
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -950,35 +940,13 @@ impl Server {
                 }
             }
         }
-        let mut by_uri = BTreeMap::<String, Vec<Value>>::new();
-        for diagnostic in diagnostics {
-            let Some(span) = diagnostic.span else {
-                continue;
-            };
-            let Some(source) = resolution
+        let mut by_uri = self.render_diagnostics(&diagnostics, |id| {
+            resolution
                 .modules
                 .values()
-                .find(|source| source.id == span.source)
-            else {
-                continue;
-            };
-            let Ok(uri) = path_to_uri(&source.path) else {
-                continue;
-            };
-            let mut rendered = diagnostic_json(&diagnostic, &source.text);
-            let related: Vec<_> = diagnostic.labels.iter().filter_map(|label| {
-                let owner = resolution.modules.values().find(|m| m.id == label.span.source)?;
-                let file = path_to_uri(&owner.path).ok()?;
-                Some(json!({
-                    "location":{"uri":self.client_uri(&file),"range":range_json(&owner.text,label.span)},
-                    "message":label.message
-                }))
-            }).collect();
-            if !related.is_empty() {
-                rendered["relatedInformation"] = Value::Array(related);
-            }
-            by_uri.entry(uri).or_default().push(rendered);
-        }
+                .find(|source| source.id == id)
+                .map(|source| (source.path.as_path(), source.text.as_str()))
+        });
         for warning in &resolution.warnings {
             let Some(span) = warning.span else {
                 continue;
@@ -1012,6 +980,36 @@ impl Server {
             );
         }
 
+        by_uri
+    }
+
+    fn render_diagnostics<'a>(
+        &self,
+        diagnostics: &[Diagnostic],
+        source: impl Fn(SourceId) -> Option<(&'a Path, &'a str)>,
+    ) -> BTreeMap<String, Vec<Value>> {
+        let mut by_uri = BTreeMap::<String, Vec<Value>>::new();
+        for diagnostic in diagnostics {
+            let Some((path, text)) = diagnostic.span.and_then(|span| source(span.source)) else {
+                continue;
+            };
+            let Ok(uri) = path_to_uri(path) else {
+                continue;
+            };
+            let mut rendered = diagnostic_json(diagnostic, text);
+            let related: Vec<_> = diagnostic.labels.iter().filter_map(|label| {
+                let (owner, contents) = source(label.span.source)?;
+                let file = path_to_uri(owner).ok()?;
+                Some(json!({
+                    "location":{"uri":self.client_uri(&file),"range":range_json(contents,label.span)},
+                    "message":label.message
+                }))
+            }).collect();
+            if !related.is_empty() {
+                rendered["relatedInformation"] = Value::Array(related);
+            }
+            by_uri.entry(uri).or_default().push(rendered);
+        }
         by_uri
     }
 
