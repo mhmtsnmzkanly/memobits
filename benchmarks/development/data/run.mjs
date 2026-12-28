@@ -13,6 +13,7 @@ const source = path => readFileSync(join(here, path), "utf8");
 const mb = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "mb-import-"));
 const dependency = resolve(here, "../../../crates/memobits-core");
+const parity = [];
 const cases = [["import", source("src/main.mb")], ["labels", source("labels.mb")]];
 if (process.argv.includes("--matrix")) {
     for (const kind of ["queue", "ring", "dense", "sparse", "linear", "hash", "collision"]) {
@@ -41,6 +42,14 @@ import = []
     const bytes = readFileSync(join(root, "case.wasm"));
     const mod = new WebAssembly.Module(bytes);
     const expected = name === "import" && !fixed ? 43 : 42;
+    if (process.argv.includes("--parity")) {
+        for (const engine of ["wasmi", "wasmtime"]) {
+            const output = execFileSync(mb, ["run", "--engine", engine, "case.wasm", "--fuel", "1000000000"],
+                {cwd: root, encoding: "utf8", timeout: 30000});
+            assert.equal(output.trim(), "Result: i32(" + expected + ")");
+        }
+        parity.push({bytes, expected, name: name + "/" + allocator});
+    }
     const timed = () => {
         const e = new WebAssembly.Instance(mod).exports;
         const start = performance.now();
@@ -64,5 +73,9 @@ try {
     mkdirSync(join(root, "src"));
     for (const [name, text] of cases) for (const fixed of [true, false]) {
         if (!process.env.MB_DATA_FILTER || name.includes(process.env.MB_DATA_FILTER)) run(name, text, fixed);
+    }
+    if (process.argv.includes("--parity")) {
+        assert(parity.length > 0);
+        await (await import("./parity.mjs")).verify(parity);
     }
 } finally { rmSync(root, {recursive: true, force: true}); }

@@ -129,3 +129,15 @@ Use the [one-page probe](../../benchmarks/portable-collections/README.md)
 for wrapped ring refusal and the [sparse fixture](../../benchmarks/sparse-slots/src/main.mb)
 for owner recovery after page allocation fails. No representation or
 allocator default changes follow from this benchmark.
+
+## Cross-engine check
+
+With the default release CLI, Playwright and Chromium installed, run
+`node benchmarks/development/data/run.mjs target/release/mb --matrix --parity`.
+For each of the 60 cases the runner executes the original artifact on
+Wasmi and Wasmtime with a one-billion-unit fuel ceiling, then sends the
+same bytes to Chromium page and Worker instances. All four executions
+matched the expected scalar result on Linux with Chromium 161.0.8219.4.
+The additional Node inspection uses a separate instrumented module. No
+browser memory or throughput numbers are inferred from that inspection.
+The browser harness is restricted to these trusted, terminating fixtures.

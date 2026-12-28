@@ -100,3 +100,29 @@ survives closure. The text gives both counts and the total even without
 graphics. The Canvas split and optional WebGL2 triangle apex show aisle A's
 share. Context loss replaces the WebGL surface and the next successful
 refresh redraws it. The test reports when context loss cannot be simulated.
+
+## Cost of the complete validation path
+
+Compare the raw R9 inventory with the current guest using one release
+compiler and the current SDK. Run the following at the repository root.
+
+```sh
+platform=crates/memobits-runner/platform
+work=$(mktemp -d)
+mkdir -p "$work/raw/src"
+git show "69c04d41:$platform/inventory/src/main.mb" > "$work/raw/src/main.mb"
+export MEMOBITS_MB="$PWD/target/release/mb"
+python3 "$platform/build.py" "$work/raw" "$work/raw.wasm"
+python3 "$platform/build.py" "$platform/inventory" "$work/current.wasm"
+node benchmarks/development/verify/turns.cjs "$work/raw.wasm" "$work/current.wasm"
+```
+
+Linux x86-64, Node 20.20.2, three warmups and 31 alternating samples of
+5,000 five-turn replays. The raw and typed guests emitted identical command
+arguments, forwarded four bytes and ended at 42 on success or -1 on denial.
+The current guest reads eight bytes across both events instead of four,
+validating before the write and again after loading. The complete change
+grew the module from 6,657 to 13,585 bytes. Median per-turn time rose
+from 50 to 138 ns (p95 56 to 160 ns). These figures include validation and
+the shared decoder. They do not isolate wrapper overhead or measure network,
+rendering or disk time. The typed API remains optional.

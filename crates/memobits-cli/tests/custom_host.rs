@@ -46,16 +46,18 @@ fn typed_custom_calls_release_captures_on_success_trap_and_validation_failure() 
     );
     let wasm = f.0.join(f.app_path());
     assert!(!f.run(&["run", "--allow", "all"]).status.success());
-    let mut targets = engines()
+    let targets = engines()
         .into_iter()
         .map(|e| (wasm.clone(), e))
         .collect::<Vec<_>>();
-    if cfg!(feature = "wasmtime") {
+    #[cfg(feature = "wasmtime")]
+    let targets = {
+        let mut targets = targets;
         let out = f.run(&["build", "--output", "callbacks.wasm"]);
         assert!(out.status.success(), "{out:?}");
-        #[cfg(feature = "wasmtime")]
         targets.push((f.0.join("callbacks.wasm"), Engine::Wasmtime));
-    }
+        targets
+    };
     for (wasm, engine) in targets {
         for mode in ["ok", "error", "wrong", "missing", "bad_result", "panic"] {
             let calls = Arc::new(AtomicUsize::new(0));
