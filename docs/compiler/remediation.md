@@ -279,3 +279,35 @@ revalidation. Neither path is allowed to reuse stale results.
 **R4 local gate.** Workspace 2913 passed, light 1611 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R5 · Owners and publication recovery
+
+Against `c6c88d02`, the [publication contract](../language/artifact-header.md)
+now describes staged sets, exclusive access, recovery paths and cleanup
+failures. Injected failures at four staged creations and eight renames
+preserved the original bytes. A second fault during rollback preserved
+the unrecovered backup and reported both errors. Cached format switches
+protect edited companions. The Web builder stages a complete directory.
+Five builder checks passed, including copy failure.
+
+The ABI and transport checks cover independent payload and capacity
+bounds, untouched caller cells, exact release order on malformed UTF-8,
+owned results across source and packaged execution, and Component
+post-return rejection. The retained-string negative control previously
+matched a generic panic. Adding the engine name broke that assertion.
+It now checks allocation failure RE007 on each enabled engine. Trapped
+instances are discarded. No wire version, allocator provenance guarantee
+or supported package loan shape changed.
+
+```sh
+cargo test --locked -p memobits-package-abi
+cargo test --locked -p memobits-runtime transfer
+cargo test --locked -p memobits-cli --bin mb publication_faults_preserve_previous_set
+cargo test --locked -p memobits-cli --test publication --test package_rollback --test fixed_memory_packages --test fw07_memory_stability
+cargo build --locked -p memobits-cli --bin mb -p memobits-runner --bin mb-runtime --example web_descriptor
+python3 crates/memobits-runner/web/platform/builder_test.py
+```
+
+**R5 local gate.** Workspace 2921 passed, light 1616 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

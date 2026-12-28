@@ -148,5 +148,12 @@ and the interface packages it references. The runner reads the executable.
 The WIT file is for consumers and tooling. A Core build publishes Wasm
 and JSON, plus sidecars for external libraries. Switching a destination
 to Core removes its generated WIT after verifying the previous world. A modified WIT blocks replacement.
-Publication rolls back the artifact set on a write error. This does not
-guarantee crash recovery across separate filesystem operations.
+
+Use one writer per destination. Publication stages files in a new sibling
+directory, checks the destination again and journals backup and install
+renames. A failed installation reverses completed moves. If restoration
+itself fails, the CLI reports the original failure and the recovery directory.
+Keep that directory until you reconcile the output and remaining backups.
+A cleanup failure after installation is reported separately. Filesystem
+metadata checks cannot exclude competing writers or guarantee crash
+recovery. Readers may see intermediate states during the sequence.

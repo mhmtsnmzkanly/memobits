@@ -1369,3 +1369,75 @@ fn package_engines_validate_string_descriptors_and_report_traps() {
         }
     }
 }
+
+#[test]
+fn owned_echo_matches_across_source_and_binary_memory_boundaries() {
+    for allocator in ["fixed", "growable"] {
+        let f = Fixture::new("owned-echo-graph");
+        f.write("codec/project.toml", format!(
+            "[package]\nname='codec'\n[host.cli]\nallocator='{allocator}'\n[exports]\necho='api::echo'\n"
+        ));
+        f.write(
+            "codec/src/api.mb",
+            "pub fn echo(value: string) -> string { value }",
+        );
+        let lib = f.run(&[
+            "build",
+            "--core",
+            "--lib",
+            "--project",
+            "codec/project.toml",
+            "--output",
+            "codec.wasm",
+        ]);
+        assert!(lib.status.success(), "{lib:?}");
+        f.write(
+            "src/main.mb",
+            r#"
+            use codec::echo as bounce;
+            fn run() -> i32 {
+                var n: i32 = 0;
+                loop if n < 128 {
+                    let s := "şeker ".concat("🌍");
+                    let reply := bounce(s);
+                    if reply.len() != 11 { return 0; }
+                    if !reply.starts_with("şeker 🌍") { return 0; }
+                    n += 1;
+                }
+                42
+            }
+        "#,
+        );
+        let valid = fs::read_to_string(f.0.join("src/main.mb")).unwrap();
+        for edge in [
+            "type='source'\npath='codec'\nmemory='internal'",
+            "type='source'\npath='codec'\nmemory='isolated'",
+            "type='binary'\npath='codec.wasm'\nexternal=false",
+            "type='binary'\npath='codec.wasm'\nexternal=true",
+        ] {
+            f.write("project.toml", format!(
+                "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='{allocator}'\n[dependencies.codec]\n{edge}\nimport=[]\n"
+            ));
+            let moved_twice = valid.replace(
+                "let reply := bounce(s);",
+                "let first := bounce(s); let reply := bounce(s);",
+            );
+            f.write("src/main.mb", moved_twice);
+            let rejected = f.run(&["check"]);
+            assert!(
+                !rejected.status.success()
+                    && String::from_utf8_lossy(&rejected.stderr).contains("BE001"),
+                "{allocator} {edge}: {rejected:?}"
+            );
+            f.write("src/main.mb", &valid);
+            let source = f.run(&["run"]);
+            assert!(source.status.success(), "{allocator} {edge}: {source:?}");
+            assert_eq!(source.stdout, b"Result: i32(42)\n");
+            let built = f.run(&["build", "--core", "--output", "app.wasm"]);
+            assert!(built.status.success(), "{allocator} {edge}: {built:?}");
+            assert_artifact_result(&f, "wasmi", 42);
+            #[cfg(feature = "wasmtime")]
+            assert_artifact_result(&f, "wasmtime", 42);
+        }
+    }
+}

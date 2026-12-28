@@ -92,6 +92,10 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 /// Run `source` from source and as a memory-capped Wasm artifact; both must
 /// print `expected` (`u32` on source, `i32` through the Wasm runner).
 fn assert_bounded(name: &str, source: &str, expected: u32) {
+    check_capped(name, source, expected, false);
+}
+
+fn check_capped(name: &str, source: &str, expected: u32, expect_exhaustion: bool) {
     let f = Fixture::new("memobits-fw07-memory");
     f.write(
         "project.toml",
@@ -118,17 +122,32 @@ fn assert_bounded(name: &str, source: &str, expected: u32) {
     let path = f.0.join("app.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
     common::write_rewritten_wasm(&path, capped);
-    let wasm = f.run(&["run", "app.wasm"]);
-    assert!(
-        wasm.status.success(),
-        "{name} capped Wasm run failed: {}",
-        String::from_utf8_lossy(&wasm.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&wasm.stdout),
-        format!("Result: i32({expected})\n"),
-        "{name} Wasm"
-    );
+    for engine in [
+        "wasmi",
+        #[cfg(feature = "wasmtime")]
+        "wasmtime",
+    ] {
+        let wasm = f.run(&["run", "--engine", engine, "app.wasm"]);
+        if expect_exhaustion {
+            let error = String::from_utf8_lossy(&wasm.stderr);
+            assert!(!wasm.status.success(), "{engine} failed to enforce cap");
+            assert!(
+                error.contains("error[RE007]: guest heap allocation failed"),
+                "{engine}: {error}"
+            );
+            continue;
+        }
+        assert!(
+            wasm.status.success(),
+            "{name} capped {engine} run failed: {}",
+            String::from_utf8_lossy(&wasm.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&wasm.stdout),
+            format!("Result: i32({expected})\n"),
+            "{name} {engine}"
+        );
+    }
 }
 
 fn text() -> String {
@@ -291,7 +310,6 @@ fn main() -> u32 {{
 }
 
 #[test]
-#[should_panic(expected = "capped Wasm run failed")]
 fn the_cap_catches_memory_that_grows_per_iteration() {
     let text = text();
     let source = format!(
@@ -307,7 +325,7 @@ fn main() -> u32 {{
     kept.len()
 }}"#
     );
-    assert_bounded("retained-control", &source, ITERATIONS);
+    check_capped("retained-control", &source, ITERATIONS, true);
 }
 
 #[test]

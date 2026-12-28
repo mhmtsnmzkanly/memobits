@@ -61,3 +61,33 @@ API for the compiler pipeline; it does not claim a complete sandbox or host
 ABI.
 
 Run tests with `cargo test --offline -p memobits-runtime`.
+
+## Transfer regression coverage
+
+[Core rollback probes](../memobits-cli/tests/package_rollback.rs) record guest
+entry and release order under Wasmi and, when enabled, Wasmtime. A valid
+owned result containing invalid UTF-8 must release its bytes and descriptor
+before reporting failure. Invalid allocation metadata instead prevents a
+release through that pointer. Bounds and capacity checks cannot prove
+allocator provenance. A trapping destructor can prevent complete cleanup.
+Discard the trapping instance. The Component probe separately checks that
+a Wasmtime post-return trap suppresses a successful scalar result.
+
+[ABI tests](../memobits-package-abi/src/tests.rs) cover reserved ranges,
+invalid discriminants, signature mismatches and borrowed views outside the
+declared source. [Package tests](../memobits-cli/tests/fixed_memory_packages.rs)
+compare one aliased string call across internal and isolated source, bundled
+and external Core dependencies under both allocator policies. Each valid
+guest repeats the call within one instance. The same source must reject
+a second move. The [memory cap tests](../memobits-cli/tests/fw07_memory_stability.rs)
+exercise repeated owner transitions with bounded memory.
+
+[Project tests](../memobits-cli/tests/cli_cases/project.rs) exercise lock drift,
+cycles, package lists and nested borrowed options.
+[Host selection](../memobits-cli/tests/host_selection.rs) and
+[standalone loading](../memobits-runner/tests/standalone.rs) cover transitive
+policy and locator mismatches. [Component tests](../memobits-cli/tests/cli_cases/components.rs)
+decode WIT and exercise deep owned lists and options. Exporting a copied
+option to a Component differs from importing a cross-memory reference,
+which the package tests reject. These suites exercise selected supported
+shapes at each boundary. They do not imply every combination is supported.

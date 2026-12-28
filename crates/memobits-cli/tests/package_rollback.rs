@@ -219,11 +219,15 @@ fn callee_trap_leaves_transferred_string_data_with_the_callee() {
 // The callee owns descriptor block 64 and data block 128. Caller releases
 // are also observed, so returning an unchecked pointer to either guest fails.
 fn returned_string(reply: &str, address: u32) -> Vec<u8> {
+    returned_bytes(reply, address, "x")
+}
+
+fn returned_bytes(reply: &str, address: u32, payload: &str) -> Vec<u8> {
     let library = wat::parse_str(format!(
         r#"(module
         (import "memobits:custom" "observe" (func $observe (param i32)))
         (memory (export "__memobits_package_memory_v1") 1 1)
-        (data (i32.const 128) "\01\00\00\00\00\00\00\00x")
+        (data (i32.const 128) "\01\00\00\00\00\00\00\00{payload}")
         (func (export "__memobits_package_reserve_v1") (param i32) (result i32) i32.const 64)
         (func (export "__memobits_package_release_v1") (param i32) local.get 0 call $observe)
         (func (export "inspect") (param i32)
@@ -336,4 +340,45 @@ fn source_trap_rolls_back_standalone_string_and_list() {
             "WebAssembly execution trapped",
         );
     }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_post_return_trap_suppresses_an_otherwise_valid_result() {
+    for cleanup in ["", "unreachable"] {
+        let bytes = wat::parse_str(format!(
+            r#"(component
+            (core module $m
+                (func (export "answer") (result i32) i32.const 42)
+                (func (export "cleanup") (param i32) {cleanup}))
+            (core instance $i (instantiate $m))
+            (func (export "run") (result s32)
+                (canon lift (core func $i "answer") (post-return (core func $i "cleanup")))))"#
+        ))
+        .unwrap();
+        let execute = Engine::Wasmtime.select(&bytes).unwrap();
+        let host = Launch::default().resolve(&[], &[]).unwrap();
+        let result = execute(&bytes, "run", &RunOptions::default(), &host);
+        if cleanup.is_empty() {
+            assert!(matches!(
+                result.unwrap(),
+                memobits_runner::RunValue::I32(42)
+            ));
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().contains("WebAssembly execution trapped"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_utf8_releases_owned_bytes_then_descriptor_before_any_caller_reserve() {
+    check(
+        returned_bytes("unreachable", 136, r"\ff"),
+        &[128, 64],
+        "String package result is not valid UTF-8",
+    );
 }

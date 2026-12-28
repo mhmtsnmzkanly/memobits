@@ -92,6 +92,9 @@ pub(super) fn check_destination(path: &Path) -> CliResult<()> {
     };
     verify(path, &bytes, &header)?;
     if present(&sidecar) {
+        if sidecar.is_symlink() || !sidecar.is_dir() {
+            return Err(CliError::export("expected a regular dependency directory"));
+        }
         let deps = super::artifacts::load_external_dependencies(path)?;
         if deps.is_empty() {
             return Err(CliError::export(
@@ -100,7 +103,17 @@ pub(super) fn check_destination(path: &Path) -> CliResult<()> {
         }
         verify_linked(&header, &deps, true)?;
         let dir = fs::read_dir(&sidecar).map_err(|e| CliError::file(sidecar.display(), e))?;
-        if dir.count() != deps.len() + 1 {
+        let mut count = 0;
+        for entry in dir {
+            let kind = entry
+                .and_then(|entry| entry.file_type())
+                .map_err(|e| CliError::file(sidecar.display(), e))?;
+            if !kind.is_file() {
+                return Err(CliError::export("expected regular dependency files"));
+            }
+            count += 1;
+        }
+        if count != deps.len() + 1 {
             return Err(CliError::export(
                 "dependency directory contains unrelated files",
             ));

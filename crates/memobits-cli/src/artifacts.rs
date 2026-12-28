@@ -111,7 +111,10 @@ pub(super) fn write_build_artifact_set_atomically(
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| CliError::file(parent.display(), error))?;
     let wit = path.with_extension("wit");
-    if wit == path || path.with_extension("json") == path {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wit") || ext.eq_ignore_ascii_case("json"))
+    {
         return Err(CliError::export(
             "output collides with an artifact companion",
         ));
@@ -135,178 +138,180 @@ pub(super) fn write_build_artifact_set_atomically(
     super::publication::check_destination(path)?;
     let sidecar = dependency_directory(path);
     let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let stem = path
-        .file_name()
-        .unwrap_or_else(|| std::ffi::OsStr::new("artifact"))
-        .to_string_lossy();
-    let root_temp = parent.join(format!(
-        ".{stem}.memobits-{}-{sequence}.tmp",
-        std::process::id()
-    ));
-    let sidecar_temp = parent.join(format!(
-        ".{stem}.dependencies-{}-{sequence}.tmp",
-        std::process::id()
-    ));
-    let root_backup = parent.join(format!(
-        ".{stem}.memobits-{}-{sequence}.bak",
-        std::process::id()
-    ));
-    let sidecar_backup = parent.join(format!(
-        ".{stem}.dependencies-{}-{sequence}.bak",
-        std::process::id()
-    ));
-
-    for temp in [&root_temp, &sidecar_temp, &root_backup, &sidecar_backup] {
-        if temp.exists() || temp.is_symlink() {
-            return Err(CliError::TemporaryOutput);
-        }
+    let scratch = parent.join(format!(".memobits-{}-{sequence}.tmp", std::process::id()));
+    let root_temp = scratch.join("root");
+    let sidecar_temp = scratch.join("dependencies");
+    let wit_temp = scratch.join("world");
+    let json_temp = scratch.join("locator");
+    let mut outputs = vec![
+        (path.to_owned(), root_temp.clone()),
+        (sidecar, sidecar_temp.clone()),
+    ];
+    if previous_wit || document.is_some() {
+        outputs.push((wit.clone(), wit_temp.clone()));
     }
-    let staged = (|| -> CliResult<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&root_temp)
-            .map_err(|error| CliError::file(root_temp.display(), error))?;
-        file.write_all(wasm)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| CliError::file(root_temp.display(), error))?;
+    outputs.push((path.with_extension("json"), json_temp.clone()));
 
-        if !dependencies.is_empty() {
-            fs::create_dir(&sidecar_temp)
-                .map_err(|error| CliError::file(sidecar_temp.display(), error))?;
-            let mut records = Vec::with_capacity(dependencies.len());
-            for (index, dependency) in dependencies.iter().enumerate() {
-                let interface =
-                    memobits_package_abi::PackageInterface::from_wasm(&dependency.bytes)
-                        .map_err(|error| CliError::export(error.to_string()))?;
-                let filename = format!("dependency-{index:04}.wasm");
-                let artifact_path = sidecar_temp.join(&filename);
-                let mut artifact = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&artifact_path)
-                    .map_err(|error| CliError::file(artifact_path.display(), error))?;
-                artifact
-                    .write_all(&dependency.bytes)
-                    .and_then(|()| artifact.sync_all())
-                    .map_err(|error| CliError::file(artifact_path.display(), error))?;
-                records.push(ExternalDependencyRecord {
-                    module: dependency.wasm_module.clone(),
-                    aliases: dependency.aliases.clone(),
-                    package: interface.package,
-                    exports: dependency.selected_exports.clone(),
-                    path: filename,
-                    sha256: sha256_hex(&dependency.bytes),
-                });
+    publish_set(
+        &scratch,
+        &outputs,
+        || {
+            stage_file(&root_temp, wasm)?;
+            if !dependencies.is_empty() {
+                fs::create_dir(&sidecar_temp)
+                    .map_err(|error| CliError::file(sidecar_temp.display(), error))?;
+                let mut records = Vec::with_capacity(dependencies.len());
+                for (index, dependency) in dependencies.iter().enumerate() {
+                    let interface =
+                        memobits_package_abi::PackageInterface::from_wasm(&dependency.bytes)
+                            .map_err(|error| CliError::export(error.to_string()))?;
+                    let filename = format!("dependency-{index:04}.wasm");
+                    let artifact_path = sidecar_temp.join(&filename);
+                    stage_file(&artifact_path, &dependency.bytes)?;
+                    records.push(ExternalDependencyRecord {
+                        module: dependency.wasm_module.clone(),
+                        aliases: dependency.aliases.clone(),
+                        package: interface.package,
+                        exports: dependency.selected_exports.clone(),
+                        path: filename,
+                        sha256: sha256_hex(&dependency.bytes),
+                    });
+                }
+                records.sort_by(|left, right| left.module.cmp(&right.module));
+                let manifest = ExternalDependencyManifest {
+                    format_version: EXTERNAL_MANIFEST_VERSION,
+                    dependencies: records,
+                };
+                let manifest_path = sidecar_temp.join("manifest.json");
+                let bytes = serde_json::to_vec_pretty(&manifest)
+                    .map_err(|error| CliError::export(error.to_string()))?;
+                stage_file(&manifest_path, &bytes)?;
+                // Directory fsync is supported on Unix. Windows cannot open a
+                // directory with File::open; individual staged files are synced
+                // above on every platform before the rollback-aware rename.
+                #[cfg(unix)]
+                fs::File::open(&sidecar_temp)
+                    .and_then(|directory| directory.sync_all())
+                    .map_err(|error| CliError::file(sidecar_temp.display(), error))?;
             }
-            records.sort_by(|left, right| left.module.cmp(&right.module));
-            let manifest = ExternalDependencyManifest {
-                format_version: EXTERNAL_MANIFEST_VERSION,
-                dependencies: records,
-            };
-            let manifest_path = sidecar_temp.join("manifest.json");
-            let bytes = serde_json::to_vec_pretty(&manifest)
-                .map_err(|error| CliError::export(error.to_string()))?;
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&manifest_path)
-                .map_err(|error| CliError::file(manifest_path.display(), error))?;
-            file.write_all(&bytes)
-                .and_then(|()| file.sync_all())
-                .map_err(|error| CliError::file(manifest_path.display(), error))?;
-            // Directory fsync is supported on Unix. Windows cannot open a
-            // directory with File::open; individual staged files are synced
-            // above on every platform before the rollback-aware rename.
-            #[cfg(unix)]
-            fs::File::open(&sidecar_temp)
-                .and_then(|directory| directory.sync_all())
-                .map_err(|error| CliError::file(sidecar_temp.display(), error))?;
+            if document.is_some() && !previous_wit && (wit.exists() || wit.is_symlink()) {
+                return Err(CliError::export("unexpected WIT file while staging"));
+            }
+            if let Some(text) = document {
+                stage_file(&wit_temp, &text)?;
+            }
+            if let Some(json) = locator {
+                stage_file(&json_temp, &json)?;
+            }
+            // Revalidate ownership after potentially expensive dependency writes.
+            super::publication::check_destination(path)?;
+            if previous_wit && !super::publication::generated_wit(path, &read_bytes(path)?)? {
+                return Err(CliError::export("generated WIT disappeared while staging"));
+            }
+            Ok(())
+        },
+        |from, to| fs::rename(from, to),
+    )
+}
+
+fn stage_file(path: &Path, bytes: &[u8]) -> CliResult<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .map_err(|error| CliError::file(path.display(), error))
+}
+
+// Restore completed renames in reverse order on ordinary I/O errors. Multiple
+// renames do not provide atomic visibility to readers or crash recovery.
+// Callers must have exclusive write access. The second check detects changes
+// during staging but cannot lock out writers between validation and rename.
+fn publish_set(
+    scratch: &Path,
+    outputs: &[(PathBuf, PathBuf)],
+    stage: impl FnOnce() -> CliResult<()>,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> CliResult<()> {
+    let snapshot = || -> CliResult<Vec<_>> {
+        outputs
+            .iter()
+            .map(|(dest, _)| match fs::symlink_metadata(dest) {
+                Ok(meta) => Ok(Some((meta.file_type(), meta.len(), meta.modified().ok()))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(CliError::file(dest.display(), e)),
+            })
+            .collect()
+    };
+    let before = snapshot()?;
+    fs::create_dir(scratch).map_err(|e| CliError::file(scratch.display(), e))?;
+    let mut journal = Vec::new();
+    let result = (|| -> CliResult<()> {
+        stage()?;
+        if snapshot()? != before {
+            return Err(CliError::export(
+                "artifact destination changed while staging",
+            ));
+        }
+        let mut move_path = |from: &Path, to: &Path| -> CliResult<()> {
+            rename(from, to).map_err(|e| {
+                CliError::file(format!("{} to {}", from.display(), to.display()), e)
+            })?;
+            journal.push((from.to_owned(), to.to_owned()));
+            Ok(())
+        };
+        for (i, (dest, _)) in outputs.iter().enumerate() {
+            if dest
+                .try_exists()
+                .map_err(|e| CliError::file(dest.display(), e))?
+            {
+                move_path(dest, &scratch.join(format!("{i}.bak")))?;
+            }
+        }
+        for (dest, staged) in outputs {
+            // No replacement means an obsolete generated companion.
+            if staged
+                .try_exists()
+                .map_err(|e| CliError::file(staged.display(), e))?
+            {
+                move_path(staged, dest)?;
+            }
         }
         Ok(())
     })();
-    if let Err(error) = staged {
-        let _ = fs::remove_file(&root_temp);
-        let _ = fs::remove_dir_all(&sidecar_temp);
-        return Err(error);
-    }
-
-    let root_existed = path.exists();
-    let sidecar_existed = sidecar.exists();
-    if root_existed {
-        fs::rename(path, &root_backup).map_err(|error| {
-            let _ = fs::remove_file(&root_temp);
-            let _ = fs::remove_dir_all(&sidecar_temp);
-            CliError::file(path.display(), error)
-        })?;
-    }
-    if sidecar_existed {
-        if let Err(error) = fs::rename(&sidecar, &sidecar_backup) {
-            if root_existed {
-                let _ = fs::rename(&root_backup, path);
+    if let Err(error) = &result {
+        let mut failures = Vec::new();
+        for (original, moved) in journal.into_iter().rev() {
+            if let Err(e) = rename(&moved, &original) {
+                failures.push(format!(
+                    "{} to {}: {e}",
+                    moved.display(),
+                    original.display()
+                ));
             }
-            let _ = fs::remove_file(&root_temp);
-            let _ = fs::remove_dir_all(&sidecar_temp);
-            return Err(CliError::file(sidecar.display(), error));
+        }
+        if !failures.is_empty() {
+            return Err(CliError::export(format!(
+                "{error}. Restoration failed (recovery directory {}): {}",
+                scratch.display(),
+                failures.join(", ")
+            )));
         }
     }
-    if let Err(error) = fs::rename(&root_temp, path) {
-        restore_backup(&root_backup, path, root_existed);
-        restore_backup(&sidecar_backup, &sidecar, sidecar_existed);
-        let _ = fs::remove_file(&root_temp);
-        let _ = fs::remove_dir_all(&sidecar_temp);
-        return Err(CliError::file(path.display(), error));
+    if let Err(e) = fs::remove_dir_all(scratch) {
+        let outcome = match result {
+            Ok(()) => "Artifacts published".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        return Err(CliError::export(format!(
+            "{outcome}. Cannot clean up {}: {e}",
+            scratch.display()
+        )));
     }
-    if !dependencies.is_empty() {
-        if let Err(error) = fs::rename(&sidecar_temp, &sidecar) {
-            let _ = fs::remove_file(path);
-            restore_backup(&root_backup, path, root_existed);
-            restore_backup(&sidecar_backup, &sidecar, sidecar_existed);
-            let _ = fs::remove_dir_all(&sidecar_temp);
-            return Err(CliError::file(sidecar.display(), error));
-        }
-    }
-    let wit_backup = root_backup.with_extension("wit.bak");
-    let mut saved = false;
-    let mut installed = false;
-    let publish = (|| -> CliResult<()> {
-        if previous_wit {
-            if wit_backup.exists() || wit_backup.is_symlink() {
-                return Err(CliError::TemporaryOutput);
-            }
-            fs::rename(&wit, &wit_backup).map_err(|e| CliError::file(wit.display(), e))?;
-            saved = true;
-        }
-        if let Some(text) = document {
-            write_atomically(&wit, &text)?;
-            installed = true;
-        }
-        if let Some(json) = locator {
-            write_atomically(&path.with_extension("json"), &json)?;
-        }
-        Ok(())
-    })();
-    if let Err(error) = publish {
-        if installed {
-            let _ = fs::remove_file(&wit);
-        }
-        if saved {
-            restore_backup(&wit_backup, &wit, true);
-        }
-        let _ = fs::remove_file(path);
-        if !dependencies.is_empty() {
-            let _ = fs::remove_dir_all(&sidecar);
-        }
-        restore_backup(&root_backup, path, root_existed);
-        restore_backup(&sidecar_backup, &sidecar, sidecar_existed);
-        return Err(error);
-    }
-    if saved {
-        let _ = fs::remove_file(&wit_backup);
-    }
-    let _ = fs::remove_file(&root_backup);
-    let _ = fs::remove_dir_all(&sidecar_backup);
-    Ok(())
+    result
 }
 
 /// Add each package artifact's external sidecar dependencies to the build
@@ -460,8 +465,5 @@ fn module_can_grow(wasm: &[u8]) -> CliResult<bool> {
     Ok(can_grow)
 }
 
-fn restore_backup(backup: &Path, destination: &Path, existed: bool) {
-    if existed {
-        let _ = fs::rename(backup, destination);
-    }
-}
+#[cfg(test)]
+mod publication_tests;

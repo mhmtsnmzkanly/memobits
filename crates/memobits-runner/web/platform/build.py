@@ -32,6 +32,27 @@ def icon(size):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
+def publish(dist, output):
+    # Finish copying on the destination filesystem before exposing any files.
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".mb-web-") as scratch:
+        staged = Path(scratch) / "dist"
+        shutil.copytree(dist, staged)
+        if output.is_symlink():
+            raise FileExistsError(output)
+        # Windows cannot rename over an empty directory. Restore that empty
+        # destination if publication fails, without touching a competing writer.
+        removed = os.name == "nt" and output.exists()
+        if removed:
+            output.rmdir()
+        try:
+            staged.rename(output)
+        except OSError:
+            if removed and not output.exists() and not output.is_symlink():
+                output.mkdir()
+            raise
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("project", type=Path)
@@ -135,10 +156,7 @@ def main():
             script = script.replace("/* PUSH */ null", json.dumps(push))
             script = script.replace("/* BACKGROUND */ {}", json.dumps(background))
             (dist / "offline.js").write_text(script)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        if output.exists():
-            output.rmdir()
-        shutil.copytree(dist, output)
+        publish(dist, output)
     print("Built", output)
 
 

@@ -974,6 +974,16 @@ fn enum_copy_and_cleanup_touch_only_the_active_variant_payload() {
     guest.0[0][24..27].copy_from_slice(b"hey");
     let enums = std::slice::from_ref(&enumeration);
 
+    // A malformed discriminant cannot grant access to the live-looking payload.
+    guest.0[0][64] = 2;
+    guest.0[1][128..144].fill(0xa5);
+    let error =
+        copy_owned_value_with_aggregates(&mut guest, 0, 64, 1, (), (), 128, &ty, &[], enums)
+            .unwrap_err();
+    assert!(error.contains("invalid variant tag"), "{error}");
+    assert_eq!(&guest.0[1][128..144], &[0xa5; 16]);
+    assert!(guest.1.released.is_empty());
+    guest.0[0][64] = 1;
     copy_owned_value_with_aggregates(&mut guest, 0, 64, 1, (), (), 128, &ty, &[], enums).unwrap();
     assert_eq!(guest.0[1][128], 1);
     let copied_address = u32::from_le_bytes(guest.0[1][132..136].try_into().unwrap());
@@ -1029,7 +1039,16 @@ fn string_signature_requires_validated_private_memory_hooks() {
     code.function(&body);
     module.section(&code);
 
-    let wasm = interface.append_to_wasm(&module.finish()).unwrap();
+    let module = module.finish();
+    let mut wrong = interface.clone();
+    wrong.exports[0].signature.parameters.clear();
+    let mismatched = wrong.append_to_wasm(&module).unwrap();
+    assert!(wrong
+        .validate_wasm(&mismatched)
+        .unwrap_err()
+        .to_string()
+        .contains("does not match its Wasm export"));
+    let wasm = interface.append_to_wasm(&module).unwrap();
     assert!(interface
         .validate_wasm(&wasm)
         .unwrap_err()
@@ -1596,5 +1615,43 @@ fn invalid_list_reservation_is_never_published_or_released() {
         assert!(copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).is_err());
         assert!(guest.1.released.is_empty());
         assert_eq!(guest.0[1], vec![0; 128]);
+    }
+}
+
+#[test]
+fn reserved_payload_end_and_capacity_are_independent_bounds() {
+    assert_eq!(validate_reserved_block(8, 16, 32).unwrap(), 16);
+    assert_eq!(validate_reserved_block(24, 0, 32).unwrap(), 32);
+    for (block, length) in [(0, 1), (1, 1), (8, 17), (u32::MAX - 3, 0), (8, u32::MAX)] {
+        assert!(validate_reserved_block(block, length, 32).is_err());
+    }
+    assert!(validate_reserved_capacity(15, 16).is_err());
+    validate_reserved_capacity(16, 16).unwrap();
+}
+
+#[test]
+fn rejected_borrowed_views_leave_both_caller_cells_untouched() {
+    for (tag, address, length, original, reason) in [
+        (2, 80u32, 1u32, 90u32, "invalid borrowed String option tag"),
+        (0, 79, 1, 90, "precedes its source"),
+        (0, 96, 1, 90, "exceeds its source range"),
+        (0, 89, 2, 90, "exceeds its source range"),
+        (0, 81, 1, u32::MAX, "exceeds its source range"),
+    ] {
+        // Identical contents at 80 and 96 cannot substitute for source identity.
+        let mut guest = Guest::new([vec![0; 128], vec![0; 128]]);
+        for (offset, value) in [(16, 80), (20, 10), (32, address), (36, length), (52, 32)] {
+            guest.0[0][offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        guest.0[0][48] = tag;
+        guest.0[1][16..20].copy_from_slice(&original.to_le_bytes());
+        guest.0[1][20] = 10;
+        guest.0[1][48..76].fill(0xab);
+        let before = guest.0[1].clone();
+        let error =
+            rehome_borrowed_string_option(&mut guest, 0, 48, 32, 16, 1, 48, 64, 16).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(guest.0[1], before);
+        assert!(guest.1.released.is_empty());
     }
 }

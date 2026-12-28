@@ -11,6 +11,11 @@ Run these commands in the workspace root with Python 3 and a Rust toolchain.
 Choose new output directories for each build. Serve only the generated
 application directory on a dedicated origin.
 
+The builder copies into a temporary sibling and renames the complete
+distribution into place. Use a new or empty directory with one writer.
+A failed copy leaves the destination untouched. Symlinks and nonempty
+destinations are refused. The builder does not provide crash recovery.
+
 ```sh
 web=crates/memobits-runner/web/platform
 cargo build --locked -p memobits-cli --bin mb -p memobits-runner --example web_descriptor

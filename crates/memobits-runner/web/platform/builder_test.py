@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import runpy
 
 HERE = Path(__file__).resolve().parent
 
@@ -23,6 +25,33 @@ class BuilderTests(unittest.TestCase):
                                  str(self.root / dest)], capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return self.root / dest
+
+    def test_publication_failures(self):
+        publish = runpy.run_path(str(HERE / "build.py"))["publish"]
+        dest = self.root / "site"
+        dest.mkdir()
+
+        def partial_copy(source, target):
+            target.mkdir()
+            (target / "partial").write_bytes(b"partial")
+            raise OSError("copy failed")
+
+        with mock.patch.object(shutil, "copytree", partial_copy):
+            with self.assertRaisesRegex(OSError, "copy failed"):
+                publish(self.project, dest)
+        self.assertEqual(list(dest.iterdir()), [])
+        with mock.patch.object(Path, "rename", side_effect=OSError("rename failed")):
+            with self.assertRaisesRegex(OSError, "rename failed"):
+                publish(self.project, dest)
+        self.assertEqual(list(dest.iterdir()), [])
+        (dest / "mine").write_bytes(b"original")
+        with self.assertRaises(OSError):
+            publish(self.project, dest)
+        self.assertEqual((dest / "mine").read_bytes(), b"original")
+        self.assertEqual(set(self.root.iterdir()), {self.project, dest})
+        (dest / "mine").unlink()
+        publish(self.project, dest)
+        self.assertTrue((dest / "policy.json").is_file())
 
     def test_worker_routes_are_selected_by_grants(self):
         path = self.project / "policy.json"
