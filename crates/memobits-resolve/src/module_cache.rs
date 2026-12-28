@@ -13,8 +13,9 @@ const HEADER: usize = 4 + 4 + 32; // Source ID, encoded length, SHA-256 of the c
 const MAX_MODULES: usize = 4096;
 const MAX_BYTES: usize = 6 << 20;
 
-/// A file's raw syntax depends only on the parser, its exact text and the
-/// source ID assigned to its spans. Paths, namespaces and target-specific
+/// A file's raw syntax depends on the parser and the exact text. The
+/// original source ID travels with the encoded bytes so every decode can
+/// bind spans to the current file. Paths, namespaces and target-specific
 /// filtering are applied anew by the loader. No overlays, synthetic modules,
 /// expanded resources, warnings or errors are persisted.
 ///
@@ -22,19 +23,45 @@ const MAX_BYTES: usize = 6 << 20;
 /// syntax recursively. Use the compiler worker stack for deep programs.
 #[derive(Default)]
 pub struct ModuleCache {
-    entries: BTreeMap<u32, Entry>,
+    entries: BTreeMap<[u8; 32], Entry>,
     size: usize,
     hits: usize,
+    rebased: usize,
 }
 
 struct Entry {
-    digest: [u8; 32],
+    origin: SourceId,
     tree: Box<[u8]>,
 }
 
+impl Entry {
+    fn decode(&self, source: SourceId) -> Option<ParseResult> {
+        let ((module, loop_labels), []) = postcard::take_from_bytes(&self.tree).ok()? else {
+            return None;
+        };
+        let parsed = ParseResult {
+            module,
+            loop_labels,
+            diagnostics: Vec::new(),
+            warnings: Vec::new(),
+        };
+        if self.origin == source {
+            Some(parsed)
+        } else {
+            parsed.rebase_source(self.origin, source)
+        }
+    }
+}
+
 impl ModuleCache {
+    /// Successful decodes, including repeated identical inputs in one resolve.
     pub fn hits(&self) -> usize {
         self.hits
+    }
+
+    /// Hits rebound from the encoded origin to a different source ID.
+    pub fn rebased(&self) -> usize {
+        self.rebased
     }
 
     pub fn len(&self) -> usize {
@@ -69,17 +96,17 @@ impl ModuleCache {
     /// Serialize at most 6 MiB for the caller's private compiler-specific cache.
     pub fn trusted_snapshot(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.size);
-        for (id, entry) in &self.entries {
-            bytes.extend(id.to_le_bytes());
+        for (digest, entry) in &self.entries {
+            bytes.extend(entry.origin.0.to_le_bytes());
             bytes.extend((entry.tree.len() as u32).to_le_bytes());
-            bytes.extend(entry.digest);
+            bytes.extend(digest);
             bytes.extend_from_slice(&entry.tree);
         }
         bytes
     }
 
     /// Restore only a trusted, checksum-verified snapshot from this compiler.
-    /// Check framing here and defer decoding until both identity inputs match.
+    /// Check framing here and defer decoding until the text digest matches.
     pub fn from_trusted_snapshot(mut bytes: &[u8]) -> Option<Self> {
         if bytes.len() > MAX_BYTES {
             return None;
@@ -89,14 +116,18 @@ impl ModuleCache {
             let (header, rest) = bytes.split_at_checked(HEADER)?;
             let id = u32::from_le_bytes(header[..4].try_into().ok()?);
             let size = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
-            if size == 0 || cache.entries.len() == MAX_MODULES || cache.entries.contains_key(&id) {
+            let digest: [u8; 32] = header[8..].try_into().ok()?;
+            if size == 0
+                || cache.entries.len() == MAX_MODULES
+                || cache.entries.contains_key(&digest)
+            {
                 return None;
             }
             let (tree, tail) = rest.split_at_checked(size)?;
             cache.insert(
-                id,
+                digest,
                 Entry {
-                    digest: header[8..].try_into().ok()?,
+                    origin: SourceId(id),
                     tree: tree.into(),
                 },
             );
@@ -105,9 +136,9 @@ impl ModuleCache {
         Some(cache)
     }
 
-    fn insert(&mut self, id: u32, entry: Entry) {
+    fn insert(&mut self, digest: [u8; 32], entry: Entry) {
         self.size += HEADER + entry.tree.len();
-        self.entries.insert(id, entry);
+        self.entries.insert(digest, entry);
     }
 }
 
@@ -117,27 +148,29 @@ struct Build<'a> {
 }
 
 impl ParseSource for Build<'_> {
-    fn parse(&mut self, source: SourceId, text: &str, from_disk: bool) -> ParseResult {
+    fn parse(&mut self, _: &str, source: SourceId, text: &str, from_disk: bool) -> ParseResult {
         let room = MAX_BYTES.saturating_sub(self.next.size + HEADER);
         if !from_disk || text.len() > MAX_BYTES || room == 0 || self.next.len() == MAX_MODULES {
             return parse(source, text);
         }
         let digest: [u8; 32] = Sha256::digest(text).into();
-        if let Some(entry) = self.previous.entries.remove(&source.0) {
-            if entry.digest == digest {
-                if let Ok(((module, loop_labels), [])) = postcard::take_from_bytes(&entry.tree) {
-                    self.next.hits += 1;
-                    if entry.tree.len() <= room {
-                        self.next.insert(source.0, entry);
-                    }
-                    return ParseResult {
-                        module,
-                        loop_labels,
-                        diagnostics: Vec::new(),
-                        warnings: Vec::new(),
-                    };
+        if let Some(entry) = self.previous.entries.remove(&digest) {
+            if let Some(result) = entry.decode(source) {
+                self.next.hits += 1;
+                self.next.rebased += usize::from(source != entry.origin);
+                if entry.tree.len() <= room {
+                    self.next.insert(digest, entry);
                 }
+                return result;
             }
+        } else if let Some(entry) = self.next.entries.get(&digest) {
+            // Identical files share encoded bytes, never a mutable AST.
+            if let Some(result) = entry.decode(source) {
+                self.next.hits += 1;
+                self.next.rebased += usize::from(source != entry.origin);
+                return result;
+            }
+            return parse(source, text);
         }
 
         let result = parse(source, text);
@@ -148,9 +181,9 @@ impl ParseSource for Build<'_> {
             };
             if let Ok(data) = postcard::to_io(&(&result.module, &result.loop_labels), writer) {
                 self.next.insert(
-                    source.0,
+                    digest,
                     Entry {
-                        digest,
+                        origin: source,
                         tree: data.bytes.into_boxed_slice(),
                     },
                 );
@@ -200,26 +233,63 @@ mod tests {
                             previous: ModuleCache::default(),
                             next: &mut first,
                         }
-                        .parse(source, &text, true);
+                        .parse("sample", source, &text, true);
                         assert!(raw.diagnostics.is_empty(), "{:?}", raw.diagnostics);
                         let mut second = ModuleCache::default();
+                        let shifted = SourceId(u32::MAX - source.0);
                         let restored = Build {
                             previous: ModuleCache::from_trusted_snapshot(&first.trusted_snapshot())
                                 .unwrap(),
                             next: &mut second,
                         }
-                        .parse(source, &text, true);
-                        assert_eq!(second.hits(), 1, "{}", module.path.display());
-                        assert_eq!(restored.module, raw.module);
-                        assert_eq!(restored.loop_labels, raw.loop_labels);
-                        assert_eq!(restored.warnings, raw.warnings);
-                        assert_eq!(restored.diagnostics, raw.diagnostics);
+                        .parse("sample", shifted, &text, true);
+                        assert_eq!(
+                            (second.hits(), second.rebased()),
+                            (1, 1),
+                            "{}",
+                            module.path.display()
+                        );
+                        let cold = parse(shifted, &text);
+                        assert_eq!(restored.module, cold.module);
+                        assert_eq!(restored.loop_labels, cold.loop_labels);
+                        assert_eq!(restored.warnings, cold.warnings);
+                        assert_eq!(restored.diagnostics, cold.diagnostics);
                     }
                 }
             })
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    fn identical_files_share_one_encoded_origin_across_repeated_renumbering() {
+        let text =
+            "fn f() { loop outer: i in 0..3 { loop if true { continue outer; } break outer; } }";
+        let mut cache = ModuleCache::default();
+        for (i, id) in [127, 128, 128, 16384, 127].into_iter().enumerate() {
+            let previous = ModuleCache::from_trusted_snapshot(&cache.trusted_snapshot()).unwrap();
+            cache = ModuleCache::default();
+            let mut build = Build {
+                previous,
+                next: &mut cache,
+            };
+            let source = SourceId(id);
+            let mut first = build.parse("one", source, text, true);
+            let cold = parse(source, text);
+            assert_eq!(first.module, cold.module);
+            assert_eq!(first.loop_labels, cold.loop_labels);
+            first.module.items.clear();
+            let other = SourceId(id + 1);
+            let second = build.parse("two", other, text, true);
+            let cold = parse(other, text);
+            assert_eq!(second.module, cold.module);
+            assert_eq!(second.loop_labels, cold.loop_labels);
+            assert_eq!(cache.len(), 1);
+            assert_eq!(cache.hits(), 1 + usize::from(i > 0));
+            assert_eq!(cache.rebased(), 1 + usize::from(id != 127));
+            assert_eq!(cache.size, cache.trusted_snapshot().len());
+        }
     }
 
     #[test]
@@ -255,7 +325,7 @@ mod tests {
             previous: ModuleCache::from_trusted_snapshot(&bytes).unwrap(),
             next: &mut next,
         };
-        let result = build.parse(SourceId(0), "", true);
+        let result = build.parse("sample", SourceId(0), "", true);
         assert!(result.diagnostics.is_empty());
         assert_eq!((next.hits(), next.len()), (0, 1));
     }
@@ -270,8 +340,27 @@ mod tests {
             previous: ModuleCache::default(),
             next: &mut next,
         };
-        let result = build.parse(SourceId(0), "", true);
+        let result = build.parse("sample", SourceId(0), "", true);
         assert!(result.diagnostics.is_empty());
         assert!(next.is_empty());
+    }
+
+    #[test]
+    fn distinct_text_limit_survives_repeated_encoded_origins() {
+        let mut bytes = Vec::new();
+        let empty = parse(SourceId(0), "");
+        let tree = postcard::to_allocvec(&(&empty.module, &empty.loop_labels)).unwrap();
+        for i in 0..=MAX_MODULES {
+            if i == MAX_MODULES {
+                let full = ModuleCache::from_trusted_snapshot(&bytes).unwrap();
+                assert_eq!(full.len(), MAX_MODULES);
+                assert_eq!(full.trusted_snapshot().len(), bytes.len());
+            }
+            bytes.extend(0u32.to_le_bytes());
+            bytes.extend((tree.len() as u32).to_le_bytes());
+            bytes.extend(Sha256::digest(format!("// {i}")));
+            bytes.extend_from_slice(&tree);
+        }
+        assert!(ModuleCache::from_trusted_snapshot(&bytes).is_none());
     }
 }

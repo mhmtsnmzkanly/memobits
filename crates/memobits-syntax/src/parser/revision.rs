@@ -9,36 +9,44 @@ pub struct ParsedSource {
 }
 
 impl ParsedSource {
+    pub fn source_id(&self) -> Option<SourceId> {
+        self.previous.as_ref().map(|(id, _, _)| *id)
+    }
+
     pub fn update(&mut self, source: SourceId, text: &str) -> (ParseResult, bool) {
         let mut start = 0;
         let mut items = Vec::new();
-        if let Some((id, old, previous)) = &mut self.previous {
-            if *id == source {
-                if old == text {
+        if let Some((id, old, previous)) = self.previous.take() {
+            if old == text {
+                let rebound = if id == source {
+                    Some(previous)
+                } else {
+                    previous.rebase_source(id, source)
+                };
+                if let Some(previous) = rebound {
                     let mut result = previous.clone();
+                    self.previous = Some((source, old, previous));
                     if self.prefix != 0 {
                         finish(&mut result, true);
                     }
                     return (result, true);
                 }
-                if self.prefix != 0 {
-                    let mut count = 0;
-                    for item in previous.module.items.iter().take(self.prefix) {
-                        let end = item.span.end;
-                        if text.get(start..end) != old.get(start..end) {
-                            break;
-                        }
-                        count += 1;
-                        start = end;
+            } else if id == source && self.prefix != 0 {
+                let mut count = 0;
+                for item in previous.module.items.iter().take(self.prefix) {
+                    let end = item.span.end;
+                    if text.get(start..end) != old.get(start..end) {
+                        break;
                     }
-                    if count != 0 {
-                        items = std::mem::take(&mut previous.module.items);
-                        items.truncate(count);
-                    }
+                    count += 1;
+                    start = end;
+                }
+                if count != 0 {
+                    items = previous.module.items;
+                    items.truncate(count);
                 }
             }
         }
-        self.previous = None;
         #[cfg(feature = "editor-timings")]
         let started = std::time::Instant::now();
         let tokens = crate::lexer::lex_from(source, text, start);
@@ -105,6 +113,8 @@ fn suffix_edits_reapply_imports_and_keep_cold_diagnostics() {
         (1, " fn last() -> i32 { 42 }"),
         (1, " use alloc::Box;"),
         (1, " use alloc::Box;"),
+        (129, " use alloc::Box;"),
+        (129, " fn last() -> i32 { 142 }"),
         (1, "fn last() -> i32 { 142 }"),
         (1, "fn bad("),
         (1, " fn last() -> i32 { 43 }"),
@@ -121,6 +131,33 @@ fn suffix_edits_reapply_imports_and_keep_cold_diagnostics() {
         assert_eq!(parsed.loop_labels, cold.loop_labels);
         if hit || suffix.contains("42") {
             assert!(cache.prefix > 0);
+        }
+    }
+}
+
+#[test]
+fn moved_files_retain_loop_labels_recovery_and_utf8_offsets() {
+    for (text, invalid) in [
+        (
+            "fn f() { loop outer: i in 0..3 { loop if true { continue outer; } break outer; } }",
+            false,
+        ),
+        (r#"fn f() { "é\n{bad:q}"; }"#, true),
+    ] {
+        let mut cache = ParsedSource::default();
+        for (i, id) in [127, 128, 128, 16384, 127].into_iter().enumerate() {
+            let source = SourceId(id);
+            let (parsed, hit) = cache.update(source, text);
+            assert_eq!(hit, i > 0);
+            assert_eq!(cache.source_id(), Some(source));
+            let cold = parse(source, text);
+            assert_eq!(cold.diagnostics.is_empty(), !invalid);
+            if !invalid {
+                assert!(cold.loop_labels.iter().any(|(_, label)| label.is_some()));
+            }
+            assert_eq!(parsed.module, cold.module);
+            assert_eq!(parsed.diagnostics, cold.diagnostics);
+            assert_eq!(parsed.loop_labels, cold.loop_labels);
         }
     }
 }

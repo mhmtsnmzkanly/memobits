@@ -523,19 +523,30 @@ pub fn resolve_packages_with_source_overrides(
     )
 }
 
-/// Cache exact modules and eligible unchanged declaration prefixes by source
-/// identity. Resolution, resource substitution and test filtering work on
+/// Cache exact modules and eligible unchanged declaration prefixes by module
+/// name. Resolution, resource substitution and test filtering work on
 /// fresh copies. Unreachable modules disappear on the next resolve.
 #[derive(Default)]
 pub struct ParseCache {
-    entries: BTreeMap<u32, memobits_syntax::ParsedSource>,
-    visited: BTreeSet<u32>,
+    entries: BTreeMap<String, LiveParse>,
     hits: usize,
+    rebased: usize,
+}
+
+#[derive(Default)]
+struct LiveParse {
+    parsed: memobits_syntax::ParsedSource,
+    visited: bool,
 }
 
 impl ParseCache {
     pub fn hits(&self) -> usize {
         self.hits
+    }
+
+    /// Whole-file hits moved to a different source ID in the last resolve.
+    pub fn rebased(&self) -> usize {
+        self.rebased
     }
 
     pub fn resolve(
@@ -544,8 +555,8 @@ impl ParseCache {
         target: Target,
         sources: &BTreeMap<std::path::PathBuf, String>,
     ) -> Resolution {
-        self.visited.clear();
         self.hits = 0;
+        self.rebased = 0;
         let result = resolve_with_packages(
             &compilation.project,
             target,
@@ -553,7 +564,8 @@ impl ParseCache {
             sources,
             Some(self),
         );
-        self.entries.retain(|id, _| self.visited.contains(id));
+        self.entries
+            .retain(|_, entry| std::mem::take(&mut entry.visited));
         result
     }
 }
@@ -561,6 +573,7 @@ impl ParseCache {
 trait ParseSource {
     fn parse(
         &mut self,
+        module: &str,
         source: SourceId,
         text: &str,
         from_disk: bool,
@@ -568,11 +581,24 @@ trait ParseSource {
 }
 
 impl ParseSource for ParseCache {
-    fn parse(&mut self, source: SourceId, text: &str, _: bool) -> memobits_syntax::ParseResult {
-        self.visited.insert(source.0);
-        let entry = self.entries.entry(source.0).or_default();
-        let (parsed, exact) = entry.update(source, text);
+    fn parse(
+        &mut self,
+        module: &str,
+        source: SourceId,
+        text: &str,
+        _: bool,
+    ) -> memobits_syntax::ParseResult {
+        // A new file can claim an earlier ID before its previous occupant is
+        // visited. Keep each module's revision independent of traversal order.
+        let entry = match self.entries.get_mut(module) {
+            Some(entry) => entry,
+            None => self.entries.entry(module.to_owned()).or_default(),
+        };
+        entry.visited = true;
+        let previous = entry.parsed.source_id();
+        let (parsed, exact) = entry.parsed.update(source, text);
         self.hits += usize::from(exact);
+        self.rebased += usize::from(exact && previous != Some(source));
         parsed
     }
 }

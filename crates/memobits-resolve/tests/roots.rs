@@ -1077,6 +1077,42 @@ fn core_selection_respects_bindings_and_loads_only_referenced_modules() {
     }
 }
 
+#[test]
+fn live_parse_cache_tracks_moved_overlays_including_diagnostics() {
+    use memobits_project::PackageGraph;
+    use memobits_resolve::{resolve_packages_with_source_overrides, ParseCache};
+    use std::collections::BTreeMap;
+
+    let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }");
+    let path = f.0.join("src/math.mb").canonicalize().unwrap();
+    let mut cache = ParseCache::default();
+    let mut check = |text: &str, errors: bool, expected| {
+        let compilation = PackageGraph::load(Project::load(&f.0, None).unwrap())
+            .unwrap()
+            .compilation();
+        let overlays = BTreeMap::from([(path.clone(), text.to_owned())]);
+        let target = Target::Application;
+        let actual = cache.resolve(&compilation, target, &overlays);
+        assert_eq!(
+            !actual.diagnostics.is_empty(),
+            errors,
+            "{:?}",
+            actual.diagnostics
+        );
+        assert!(actual == resolve_packages_with_source_overrides(&compilation, target, &overlays));
+        assert_eq!((cache.hits(), cache.rebased()), expected);
+    };
+    let good = "pub fn add(a: i32, b: i32) -> i32 { a - b }";
+    let broken = "// π\r\npub fn add(";
+    check(good, false, (0, 0));
+    fs::write(f.0.join("src/a.mb"), "").unwrap();
+    check(good, false, (2, 2));
+    check(broken, true, (1, 0));
+    fs::remove_file(f.0.join("src/a.mb")).unwrap();
+    check(broken, true, (2, 2));
+    check(good, false, (1, 0));
+}
+
 #[cfg(feature = "syntax-cache")]
 mod module_cache {
     use super::*;
@@ -1105,8 +1141,11 @@ mod module_cache {
     }
 
     #[test]
-    fn reuse_precedes_test_filtering_and_depends_on_the_current_source_id() {
-        let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }
+    fn reuse_precedes_test_filtering_and_rebinds_before_resolving_names() {
+        let f = Fixture::new("type State = enum [Ready, Stopped];
+            type Point { x: i32 }
+            extend Point { fn original(borrow self) -> i32 { self.x } }
+            pub fn add(a: i32, b: i32) -> i32 { let state := State::Ready; a + b }
             test fn literals() { assert(0xFF_u8 == 255u8); assert(1.5f == 1.5f32); assert('λ' == 'λ'); }");
         fs::write(f.0.join("src/unreachable.mb"), "").unwrap();
         let project = compilation(&f);
@@ -1118,13 +1157,21 @@ mod module_cache {
         // A new, unreachable file sorts before both loaded modules.
         fs::write(f.0.join("src/a.mb"), "").unwrap();
         let reordered = compilation(&f);
-        check(&mut cache, &reordered, Target::Application, (0, 2));
+        check(&mut cache, &reordered, Target::Application, (2, 2));
+        assert_eq!(cache.rebased(), 2);
         fs::write(
             f.0.join("src/main.mb"),
             "use self::math::add; fn main() -> i32 { add(1, 3) }",
         )
         .unwrap();
         check(&mut cache, &reordered, Target::Application, (1, 2));
+        // The edited main and the original math file now share an encoded
+        // origin. Distinct text digests must survive the same snapshot.
+        check(&mut cache, &reordered, Target::Application, (2, 2));
+        assert_eq!(cache.rebased(), 1);
+        fs::remove_file(f.0.join("src/a.mb")).unwrap();
+        check(&mut cache, &project, Target::Application, (2, 2));
+        assert_eq!(cache.rebased(), 1);
     }
 
     #[test]
@@ -1169,6 +1216,10 @@ mod module_cache {
                     let mut cache = ModuleCache::default();
                     check(&mut cache, &project, Target::Application, (0, 2));
                     check(&mut cache, &project, Target::Application, (2, 2));
+                    fs::write(f.0.join("src/a.mb"), "").unwrap();
+                    let project = compilation(&f);
+                    check(&mut cache, &project, Target::Application, (2, 2));
+                    assert_eq!(cache.rebased(), 2);
                     fs::write(
                         f.0.join("src/math.mb"),
                         source(2 * memobits_syntax::MAX_NESTING),

@@ -149,7 +149,7 @@ impl<'a> SourceLoader<'a> {
             };
 
             let parsed = match cache {
-                Some(cache) => cache.parse(id, &text, from_disk),
+                Some(cache) => cache.parse(module, id, &text, from_disk),
                 None => memobits_syntax::parse(id, &text),
             };
             (text, parsed)

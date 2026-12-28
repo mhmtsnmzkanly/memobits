@@ -32,6 +32,7 @@ mod interpolation;
 mod lexer;
 pub mod numeric;
 mod parser;
+mod rebase;
 mod self_type;
 pub mod templates;
 

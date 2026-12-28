@@ -9,8 +9,17 @@ The optional `syntax-cache` feature lets the
 parser output for a matching compiler build. The private encoding preserves
 source spans, loop labels and numeric spellings. Resource expansion happens
 later, so the encoding rejects embedded byte payloads. The
-[round-trip tests](../memobits-resolve/src/module_cache.rs) compare the
-trees for every module in the runnable guide and portable Core package.
+[round-trip tests](../memobits-resolve/src/module_cache.rs) compare trees
+decoded under different source IDs to fresh parses of every module in the
+runnable guide and portable Core package.
+
+[`ParseResult::rebase_source`](src/rebase.rs) operates on raw, single-file
+parser output after the caller confirms unchanged text. It walks the syntax
+tree, loop labels and diagnostic locations, preserving UTF-8 byte offsets.
+A span from another origin invalidates the entire move. The
+[live parser](src/parser/revision.rs) also handles recovered syntax and
+keeps its clean declaration prefix available after a move. Resolved names
+and source-dependent identities are built later with the current IDs.
 
 Implemented syntax: functions, parameter access modes, basic named types,
 field/enum/alias declarations, path imports with aliases, explicit and inferred

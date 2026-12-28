@@ -29,23 +29,39 @@ complete value/type namespace validation remains for semantic analysis.
 
 ## Parse reuse
 
-Editor sessions can use `ParseCache` for in-memory text and unchanged
-declaration prefixes. With the optional `syntax-cache` feature,
+Editor sessions use `ParseCache` to keep one revision per visited module
+name, including unsaved text. When a new file sorts before an existing one,
+the old revision remains available even if its numeric ID has already been
+assigned to another file. A whole-file hit requires identical text. For edits
+to a file with the same ID, the parser can also reuse a clean declaration
+prefix. Renaming a module or changing both its ID and its text triggers a
+fresh live parse.
+
+With the optional `syntax-cache` feature,
 [`ModuleCache`](src/module_cache.rs) supports repeated builds in separate
 processes. The caller must supply a trusted local snapshot and verify its
 compiler identity and checksum before loading it.
 
-Each resolve reads current files and reuses a successful parse only when
-the source ID and SHA-256 of the full text match. Inserting a module that
-sorts earlier can change later source IDs, forcing a fresh parse so spans
-stay accurate. The loader applies test filtering, resource expansion and
-name resolution again. Synthetic modules, editor overrides and parses with
-warnings or errors stay outside the snapshot.
+Each resolve reads current files and looks up the SHA-256 of their full
+text. Identical inputs share one encoded tree. Each use decodes a private
+copy. The original source ID stays with the encoded bytes even when a tree
+moves repeatedly. Both caches [rebind spans](../memobits-syntax/src/rebase.rs)
+before the loader performs test filtering, resource expansion and name
+resolution. Synthetic modules, overrides and parses with warnings or errors
+stay outside the disk snapshot.
 
-One generation holds at most 4,096 reachable modules and 6 MiB of encoded
-data. A full cache or an invalid tree falls back to parsing. The
-[regressions](tests/roots.rs) cover source edits, reordering, failed reads,
+One disk generation holds at most 4,096 distinct reachable texts and 6 MiB
+of encoded data including headers. Files larger than 6 MiB bypass the disk
+cache. A full cache or an undecodable tree falls back to parsing. These caps
+apply to the snapshot, not total process memory. The
+[regressions](tests/roots.rs) cover edits, reordering, failed reads, overlays,
 changes of target and nested syntax near the parser limit.
+
+Both caches reset their counters each resolve. `hits()` counts whole-file
+reuse, including decodes for identical files in the same build. `rebased()`
+counts the subset whose current ID differs from the cached live revision
+or encoded origin. A disk entry can therefore count as rebased on successive
+builds. `ModuleCache::len()` counts distinct stored trees.
 
 ```sh
 cargo test -p memobits-resolve
