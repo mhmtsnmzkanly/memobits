@@ -1,6 +1,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 module.exports = async ({ page, base, assert }) => {
+    await require("./storage-scale.cjs")({ page, base, assert });
     const server = http.createServer((req, res) => {
         res.setHeader("Access-Control-Allow-Origin", "*");
         res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");

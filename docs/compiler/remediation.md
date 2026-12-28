@@ -84,3 +84,31 @@ optimized Core binaries matched between `15e3d599` and `27dd83e1`.
 The two later reference revisions produced identical CLI bytes within
 each profile. Web platform and common native drivers passed on Chromium
 161.0.8219.4 and supported native engines. Physical hardware remains unverified.
+
+## R1 · Storage and notebook
+
+The old notebook left a denied slot at "Loading..." and accepted 4,097
+UTF-8 bytes. Chromium 161 page and Worker now report "Load failed" and
+"Stored note exceeds 4096 bytes", keep failed slots disabled and preserve
+the permitted 4,096-byte value across interrupted I/O. Only the allowed
+keys were read. The [notebook test](../../crates/memobits-runner/web/platform/notebook.cjs)
+and shell checks cover retry, deletion, storage reopen and teardown.
+Run the two Web builds and verify command above followed by
+`node "$web/shell.cjs" "$work/site"`.
+
+The SQLite fixture returned success for 65,537 bytes before the fix.
+`cargo test --locked -p memobits-runner --lib stored_chunk_read_bounds`
+now checks up to 2 MiB, malformed rows and rollback with the store reopened.
+The existing native size failure is 4 and the Web oversized read remains 3.
+Both return empty payloads. No new grants.
+
+With 8,193 numeric keys and 16,384 chunks the [IndexedDB probe](../../crates/memobits-runner/web/platform/storage-scale.cjs)
+observed 24,577 keys in one result before the fix. Numeric pages now
+contain at most 256 keys and zero chunks. Sparse grants required 33 pages.
+The 4,097th allowed entry stops the read and cancellation stops further
+pages. Chromium's coarse heap reading stayed at 10,000,000 bytes even in
+the control. The key count is measured, a byte saving is unproven.
+
+**R1 local gate.** Workspace 2901 passed, light 1608 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

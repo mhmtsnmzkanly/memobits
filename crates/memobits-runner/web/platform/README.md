@@ -23,6 +23,12 @@ reload and edit or delete it. The example has three independent slots.
 Each slot uses a separate IndexedDB key. Storage stays in that browser
 profile and origin. Changing the port selects another origin.
 
+A missing key opens an empty editor. A denied or failed read, or a stored
+note over 4,096 UTF-8 bytes, leaves that slot disabled to protect its data.
+Correct the policy or stored value and reload to try again. Failed saves and
+deletions keep the draft in the editor for a manual retry. Reloading
+discards unsaved edits.
+
 To create an application, copy [example](example) to a new project directory.
 Edit [src/main.mb](example/src/main.mb) and [policy.json](example/policy.json).
 Build that directory with the same command and a fresh output path.
@@ -187,6 +193,10 @@ with a virtual display on Linux. On a desktop with a display, omit
 installability diagnostics, cross-origin redirects, note size limits,
 independent persistence and a narrow viewport. The [main driver](verify.cjs)
 runs the capability suites and edits the notebook while offline.
+Its [notebook probe](notebook.cjs) runs in page and Worker modes. It grants
+only keys 1 and 3 in a private policy copy, seeds boundary and oversized
+values, closes during a write and injects individual request failures.
+The shell suite also aborts save and delete transactions and retries them.
 
 Build each additional project into a fresh directory, then run the suites
 one at a time. The large test serves a generated response on loopback.

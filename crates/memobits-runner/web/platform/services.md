@@ -47,7 +47,7 @@ access the database. Avoid storing secrets in it.
 | get / put / remove | Request ID, key, format for get or text for put. Remove takes ID and key |
 | put_event | Store current event text under ID and key |
 | put_event_bytes | Store current event bytes under ID and key |
-| keys | Completion bytes contain little-endian i32 keys. x is count |
+| keys | Returns permitted numeric keys in ascending order as little-endian i32 values. x is count. Over 4,096 matches returns status 4 and no keys. IndexedDB reads up to 256 numeric keys per page and excludes chunk keys. |
 | batch_begin / batch_word / batch_end | Atomic batch, with records encoded as described below |
 
 Socket events use kind 30 on open, 31 on message, and 32 on close. Close
@@ -85,7 +85,7 @@ outstanding request IDs.
 | file_pull | Read a range using a byte offset and count. Completion x is 1 at EOF. Release using release_file. |
 | upload_chunk / upload_event | POST one chunk to an explicitly POST-enabled endpoint, with X-Memobits-Chunk set to the index. Completion acknowledges the HTTP response. |
 | chunk_put / chunk_put_event | Commit one indexed binary chunk under an allowed storage key. |
-| chunk_get | Read one indexed chunk, or status 5 if absent. |
+| chunk_get | Read one indexed chunk, or status 5 if absent. A stored chunk over 65,536 bytes returns status 3 with no payload on Web. Native SQLite reports its result limit as status 4. |
 | chunks_remove | Delete all chunks for the allowed key in one transaction. |
 
 Upload requires a server implementing the chunk protocol. The caller supplies

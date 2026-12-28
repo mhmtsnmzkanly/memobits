@@ -40,9 +40,10 @@ fn main() -> i32 {
         system::state_set(1, "");
         system::state_set(2, "");
         system::state_set(3, "");
-        system::state_set(11, "");
-        system::state_set(12, "");
-        system::state_set(13, "");
+        // Keep validation flags separate from UI handles in rejection events.
+        system::state_set(41, "");
+        system::state_set(42, "");
+        system::state_set(43, "");
         services::get(101, 1, 0);
         services::get(102, 2, 0);
         services::get(103, 3, 0);
@@ -53,38 +54,53 @@ fn main() -> i32 {
         if id == 32 { edit(3, 35); }
     }
     if kind == 10 {
-        if id == 13 { busy(12, 1); system::state_get(501, 11); }
-        if id == 23 { busy(22, 1); system::state_get(502, 12); }
-        if id == 33 { busy(32, 1); system::state_get(503, 13); }
+        if id == 13 { busy(12, 1); system::state_get(501, 41); }
+        if id == 23 { busy(22, 1); system::state_get(502, 42); }
+        if id == 33 { busy(32, 1); system::state_get(503, 43); }
         if id == 14 { busy(12, 1); services::remove(301, 1); }
         if id == 24 { busy(22, 1); services::remove(302, 2); }
         if id == 34 { busy(32, 1); services::remove(303, 3); }
     }
-    if kind == 2 {
+    // Storage completes with kind 2 and state reads with kind 56.
+    // Either can be rejected immediately with kind 3.
+    if kind == 2 || kind == 3 || kind == 56 {
         let status := wire::status();
-
-        if id == 101 { loaded(12, 15, 1, status); }
-        if id == 102 { loaded(22, 25, 2, status); }
-        if id == 103 { loaded(32, 35, 3, status); }
-        if id == 401 { saved(15, status); }
-        if id == 402 { saved(25, status); }
-        if id == 403 { saved(35, status); }
-        if id == 301 && status == 0 { cleared(12, 15, 1); }
-        if id == 302 && status == 0 { cleared(22, 25, 2); }
-        if id == 303 && status == 0 { cleared(32, 35, 3); }
-        if (id == 301 || id == 302 || id == 303) && status != 0 {
-            if id == 301 { busy(12, 0); ui::update(15, "Delete failed"); }
-            if id == 302 { busy(22, 0); ui::update(25, "Delete failed"); }
-            if id == 303 { busy(32, 0); ui::update(35, "Delete failed"); }
+        let key := id % 100;
+        if key >= 1 && key <= 3 {
+            let input := key * 10 + 2;
+            let node := input + 3;
+            if kind != 56 {
+                if id == 100 + key {
+                    loaded(input, node, key, status);
+                    return 0;
+                }
+                if id == 300 + key {
+                    if status == 0 {
+                        cleared(input, node, key);
+                    } else {
+                        busy(input, 0);
+                        ui::update(node, "Delete failed");
+                    }
+                    return 0;
+                }
+                if id == 400 + key {
+                    saved(node, status);
+                    return 0;
+                }
+            }
+            if kind != 2 && (id == 500 + key || id == 200 + key) {
+                if status != 0 {
+                    saved(node, status);
+                    return 0;
+                }
+                if id == 500 + key {
+                    save_check(key, node);
+                } else {
+                    services::put_event(400 + key, key);
+                }
+                return 0;
+            }
         }
-    }
-    if kind == 56 && wire::status() == 0 {
-        if id == 501 { save_check(1, 15); }
-        if id == 502 { save_check(2, 25); }
-        if id == 503 { save_check(3, 35); }
-        if id == 201 { services::put_event(401, 1); }
-        if id == 202 { services::put_event(402, 2); }
-        if id == 203 { services::put_event(403, 3); }
     }
     if kind == 3 {
         if wire::status() == 4 && id == 12 {
@@ -120,7 +136,7 @@ fn save_check(key: i32, status_node: i32) {
 }
 
 fn invalid_edit(key: i32, status_node: i32) {
-    system::state_set(key + 10, "invalid");
+    system::state_set(key + 40, "invalid");
     ui::update(status_node, "Note exceeds 4096 bytes");
 }
 
@@ -128,27 +144,31 @@ fn edit(key: i32, status_node: i32) {
     if wire::len() > 4096 {
         invalid_edit(key, status_node);
     } else {
-        system::state_set(key + 10, "");
+        system::state_set(key + 40, "");
         system::state_set_event(key);
         ui::update(status_node, "Unsaved");
     }
 }
 
 fn loaded(input: i32, status_node: i32, key: i32, status: i32) {
-    ui::attribute(input, 0, 0, "");
-    ui::attribute(input + 1, 0, 0, "");
-    ui::attribute(input + 2, 0, 0, "");
-    if status == 0 {
-        ui::update_event(input);
-        system::state_set_event(key);
-        ui::update(status_node, "Loaded");
-    } else {
-        if status == 5 {
-            ui::update(status_node, "Empty");
-        } else {
-            ui::update(status_node, "Load failed");
-        }
+    // Only an absent key or a complete, valid read permits writes.
+    if status == 5 {
+        busy(input, 0);
+        ui::update(status_node, "Empty");
+        return;
     }
+    if status != 0 {
+        ui::update(status_node, "Load failed");
+        return;
+    }
+    if wire::len() > 4096 {
+        ui::update(status_node, "Stored note exceeds 4096 bytes");
+        return;
+    }
+    ui::update_event(input);
+    system::state_set_event(key);
+    busy(input, 0);
+    ui::update(status_node, "Loaded");
 }
 
 fn saved(status_node: i32, status: i32) {
@@ -164,6 +184,6 @@ fn cleared(input: i32, status_node: i32, key: i32) {
     busy(input, 0);
     ui::update(input, "");
     system::state_set(key, "");
-    system::state_set(key + 10, "");
+    system::state_set(key + 40, "");
     ui::update(status_node, "Deleted");
 }

@@ -254,7 +254,28 @@ impl Storage {
                             db.execute("INSERT INTO mb_chunks VALUES(?1,?2,?3,?4) ON CONFLICT(namespace,key,chunk) DO UPDATE SET value=excluded.value",params![self.namespace,key,mode,data]).map_err(|_|3)?;
                         }
                         126 => {
-                            event.data=db.query_row("SELECT value FROM mb_chunks WHERE namespace=?1 AND key=?2 AND chunk=?3",params![self.namespace,key,mode],|r|r.get(0)).optional().map_err(|_|3)?.ok_or(5)?;
+                            event.data = db
+                                .query_row(
+                                    // Do not materialize an existing oversized BLOB under
+                                    // the runner's narrower SQLite length limit.
+                                    "SELECT typeof(value), length(value),
+                                            CASE WHEN typeof(value)='blob' AND length(value)<=65536
+                                                 THEN value END
+                                     FROM mb_chunks WHERE namespace=?1 AND key=?2 AND chunk=?3",
+                                    params![self.namespace, key, mode],
+                                    |row| {
+                                        if row.get::<_, String>(0)? != "blob" {
+                                            return Ok(Err(3));
+                                        }
+                                        if row.get::<_, i64>(1)? > 65536 {
+                                            return Ok(Err(4));
+                                        }
+                                        Ok(Ok(row.get::<_, Vec<u8>>(2)?))
+                                    },
+                                )
+                                .optional()
+                                .map_err(|_| 3)?
+                                .ok_or(5)??;
                             event.binary = true;
                         }
                         _ => {
@@ -414,6 +435,58 @@ mod tests {
         assert_eq!(call(&mut s, 110, 1, 0, &[]).unwrap().status, 3);
         assert_eq!(call(&mut s, 111, 1, 1, &vec![0; 1048577]).unwrap_err(), 4);
     }
+    #[test]
+    fn stored_chunk_read_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chunks.sqlite");
+        let mut p = policy(&path);
+        drop(Storage::new(&p).unwrap());
+        for index in [0, 65535] {
+            for size in [0, 65535, 65536, 65537, 2 * 1024 * 1024] {
+                // Simulate a pre-existing store without the runner connection limits.
+                let mut db = Connection::open(&path).unwrap();
+                let bytes = vec![42u8; size];
+                db.execute(
+                    "INSERT OR REPLACE INTO mb_chunks VALUES('test',1,?1,?2)",
+                    params![index, bytes],
+                )
+                .unwrap();
+                let tx = db.transaction().unwrap();
+                tx.execute("DELETE FROM mb_chunks", []).unwrap();
+                tx.rollback().unwrap();
+                drop(db);
+
+                let mut s = Storage::new(&p).unwrap();
+                let event = call(&mut s, 126, 1, index, &[]).unwrap();
+                if size > 65536 {
+                    assert_eq!(event.status, 4);
+                    assert!(event.data.is_empty());
+                } else {
+                    assert_eq!(event.status, 0);
+                    assert!(event.binary);
+                    assert_eq!(event.data, bytes);
+                }
+                assert_eq!(call(&mut s, 126, 2, index, &[]).err(), Some(1));
+                let absent = call(&mut s, 126, 1, 1, &[]).unwrap();
+                assert_eq!(absent.status, 5);
+                assert!(absent.data.is_empty());
+            }
+        }
+        let db = Connection::open(&path).unwrap();
+        db.execute("INSERT INTO mb_chunks VALUES('test',1,1,'text')", [])
+            .unwrap();
+        drop(db);
+        let mut s = Storage::new(&p).unwrap();
+        let invalid = call(&mut s, 126, 1, 1, &[]).unwrap();
+        assert_eq!(invalid.status, 3);
+        assert!(invalid.data.is_empty());
+        drop(s);
+
+        p["grants"] = serde_json::json!(["storage"]);
+        let mut s = Storage::new(&p).unwrap();
+        assert_eq!(call(&mut s, 126, 1, 0, &[]).err(), Some(1));
+    }
+
     #[test]
     fn persistent_kv_chunks_permissions_and_namespace() {
         let file = tempfile::NamedTempFile::new().unwrap();

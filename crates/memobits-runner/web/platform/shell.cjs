@@ -158,6 +158,40 @@ async function main() {
         await page.getByText("Loaded", { exact: true }).waitFor();
         assert.equal(await box.inputValue(), boundary, "rejected input must not save a stale draft");
 
+        // Abort exactly one real transaction per operation, then retry by hand.
+        async function abortNext(operation) {
+            await page.evaluate((op) => {
+                const store = IDBObjectStore.prototype;
+                const original = store[op];
+                store[op] = function (...args) {
+                    store[op] = original;
+                    const request = original.apply(this, args);
+                    this.transaction.abort();
+                    return request;
+                };
+            }, operation);
+        }
+        const del = page.getByRole("button", { name: "Delete note 1" });
+        await box.fill("Keep this draft");
+        await page.getByText("Unsaved", { exact: true }).waitFor();
+        await abortNext("put");
+        await save.click();
+        await page.getByText("Save failed", { exact: true }).waitFor();
+        assert.equal(await box.inputValue(), "Keep this draft");
+        await save.click();
+        await page.getByText("Saved", { exact: true }).waitFor();
+        await box.fill("Still editing");
+        await abortNext("delete");
+        await del.click();
+        await page.getByText("Delete failed", { exact: true }).waitFor();
+        assert.equal(await box.inputValue(), "Still editing");
+        await page.reload();
+        await page.getByText("Loaded", { exact: true }).waitFor();
+        assert.equal(await box.inputValue(), "Keep this draft");
+        await del.click();
+        await page.getByText("Deleted", { exact: true }).waitFor();
+        assert.equal(await box.inputValue(), "");
+
         const notes = [
             "Kullanıcı arayüzü\nFormlar ve klavye olayları",
             "Çevrimdışı çalışma\nIndexedDB ile kalıcı kayıt",

@@ -15,6 +15,11 @@ Malformed batches are validated before a transaction changes the database.
 The additional `streams` grant enables 125 put chunk,126 get chunk,127 delete
 all chunks for a key. Arguments are `[requestId,key,chunkIndex,0,0,0]`; chunks
 are at most 65,536 bytes and indices 0–65,535. Operation 127 requires chunkIndex 0.
+Operation 126 returns status 5 for an absent chunk and status 4 for a stored
+BLOB over 65,536 bytes, including values written by another connection above
+the runner's SQLite length limit. The query checks the type and length before
+returning the BLOB. A non-BLOB value returns status 3. All three failures have
+empty payloads.
 Chunk values use their own table and do not replace ordinary key/value values.
 
 Native SQL opcode 1300 accepts `[requestId,statementId,0,0,0,0]` plus a JSON

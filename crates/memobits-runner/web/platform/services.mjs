@@ -659,15 +659,27 @@ export function install(ctx) {
                 begin(id, (signal) => transaction("readwrite", (s) => s.delete(a), signal));
             } else if (op === 113) {
                 begin(id, async (signal) => {
-                    const keys = await transaction(
+                    // Numeric pages exclude array-valued chunk keys. Keep one read snapshot.
+                    const allowed = [];
+                    await transaction(
                         "readonly",
-                        (s, set) => {
-                            const r = s.getAllKeys();
-                            r.onsuccess = () => set(r.result);
+                        (s) => {
+                            const page = (lower, open) => {
+                                const range = IDBKeyRange.bound(lower, MAX_ID, open);
+                                const r = s.getAllKeys(range, 256);
+                                r.onsuccess = () => {
+                                    if (signal.aborted) return;
+                                    for (const k of r.result) {
+                                        if (space.keys.has(k) && allowed.push(k) > 4096) return;
+                                    }
+                                    const last = r.result.at(-1);
+                                    if (r.result.length === 256 && last < MAX_ID) page(last, true);
+                                };
+                            };
+                            page(0, false);
                         },
                         signal,
                     );
-                    const allowed = keys.filter((k) => space.keys.has(k));
                     if (allowed.length > 4096) fail(4);
                     const out = new Uint8Array(allowed.length * 4),
                         view = new DataView(out.buffer);
