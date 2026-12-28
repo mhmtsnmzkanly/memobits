@@ -1,56 +1,10 @@
 //! Paired warm execution of trusted local Core probes. Set MB_OPT_PROBES to
 //! an absolute directory containing NAME.before.wasm and NAME.after.wasm.
-use memobits_entry_abi::{
-    Family, Metadata, Scalar, ENTRY_EXPORT, MEMORY_EXPORT, RESULT_ALIGNMENT, SECTION,
-};
+#[path = "common/paired.rs"]
+mod paired;
+use memobits_entry_abi::{ENTRY_EXPORT, MEMORY_EXPORT};
+use paired::{check, interpreted, metadata};
 use std::{collections::BTreeSet, env, fs, path::PathBuf, time::Instant};
-
-fn metadata(bytes: &[u8]) -> Metadata<'_> {
-    let meta = wasmparser::Parser::new(0)
-        .parse_all(bytes)
-        .find_map(|payload| match payload.unwrap() {
-            wasmparser::Payload::CustomSection(s) if s.name() == SECTION => {
-                Metadata::decode(s.data())
-            }
-            _ => None,
-        })
-        .expect("missing or invalid entry metadata");
-    assert_eq!((meta.family, meta.success), (Family::Result, Scalar::I32));
-    meta
-}
-
-fn check(meta: Metadata<'_>, (address, size): (i32, i32), data: &[u8]) {
-    let address = address as u32;
-    assert!(address >= RESULT_ALIGNMENT && address.is_multiple_of(RESULT_ALIGNMENT));
-    assert_eq!(size as u32, meta.size);
-    let result = &data[address as usize..address.checked_add(meta.size).unwrap() as usize];
-    assert_eq!(result[0], 0, "expected Ok");
-    let start = meta.payload_offset as usize;
-    assert_eq!(&result[start..start + 4], &42i32.to_le_bytes());
-}
-
-fn interpreted(bytes: &[u8]) -> (u64, impl FnMut() -> u128 + '_) {
-    let meta = metadata(bytes);
-    let engine = wasmi::Engine::default();
-    let module = wasmi::Module::new(&engine, bytes).unwrap();
-    let mut store = wasmi::Store::new(&engine, ());
-    let instance = wasmi::Linker::new(&engine)
-        .instantiate_and_start(&mut store, &module)
-        .unwrap();
-    let main = instance
-        .get_typed_func::<(), (i32, i32)>(&store, ENTRY_EXPORT)
-        .unwrap();
-    let memory = instance.get_memory(&store, MEMORY_EXPORT).unwrap();
-    let pages = memory.size(&store);
-    (pages, move || {
-        let start = Instant::now();
-        let result = main.call(&mut store, ()).unwrap();
-        let ns = start.elapsed().as_nanos();
-        assert_eq!(memory.size(&store), pages);
-        check(meta, result, memory.data(&store));
-        ns
-    })
-}
 
 fn compiled(bytes: &[u8]) -> (u64, impl FnMut() -> u128 + '_) {
     let meta = metadata(bytes);

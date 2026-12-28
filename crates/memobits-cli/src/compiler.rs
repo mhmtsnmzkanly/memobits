@@ -798,8 +798,17 @@ pub(super) fn emit_with_locations(
             explain,
             profile,
             plans,
-        } => memobits_compiler::passes::emit_planned(
-            program, output, options, component, cache, profile, plans,
+        } => memobits_compiler::passes::emit_with_plan(
+            program,
+            output,
+            options,
+            component,
+            cache,
+            memobits_compiler::passes::PlanInputs {
+                profile,
+                incremental: plans,
+                explain,
+            },
         )
         .map(|(compiled, decisions)| {
             if explain {

@@ -184,7 +184,43 @@ pub fn emit_planned(
     profile: Option<&[u64]>,
     incremental: Option<&mut OptimizationCache>,
 ) -> Result<(memobits_wasm::Compiled, Vec<String>), Vec<Diagnostic>> {
-    let (result, _) = run_planned(input, usize::MAX, profile, incremental)?;
+    emit_with_plan(
+        input,
+        output,
+        options,
+        component,
+        cache,
+        PlanInputs {
+            profile,
+            incremental,
+            explain: false,
+        },
+    )
+}
+
+/// Extra detail is requested per emission, never read from project inputs
+/// or persisted as a reusable proof.
+pub struct PlanInputs<'a> {
+    pub profile: Option<&'a [u64]>,
+    pub incremental: Option<&'a mut OptimizationCache>,
+    pub explain: bool,
+}
+
+pub fn emit_with_plan(
+    input: &Program,
+    output: crate::Output<'_>,
+    options: &memobits_wasm::CompileOptions,
+    component: bool,
+    cache: Option<&mut memobits_wasm::BodyCache>,
+    plan: PlanInputs<'_>,
+) -> Result<(memobits_wasm::Compiled, Vec<String>), Vec<Diagnostic>> {
+    let (result, _) = run_detailed(
+        input,
+        usize::MAX,
+        plan.profile,
+        plan.incremental,
+        plan.explain,
+    )?;
     if matches!(result.program, Cow::Borrowed(_)) {
         verify_dominance(input)?;
     }
@@ -225,9 +261,42 @@ fn run(
 
 fn run_planned<'a>(
     input: &'a Program,
+    remaining: usize,
+    profile: Option<&[u64]>,
+    incremental: Option<&mut OptimizationCache>,
+) -> Result<(Optimization<'a>, Vec<Rule>), Vec<Diagnostic>> {
+    run_detailed(input, remaining, profile, incremental, false)
+}
+
+// Revision checks compare against the immutable input, not the previous
+// rule. Report the actual checks, not an inferred number of rewrites.
+fn trace_revision(p: &Program, verifier: &PassVerifier<'_>, units: usize, rule: Rule) -> String {
+    use std::fmt::Write;
+    let mut locations = String::new();
+    let mut rechecked = 0;
+    for (i, f) in p.functions.iter().enumerate() {
+        if !verifier.0.reused(i) {
+            if rechecked < 8 {
+                let span = f.span;
+                write!(
+                    locations,
+                    " f{i}@{}:{}..{}",
+                    span.source.0, span.start, span.end
+                )
+                .unwrap();
+            }
+            rechecked += 1;
+        }
+    }
+    format!("{rule:?} input_units={units} proof_baseline=original structural_ownership_dominance_rechecked={rechecked} reused={} first_rechecked={locations}", p.functions.len() - rechecked)
+}
+
+fn run_detailed<'a>(
+    input: &'a Program,
     mut remaining: usize,
     profile: Option<&[u64]>,
     incremental: Option<&mut OptimizationCache>,
+    explain: bool,
 ) -> Result<(Optimization<'a>, Vec<Rule>), Vec<Diagnostic>> {
     // Detectors inspect only structurally valid instructions. Preserve the
     // backend's diagnostic format on malformed input.
@@ -244,6 +313,11 @@ fn run_planned<'a>(
         result
             .decisions
             .push("Skipped optimization: IR size limit".into());
+        if explain {
+            result.decisions.push(format!(
+                "admission stopped at {units} IR units (limit {MAX_UNITS})"
+            ));
+        }
         return Ok((result, selected));
     }
     let mut planning = Planning::new(input, profile, incremental, &mut result.decisions);
@@ -265,6 +339,11 @@ fn run_planned<'a>(
                             "skipped: estimated savings do not exceed cost"
                         },
                     ));
+                    if explain {
+                        result.decisions.push(format!(
+                            "{rule:?} input_units={units} scope=program invalidated=none"
+                        ));
+                    }
                     rule.next().map_or(State::Done, State::Inspect)
                 }
             }
@@ -289,6 +368,14 @@ fn run_planned<'a>(
                     )]);
                 }
                 result.decisions.push(estimate.decision(rule, "applied"));
+                if explain {
+                    result.decisions.push(trace_revision(
+                        p,
+                        verifier.as_ref().unwrap(),
+                        units,
+                        rule,
+                    ));
+                }
                 // Only pruning changes the unit count before a later rule.
                 if rule == Prune {
                     units = ir_units(p);

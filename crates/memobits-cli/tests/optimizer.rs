@@ -38,6 +38,14 @@ fn automatic_rules_are_explicit_and_cache_separated() {
         let log = String::from_utf8_lossy(&output.stderr);
         assert_eq!(log.contains("Build cache hit"), hit, "{log}");
         if automatic && !hit {
+            for marker in [
+                "Fold input_units=",
+                "structural_ownership_dominance_rechecked=1",
+                "first_rechecked= f0@",
+                "scope=program invalidated=none",
+            ] {
+                assert!(log.contains(marker), "{marker} in {log}");
+            }
             assert!(
                 log.contains("Fold: applied") && log.contains("Prune: applied"),
                 "{log}"
@@ -50,6 +58,15 @@ fn automatic_rules_are_explicit_and_cache_separated() {
         }
         let fresh = f.run(&clean);
         assert!(fresh.status.success(), "{fresh:?}");
+        assert!(!String::from_utf8_lossy(&fresh.stderr).contains("input_units="));
+        if automatic && !hit {
+            clean.push("--explain-optimizations");
+            let first = f.run(&clean);
+            let second = f.run(&clean);
+            assert!(first.status.success() && second.status.success());
+            assert_eq!(first.stderr, second.stderr);
+            assert!(String::from_utf8_lossy(&first.stderr).contains("first_rechecked= f0@"));
+        }
         let bytes = std::fs::read(f.0.join("test.wasm")).unwrap();
         assert_eq!(bytes, std::fs::read(f.0.join("clean.wasm")).unwrap());
         bytes

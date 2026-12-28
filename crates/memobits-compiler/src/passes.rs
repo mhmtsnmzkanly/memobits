@@ -315,4 +315,7 @@ mod tests {
 }
 
 mod planner;
-pub use planner::{emit_optimized, emit_planned, optimize, Optimization, OptimizationCache};
+pub use planner::{
+    emit_optimized, emit_planned, emit_with_plan, optimize, Optimization, OptimizationCache,
+    PlanInputs,
+};

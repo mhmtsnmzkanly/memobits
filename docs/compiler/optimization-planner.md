@@ -202,3 +202,22 @@ disabled and with the corresponding [explicit flags](../../crates/memobits-cli/R
 All five returned 42 from source, Core on Wasmi and Wasmtime, and Component
 on Wasmtime. The CLI comparison used the selections printed by the probe.
 These measurements predate integration into the CLI.
+
+## Reading a decision trace
+
+`mb build --core --optimize --explain-optimizations` prints decisions
+to stderr. Each inspected rule has a program-wide score and the current
+IR workload in units. A rejection names the reason and invalidates no
+facts. After a rewrite the verifier compares the revision against the
+immutable original program. The report counts rechecked structural,
+ownership and dominance proofs and reused functions. It gives the first
+eight rechecked function locations in function order as
+`fID@SOURCE:START..END` with byte offsets. These locations include
+dependencies and changes from earlier passes. They are not individual
+instruction witnesses. An exact artifact hit skips the planner entirely.
+
+Only explanation mode walks the verification result for this extra detail.
+No timing or paths enter a decision. The 250,000-unit gate stops counting
+as soon as a block crosses the limit. The reported admission value is
+therefore a lower bound in that case. See the [isolated comparisons](../../benchmarks/development/dispatch/README.md)
+for dispatch and profile experiments.

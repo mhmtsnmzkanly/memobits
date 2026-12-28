@@ -64,6 +64,10 @@ fn run(bytes: &[u8], functions: usize, fuel: u64) -> Result<Vec<u64>, String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/paired.rs"]
+mod paired;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -95,6 +99,94 @@ mod tests {
             let bytes = wat::parse_str(format!("(module {body})")).unwrap();
             let error = run(&bytes, 1, 1000).unwrap_err();
             assert!(error.contains(reason), "{error}");
+        }
+    }
+
+    #[test]
+    fn held_out_calls_use_training_evidence_from_the_same_program() {
+        use memobits_compiler::{passes::emit_planned, Output, Request};
+        use memobits_project::{PackageGraph, Project};
+        use std::{collections::BTreeMap, path::Path};
+
+        // Different arguments and trip count, same checked function layout.
+        // Keep the second root reachable but never executed during training.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/task-flow");
+        let project = Project::load(root, None).unwrap();
+        let path = project
+            .modules
+            .iter()
+            .find(|m| m.name == "main")
+            .unwrap()
+            .path
+            .clone();
+        let graph = PackageGraph::load(project).unwrap();
+        let compilation = graph.compilation();
+        let mut text = include_str!("../../../benchmarks/optimizer/repeat.mb").replace(
+            "    Ok(42)",
+            "    if n == -1 { return held(); }\n    assert(pad(0) == 256);\n    Ok(42)",
+        );
+        text.push_str(
+            "
+fn held() -> i32 ! Error {
+    var n := 0;
+    loop i in 0..64 { n += twice(i, 3); }
+    assert(n == 12096);
+    Ok(42)
+}
+fn pad(x:i32)->i32 { var n := x;
+",
+        );
+        text.push_str(&"n += 1;\n".repeat(256));
+        text.push_str("n }\n");
+        let program = Request {
+            compilation: &compilation,
+            target: memobits_resolve::Target::Application,
+            sources: &BTreeMap::from([(path, text)]),
+        }
+        .check()
+        .program
+        .unwrap();
+        let id = |name: &str| {
+            FunctionId(
+                program
+                    .functions
+                    .iter()
+                    .position(|f| f.path.name == name)
+                    .unwrap() as u32,
+            )
+        };
+        let options = CompileOptions::default();
+        let counts = collect(&program, id("main"), &options).unwrap();
+        assert_eq!(counts[id("held").0 as usize], 0);
+        assert_eq!(counts[id("twice").0 as usize], 513);
+        for (side, profile) in [("before", None), ("after", Some(counts.as_slice()))] {
+            let (compiled, log) = emit_planned(
+                &program,
+                Output::Application(id("held")),
+                &options,
+                false,
+                None,
+                profile,
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                log.iter().any(|s| s.contains("ReuseScalar: applied")),
+                profile.is_some(),
+                "{log:?}"
+            );
+            let bytes = compiled.bytes;
+            assert!(!bytes.windows(14).any(|s| s == b"__mb_training_"));
+            let (_, mut execute) = paired::interpreted(&bytes);
+            execute();
+            if let Some(dir) = std::env::var_os("MB_HELD_OUT_PAIRS") {
+                use std::io::Write;
+                let path = Path::new(&dir).join(format!("held.{side}.wasm"));
+                std::fs::File::create_new(path)
+                    .unwrap()
+                    .write_all(&bytes)
+                    .unwrap();
+            }
         }
     }
 }
