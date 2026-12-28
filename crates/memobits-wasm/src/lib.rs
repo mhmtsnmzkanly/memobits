@@ -394,7 +394,22 @@ pub fn session_extents(program: &Program) -> Result<Vec<(u32, u32)>, String> {
 
 /// Apply the same structural and ownership gates before and after IR passes.
 pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
-    let validated = program.validated().map_err(|errors| {
+    validate_revision(program, None)
+}
+
+/// Use the same diagnostic mapping for a pass pipeline's borrowed baseline.
+/// Final emission always calls the independent full gate.
+pub fn validate_revision(
+    program: &Program,
+    cache: Option<&mut memobits_ownership::OwnershipCache<'_>>,
+) -> Result<(), Vec<Diagnostic>> {
+    let ownership = match cache {
+        Some(cache) => cache.validate(program),
+        None => program
+            .validated()
+            .map(memobits_ownership::check_validated_ownership),
+    }
+    .map_err(|errors| {
         errors
             .into_iter()
             .map(|error| {
@@ -406,7 +421,6 @@ pub fn validate_input(program: &Program) -> Result<(), Vec<Diagnostic>> {
             })
             .collect::<Vec<_>>()
     })?;
-    let ownership = memobits_ownership::check_validated_ownership(validated);
     if !ownership.is_empty() {
         return Err(ownership);
     }

@@ -223,6 +223,7 @@ fn incremental_revisions_preserve_diagnostics_and_invalidate_artifacts() {
         if round == 1 {
             assert!(session.reuse.modules >= 1);
             assert!(session.reuse.local_edit);
+            assert!(session.reuse.structural_functions >= 1);
             assert!(session.reuse.ownership_functions >= 1);
         }
         let options = memobits_wasm::CompileOptions::default();

@@ -44,11 +44,11 @@ pub fn emit_cached(
     if passes.is_empty() {
         return memobits_wasm::compile_core_cached(program, output, options, abi, cache);
     }
-    verify(program)?;
+    let mut verifier = PassVerifier::new(program)?;
     let mut candidate = program.clone();
     for pass in passes {
         pass(&mut candidate);
-        verify(&candidate)?;
+        verifier.check(&candidate)?;
         let unchanged = |id: memobits_ir::FunctionId| {
             let index = id.0 as usize;
             program
@@ -91,9 +91,33 @@ fn verify(program: &Program) -> Result<(), Vec<Diagnostic>> {
     verify_dominance(program)
 }
 
+// Only a fully verified immutable input can supply dominance facts. A
+// failed candidate is never promoted, even if ownership checking succeeded.
+struct PassVerifier<'a>(memobits_ownership::OwnershipCache<'a>);
+
+impl<'a> PassVerifier<'a> {
+    fn new(input: &'a Program) -> Result<Self, Vec<Diagnostic>> {
+        let mut verifier = Self(memobits_ownership::OwnershipCache::new(input));
+        verifier.check(input)?;
+        Ok(verifier)
+    }
+
+    fn check(&mut self, program: &Program) -> Result<(), Vec<Diagnostic>> {
+        memobits_wasm::validate_revision(program, Some(&mut self.0))?;
+        check_dominance(program, |index| self.0.reused(index))
+    }
+}
+
 fn verify_dominance(program: &Program) -> Result<(), Vec<Diagnostic>> {
-    for function in &program.functions {
-        if !dominance(function) {
+    check_dominance(program, |_| false)
+}
+
+fn check_dominance(
+    program: &Program,
+    reused: impl Fn(usize) -> bool,
+) -> Result<(), Vec<Diagnostic>> {
+    for (index, function) in program.functions.iter().enumerate() {
+        if !reused(index) && !dominance(function) {
             let mut error = Diagnostic::new(
                 DiagnosticCode::new(Category::StaticOperation, 900).unwrap(),
                 Severity::Error,
@@ -225,6 +249,10 @@ mod tests {
         );
         let mut p =
             memobits_analysis::lower_module(&parsed.module, "fixture", &["main".into()]).unwrap();
+        let baseline = p.clone();
+        let mut verifier = PassVerifier::new(&baseline).unwrap();
+        verifier.check(&p).unwrap();
+        assert!(verifier.0.reused(0));
         let function = &mut p.functions[0];
         assert!(dominance(function));
         let branch_value = function
@@ -247,6 +275,16 @@ mod tests {
         result.source = Source::Value(branch_value);
         assert!(!dominance(function));
         assert!(p.validate().is_ok());
+        let mut structural = memobits_ir::VerificationCache::new(&baseline);
+        structural.validate(&baseline).unwrap();
+        structural.validate(&p).unwrap();
+        let errors = check_dominance(&p, |i| structural.reused(i)).unwrap_err();
+        assert!(errors[0].message.contains("dominate"));
+        for _ in 0..2 {
+            assert_eq!(verifier.check(&p), verify(&p));
+            assert!(!verifier.0.reused(0));
+        }
+        assert!(PassVerifier::new(&p).is_err());
         assert!(emit_optimized(
             &p,
             crate::Output::Application(memobits_ir::FunctionId(0)),

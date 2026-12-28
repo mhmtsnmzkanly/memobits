@@ -11,6 +11,7 @@ pub struct Reuse {
     pub local_edit: bool,
     pub body_edit: bool,
     pub checked_bodies: usize,
+    pub structural_functions: usize,
     pub ownership_functions: usize,
     pub artifact: bool,
     pub wasm_functions: usize,
@@ -121,6 +122,7 @@ impl Session {
                 };
                 program.and_then(|program| {
                     CheckedRevision::check(program, old).map(|(checked, reused)| {
+                        self.reuse.structural_functions = checked.structural_reuse();
                         self.reuse.ownership_functions = reused;
                         checked
                     })

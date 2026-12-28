@@ -84,10 +84,12 @@ emission. Inspect `session.reuse` after releasing the borrow.
   Unreachable parse entries are evicted. Only whole hits count in `reuse.modules`.
 - The session keeps one resolved revision, including editor diagnostics.
   Target, project and complete resolution equality permit a semantic hit.
-  On a change, the session checks which bodies require fresh analysis. Structural validation
-  runs on the new IR before reusing move and loan results for exactly equal
-  functions with unchanged type tables and function paths and signatures.
-  Only successful ownership checks can serve as evidence.
+  On edits, `reuse.structural_functions` counts functions whose local IR
+  checks were reused from the previous successful snapshot. See the
+  [invalidation rules](../memobits-ir/README.md#incremental-validation).
+  `reuse.ownership_functions` counts skipped move and loan checks separately.
+  Ownership can still match after a global heap or indirect target change.
+  A failed revision supplies no reusable snapshot to its successor.
 - One emission can be retained for the same revision, export kind and
   mappings, backend options and Component mode. The session owns the
   program and emitted bytes. Callers cannot change them in place.

@@ -247,6 +247,7 @@ fn run_planned<'a>(
         return Ok((result, selected));
     }
     let mut planning = Planning::new(input, profile, incremental, &mut result.decisions);
+    let mut verifier = None;
     let mut state = State::Inspect(Fold);
     loop {
         state = match state {
@@ -268,15 +269,18 @@ fn run_planned<'a>(
                 }
             }
             State::Apply(rule, estimate) => {
-                if selected.is_empty() {
-                    verify(input)?;
+                if verifier.is_none() {
+                    verifier = Some(PassVerifier::new(input)?);
                 }
                 planning.apply(rule, result.program.to_mut());
                 State::Verify(rule, estimate)
             }
             State::Verify(rule, estimate) => {
                 let p = &result.program;
-                verify(p)?;
+                verifier
+                    .as_mut()
+                    .expect("Apply verifies the input")
+                    .check(p)?;
                 if input.types != p.types
                     || input.functions.len() != p.functions.len()
                     || input
