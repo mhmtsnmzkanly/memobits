@@ -1749,3 +1749,171 @@ fn web_project_without_a_manifest_resolves_sdk_and_unsaved_type_errors() {
     assert_eq!(published(3), &json!([]));
     assert!(!f.0.join("project.toml").exists());
 }
+
+#[test]
+fn punctuation_actions_follow_the_versioned_open_buffer() {
+    let f = Fixture::new("lsp-quick-fixes");
+    let disk = "fn main()->i32 { 42 }";
+    f.write("src/main.mb", disk);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/%6dain.mb");
+    let canonical = format!("{root}/src/main.mb");
+    let prefix = "/* 🌙 */ const N: i32 = 42";
+    let text = format!("{prefix} // note\r\nfn main()->i32 {{ N }}");
+    let init = json!({"id":1,"method":"initialize","params":{"rootUri":root,"capabilities":{
+        "workspace":{"workspaceEdit":{"documentChanges":true}},
+        "textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}}}
+    }}});
+    let open = json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":7,"text":text}}});
+    let request = |id, line, character, only: &str, diagnostics: Value| {
+        let at = json!({"line":line,"character":character});
+        json!({"id":id,"method":"textDocument/codeAction","params":{
+            "textDocument":{"uri":canonical},"range":{"start":at,"end":at},
+            "context":{"only":[only],"diagnostics":diagnostics}
+        }})
+    };
+    let change = |version, text: &str| {
+        json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":canonical,"version":version},"contentChanges":[{"text":text}]
+        }})
+    };
+    let messages = session(
+        &f,
+        vec![
+            init,
+            open.clone(),
+            request(2, 1, 0, "quickfix", json!([])),
+            request(3, 0, 0, "quickfix", json!([])),
+            request(4, 1, 0, "refactor", json!([])),
+            request(
+                5,
+                1,
+                0,
+                "quickfix",
+                json!([{"code":"SE002","message":"stale"}]),
+            ),
+            change(8, "fn main(x i32)->i32 { x }"),
+            request(6, 0, 10, "quickfix", json!([])),
+            change(9, "fn main(x i32)->i32 { x } fn other(y i32) {}"),
+            request(7, 0, 10, "quickfix", json!([])),
+            change(10, disk),
+            request(8, 0, 10, "quickfix", json!([])),
+            change(11, "fn swap_pair(var a:i32, var b:i32) { a, b = b a; }"),
+            request(
+                9,
+                0,
+                46,
+                "quickfix",
+                json!([{
+                    "code":"SE002", "source":"memobits", "message":"expected ','",
+                    "range":{"start":{"line":0,"character":46},"end":{"line":0,"character":47}}
+                }]),
+            ),
+            change(
+                12,
+                &format!("fn main(x i32) {{}} //{}", " ".repeat(256 * 1024)),
+            ),
+            request(10, 0, 10, "quickfix", json!([])),
+        ],
+    );
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert_eq!(result(1)["capabilities"]["codeActionProvider"], true);
+    for (id, version, character, punctuation) in [
+        (2, 7, prefix.encode_utf16().count(), ";"),
+        (6, 8, 9, ":"),
+        (9, 11, 45, ","),
+    ] {
+        let action = &result(id)[0];
+        let pos = json!({"line":0,"character":character});
+        assert_eq!(action["kind"], "quickfix", "request {id}: {messages:?}");
+        assert_eq!(action["diagnostics"][0]["code"], "SE002");
+        assert_eq!(
+            action["edit"]["documentChanges"],
+            json!([{
+                "textDocument":{"uri":uri,"version":version},
+                "edits":[{"range":{"start":pos,"end":pos},"newText":punctuation}]
+            }])
+        );
+    }
+    for id in [3, 4, 5, 7, 8, 10] {
+        assert_eq!(result(id), &json!([]));
+    }
+    let unsupported = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            open,
+            request(2, 1, 0, "quickfix", json!([])),
+        ],
+    );
+    assert_eq!(
+        unsupported.iter().find(|m| m["id"] == 2).unwrap()["result"],
+        json!([])
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("src/main.mb")).unwrap(),
+        disk
+    );
+}
+
+#[test]
+fn quick_fixes_wait_for_versioned_resync_after_save_or_invalid_ranges() {
+    let f = Fixture::new("lsp-resync");
+    let uri = path_to_uri(&f.0.join("main.mb")).unwrap();
+    let text = "fn main(x i32) {} // 🌙";
+    let request = |id| {
+        json!({"id":id,"method":"textDocument/codeAction","params":{
+            "textDocument":{"uri":uri},"range":{
+                "start":{"line":0,"character":10},"end":{"line":0,"character":10}
+            },"context":{"diagnostics":[]}
+        }})
+    };
+    let change = |version, changes: Value| {
+        json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":version},"contentChanges":changes
+        }})
+    };
+    let insert = |line, character| {
+        let at = json!({"line":line,"character":character});
+        json!({"range":{"start":at,"end":at},"text":" "})
+    };
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"capabilities":{
+                "workspace":{"workspaceEdit":{"documentChanges":true}},
+                "textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}}}
+            }}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn main() {}"}}}),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":text}}),
+            request(2),
+            change(2, json!([insert(0, 17)])),
+            request(3),
+            change(3, json!([{"text":text}])),
+            request(4),
+            change(4, json!([insert(8, 0), insert(0, 17)])),
+            request(5),
+            change(5, json!([insert(0, 17)])),
+            request(6),
+            change(6, json!([{"text":text},insert(0,99)])),
+            request(7),
+            change(
+                7,
+                json!([{"text":text},insert(0,text.encode_utf16().count()-1)]),
+            ),
+            request(8),
+            change(8, json!([insert(7,0),{"text":text},insert(0,17)])),
+            request(9),
+        ],
+    );
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    for id in [2, 3, 5, 6, 7, 8] {
+        assert_eq!(result(id), &json!([]), "request {id}");
+    }
+    for (id, version) in [(4, 3), (9, 8)] {
+        assert_eq!(
+            result(id)[0]["edit"]["documentChanges"][0]["textDocument"]["version"],
+            version
+        );
+    }
+}

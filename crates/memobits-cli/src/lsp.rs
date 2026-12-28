@@ -31,6 +31,10 @@ use std::{
 struct Document {
     text: String,
     version: Option<i64>,
+    version_trusted: bool,
+    // All revisions in one continuous version sequence share this flag.
+    // Closing or replacing a buffer can restart numbering at any version.
+    edit_session: Arc<AtomicBool>,
     diagnostics: OnceLock<Vec<Value>>,
     declarations: OnceLock<Vec<(String, u32, Span)>>,
     locals: OnceLock<LocalIndex>,
@@ -39,9 +43,29 @@ struct Document {
 
 impl Document {
     fn new(text: String, version: Option<i64>) -> Arc<Self> {
+        Self::revision(
+            text,
+            version,
+            version.is_some(),
+            Arc::new(AtomicBool::new(true)),
+        )
+    }
+
+    fn revoke_edits(&self) {
+        self.edit_session.store(false, Ordering::Relaxed);
+    }
+
+    fn revision(
+        text: String,
+        version: Option<i64>,
+        trusted: bool,
+        edit_session: Arc<AtomicBool>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             text,
             version,
+            version_trusted: trusted,
+            edit_session,
             diagnostics: OnceLock::new(),
             declarations: OnceLock::new(),
             locals: OnceLock::new(),
@@ -95,6 +119,7 @@ struct Server {
     open_documents: BTreeMap<String, String>,
     published: BTreeMap<String, String>,
     sessions: Arc<Mutex<BTreeMap<PathBuf, RootSession>>>,
+    quick_fixes: bool,
     shutdown: bool,
 }
 
@@ -117,6 +142,7 @@ enum LoopEvent {
         method: String,
         /// `Err` carries the message of a panic in the request handler.
         result: Result<Value, String>,
+        edit_trust: Option<Arc<AtomicBool>>,
         canceled: Arc<AtomicBool>,
     },
 }
@@ -173,6 +199,7 @@ fn asynchronous(method: &str) -> bool {
     matches!(
         method,
         "textDocument/references"
+            | "textDocument/codeAction"
             | "textDocument/rename"
             | "textDocument/semanticTokens/full"
             | "textDocument/definition"
@@ -250,6 +277,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         open_documents: BTreeMap::new(),
         published: BTreeMap::new(),
         sessions: Default::default(),
+        quick_fixes: false,
         shutdown: false,
     };
     let mut active_requests = 0usize;
@@ -283,6 +311,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                 id,
                 method,
                 result,
+                edit_trust,
                 canceled,
             } => {
                 active_requests = active_requests.saturating_sub(1);
@@ -294,6 +323,13 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     }
                     Err(message) => json!({ "jsonrpc": "2.0", "id": id,
                         "error": { "code": -32603, "message": message } }),
+                    Ok(_)
+                        if edit_trust
+                            .as_ref()
+                            .is_some_and(|trust| !trust.load(Ordering::Relaxed)) =>
+                    {
+                        json!({ "jsonrpc": "2.0", "id": id, "result": [] })
+                    }
                     Ok(result) if method == "textDocument/completion" => {
                         json!({ "jsonrpc": "2.0", "id": id,
                             "result": { "isIncomplete": false, "items": result } })
@@ -352,6 +388,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                                     "definitionProvider": true,
                                     "referencesProvider":true,
                                     "renameProvider":true,
+                                    "codeActionProvider":server.quick_fixes,
                                     "semanticTokensProvider":{"full":true,"legend":{"tokenTypes":features::LEGEND,"tokenModifiers":[]}},
                                     "documentFormattingProvider": true,
                                     "completionProvider": { "triggerCharacters": [":"] },
@@ -418,12 +455,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             }
             "textDocument/didClose" => {
                 if let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) {
-                    server.documents.remove(uri);
-                    server.published.remove(uri);
-                    let client = server
-                        .open_documents
-                        .remove(uri)
-                        .unwrap_or_else(|| uri.to_owned());
+                    let client = server.did_close(uri);
                     write_message(
                         &mut output,
                         &json!({
@@ -442,6 +474,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     .map_err(|error| error.to_string())?;
             }
             "textDocument/references"
+            | "textDocument/codeAction"
             | "textDocument/rename"
             | "textDocument/semanticTokens/full" => {
                 if let Some(id) = id {
@@ -449,6 +482,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     let canceled = incoming.cancellation.expect("registered async request");
                     let method = match method {
                         "textDocument/references" => "textDocument/references",
+                        "textDocument/codeAction" => "textDocument/codeAction",
                         "textDocument/rename" => "textDocument/rename",
                         _ => "textDocument/semanticTokens/full",
                     };
@@ -530,6 +564,17 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     }
 }
 
+fn sdk_document(uri: &str) -> bool {
+    uri_to_path(uri)
+        .and_then(|p| canonicalize_file_path(&p))
+        .is_some_and(|path| {
+            crate::web_project::sdk()
+                .ok()
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|sdk| path.parent() == Some(sdk.as_path()))
+        })
+}
+
 fn document_key(uri: &str) -> String {
     uri_to_path(uri)
         .and_then(|path| path_to_uri(&path).ok())
@@ -542,6 +587,13 @@ impl Server {
     }
 
     fn initialize(&mut self, params: &Value) {
+        // Returning a literal edit with its source version avoids applying a
+        // delayed fix to a buffer that has advanced since request dispatch.
+        self.quick_fixes = params.pointer("/capabilities/workspace/workspaceEdit/documentChanges")
+            == Some(&Value::Bool(true)) && params
+                .pointer("/capabilities/textDocument/codeAction/codeActionLiteralSupport/codeActionKind/valueSet")
+                .and_then(Value::as_array)
+                .is_some_and(|kinds| kinds.iter().any(|k| k == "quickfix"));
         let mut roots = params
             .get("workspaceFolders")
             .and_then(Value::as_array)
@@ -680,6 +732,16 @@ impl Server {
         self.publish_all(output)
     }
 
+    fn did_close(&mut self, uri: &str) -> String {
+        if let Some(document) = self.documents.remove(uri) {
+            document.revoke_edits();
+        }
+        self.published.remove(uri);
+        self.open_documents
+            .remove(uri)
+            .unwrap_or_else(|| uri.to_owned())
+    }
+
     fn did_open(&mut self, params: &Value) {
         let Some(document) = params.get("textDocument") else {
             return;
@@ -692,13 +754,15 @@ impl Server {
         };
         let key = document_key(uri);
         self.open_documents.insert(key.clone(), uri.to_owned());
-        self.documents.insert(
+        if let Some(previous) = self.documents.insert(
             key,
             Document::new(
                 text.to_owned(),
                 document.get("version").and_then(Value::as_i64),
             ),
-        );
+        ) {
+            previous.revoke_edits();
+        }
     }
 
     fn did_change(&mut self, params: &Value) -> bool {
@@ -718,33 +782,48 @@ impl Server {
             {
                 return false;
             }
+            let edit_session = if version.is_none() {
+                document.revoke_edits();
+                Arc::new(AtomicBool::new(true))
+            } else {
+                document.edit_session.clone()
+            };
+            let mut trusted = document.version_trusted && !changes.is_empty();
             let mut updated = std::borrow::Cow::Borrowed(document.text.as_str());
             for change in changes {
                 let Some(text) = change.get("text").and_then(Value::as_str) else {
+                    trusted = false;
                     continue;
                 };
                 let Some(range) = change.get("range") else {
                     updated = std::borrow::Cow::Borrowed(text);
+                    trusted = true;
                     continue;
                 };
-                let Some(start) = range
-                    .get("start")
-                    .and_then(|position| position_offset(&updated, position))
+                let position = |key: &str| position_with_accuracy(&updated, range.get(key)?);
+                let (Some((start, exact_start)), Some((end, exact_end))) =
+                    (position("start"), position("end"))
                 else {
+                    trusted = false;
                     continue;
                 };
-                let Some(end) = range
-                    .get("end")
-                    .and_then(|position| position_offset(&updated, position))
-                else {
+                if start > end {
+                    trusted = false;
                     continue;
-                };
-                if start <= end && updated.is_char_boundary(start) && updated.is_char_boundary(end)
-                {
-                    updated.to_mut().replace_range(start..end, text);
                 }
+                trusted &= exact_start && exact_end;
+                if let Some(length) = change.get("rangeLength") {
+                    trusted &=
+                        length.as_u64() == Some(updated[start..end].encode_utf16().count() as u64);
+                }
+                updated.to_mut().replace_range(start..end, text);
             }
-            *document = Document::new(updated.into_owned(), version);
+            *document = Document::revision(
+                updated.into_owned(),
+                version,
+                trusted && version.is_some(),
+                edit_session,
+            );
             // Clients may edit an inventoried file without a preceding didOpen.
             self.open_documents
                 .entry(uri.to_owned())
@@ -762,7 +841,13 @@ impl Server {
             if let Some(text) = params.get("text").and_then(Value::as_str) {
                 if let Some(document) = self.documents.get_mut(uri) {
                     if text != document.text {
-                        *document = Document::new(text.to_owned(), document.version);
+                        document.revoke_edits();
+                        *document = Document::revision(
+                            text.to_owned(),
+                            document.version,
+                            false,
+                            Arc::new(AtomicBool::new(true)),
+                        );
                     }
                 }
             }
@@ -1200,14 +1285,8 @@ impl Server {
         let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
             return Vec::new();
         };
-        if let Some(path) = uri_to_path(uri).and_then(|p| canonicalize_file_path(&p)) {
-            if crate::web_project::sdk()
-                .ok()
-                .and_then(|p| p.canonicalize().ok())
-                .is_some_and(|sdk| path.parent() == Some(sdk.as_path()))
-            {
-                return Vec::new();
-            }
+        if sdk_document(uri) {
+            return Vec::new();
         }
         let text = if let Some(document) = self.documents.get(uri) {
             document.text.clone()
@@ -2126,10 +2205,20 @@ fn spawn_request(
             id,
             method: method.into(),
             result: Ok(Value::Null),
+            edit_trust: None,
             canceled,
         });
         return;
     }
+    let edit_trust = if method == "textDocument/codeAction" {
+        params
+            .pointer("/textDocument/uri")
+            .and_then(Value::as_str)
+            .and_then(|uri| server.documents.get(uri))
+            .map(|doc| doc.edit_session.clone())
+    } else {
+        None
+    };
     let snapshot = server.clone();
     let request_sender = sender.clone();
     let failure_id = id.clone();
@@ -2149,6 +2238,7 @@ fn spawn_request(
                 id,
                 method: method.into(),
                 result,
+                edit_trust,
                 canceled,
             });
         });
@@ -2157,6 +2247,7 @@ fn spawn_request(
             id: failure_id,
             method: method.into(),
             result: Err(format!("{method}: cannot start a request thread: {error}")),
+            edit_trust: None,
             canceled: Arc::new(AtomicBool::new(false)),
         });
     }
@@ -2300,6 +2391,11 @@ fn offset_position(text: &str, offset: usize) -> Value {
 }
 
 fn position_offset(text: &str, position: &Value) -> Option<usize> {
+    position_with_accuracy(text, position).map(|(offset, _)| offset)
+}
+
+// Keep navigation's existing clamping, but never trust a clamped edit.
+fn position_with_accuracy(text: &str, position: &Value) -> Option<(usize, bool)> {
     let target_line = position.get("line")?.as_u64()? as usize;
     let target_character = position.get("character")?.as_u64()? as usize;
     let mut start = 0;
@@ -2314,14 +2410,17 @@ fn position_offset(text: &str, position: &Value) -> Option<usize> {
     let mut units = 0;
     for (relative, ch) in line_text.char_indices() {
         if units >= target_character {
-            return Some(start + relative);
+            return Some((start + relative, true));
         }
         units += ch.len_utf16();
         if units > target_character {
-            return Some(start + relative);
+            return Some((start + relative, false));
         }
     }
-    Some(line_end)
+    Some((
+        line_end,
+        units == target_character && !line_text.ends_with('\r'),
+    ))
 }
 
 fn canonicalize_file_path(path: &Path) -> Option<PathBuf> {
@@ -2381,6 +2480,7 @@ mod tests {
                 open_documents: BTreeMap::new(),
                 published: BTreeMap::new(),
                 sessions: Default::default(),
+                quick_fixes: false,
                 shutdown: false,
             };
             server.initialize(&json!({"workspaceFolders":folders}));
@@ -2468,6 +2568,7 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            quick_fixes: false,
             shutdown: false,
         };
         let loaded = Project::load(&project, None).unwrap();
@@ -2509,6 +2610,7 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            quick_fixes: false,
             shutdown: false,
         };
         server.did_open(&json!({"textDocument":{"uri":uri,"version":1,"text":"("}}));
@@ -2542,11 +2644,46 @@ mod tests {
         server.did_save(&json!({"textDocument":{"uri":uri},"text":"("}));
         let saved = &server.documents[uri];
         assert_eq!(saved.version, Some(2));
+        assert!(!saved.version_trusted);
+        assert!(!recovered.edit_session.load(Ordering::Relaxed));
+        assert!(!old.edit_session.load(Ordering::Relaxed));
         assert!(!saved.parsed().diagnostics.is_empty());
         assert_eq!(saved.tokens(), old.tokens());
         assert_eq!(old.text, "(");
         assert_eq!(old.version, Some(1));
         assert!(recovered.parsed().diagnostics.is_empty());
+    }
+
+    #[test]
+    fn replacing_an_open_document_revokes_edits_from_all_earlier_versions() {
+        let uri = "file:///reopened.mb";
+        let mut server = Server {
+            roots: BTreeMap::new(),
+            documents: BTreeMap::new(),
+            open_documents: BTreeMap::new(),
+            published: BTreeMap::new(),
+            sessions: Default::default(),
+            quick_fixes: true,
+            shutdown: false,
+        };
+        let open = json!({"textDocument":{"uri":uri,"version":1,"text":"fn main(x i32) {}"}});
+        for close in [true, false] {
+            server.did_open(&open);
+            let pending = server.documents[uri].edit_session.clone();
+            assert!(server.did_change(&json!({
+                "textDocument":{"uri":uri,"version":2},
+                "contentChanges":[{"text":"fn main() {}"}]
+            })));
+            assert!(pending.load(Ordering::Relaxed));
+            if close {
+                server.did_close(uri);
+                assert!(!pending.load(Ordering::Relaxed));
+            }
+            server
+                .did_open(&json!({"textDocument":{"uri":uri,"version":1,"text":"fn other() {}"}}));
+            assert!(!pending.load(Ordering::Relaxed));
+            assert!(server.documents[uri].edit_session.load(Ordering::Relaxed));
+        }
     }
 
     #[test]
@@ -2618,6 +2755,7 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            quick_fixes: false,
             shutdown: false,
         };
         let (sender, receiver) = mpsc::channel();

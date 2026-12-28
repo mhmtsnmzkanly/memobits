@@ -27,8 +27,8 @@ canonical document. Responses use the open client's spelling and UTF-16
 offsets. The deepest matching root takes precedence. If dependencies are
 missing, navigation still uses the local project's source directory.
 
-Definition, completion, formatting, references, rename and semantic tokens run
-asynchronously and respond with JSON-RPC error `-32800` when canceled.
+Definition, completion, formatting, references, rename, code actions and
+semantic tokens run asynchronously and respond with JSON-RPC error `-32800` when canceled.
 At most four asynchronous requests are active. Queued input has sixteen
 credits. A frame uses one credit per 4 MiB of body length rounded up, so at
 most sixteen messages totaling at most 64 MiB on the wire can wait for
@@ -61,7 +61,7 @@ syntax diagnostic list before navigation asks for tokens. See the
 Before publishing diagnostics the server refreshes the workspace inventory,
 checks closed files by content and clears removed files. Open buffers take
 precedence. The server resolves dependencies and resources on each publication.
-Each active root has a [single-revision session](../../crates/memobits-compiler/README.md#incremental-sessions).
+Each active root has an [incremental session](../../crates/memobits-compiler/README.md#incremental-sessions).
 For source dependencies each root can also keep one in-memory
 [export index generation](../../crates/memobits-project/README.md).
 Inventory, diagnostics and navigation recheck the full text of each
@@ -76,10 +76,13 @@ uses the current text. See the [revision checks](../development/revision-reuse.m
 [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse)
 can skip repeated typing and lowering of independent computations and
 unchanged ordinary callers. For [eligible declaration edits](../development/declaration-reuse.md)
-the editor follows uses of a changed private scalar signature or record field
-type, including inferred uses and expressions after an early return. The
-locations and resolution environment must stay stable. Unsupported cases
-return to broader analysis. A failed revision cannot certify the next edit.
+the editor follows public and private scalar signature and record field
+edits across modules, including inferred uses and expressions after an
+early return. Declarations with nonliteral parameter defaults and calls
+that expand those defaults receive fresh checks. Declaration reuse needs
+stable locations and a matching resolution environment. Unsupported cases
+return to broader analysis. After an error, a repair can use the previous
+successful revision when the inputs still qualify.
 Previously validated functions can reuse move and loan results when their
 IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
 trigger a publication. There is no background file watcher or atomic
@@ -132,6 +135,11 @@ filesystem snapshot across roots.
   when formatting changes it, or no edits if the source is unchanged,
   unavailable or cannot be formatted.
 
+- `textDocument/codeAction` offers a `quickfix` for a single SE002 that
+  explicitly expects a semicolon, colon or comma. For example, requesting a
+  fix at `i32` in `fn read(x i32) { }` inserts a colon after `x`. The edit
+  uses the open URI, document version and UTF-16 position. The client
+  decides whether to apply it. See [punctuation fixes](#punctuation-fixes).
 - `textDocument/references` returns sorted, unique source locations for
   local bindings and resolved top-level symbols. The declaration is included
   when requested. A use through an import alias counts as a reference.
@@ -141,6 +149,34 @@ filesystem snapshot across roots.
 - `textDocument/semanticTokens/full` returns delta-encoded UTF-16 tokens.
   Classification uses lexical and syntactic context, so highlighting can
   work while a file contains errors. It does not infer receiver types.
+
+## Punctuation fixes
+
+During initialization the client must advertise `quickfix` in the literal
+code action kind set and support `workspace.workspaceEdit.documentChanges`.
+Only versioned, open `.mb` buffers up to 256 KiB qualify. SDK modules are
+excluded. The requested range must touch the parser diagnostic. A nonempty
+diagnostic context must include the same source, code, range and message.
+Requests with more than 64 diagnostics or a kind filter excluding
+`quickfix` receive no actions.
+
+A save that replaces text without advancing the version invalidates pending
+quick fixes across the open buffer's version history. Closing or reopening
+the buffer also revokes pending fixes, even if the next open reuses a
+version number. Skipped changes, clamped or reversed ranges,
+inconsistent UTF-16 range lengths and unversioned updates also suspend
+quick fixes. Further incremental edits cannot reestablish the contents of
+the buffer. Send a full versioned replacement or reopen the file with its
+current version to restore fixes. Any later edits in the same batch must
+also have valid ranges.
+
+The server inserts punctuation immediately after the preceding token,
+before any intervening comment or whitespace. It reparses the edited text
+once and offers the edit only if the entire file parses without errors.
+The action makes no type or ownership guarantee. The normal diagnostic
+pipeline checks the resulting buffer after the client applies the edit.
+The [stdio regression](../../crates/memobits-cli/tests/lsp.rs) covers
+unsaved revisions, stale diagnostics, comments, URI aliases and UTF-16.
 
 ## Limits and recovery
 

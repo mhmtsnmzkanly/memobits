@@ -204,6 +204,13 @@ impl Server {
         let Some(doc) = self.documents.get(uri) else {
             return Value::Null;
         };
+        if method == "textDocument/codeAction" {
+            return Value::Array(
+                self.quick_fix(uri, doc, params, canceled)
+                    .into_iter()
+                    .collect(),
+            );
+        }
         if method == "textDocument/semanticTokens/full" {
             return semantic(&doc.text, canceled);
         }
@@ -254,6 +261,93 @@ impl Server {
         }
         let include = params.pointer("/context/includeDeclaration") == Some(&Value::Bool(true));
         Value::Array(uses.iter().filter(|o|include||!o.declaration).map(|site|json!({"uri":self.client_uri(&site.uri),"range":range_json(&self.documents[&site.uri].text,site.span)})).collect())
+    }
+
+    // Only a single, explicit parser expectation can authorize an insertion.
+    // Derive both the diagnostic and replacement from the captured revision.
+    fn quick_fix(
+        &self,
+        uri: &str,
+        doc: &Document,
+        params: &Value,
+        canceled: &AtomicBool,
+    ) -> Option<Value> {
+        const MAX_BYTES: usize = 256 * 1024;
+        let version = doc.version?;
+        let client = self.open_documents.get(uri)?;
+        if !self.quick_fixes
+            || !doc.version_trusted
+            || !doc.edit_session.load(Ordering::Relaxed)
+            || doc.text.len() > MAX_BYTES
+            || canceled.load(Ordering::Relaxed)
+            || !uri.ends_with(".mb")
+            || sdk_document(uri)
+        {
+            return None;
+        }
+        if let Some(only) = params.pointer("/context/only") {
+            if !only.as_array()?.iter().any(|kind| kind == "quickfix") {
+                return None;
+            }
+        }
+        let coordinate = |key: &str| {
+            let position = params.get("range")?.get(key)?;
+            let (offset, exact) = position_with_accuracy(&doc.text, position)?;
+            exact.then_some(offset)
+        };
+        let start = coordinate("start")?;
+        let end = coordinate("end")?;
+        let [error] = doc.parsed().diagnostics.as_slice() else {
+            return None;
+        };
+        let span = error.span?;
+        if start > end || start > span.end || end < span.start || error.code.to_string() != "SE002"
+        {
+            return None;
+        }
+        let punctuation = match error.message.as_str() {
+            "expected ';'" => ";",
+            "expected ':'" => ":",
+            "expected ','" => ",",
+            _ => return None,
+        };
+        let diagnostic = diagnostic_json(error, &doc.text);
+        let supplied = params.pointer("/context/diagnostics")?.as_array()?;
+        if supplied.len() > 64
+            || !supplied.is_empty()
+                && !supplied.iter().any(|d| {
+                    ["source", "code", "range", "message"]
+                        .iter()
+                        .all(|&key| d[key] == diagnostic[key])
+                })
+        {
+            return None;
+        }
+        // Insert before comments and whitespace. A nested interpolation
+        // diagnostic has no matching outer token and cannot authorize edits.
+        let tokens = doc.tokens();
+        let index = tokens.iter().position(|token| token.span == span)?;
+        let at = tokens.get(index.checked_sub(1)?)?.span.end;
+        if at > span.start || !doc.text.is_char_boundary(at) || canceled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut edited = doc.text.clone();
+        edited.insert_str(at, punctuation);
+        if !memobits_syntax::parse(SourceId(0), &edited)
+            .diagnostics
+            .is_empty()
+        {
+            return None;
+        }
+        let pos = offset_position(&doc.text, at);
+        Some(json!({
+            "title":format!("Insert missing '{punctuation}'"),
+            "kind":"quickfix", "diagnostics":[diagnostic],
+            "edit":{"documentChanges":[{
+                "textDocument":{"uri":client,"version":version},
+                "edits":[{"range":{"start":pos,"end":pos},"newText":punctuation}]
+            }]}
+        }))
     }
 
     fn check_rename(
