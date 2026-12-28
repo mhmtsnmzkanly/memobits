@@ -81,6 +81,12 @@ struct LocalSymbol {
     scope_end: usize,
 }
 
+#[derive(Default)]
+struct RootSession {
+    exports: memobits_project::ExportCache,
+    compiler: memobits_compiler::incremental::Session,
+}
+
 #[derive(Clone)]
 struct Server {
     roots: BTreeMap<String, PathBuf>,
@@ -88,7 +94,7 @@ struct Server {
     // Key by file identity, reply with the spelling from didOpen.
     open_documents: BTreeMap<String, String>,
     published: BTreeMap<String, String>,
-    sessions: Arc<Mutex<BTreeMap<PathBuf, memobits_compiler::incremental::Session>>>,
+    sessions: Arc<Mutex<BTreeMap<PathBuf, RootSession>>>,
     shutdown: bool,
 }
 
@@ -557,6 +563,30 @@ impl Server {
         self.refresh_inventory();
     }
 
+    // A worker may still be checking an earlier revision. Never wait for
+    // that worker, or hold the session lock during graph I/O. Concurrent
+    // requests may miss the cache, but always validate their own inputs.
+    fn declared_graph(
+        &self,
+        root: &Path,
+        project: Project,
+        overrides: BTreeMap<PathBuf, String>,
+    ) -> Result<PackageGraph, memobits_project::Error> {
+        let mut exports = match self.sessions.try_lock() {
+            Ok(mut sessions) => {
+                std::mem::take(&mut sessions.entry(root.to_owned()).or_default().exports)
+            }
+            Err(_) => return PackageGraph::declared_with_overrides(project, overrides),
+        };
+        let result = PackageGraph::declared_cached(project, overrides, &mut exports);
+        if let Ok(mut sessions) = self.sessions.try_lock() {
+            if let Some(session) = sessions.get_mut(root) {
+                session.exports = exports;
+            }
+        }
+        result
+    }
+
     // Only open buffers override disk. Re-read closed files even if their
     // metadata is identical, retaining the analysis only for identical bytes.
     fn refresh_inventory(&mut self) -> (Vec<String>, LoadedProjects) {
@@ -577,13 +607,17 @@ impl Server {
                     None
                 } else {
                     let overlays = self.source_overrides();
-                    if overlays.is_empty() {
-                        PackageGraph::declared(project.clone()).ok()
-                    } else {
-                        PackageGraph::declared_with_overrides(project.clone(), overlays)
-                            .or_else(|_| PackageGraph::declared(project.clone()))
-                            .ok()
-                    }
+                    let fallback = !overlays.is_empty();
+                    self.declared_graph(root, project.clone(), overlays)
+                        .ok()
+                        .or_else(|| {
+                            if fallback {
+                                self.declared_graph(root, project.clone(), BTreeMap::new())
+                                    .ok()
+                            } else {
+                                None
+                            }
+                        })
                 };
                 if let Some(graph) = graph {
                     paths.extend(graph.source_modules().into_iter().map(|module| module.path));
@@ -884,7 +918,11 @@ impl Server {
         };
         let source_overrides = self.source_overrides();
         self.add_open_modules(&mut project, &source_overrides);
-        let graph = match PreparedGraph::for_editor(project, &source_overrides) {
+        let prepared = self
+            .declared_graph(root, project, source_overrides.clone())
+            .map_err(super::diagnostics::project_error)
+            .and_then(|graph| PreparedGraph::for_editor(graph, &source_overrides));
+        let graph = match prepared {
             Ok(graph) => graph,
             // Isolated packages are checked before the root session. Use
             // their own source IDs and the exact text that produced the spans.
@@ -899,15 +937,13 @@ impl Server {
         };
         let compilation = graph.compilation();
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let checked =
-            sessions
-                .entry(root.to_owned())
-                .or_default()
-                .check(memobits_compiler::Request {
-                    compilation: &compilation,
-                    target: Target::Application,
-                    sources: &source_overrides,
-                });
+        let checked = sessions.entry(root.to_owned()).or_default().compiler.check(
+            memobits_compiler::Request {
+                compilation: &compilation,
+                target: Target::Application,
+                sources: &source_overrides,
+            },
+        );
         let diagnostics = checked.editor_diagnostics();
         let resolution = checked.resolution();
         // The loader appends all parser diagnostics and warnings before
@@ -967,7 +1003,7 @@ impl Server {
         }
         #[cfg(feature = "editor-timings")]
         if std::env::var_os("MEMOBITS_EDITOR_TIMINGS").is_some() {
-            let reuse = sessions[root].reuse;
+            let reuse = sessions[root].compiler.reuse;
             eprintln!(
                 "mb-reuse {}",
                 json!({
@@ -1559,7 +1595,7 @@ impl Server {
         let modules = match crate::web_project::load(root, None, None) {
             Ok(project) => {
                 if let Ok(graph) =
-                    PackageGraph::declared_with_overrides(project.clone(), self.source_overrides())
+                    self.declared_graph(root, project.clone(), self.source_overrides())
                 {
                     for module in graph.source_modules() {
                         result.entry(module.path).or_default().push(module.name);
@@ -1619,9 +1655,11 @@ struct ImportScope {
 impl ImportScope {
     fn new(server: &Server, root: Option<&Path>, current: Option<&str>) -> Self {
         let compilation = root
-            .and_then(|r| crate::web_project::load(r, None, None).ok())
-            .and_then(|project| {
-                PackageGraph::declared_with_overrides(project, server.source_overrides()).ok()
+            .and_then(|r| {
+                let project = crate::web_project::load(r, None, None).ok()?;
+                server
+                    .declared_graph(r, project, server.source_overrides())
+                    .ok()
             })
             .map(|graph| graph.compilation());
         Self {
@@ -2408,6 +2446,58 @@ mod tests {
         assert!(String::from_utf8(removed).unwrap().contains(&clear));
         assert_eq!(publish(&mut server), publish(&mut fresh()));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn export_reuse_is_local_to_each_workspace_and_never_requires_the_session_lock() {
+        thread::Builder::new()
+            .stack_size(crate::COMPILER_STACK_SIZE)
+            .spawn(check_export_reuse)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn check_export_reuse() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps");
+        let project = base.join("reading-parser").canonicalize().unwrap();
+        let other = base.join("batch-summary").canonicalize().unwrap();
+        let server = Server {
+            roots: BTreeMap::new(),
+            documents: BTreeMap::new(),
+            open_documents: BTreeMap::new(),
+            published: BTreeMap::new(),
+            sessions: Default::default(),
+            shutdown: false,
+        };
+        let loaded = Project::load(&project, None).unwrap();
+        let check = |root: &Path, manifest: &Project| {
+            server
+                .declared_graph(root, manifest.clone(), BTreeMap::new())
+                .unwrap();
+        };
+        let reused = |root: &Path| server.sessions.lock().unwrap()[root].exports.hits();
+        check(&project, &loaded);
+        assert_eq!(reused(&project), 0);
+        check(&project, &loaded);
+        assert!(reused(&project) > 0);
+        check(&other, &loaded);
+        assert_eq!(reused(&other), 0);
+        // Concurrent navigation bypasses the cache, even for a rejected edit.
+        let guard = server.sessions.lock().unwrap();
+        let graph = PackageGraph::declared(loaded.clone()).unwrap();
+        let overrides = graph
+            .source_modules()
+            .into_iter()
+            .filter(|module| !module.namespace.is_empty())
+            .map(|module| (module.path, "(".to_owned()))
+            .collect();
+        assert!(server
+            .declared_graph(&project, loaded.clone(), overrides)
+            .is_err());
+        drop(guard);
+        check(&project, &Project::load(&other, None).unwrap());
+        assert!(server.sessions.lock().unwrap()[&project].exports.is_empty());
     }
 
     #[test]

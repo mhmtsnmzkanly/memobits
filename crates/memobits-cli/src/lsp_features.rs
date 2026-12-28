@@ -303,7 +303,7 @@ impl Server {
         {
             return false;
         }
-        let Ok(graph) = PackageGraph::declared_with_overrides(project, overrides.clone()) else {
+        let Ok(graph) = self.declared_graph(root, project, overrides.clone()) else {
             return false;
         };
         let compilation = graph.compilation();
@@ -384,7 +384,7 @@ impl Server {
         let mut project = crate::web_project::load(root, None, None).ok()?;
         let overrides = self.source_overrides();
         self.add_open_modules(&mut project, &overrides);
-        let graph = PackageGraph::declared_with_overrides(project, overrides.clone()).ok()?;
+        let graph = self.declared_graph(root, project, overrides.clone()).ok()?;
         let compilation = graph.compilation();
         let resolution = memobits_compiler::Request {
             compilation: &compilation,

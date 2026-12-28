@@ -28,19 +28,25 @@ impl PreparedGraph {
     /// Inspection commands pass None. Builds and runs validate any lock file
     /// against the full source graph before compiling isolated dependencies.
     pub(super) fn load(root: Project, locked: Option<bool>) -> CliResult<Self> {
+        Self::load_cached(root, locked, None)
+    }
+
+    pub(super) fn load_cached(
+        root: Project,
+        locked: Option<bool>,
+        exports: Option<&mut memobits_project::ExportCache>,
+    ) -> CliResult<Self> {
         let declared = match locked {
-            Some(required) => super::lockfile::load_source(root, required)?,
+            Some(required) => super::lockfile::load_source(root, required, exports)?,
             None => PackageGraph::declared(root).map_err(project_error)?,
         };
         Self::prepare(declared, &BTreeMap::new())
     }
 
     pub(super) fn for_editor(
-        root: Project,
+        declared: PackageGraph,
         overrides: &BTreeMap<PathBuf, String>,
     ) -> CliResult<Self> {
-        let declared = PackageGraph::declared_with_overrides(root, overrides.clone())
-            .map_err(project_error)?;
         Self::prepare(declared, overrides)
     }
 

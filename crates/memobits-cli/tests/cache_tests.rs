@@ -27,8 +27,14 @@ fn warm_source_builds_still_validate_selected_exports_and_unused_bodies() {
         "--cache-dir",
         "cache",
     ];
-    let build = |hit| {
+    let build = |hit, exports, trees| {
         let output = f.run(&args);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&format!(
+                "Syntax reused: {exports} export indexes, {trees} module trees"
+            )),
+            "{output:?}"
+        );
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr).contains("Build cache hit"),
@@ -36,8 +42,8 @@ fn warm_source_builds_still_validate_selected_exports_and_unused_bodies() {
             "{output:?}"
         );
     };
-    build(false);
-    build(true);
+    build(false, 0, 0);
+    build(true, 2, 2);
     let snapshot = || {
         ["app.wasm", "app.json", "cache/memobits-v1.bodies"]
             .map(|file| std::fs::read(f.0.join(file)).unwrap())
@@ -82,10 +88,29 @@ fn warm_source_builds_still_validate_selected_exports_and_unused_bodies() {
         assert_eq!(rejected.stderr, cold.stderr);
         assert_eq!(snapshot(), saved);
         f.write(path, original);
-        build(true);
+        build(true, 2, 2);
     }
+    // An unused selected declaration still gets checked on an exact hit.
+    // Exact hits leave the previous generation read-only.
+    f.write("lib/src/other.mb", other.replace("99", "98"));
+    build(true, 1, 2);
+    assert_eq!(snapshot(), saved);
+    f.write("lib/src/other.mb", other);
+
+    // Equal file length and modification time must not imply equal contents.
+    let path = f.0.join("lib/src/api.mb");
+    let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
     f.write("lib/src/api.mb", api.replace("42", "41"));
-    build(false);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    build(false, 1, 1);
+    build(true, 2, 2);
+    f.write("src/main.mb", "fn main() -> i32 { code::answer() + 0 }");
+    build(false, 2, 1);
     let run = f.run(&["run", "app.wasm"]);
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, b"Result: i32(41)\n");
@@ -314,8 +339,8 @@ fn damaged_sections_and_oversized_files_fall_back_independently() {
     let mut data = std::fs::read(&path).unwrap();
     // A checksummed snapshot from a different compiler must still miss.
     use sha2::{Digest, Sha256};
-    let header = b"MB-build-5".len();
-    assert!(data.starts_with(b"MB-build-5"));
+    let header = b"MB-build-6".len();
+    assert!(data.starts_with(b"MB-build-6"));
     let len = u32::from_le_bytes(data[header + 44..header + 48].try_into().unwrap()) as usize;
     let offset = start + artifact.len() + 32;
     let snapshot = &mut data[offset..offset + len];
@@ -511,4 +536,97 @@ fn exact_hits_track_binary_bytes_host_and_permission_requests() {
     assert!(!bad.status.success());
     assert_eq!(std::fs::read(cache).unwrap(), saved);
     assert_eq!(std::fs::read(f.0.join("warm.wasm")).unwrap(), outputs[1]);
+}
+
+#[test]
+fn syntax_is_bound_to_this_compiler_and_checked_separately_from_code() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new("syntax-generation");
+    f.write(
+        "project.toml",
+        "[package]\nname='example'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "fn main() -> i32 { if false { 0 } else { 42 } }",
+    );
+    let path = f.0.join("cache/memobits-v1.bodies");
+    let build = |hits, exact| {
+        let run = f.run(&[
+            "build",
+            "--core",
+            "--cache-dir",
+            "cache",
+            "--output",
+            "out.wasm",
+        ]);
+        let log = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{run:?}");
+        assert!(
+            log.contains(&format!(
+                "Syntax reused: 0 export indexes, {hits} module trees"
+            )),
+            "{log}"
+        );
+        assert_eq!(log.contains("Build cache hit"), exact, "{log}");
+        std::fs::read(f.0.join("out.wasm")).unwrap()
+    };
+    let reference = build(0, false);
+    let saved = std::fs::read(&path).unwrap();
+    assert_eq!(build(1, true), reference);
+    let start = b"MB-build-6".len() + 56;
+    let len = u32::from_le_bytes(saved[start - 4..start].try_into().unwrap()) as usize;
+    assert!(len > 68);
+    let mut damaged = saved.clone();
+    damaged[start + len - 33] ^= 1;
+    std::fs::write(&path, damaged).unwrap();
+    assert_eq!(build(0, true), reference);
+    let mut foreign = saved.clone();
+    let (payload, checksum) = foreign[start..start + len].split_at_mut(len - 32);
+    payload[0] ^= 1;
+    checksum.copy_from_slice(&Sha256::digest(payload));
+    std::fs::write(&path, foreign).unwrap();
+    assert_eq!(build(0, true), reference);
+    // The generation is optional even if an earlier compiler wrote it or
+    // the section header points past the file. The full build repairs it.
+    for case in 0..3 {
+        let mut invalid = saved.clone();
+        match case {
+            0 => invalid[b"MB-build-".len()] = b'5',
+            1 => invalid[start - 4..start].copy_from_slice(&u32::MAX.to_le_bytes()),
+            _ => invalid.truncate(start + len - 1),
+        }
+        std::fs::write(&path, invalid).unwrap();
+        assert_eq!(build(0, false), reference);
+        assert_eq!(build(1, true), reference);
+    }
+}
+
+#[test]
+fn cache_io_errors_follow_graph_lock_and_source_diagnostics() {
+    let f = Fixture::new("syntax-priority");
+    f.write(
+        "project.toml",
+        "[package]\nname='example'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 {");
+    std::fs::create_dir_all(f.0.join("cache/memobits-v1.bodies")).unwrap();
+    for args in [vec!["build", "--core", "--locked"], vec!["build", "--core"]] {
+        let cold = f.run(&args);
+        assert!(!cold.status.success());
+        let mut args = args;
+        args.extend(["--cache-dir", "cache"]);
+        let warm = f.run(&args);
+        assert_eq!(warm.status, cold.status);
+        assert_eq!(warm.stderr, cold.stderr);
+        args.extend(["--output", "cache/memobits-v1.bodies"]);
+        assert_eq!(f.run(&args).stderr, cold.stderr);
+    }
+    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    let warm = f.run(&["build", "--core", "--cache-dir", "cache"]);
+    assert!(!warm.status.success());
+    assert!(
+        String::from_utf8_lossy(&warm.stderr).contains("expected a regular cache file"),
+        "{warm:?}"
+    );
 }

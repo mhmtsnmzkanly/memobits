@@ -361,7 +361,29 @@ pub(super) fn project_command(
         return Ok(CommandOutcome::success("Updated memobits.lock\n".into()));
     }
     let lock = (command == "build" || command == "check").then_some(locked);
-    let graph = PreparedGraph::load(root_project, lock)?;
+    // Only consult trusted input after screening output aliases. Defer
+    // destination and I/O errors to their original positions, so graph,
+    // lock and resolution diagnostics still take precedence.
+    let destination = cache_dir
+        .as_deref()
+        .map(|dir| {
+            let path = output
+                .clone()
+                .unwrap_or_else(|| default_build_output(&root_project, library, component_output));
+            check_cache_destination(dir, &path)
+        })
+        .transpose();
+    let mut inputs = cache_dir
+        .as_deref()
+        .filter(|_| destination.is_ok())
+        .map(super::build_cache::SyntaxInputs::open)
+        .transpose();
+    let mut syntax = inputs.as_mut().ok().and_then(Option::as_mut);
+    let graph = PreparedGraph::load_cached(
+        root_project,
+        lock,
+        syntax.as_deref_mut().map(|s| &mut s.exports),
+    )?;
     let mut compilation = graph.compilation();
     let project = &compilation.project;
     if tests {
@@ -418,7 +440,12 @@ pub(super) fn project_command(
         } else {
             Target::Application
         };
-        let mut result = memobits_compiler::resolve(&compilation, target);
+        let mut result = match syntax {
+            Some(cache) => cache
+                .modules
+                .resolve(&compilation, target, &Default::default()),
+            None => memobits_compiler::resolve(&compilation, target),
+        };
         print_warnings(&result.warnings, &result);
         if command == "analyze-project" && result.diagnostics.is_empty() {
             let mut diagnostics = memobits_analysis::check_resolved_types(project, &result);
@@ -473,9 +500,7 @@ pub(super) fn project_command(
                     "profiling requires an application without binary dependencies",
                 ));
             }
-            if let Some(dir) = cache_dir.as_deref() {
-                check_cache_destination(dir, &output_path)?;
-            }
+            destination?;
             let profile = profile_path
                 .as_deref()
                 .map(|path| {
@@ -487,7 +512,7 @@ pub(super) fn project_command(
                     )
                 })
                 .transpose()?;
-            let mut cache = if let Some(dir) = cache_dir.as_deref() {
+            let mut cache = if let Some(syntax) = inputs? {
                 let flags = [
                     library,
                     component_output,
@@ -507,7 +532,7 @@ pub(super) fn project_command(
                     flags,
                     profile.as_ref().map(|p| p.digest),
                 );
-                let store = super::build_cache::Store::open(dir, key, optimize)?;
+                let store = super::build_cache::Store::open(syntax, key, optimize)?;
                 if let Some((bytes, exports)) = store.artifact() {
                     if explain {
                         eprintln!("Optimization: exact artifact hit, no rules rerun");

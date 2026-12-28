@@ -20,7 +20,7 @@ memobits-runner = { path = "../memobits-runner", default-features = false }
 memobits-project = { path = "../memobits-project" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
 memobits-syntax = { path = "../memobits-syntax" }
-memobits-resolve = { path = "../memobits-resolve" }
+memobits-resolve = { path = "../memobits-resolve", features = ["syntax-cache"] }
 memobits-analysis = { path = "../memobits-analysis" }
 memobits-ownership = { path = "../memobits-ownership" }
 memobits-wasm = { path = "../memobits-wasm" }

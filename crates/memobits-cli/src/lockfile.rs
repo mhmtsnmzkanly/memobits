@@ -16,6 +16,7 @@ pub(super) fn path(graph: &PackageGraph) -> PathBuf {
 pub(super) fn load_source(
     project: memobits_project::Project,
     required: bool,
+    exports: Option<&mut memobits_project::ExportCache>,
 ) -> CliResult<PackageGraph> {
     let check = required
         || project
@@ -23,7 +24,11 @@ pub(super) fn load_source(
             .with_file_name("memobits.lock")
             .try_exists()
             .map_err(|error| CliError::file("memobits.lock", error))?;
-    let graph = PackageGraph::declared(project).map_err(super::diagnostics::project_error)?;
+    let graph = match exports {
+        Some(cache) => PackageGraph::declared_cached(project, Default::default(), cache),
+        None => PackageGraph::declared(project),
+    }
+    .map_err(super::diagnostics::project_error)?;
     if check {
         validate(&graph, required)?;
     }

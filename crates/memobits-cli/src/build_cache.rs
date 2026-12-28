@@ -1,5 +1,6 @@
 //! Explicit trusted build storage. Source execution never consults this file.
 mod semantic;
+mod syntax;
 use super::errors::{CliError, CliResult};
 use memobits_compiler::passes::OptimizationCache;
 use memobits_project::{BinaryPackageArtifact, Project};
@@ -10,8 +11,9 @@ use std::{
     fs,
     hash::Hash,
     io::{self, Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::Path,
 };
+pub(super) use syntax::Inputs as SyntaxInputs;
 
 type Key = [u8; 32];
 
@@ -74,8 +76,7 @@ pub(super) fn revision_key(
 pub(super) struct Store {
     pub(super) bodies: BodyCache,
     pub(super) plans: Option<OptimizationCache>,
-    path: PathBuf,
-    compiler: Key,
+    syntax: SyntaxInputs,
     revision: Revision,
     semantic: Vec<u8>,
     index: Option<semantic::Index>,
@@ -83,16 +84,17 @@ pub(super) struct Store {
 }
 
 const MAX_SEMANTIC: usize = 8 * 1024 * 1024;
-const MAGIC: &[u8] = b"MB-build-5";
+const MAGIC: &[u8] = b"MB-build-6";
 pub(super) const FILE: &str = "memobits-v1.bodies";
 
 impl Store {
-    pub(super) fn open(dir: &Path, revision: Revision, optimize: bool) -> CliResult<Self> {
-        let path = dir.join(FILE);
-        let compiler = Sha256::digest(env!("MB_BACKEND_ID").as_bytes()).into();
+    pub(super) fn open(
+        syntax: SyntaxInputs,
+        revision: Revision,
+        optimize: bool,
+    ) -> CliResult<Self> {
         let mut store = Self {
-            path,
-            compiler,
+            syntax,
             revision,
             semantic: Vec::new(),
             index: None,
@@ -103,40 +105,30 @@ impl Store {
         if let Err(error) = store.restore() {
             // A truncated generation is a miss, other I/O errors are real.
             if error.kind() != io::ErrorKind::UnexpectedEof {
-                return Err(CliError::file(store.path.display(), error));
+                return Err(CliError::file(store.syntax.path.display(), error));
             }
         }
         Ok(store)
     }
 
     fn restore(&mut self) -> io::Result<()> {
-        let Some(mut file) = open_cache(&self.path)? else {
+        let Some(syntax::Generation {
+            mut file,
+            header,
+            rest,
+        }) = self.syntax.previous.take()
+        else {
             return Ok(());
         };
-        let len = file.metadata()?.len();
-        if len > BodyCache::MAX_BYTES as u64 {
-            return Ok(());
-        }
-        self.read_sections(&mut file, len as usize)
-    }
-
-    fn read_sections(&mut self, file: &mut (impl Read + Seek), len: usize) -> io::Result<()> {
-        let mut header = [0; MAGIC.len() + 52];
-        file.read_exact(&mut header)?;
-        let Some(fields) = header.strip_prefix(MAGIC) else {
-            return Ok(());
-        };
+        let fields = &header[MAGIC.len()..];
         let field = |i: usize| u32::from_le_bytes(fields[i..i + 4].try_into().unwrap()) as usize;
         let size = field(36);
         let body_size = field(44);
         let plan_size = field(48);
-        let Some(rest) = len.checked_sub(header.len() + 32) else {
-            return Ok(());
-        };
         if size > rest || body_size > rest - size || plan_size > rest - size - body_size {
             return Ok(());
         }
-        // Exact hits never read the snapshots. Edits seek past the executable.
+        // Exact hits skip the code and IR snapshots. Edits seek past the executable.
         if size != 0 && fields[..32] == self.revision.exact {
             let mut artifact = vec![0; size];
             file.read_exact(&mut artifact)?;
@@ -151,10 +143,10 @@ impl Store {
             }
             return Ok(());
         }
-        file.seek(SeekFrom::Start((header.len() + size + 32) as u64))?;
+        file.seek(SeekFrom::Current((size + 32) as i64))?;
         let mut snapshot = vec![0; body_size];
         file.read_exact(&mut snapshot)?;
-        if let Some(bodies) = BodyCache::from_trusted_snapshot(&snapshot, self.compiler) {
+        if let Some(bodies) = BodyCache::from_trusted_snapshot(&snapshot, self.syntax.compiler) {
             self.bodies = bodies;
         }
         drop(snapshot);
@@ -164,7 +156,7 @@ impl Store {
             let mut data = vec![0; plan_size];
             file.read_exact(&mut data)?;
             if let Some(plans) = data
-                .strip_prefix(&self.compiler[..])
+                .strip_prefix(&self.syntax.compiler[..])
                 .and_then(OptimizationCache::decode)
             {
                 self.plans = Some(plans);
@@ -205,6 +197,7 @@ impl Store {
 
     pub(super) fn artifact(&self) -> Option<(&[u8], usize)> {
         let (bytes, exports, count) = self.hit.as_ref()?;
+        self.syntax.report();
         eprintln!("Build cache hit. Wasm bodies reused: {count}/{count}");
         Some((bytes, *exports))
     }
@@ -215,6 +208,7 @@ impl Store {
         exports: usize,
         program: &memobits_ir::Program,
     ) -> CliResult<()> {
+        self.syntax.report();
         if let Some(index) = &self.index {
             if index.reused > 0 {
                 eprintln!("Checked bodies reused: {}", index.reused);
@@ -225,14 +219,14 @@ impl Store {
             self.bodies.hits(),
             self.bodies.len()
         );
-        let Some(snapshot) = self.bodies.snapshot(self.compiler) else {
+        let Some(snapshot) = self.bodies.snapshot(self.syntax.compiler) else {
             return Ok(());
         };
         let mut bytes = MAGIC.to_vec();
         bytes.extend(self.revision.exact);
         bytes.extend((exports as u32).to_le_bytes());
         let Some(remaining) =
-            BodyCache::MAX_BYTES.checked_sub(bytes.len() + 16 + 32 + snapshot.len())
+            BodyCache::MAX_BYTES.checked_sub(syntax::HEADER + 32 + snapshot.len())
         else {
             return Ok(());
         };
@@ -250,15 +244,24 @@ impl Store {
             .filter(|data| data.len() + 32 <= remaining - artifact.len());
         let plan_size = plan.as_ref().map_or(0, |p| p.len() + 32);
         bytes.extend((plan_size as u32).to_le_bytes());
+        let syntax = self.syntax.snapshot(remaining - artifact.len() - plan_size);
+        bytes.extend((syntax.len() as u32).to_le_bytes());
+        debug_assert_eq!(bytes.len(), syntax::HEADER);
         // Reused records usually fill a similar budget on the next edit.
-        let prior = (self.semantic.len() + 32).min(remaining - artifact.len());
-        bytes.reserve(artifact.len() + 32 + snapshot.len() + plan_size + prior);
+        let prior =
+            (self.semantic.len() + 32).min(remaining - artifact.len() - plan_size - syntax.len());
+        bytes.reserve(syntax.len() + artifact.len() + 32 + snapshot.len() + plan_size + prior);
+        let checksum = Sha256::new()
+            .chain_update(&bytes)
+            .chain_update(artifact)
+            .finalize();
+        bytes.extend(syntax);
         bytes.extend_from_slice(artifact);
-        bytes.extend(Sha256::digest(&bytes));
+        bytes.extend(checksum);
         bytes.extend_from_slice(&snapshot);
         drop(snapshot);
         if let Some(plan) = plan {
-            bytes.extend(self.compiler);
+            bytes.extend(self.syntax.compiler);
             bytes.extend(plan);
         }
         if let Some(index) = self.index {
@@ -271,7 +274,7 @@ impl Store {
                 bytes.extend(Sha256::digest(&bytes[start..]));
             }
         }
-        super::artifacts::write_atomically(&self.path, &bytes)
+        super::artifacts::write_atomically(&self.syntax.path, &bytes)
     }
 }
 
