@@ -782,3 +782,58 @@ fn cache_io_errors_follow_graph_lock_and_source_diagnostics() {
         "{warm:?}"
     );
 }
+
+#[test]
+fn unchanged_artifacts_preserve_files_and_missing_companions_are_rebuilt() {
+    use std::{
+        fs,
+        time::{Duration, UNIX_EPOCH},
+    };
+    let f = Fixture::new("repeat-publication");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    for core in [true, false] {
+        let mut args = vec!["build", "--output", "app.wasm", "--cache-dir", "store"];
+        if core {
+            args.push("--core");
+        }
+        let build = || {
+            let out = f.run(&args);
+            assert!(out.status.success(), "{out:?}");
+        };
+        build();
+        let files = ["app.wasm", "app.json", "app.wit"];
+        let names = &files[..if core { 2 } else { 3 }];
+        let times = || {
+            names
+                .iter()
+                .map(|name| fs::metadata(f.0.join(name)).unwrap().modified().unwrap())
+                .collect::<Vec<_>>()
+        };
+        for name in names {
+            fs::File::options()
+                .write(true)
+                .open(f.0.join(name))
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(1_600_000_000))
+                .unwrap();
+        }
+        let previous = times();
+        build();
+        assert_eq!(previous, times());
+        for name in &names[1..] {
+            let path = f.0.join(name);
+            let expected = fs::read(&path).unwrap();
+            fs::remove_file(&path).unwrap();
+            build();
+            assert_eq!(fs::read(&path).unwrap(), expected);
+            f.write(name, b"unrelated");
+            assert!(!f.run(&args).status.success());
+            assert_eq!(fs::read(&path).unwrap(), b"unrelated");
+            f.write(name, expected);
+        }
+    }
+}

@@ -135,7 +135,19 @@ pub(super) fn write_build_artifact_set_atomically(
         false
     };
     let locator = super::publication::locator(path, wasm)?;
-    super::publication::check_destination(path)?;
+    let same = super::publication::check_destination(path, wasm)?;
+    // Destination ownership, symlinks and the old locator have been checked.
+    // With identical Wasm, generated_wit compared against the same world.
+    // A missing or noncanonical file must still be restored by publication.
+    if same
+        && !dependencies.iter().any(|d| d.external)
+        && previous_wit == document.is_some()
+        && locator.as_ref().is_some_and(|expected| {
+            fs::read(path.with_extension("json")).is_ok_and(|actual| actual == *expected)
+        })
+    {
+        return Ok(());
+    }
     let sidecar = dependency_directory(path);
     let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let scratch = parent.join(format!(".memobits-{}-{sequence}.tmp", std::process::id()));
@@ -207,7 +219,7 @@ pub(super) fn write_build_artifact_set_atomically(
                 stage_file(&json_temp, &json)?;
             }
             // Revalidate ownership after potentially expensive dependency writes.
-            super::publication::check_destination(path)?;
+            super::publication::check_destination(path, wasm)?;
             if previous_wit && !super::publication::generated_wit(path, &read_bytes(path)?)? {
                 return Err(CliError::export("generated WIT disappeared while staging"));
             }

@@ -69,7 +69,9 @@ pub(super) use memobits_runner::{load, locator, verify, verify_linked};
 
 /// Only replace generated companions tied to the previous artifact.
 /// The explicitly selected Wasm output may already be a regular file.
-pub(super) fn check_destination(path: &Path) -> CliResult<()> {
+/// Return whether the verified artifact is byte-identical and has no
+/// dependency directory. Callers must still compare each generated companion.
+pub(super) fn check_destination(path: &Path, candidate: &[u8]) -> CliResult<bool> {
     let sidecar = super::artifacts::dependency_directory(path);
     let json = path.with_extension("json");
     let present = |p: &Path| p.is_symlink() || p.exists();
@@ -77,7 +79,7 @@ pub(super) fn check_destination(path: &Path) -> CliResult<()> {
         return Err(CliError::export("Wasm destination must be a regular file"));
     }
     if !present(&json) && !present(&sidecar) {
-        return Ok(());
+        return Ok(false);
     }
     if !present(path) {
         return Err(CliError::export(
@@ -118,8 +120,9 @@ pub(super) fn check_destination(path: &Path) -> CliResult<()> {
                 "dependency directory contains unrelated files",
             ));
         }
+        return Ok(false);
     }
-    Ok(())
+    Ok(bytes == candidate)
 }
 /// Print the encoded world, including all referenced interface packages.
 // Decoded anonymous type exports cannot be referenced by name in WIT.
