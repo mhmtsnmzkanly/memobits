@@ -1038,3 +1038,51 @@ fn an_unchanged_item_cannot_certify_a_different_body_at_the_same_span() {
     assert_eq!(warm, cold);
     assert_eq!(count, 2);
 }
+
+#[test]
+fn first_use_type_registration_rechecks_only_producing_bodies() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = memobits_compiler::incremental::Session::default();
+    for n in [1, 2] {
+        let text = format!(
+            r#"
+            fn first(input: borrow string) -> u32 {{
+                match input.byte_at(0) {{ Some(x) => x as u32, None => 0, }}
+            }}
+            fn second(input: borrow string) -> u32 {{
+                match input.byte_at(1) {{ Some(x) => x as u32, None => 0, }}
+            }}
+            fn lazy(input: borrow string) -> u32 defaults (input.find("x") ?? 0) {{}}
+            fn stable() -> i32 {{ 40 }}
+            fn main() -> i32 {{ stable() + {n} }}
+        "#
+        );
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert_eq!(warm.program().unwrap(), cold.program.as_ref().unwrap());
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        let program = warm.program().unwrap();
+        let origins = memobits_analysis::TypeOrigins::new(program);
+        assert!(origins.contains(program.functions[0].span));
+        assert!(!origins.contains(program.functions[1].span));
+        assert!(origins.contains(program.functions[2].span));
+        if n == 2 {
+            assert!(session.reuse.body_edit);
+            assert_eq!(session.reuse.checked_bodies, 2);
+            assert_eq!(session.reuse.structural_functions, 4);
+        }
+    }
+}

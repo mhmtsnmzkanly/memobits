@@ -132,7 +132,10 @@ The session tries three paths when the resolved revision changes.
    Item locations must match for reuse. The new type table, function paths
    and signatures must match in order. Functions that register anonymous
    functions, interpolation helpers or generic specializations run through
-   the checker again. Two interpolations can share a helper until one
+   the checker again. So do functions whose bodies or lazy default results
+   first instantiate a type. For example, the first `string.byte_at` may
+   register `u8?` and determine its type ID and source span. Later callers
+   can still qualify for reuse. Two interpolations can share a helper until one
    string changes. Matching helper names and signatures alone cannot
    distinguish those implementations.
    Their unchanged ordinary callers can still qualify for reuse. The
@@ -206,7 +209,7 @@ eligible checked bodies while requiring new output.
 Only the contents of ordinary non-constant, non-generic function bodies
 can change independently. Each candidate must match its resolved body,
 source span, function slot, name and signature. Ambiguous anchors and
-producers of generated functions are excluded. A second check compares
+producers of generated functions and first-use types are excluded. A second check compares
 the complete ordered type and function tables. Any mismatch triggers
 fresh analysis. Validation and ownership run on the rebuilt program.
 

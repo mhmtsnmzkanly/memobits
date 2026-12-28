@@ -207,6 +207,68 @@ fn pre_pass_bodies_survive_output_switches_without_reusing_the_artifact() {
 }
 
 #[test]
+fn cached_callers_preserve_types_registered_by_a_body() {
+    let f = Fixture::new("cache-type-origin");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    // The first byte_at expression registers the u8? type. Replaying both
+    // functions would leave a reference to an absent type in the local IR.
+    for (i, value) in ["*", "*", "+", "+"].into_iter().enumerate() {
+        f.write(
+            "src/main.mb",
+            format!(r#"fn probe() -> i32 {{ ("{value}".byte_at(0) ?? 0u8) as i32 }} fn main() -> i32 {{ probe() }}"#),
+        );
+        let mut args = vec!["build", "--core", "--output", "app.wasm"];
+        if i == 1 || i == 2 {
+            args.push("--strip");
+        }
+        let read = || std::fs::read(f.0.join("app.wasm")).unwrap();
+        let cold = f.run(&args);
+        assert!(cold.status.success(), "{cold:?}");
+        let expected = read();
+        args.extend(["--cache-dir", "cache"]);
+        let warm = f.run(&args);
+        assert!(warm.status.success(), "{warm:?}");
+        assert_eq!(read(), expected);
+        let log = String::from_utf8_lossy(&warm.stderr);
+        assert_eq!(log.contains("Checked bodies reused: 1"), i > 0, "{log}");
+        assert!(!log.contains("Build cache hit"), "{log}");
+    }
+}
+
+#[test]
+fn shared_host_anchors_do_not_poison_independent_body_records() {
+    let f = Fixture::new("cache-host-anchors");
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n",
+    );
+    for n in [41, 42, 43] {
+        f.write(
+            "src/main.mb",
+            format!(
+                r#"use host::cli::io::write_owned;
+                fn value() -> i32 {{ {n} }}
+                fn main() -> i32 {{ write_owned("hello"); value() }}"#
+            ),
+        );
+        let mut args = vec!["build", "--core", "--output", "app.wasm"];
+        let read = || std::fs::read(f.0.join("app.wasm")).unwrap();
+        assert!(f.run(&args).status.success());
+        let expected = read();
+        args.extend(["--cache-dir", "cache"]);
+        let warm = f.run(&args);
+        assert!(warm.status.success(), "{warm:?}");
+        assert_eq!(read(), expected);
+        let log = String::from_utf8_lossy(&warm.stderr);
+        assert!(!log.contains("Build cache hit"), "{log}");
+        assert_eq!(log.contains("Checked bodies reused:"), n > 41, "{log}");
+    }
+}
+
+#[test]
 fn persistent_bodies_match_cold_output_across_processes() {
     let f = Fixture::new("body-cache");
     f.write(

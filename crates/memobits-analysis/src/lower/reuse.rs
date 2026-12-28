@@ -449,6 +449,7 @@ fn body_candidate(
     {
         return None;
     }
+    let origins = TypeOrigins::new(program);
     // Generated declarations may share a span. Record exact items in this
     // immutable resolution only. No address is dereferenced or retained by
     // another revision, and a different node always misses.
@@ -465,8 +466,20 @@ fn body_candidate(
         }
         for (a, b) in old.syntax.items.iter().zip(&new.syntax.items) {
             if a == b {
-                if header(b).is_some() {
-                    stable.insert(std::ptr::from_ref(b));
+                if let ItemKind::Function {
+                    body,
+                    default_result,
+                    ..
+                } = &b.kind
+                {
+                    if header(b).is_some()
+                        && !origins.contains(body.span)
+                        && !default_result
+                            .as_ref()
+                            .is_some_and(|e| origins.contains(e.span))
+                    {
+                        stable.insert(std::ptr::from_ref(b));
+                    }
                 }
                 continue;
             }
@@ -556,7 +569,37 @@ fn trusted_body_candidate(
     Some((next, count))
 }
 
-/// Generated registrations must run in source order on the next revision.
+/// A type instantiated on first use (for example the option returned by
+/// `string.byte_at`) gets its ID and source location during type checking.
+/// Recheck the body containing that origin to preserve registration order.
+/// This filter complements the final ordered layout and validation checks.
+pub struct TypeOrigins(Vec<(u32, usize)>);
+
+impl TypeOrigins {
+    pub fn new(program: &Program) -> Self {
+        let mut positions: Vec<_> = program
+            .types
+            .iter()
+            .map(|ty| (ty.span.source.0, ty.span.start))
+            .collect();
+        positions.sort_unstable();
+        positions.dedup();
+        Self(positions)
+    }
+
+    /// Check the syntax block span and any lazy default result expression.
+    /// Signature types are registered even when checking the body is skipped.
+    pub fn contains(&self, body: Span) -> bool {
+        let start = (body.source.0, body.start);
+        let i = self.0.partition_point(|&position| position < start);
+        self.0
+            .get(i)
+            .is_some_and(|&(source, offset)| source == body.source.0 && offset < body.end)
+    }
+}
+
+/// Generated function registrations must run in source order on the next
+/// revision. Also filter body spans with [`TypeOrigins`] before storing IR.
 pub fn independent_registrations(
     program: &Program,
 ) -> impl Iterator<Item = (FunctionId, &Function)> {

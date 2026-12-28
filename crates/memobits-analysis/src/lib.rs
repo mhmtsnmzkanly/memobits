@@ -217,5 +217,5 @@ mod lower;
 pub use lower::{
     check_body_edits, independent_registrations, lower_module, lower_resolved,
     lower_resolved_for_check, relower_body_edits, relower_local_changes, relower_trusted_bodies,
-    relower_trusted_owned_bodies, BodyCache, BodyEdit,
+    relower_trusted_owned_bodies, BodyCache, BodyEdit, TypeOrigins,
 };

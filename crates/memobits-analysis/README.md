@@ -43,7 +43,11 @@ resolved declarations and spans with the last checked program. It accepts
 a verifier callback for the assembled candidate. The
 [compiler session](../memobits-compiler/src/incremental.rs) runs incremental
 structural validation and ownership checks there. Failed attempts return to
-the normal recovery path. The standalone `relower_local_changes` and
+the normal recovery path. The checker must still visit a function whose
+body or lazy default result first instantiated a type. `TypeOrigins`
+indexes the prior type table by source ID and byte offset to locate these
+producers without scanning the table for each function. A later use of the
+same type can still qualify. The standalone `relower_local_changes` and
 `relower_body_edits` functions still validate the assembled IR themselves.
 The declaration lookup skips non-function items and checks the next
 function's name and complete span. A mismatch falls back to the regular

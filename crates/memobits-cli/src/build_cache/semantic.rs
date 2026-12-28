@@ -19,7 +19,7 @@ pub(super) struct Index {
     // Declaration order gives every candidate a dense slot. A record still
     // has to match its full key and span before it can be reused.
     slots: HashMap<Span, Option<usize>>,
-    keys: Vec<Key>,
+    keys: Vec<(Key, Span)>,
     replay: Vec<Option<(FunctionId, std::ops::Range<usize>)>>,
 }
 
@@ -83,7 +83,14 @@ impl Index {
                             .entry(item.span)
                             .and_modify(|k| *k = None)
                             .or_insert(Some(keys.len()));
-                        keys.push(fingerprint((item.span, body)));
+                        // A default result is also checked with the body,
+                        // even when its expression precedes the block.
+                        let extent = if default_result.is_some() {
+                            item.span
+                        } else {
+                            body.span
+                        };
+                        keys.push((fingerprint((item.span, body)), extent));
                         continue;
                     }
                 }
@@ -119,7 +126,7 @@ impl Index {
             let slot = u32::from_le_bytes(header[8..12].try_into().ok()?) as usize;
             let (_, tail) = rest.split_at_checked(len)?;
             data = tail;
-            if self.keys.get(slot)?[..] != header[12..] {
+            if self.keys.get(slot)?.0[..] != header[12..] {
                 continue;
             }
             if replay[slot].is_some() {
@@ -169,10 +176,26 @@ impl Index {
         output.extend(self.declarations);
         output.extend(self.layout.unwrap_or_else(|| layout(program)));
         let end = start + limit;
+        let origins = memobits_analysis::TypeOrigins::new(program);
+        // Lowering can create multiple functions at a single declaration
+        // anchor (for example a host adapter). Duplicate records would
+        // invalidate the entire next snapshot, including unrelated bodies.
+        let mut multiplicity = vec![0u8; self.keys.len()];
+        for function in &program.functions {
+            if let Some(&Some(slot)) = self.slots.get(&function.span) {
+                multiplicity[slot] = multiplicity[slot].saturating_add(1);
+            }
+        }
         for (id, body) in memobits_analysis::independent_registrations(program) {
             let Some(&Some(slot)) = self.slots.get(&body.span) else {
                 continue;
             };
+            // First use can register a type even in a non-generic function.
+            // Rechecking that body recreates the type IDs before validation.
+            let (key, extent) = &self.keys[slot];
+            if multiplicity[slot] != 1 || origins.contains(*extent) {
+                continue;
+            }
             if let Some((_, range)) = self
                 .replay
                 .get(slot)
@@ -192,7 +215,7 @@ impl Index {
             output.extend(id.0.to_le_bytes());
             output.extend(0u32.to_le_bytes());
             output.extend((slot as u32).to_le_bytes());
-            output.extend_from_slice(&self.keys[slot]);
+            output.extend_from_slice(key);
             if postcard::to_io(body, Bounded { output, end }).is_err() {
                 output.truncate(offset);
                 break;
