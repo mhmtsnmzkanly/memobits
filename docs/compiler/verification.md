@@ -16,6 +16,12 @@ collection, browser, editor and Component evidence and scope limits.
 For static resources, native grants and the browser adapter, run the
 [embedded host probes](embedded-hosts.md#reproduce) and
 `cargo test --locked -p memobits-cli --test embedded_resources --test process_inputs --test launch_boundaries`.
+When a compiler test constructs a project manually and reads real assets,
+canonicalize the temporary project root after creating it, as the project
+loader does. Run `cargo test --locked -p memobits-compiler --test snapshot`
+with a symlinked temporary directory on Unix to exercise path aliases.
+Keep the resource containment check against the canonical root.
+
 For the [portable source package](../../crates/memobits-core/portable/README.md), run
 `cargo test --locked -p memobits-cli --test portable`. This runs the package tests
 and a fixed-heap workload with owned records. Check the [isolated Web SDK](../../crates/memobits-runner/web/README.md#isolated-execution)

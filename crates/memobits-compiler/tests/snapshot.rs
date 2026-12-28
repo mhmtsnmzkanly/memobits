@@ -295,6 +295,9 @@ fn resource_edits_and_deletion_are_visible_on_parse_hits() {
     let dir =
         std::env::temp_dir().join(format!("memobits-embedded-revision-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
+    // Match Project::load even when the temporary root is a symlink or
+    // Windows gives the opened resource a verbatim path prefix.
+    let dir = dir.canonicalize().unwrap();
     std::fs::create_dir(dir.join("src")).unwrap();
     project.manifest_path = dir.join("project.toml");
     project.source_root = dir.join("src");
