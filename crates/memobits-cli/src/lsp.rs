@@ -12,7 +12,7 @@ use memobits_resolve::Target;
 use memobits_syntax::{Expr, ExprKind, ItemKind, Pattern, PatternKind, StatementKind, TokenKind};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::OsString,
     fs,
     io::{self, BufRead, BufReader, Write},
@@ -93,7 +93,9 @@ struct Server {
 type LoadedProjects = Vec<(PathBuf, Result<Project, memobits_project::Error>)>;
 
 struct Incoming {
+    credits: usize,
     value: Value,
+    cancellation: Option<Arc<AtomicBool>>,
     #[cfg(feature = "editor-timings")]
     queued: std::time::Instant,
 }
@@ -135,7 +137,8 @@ impl CancellationRegistry {
         let mut state = self.0.lock().expect("LSP cancellation registry poisoned");
         if let Some(token) = state.pending.get(&key) {
             token.store(true, Ordering::Relaxed);
-        } else {
+        } else if state.requested.len() < INPUT_WINDOW && key.len() <= 1024 {
+            // Preserve a bounded number of cancellations sent before the request.
             state.requested.insert(key);
         }
     }
@@ -149,6 +152,27 @@ impl CancellationRegistry {
     }
 }
 
+const MAX_ACTIVE_REQUESTS: usize = 4;
+const INPUT_WINDOW: usize = 16;
+
+// A single reader can acquire credits incrementally. Even the largest
+// permitted frame fits once all earlier frames have reached dispatch.
+fn input_credits(bytes: usize) -> usize {
+    bytes.div_ceil(MAX_MESSAGE_BYTES / INPUT_WINDOW).max(1)
+}
+
+fn asynchronous(method: &str) -> bool {
+    matches!(
+        method,
+        "textDocument/references"
+            | "textDocument/rename"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/definition"
+            | "textDocument/completion"
+            | "textDocument/formatting"
+    )
+}
+
 pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     if !arguments.is_empty() {
         return Err("usage: mb lsp (communicates over stdin/stdout)".into());
@@ -156,6 +180,12 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
     let (sender, receiver) = mpsc::channel();
+    // Only input consumes credits. Finished workers must always be able to
+    // wake the event loop even when input is saturated.
+    let (credits, permits) = mpsc::sync_channel(INPUT_WINDOW);
+    for _ in 0..INPUT_WINDOW {
+        credits.send(()).unwrap();
+    }
     let reader_sender = sender.clone();
     let cancellations = CancellationRegistry::default();
     let reader_cancellations = cancellations.clone();
@@ -164,16 +194,32 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         let mut input = BufReader::new(stdin.lock());
         loop {
             match read_message(&mut input) {
-                Ok(Some(message)) => {
-                    if message.get("method").and_then(Value::as_str) == Some("$/cancelRequest") {
+                Ok(Some((message, bytes))) => {
+                    let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+                    if method == "$/cancelRequest" {
                         if let Some(id) = message.pointer("/params/id") {
                             reader_cancellations.cancel(id);
                         }
+                        continue;
                     }
+                    #[cfg(feature = "editor-timings")]
+                    let queued = std::time::Instant::now();
+                    let credits = input_credits(bytes);
+                    for _ in 0..credits {
+                        if permits.recv().is_err() {
+                            return;
+                        }
+                    }
+                    let cancellation = message
+                        .get("id")
+                        .filter(|_| asynchronous(method))
+                        .map(|id| reader_cancellations.register(id));
                     let incoming = Incoming {
+                        credits,
                         value: message,
+                        cancellation,
                         #[cfg(feature = "editor-timings")]
-                        queued: std::time::Instant::now(),
+                        queued,
                     };
                     if reader_sender.send(LoopEvent::Message(incoming)).is_err() {
                         break;
@@ -201,8 +247,21 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     let mut active_requests = 0usize;
     let mut exit_requested = false;
     let mut input_eof = false;
+    let mut deferred = VecDeque::new();
     loop {
-        let event = receiver.recv().map_err(|error| error.to_string())?;
+        // Preserve all input ordering, including edits and EOF. Only completed
+        // requests may overtake a deferred message. Clone snapshots at dispatch.
+        let event = if active_requests < MAX_ACTIVE_REQUESTS && !deferred.is_empty() {
+            deferred.pop_front().unwrap()
+        } else {
+            receiver.recv().map_err(|error| error.to_string())?
+        };
+        if active_requests == MAX_ACTIVE_REQUESTS
+            && !matches!(event, LoopEvent::RequestFinished { .. })
+        {
+            deferred.push_back(event);
+            continue;
+        }
         let incoming = match event {
             LoopEvent::Eof => {
                 input_eof = true;
@@ -239,7 +298,12 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                 }
                 continue;
             }
-            LoopEvent::Message(message) => message,
+            LoopEvent::Message(message) => {
+                for _ in 0..message.credits {
+                    let _ = credits.send(());
+                }
+                message
+            }
         };
         #[cfg(feature = "editor-timings")]
         let queued = incoming.queued.elapsed();
@@ -247,6 +311,17 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             continue;
         };
+        #[cfg(feature = "editor-timings")]
+        if incoming.cancellation.is_some() && std::env::var_os("MEMOBITS_REQUEST_TIMINGS").is_some()
+        {
+            eprintln!(
+                "mb-request {}",
+                json!({
+                    "queue_ns": queued.as_nanos(), "active": active_requests + 1,
+                    "deferred": deferred.len(), "method": method,
+                })
+            );
+        }
         let mut params = message.get("params").cloned().unwrap_or(Value::Null);
         if method != "textDocument/didOpen" {
             if let Some(Value::String(uri)) = params.pointer_mut("/textDocument/uri") {
@@ -255,10 +330,6 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         }
         let id = message.get("id").cloned();
         match method {
-            "$/cancelRequest" => {
-                // The reader thread signals the token immediately, including
-                // while this loop is busy publishing diagnostics.
-            }
             "initialize" => {
                 server.initialize(&params);
                 if let Some(id) = id {
@@ -367,7 +438,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             | "textDocument/semanticTokens/full" => {
                 if let Some(id) = id {
                     active_requests += 1;
-                    let canceled = cancellations.register(&id);
+                    let canceled = incoming.cancellation.expect("registered async request");
                     let method = match method {
                         "textDocument/references" => "textDocument/references",
                         "textDocument/rename" => "textDocument/rename",
@@ -389,7 +460,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             "textDocument/definition" => {
                 if let Some(id) = id {
                     active_requests += 1;
-                    let canceled = cancellations.register(&id);
+                    let canceled = incoming.cancellation.expect("registered async request");
                     spawn_request(
                         &server,
                         &sender,
@@ -404,7 +475,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             "textDocument/completion" => {
                 if let Some(id) = id {
                     active_requests += 1;
-                    let canceled = cancellations.register(&id);
+                    let canceled = incoming.cancellation.expect("registered async request");
                     spawn_request(
                         &server,
                         &sender,
@@ -421,7 +492,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             "textDocument/formatting" => {
                 if let Some(id) = id {
                     active_requests += 1;
-                    let canceled = cancellations.register(&id);
+                    let canceled = incoming.cancellation.expect("registered async request");
                     spawn_request(
                         &server,
                         &sender,
@@ -1926,6 +1997,7 @@ fn collect_tuple_binding_locals(
 
 /// Largest accepted JSON-RPC message body (64 MiB).
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
+const MAX_HEADER_BYTES: usize = 8192;
 
 /// Answer a request on its own thread. A panic in the handler becomes a
 /// JSON-RPC internal error response instead of a request that never ends.
@@ -1938,6 +2010,16 @@ fn spawn_request(
     canceled: Arc<AtomicBool>,
     handler: impl FnOnce(&Server, &Value, &AtomicBool) -> Value + Send + 'static,
 ) {
+    if canceled.load(Ordering::Relaxed) {
+        drop(params);
+        let _ = sender.send(LoopEvent::RequestFinished {
+            id,
+            method: method.into(),
+            result: Ok(Value::Null),
+            canceled,
+        });
+        return;
+    }
     let snapshot = server.clone();
     let request_sender = sender.clone();
     let failure_id = id.clone();
@@ -1950,6 +2032,9 @@ fn spawn_request(
                 panic::catch_unwind(AssertUnwindSafe(|| handler(&snapshot, &params, &canceled)))
                     .map_err(|payload| internal_error(method, payload.as_ref()))
             };
+            // Release this revision before the event loop admits a replacement.
+            drop(snapshot);
+            drop(params);
             let _ = request_sender.send(LoopEvent::RequestFinished {
                 id,
                 method: method.into(),
@@ -1976,18 +2061,42 @@ fn internal_error(context: &str, payload: &(dyn std::any::Any + Send)) -> String
     format!("internal compiler error in {context}: {message}")
 }
 
-fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+fn read_message(input: &mut impl BufRead) -> io::Result<Option<(Value, usize)>> {
     let mut length = None;
+    let mut remaining = MAX_HEADER_BYTES;
     loop {
         let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            return Ok(None);
+        let read = io::Read::take(&mut *input, remaining as u64 + 1).read_line(&mut line)?;
+        if read > remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "LSP header exceeds 8192 bytes",
+            ));
         }
+        if read == 0 {
+            return if remaining == MAX_HEADER_BYTES {
+                Ok(None)
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "truncated LSP header",
+                ))
+            };
+        }
+        remaining -= read;
         if line == "\r\n" || line == "\n" {
             break;
         }
         if let Some(value) = line.strip_prefix("Content-Length:") {
-            length = value.trim().parse::<usize>().ok();
+            if length.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate Content-Length",
+                ));
+            }
+            length = Some(value.trim().parse::<usize>().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid Content-Length")
+            })?);
         }
     }
     let Some(length) = length else {
@@ -2007,7 +2116,7 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
     serde_json::from_slice(&body)
-        .map(Some)
+        .map(|message| Some((message, length)))
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
@@ -2259,6 +2368,51 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert!(error.to_string().contains("exceeds"), "{error}");
         }
+    }
+
+    #[test]
+    fn queued_frames_are_bounded_by_count_and_wire_bytes() {
+        assert_eq!(input_credits(1), 1);
+        assert_eq!(input_credits(4 << 20), 1);
+        assert_eq!(input_credits((4 << 20) + 1), 2);
+        assert_eq!(input_credits(MAX_MESSAGE_BYTES), INPUT_WINDOW);
+    }
+
+    #[test]
+    fn header_limit_includes_every_line_and_the_separator() {
+        let suffix = "\r\nContent-Length: 2\r\n\r\n";
+        let padding = MAX_HEADER_BYTES - suffix.len();
+        let valid = format!("{}{}{{}}", "x".repeat(padding), suffix);
+        assert_eq!(
+            read_message(&mut valid.as_bytes()).unwrap(),
+            Some((json!({}), 2))
+        );
+        for malformed in [
+            "x".repeat(MAX_HEADER_BYTES + 1),
+            "X: 0\r\n".repeat(MAX_HEADER_BYTES / 6 + 1),
+            format!("{}{}{{}}", "x".repeat(padding + 1), suffix),
+            "Content-Length: 1\r\nContent-Length: 2\r\n\r\n{}".to_owned(),
+        ] {
+            let error = read_message(&mut malformed.as_bytes()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+        let error = read_message(&mut "Content-Length: 2\r\n".as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn registered_cancellation_survives_unmatched_notification_pressure() {
+        let registry = CancellationRegistry::default();
+        let token = registry.register(&json!("live"));
+        for id in 0..100 {
+            registry.cancel(&json!(id));
+        }
+        registry.cancel(&json!("live"));
+        assert!(token.load(Ordering::Relaxed));
+        registry.finish(&json!("live"));
+        let state = registry.0.lock().unwrap();
+        assert!(state.pending.is_empty());
+        assert_eq!(state.requested.len(), INPUT_WINDOW);
     }
 
     #[test]

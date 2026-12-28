@@ -4,7 +4,9 @@
 
 Run `mb lsp` from any directory. The server communicates only on stdin/stdout
 using JSON-RPC 2.0 messages framed by `Content-Length`. The server rejects
-incoming message bodies larger than 64 MiB. The LSP client's
+incoming message bodies larger than 64 MiB. Headers including the blank
+separator have an 8 KiB aggregate limit. A duplicate Content-Length or a
+truncated header ends the session with a framing error. The LSP client's
 `workspaceFolders` select the workspace roots; if absent, `rootUri` supplies one
 root. For each root, if its directory contains `project.toml`, the server loads
 its discovered Memobits source modules. Otherwise it scans the workspace for
@@ -22,7 +24,15 @@ missing, navigation still uses the local project's source directory.
 
 Definition, completion, formatting, references, rename and semantic tokens run
 asynchronously and respond with JSON-RPC error `-32800` when canceled.
-`shutdown` and `exit` follow the LSP lifecycle.
+At most four asynchronous requests are active. Queued input has sixteen
+credits. A frame uses one credit per 4 MiB of body length rounded up, so at
+most sixteen messages totaling at most 64 MiB on the wire can wait for
+dispatch. The reader can hold one additional frame. Parsed JSON, active
+requests and project state can use more memory than the wire limit.
+A full window applies backpressure to stdin. The reader signals cancellations
+as it reads them, without waiting for dispatch. A cancellation behind unread
+frames can still be delayed. Completion replies bypass the input window.
+Normal shutdown and EOF drain outstanding replies.
 
 ## Revision lifetime
 
@@ -115,3 +125,33 @@ name, local parameter/binding navigation and completion, semantic type
 diagnostics from an unsaved buffer, full and ranged text changes, virtual module
 resolution, formatting, alias and folder changes, references, rename
 preflight, Unicode positions, cancellation and orderly shutdown.
+
+## Burst profiling on Linux
+
+Use [editor_burst.py](../compiler/tools/editor_burst.py) with existing matched
+binaries. The probe writes one JSON object per run. It separates startup from
+opening the initial document, records publication times relative to launch
+and checks formatted text against the requested revision. Cancellation may
+race a completed reply. Inspect the requested and observed cancellation
+flags separately. The outstanding counts refer to client requests and
+versions awaiting replies, including time spent writing to the pipe.
+Linux memory fields are in KiB. VmPeak includes virtual stack reservations.
+VmHWM measures resident memory. Thread sampling can miss short-lived workers.
+
+```sh
+python3 -B docs/compiler/tools/editor_burst.py "$old" "$new" --functions 300 --burst 24 --versions 3
+python3 -B docs/compiler/tools/editor_burst.py "$new" "$old" --cancel-every 0
+python3 docs/compiler/refactor/semantic-latency.py "$old" --compare-diagnostics "$new"
+```
+
+For a separate diagnostic run build with `--features editor-timings`.
+The burst probe enables `MEMOBITS_REQUEST_TIMINGS` and collects dispatch
+queue time, active request count and deferred input count. Queue time
+starts after a complete frame arrives. The serial and burst edit probe
+uses its own timings for parsing, semantic work and publication.
+
+```sh
+cargo build --locked --release -p memobits-cli --bin mb --features editor-timings
+python3 docs/compiler/tools/editor_profile.py target/release/mb 0
+python3 -B docs/compiler/tools/editor_burst.py target/release/mb
+```

@@ -1051,3 +1051,46 @@ fn component_package_permissions_must_be_covered_by_the_root() {
         }
     }
 }
+
+#[test]
+fn rendered_help_tracks_core_execution_and_file_authority() {
+    let f = Fixture::new("rendered-help");
+    let help = f.run(&["--help"]);
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    for line in [
+        "mb platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]",
+        "--core           Build a Core Wasm module instead of a Component",
+        "--exit-code      run or platform: use the guest status and omit the result line",
+        "--allow-write NAME=PATH  Permit creation of a new file only",
+        "--allow-delete NAME=PATH Permit deletion of a named file",
+        "--allow-move NAME=PATH   Permit a move source (destination needs --allow-write)",
+    ] {
+        assert!(text.lines().any(|s| s.trim() == line), "missing {line}");
+    }
+    assert!(!text
+        .split_whitespace()
+        .any(|word| word.trim_end_matches(':') == "exec"));
+    f.write(
+        "project.toml",
+        "[package]\nname='sample'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    let build = f.run(&["build", "--core", "--output", "sample.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    assert!(wasmparser::Parser::is_core_wasm(
+        &fs::read(f.0.join("sample.wasm")).unwrap()
+    ));
+    let result = f.run(&["run", "sample.wasm", "--exit-code"]);
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    assert!(result.stdout.is_empty());
+    assert!(!f.run(&["exec", "sample.wasm"]).status.success());
+    for flag in ["--allow-move", "--allow-delete"] {
+        let bad = f.run(&["run", flag, "missing-assignment"]);
+        assert!(!bad.status.success(), "{bad:?}");
+        assert!(
+            String::from_utf8_lossy(&bad.stderr).contains("NAME=PATH"),
+            "{bad:?}"
+        );
+    }
+}

@@ -217,8 +217,9 @@ Apply K12 checks as each service lands. A missing required grant prevents
 startup. An optional denial returns the declared error through the guest
 API. A direct unauthorized import must never perform I/O.
 
-The HTTP service accepts only preassigned destinations. An inbound server
-needs a separate capability decision.
+The CLI HTTP service accepts only preassigned destinations. The separate
+[native event host](agents/native-platform-host.md) supports policy-granted
+loopback listeners. Unrestricted inbound access needs a separate decision.
 
 ### L · Stability and 1.0 readiness
 
@@ -257,14 +258,16 @@ shadowing, allocation behavior, diagnostics and artifact compatibility.
 ## On hold
 
 Optimization defaults are on hold.
-Remote package distribution, unrestricted networking, tasks and parallel
-execution need separate consumer and safety requirements. The K work list
-covers scoped services only.
+Remote package distribution, unrestricted networking, general concurrency
+and parallel execution need separate consumer and safety requirements.
+[Private owned tasks](language/feature-inventory.md#asynchronous-tasks)
+already support cooperative polling. The K work list covers scoped services.
 
 ## Decisions and verification that apply across slices
 
-- Keep unresolved representations gated. Fixed-length arrays, recursive values,
-  functions, and borrowed/shared references need explicit external contracts;
+- Preserve bounded fixed-array transport for supported element shapes and
+  lengths. Additional array layouts, recursive values, functions and
+  borrowed/shared references need explicit external contracts;
   WIT resources are not automatically equivalent to Memobits ownership or loans.
 - Preserve existing behavior when extending an ABI. Compare source, core Wasm,
   and Component execution where all three apply, including failure and cleanup

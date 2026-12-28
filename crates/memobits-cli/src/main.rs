@@ -34,27 +34,98 @@ use errors::{CliError, CliResult};
 use outcome::{CommandOutcome, CommandReport};
 use std::{ffi::OsString, process::ExitCode};
 
-const HELP: &str = "Memobits project tools\n\nUsage: mb project [--project PATH]\n       mb init [DIRECTORY]\n       mb info|deps|clean [--project PATH] [--host NAME]\n       mb check syntax|analyze|ownership FILE\n       mb check ownership-project|lock [--project PATH]\n       mb syntax FILE\n       mb analyze FILE\n       mb ownership FILE\n       mb resolve [--project PATH] [--lib]\n       mb analyze-project [--project PATH] [--lib]\n       mb ownership-project [--project PATH] [--lib]\n       mb build [--project PATH] [--lib] [--core] [--output PATH] [--cache-dir DIR]\n       mb build --lib --core --session [--project PATH] [--output PATH]\n       mb check [--project PATH] [--lib]\n       mb build --tests [--project PATH] [--output PATH]\n       mb check --tests [--project PATH]\n       mb run [--project PATH] [--fuel N | --no-fuel-limit]\n       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb fmt [--check] [--project PATH | FILE...]\n       mb --help\n\nCommands:\n  init             Create a project and entry file\n  info             Display the selected project\n  deps             Show resolved dependency edges\n  clean            Remove verified default artifacts for the selected host\n  syntax FILE      Parse one source file (no semantic checking)\n  analyze FILE     Check standalone types and loop control (no ownership)\n  ownership FILE   Check supported typed IR moves and loans\n  analyze-project  Check types across reachable local modules (no ownership)\n  ownership-project Check supported typed IR moves and loans across modules\n  build            Build a Component and WIT or a Core module with --core\n  check            Run every build stage without writing an artifact\n  run              Use Wasmi for source and Core, Wasmtime for Components\n  --engine NAME    Select wasmi or wasmtime for run\n  test             Run the project's `test fn` items (or those in a test artifact)\n  fmt              Format source modules in place to the canonical style (see docs/language/formatting.md)\n  project          Display the manifest and sorted source-module inventory\n  resolve          Resolve reachable local modules and names from the target root\n\nOptions:\n  --host NAME      Select a source target (cli or core)\n  --allow LIST     Grant console,args,wall,monotonic,random or all\n  --allow-env NAME Grant a named environment variable (repeatable, even with all)\n  --allow-cwd NAME Snapshot working directory under an env alias\n  --allow-read NAME=PATH   Snapshot a named UTF-8 file\n  --allow-write NAME=PATH  Permit creation of a new file\n  -- ARG...        Pass guest arguments after all options\n  --project PATH   Select a manifest file (default: ./project.toml)\n  --check          fmt: list files that would change and exit 1 without writing\n  --lib            Resolve library exports instead of the application entry\n  --core      Build a supported application or library component\n  --optimize       build: select verified optimizations from typed IR\n  --profile-generate PATH  build: train once on an import-free application (profile only)\n  --profile-use PATH  build: use execution counts with --optimize\n  --explain-optimizations  report decisions with --optimize\n  --fold-constants build: fold safe integer literal operations\n  --return-copies  build: forward final scalar local reads\n  --fixed-indices  build: remove proven fixed-array bounds checks\n  --inline-comparisons  build: inline direct i32 comparisons in small loops\n  --dead-code      build: prune constant scalar branches and unused literals\n  --strip          build: omit the trap location table (smaller artifact, traps report no source location)\n  --tests          Build or check the test artifact (every `test fn`) instead of the app or library\n  FILTER           Run only tests whose qualified name (module::name) contains FILTER\n  --output PATH    Write the Wasm artifact at PATH\n  --entry NAME     Select an export in a Wasm artifact (default: main)\n  --exit-code      run or exec: use the guest status and omit the result line\n  --fuel N         Run with at most N fuel units (positive integer; default 10000000000)\n  --no-fuel-limit  Run without an execution fuel limit\n  -h, --help       Show this help\n\nBuild emits a Component, WIT and JSON at target/<host>/<name>.component.* or target/<host>/<name>.lib.component.* beside the manifest. Use --core for a Core module and JSON without the .component suffix. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, scalar options through 32 levels, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support scalar signatures, primitive options and outcomes with owned scalar parameters, and supported aggregate and borrowed String result shapes. The CLI host profile supports typed console imports for integer output (`write_i32`), Unicode scalar input (`read_scalar`; EOF is 0x110000), Unicode scalar output (`write_scalar`), UTF-8 string output (`write_str`), line input as an owned string (`read_line`, needs the alloc layer), and alloc-free line or raw byte input into a fixed `array<u8, N>` buffer (`read_line_into`, `read_into`); text input rejects invalid and truncated UTF-8 (the buffer reads leave validation to `view_str`). Run selects the engine from the Wasm encoding, applies a fuel budget and prints results by default. Use --exit-code to return the guest status. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check validates resolution, types, lowering, IR and Core Wasm layout without publishing an artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/<host>/<name>.tests.wasm) and `mb test FILE.wasm` runs it with the same report.\n";
+const HELP: &str = r"Memobits project tools
+
+Usage: mb project [--project PATH]
+       mb init [DIRECTORY]
+       mb info|deps|clean [--project PATH] [--host NAME]
+       mb check syntax|analyze|ownership FILE
+       mb check ownership-project|lock [--project PATH]
+       mb syntax FILE
+       mb analyze FILE
+       mb ownership FILE
+       mb resolve [--project PATH] [--lib]
+       mb analyze-project [--project PATH] [--lib]
+       mb ownership-project [--project PATH] [--lib]
+       mb build [--project PATH] [--lib] [--core] [--strip] [--fold-constants] [--dead-code] [--inline-comparisons] [--fixed-indices] [--return-copies] [--locked] [--output PATH] [--cache-dir DIR]
+       mb build --lib --core --session [--project PATH] [--output PATH]
+       mb check [--project PATH] [--lib] [--locked]
+       mb lock [--check] [--project PATH]
+       mb build --tests [--project PATH] [--output PATH]
+       mb check --tests [--project PATH]
+       mb run [--project PATH] [--locked] [--fuel N | --no-fuel-limit]
+       mb platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]
+       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]
+       mb test [--project PATH] [--locked] [--fuel N | --no-fuel-limit] [FILTER]
+       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]
+       mb fmt [--check] [--project PATH | FILE...]
+       mb lsp
+       mb --help
+
+Commands:
+  init             Create a project and entry file
+  info             Display the selected project
+  deps             Show resolved dependency edges
+  clean            Remove verified default artifacts for the selected host
+  syntax FILE      Parse one source file (no semantic checking)
+  analyze FILE     Check standalone types and loop control (no ownership)
+  ownership FILE   Check supported typed IR moves and loans
+  analyze-project  Check types across reachable local modules (no ownership)
+  ownership-project Check supported typed IR moves and loans across modules
+  build            Build a Component and WIT or a Core module with --core
+  check            Run every build stage without writing an artifact
+  lock             Write or verify the local dependency lock file
+  run              Use Wasmi for source and Core, Wasmtime for Components
+  platform         Run a Core event application under a host policy
+  test             Run the project's `test fn` items (or those in a test artifact)
+  fmt              Format source modules in place to the canonical style (see docs/language/formatting.md)
+  lsp              Start the Language Server Protocol over stdio
+  project          Display the manifest and sorted source-module inventory
+  resolve          Resolve reachable local modules and names from the target root
+
+Options:
+  --engine NAME    Select wasmi or wasmtime for run or platform
+  --host NAME      Select a source target (cli or core)
+  --allow LIST     Grant console,args,wall,monotonic,random or all
+  --allow-env NAME Grant a named environment variable (repeatable, even with all)
+  --allow-cwd NAME Snapshot working directory under an env alias
+  --allow-read NAME=PATH   Snapshot a named UTF-8 file
+  --allow-write NAME=PATH  Permit creation of a new file only
+  --allow-delete NAME=PATH Permit deletion of a named file
+  --allow-move NAME=PATH   Permit a move source (destination needs --allow-write)
+  -- ARG...        Pass guest arguments after all options
+  --project PATH   Select a manifest file (default: ./project.toml)
+  --locked         Require and validate memobits.lock
+  --cache-dir DIR  Enable local build caching in DIR
+  --session        Build a Core session library with --lib --core
+  --policy PATH    Select the platform host policy
+  --check          fmt: list files that would change and exit 1 without writing
+  --lib            Resolve library exports instead of the application entry
+  --core           Build a Core Wasm module instead of a Component
+  --optimize       build: select verified optimizations from typed IR
+  --profile-generate PATH  build: train once on an import-free application (profile only)
+  --profile-use PATH  build: use execution counts with --optimize
+  --explain-optimizations  report decisions with --optimize
+  --fold-constants build: fold safe integer literal operations
+  --return-copies  build: forward final scalar local reads
+  --fixed-indices  build: remove proven fixed-array bounds checks
+  --inline-comparisons  build: inline direct i32 comparisons in small loops
+  --dead-code      build: prune constant scalar branches and unused literals
+  --strip          build: omit the trap location table (smaller artifact, traps report no source location)
+  --tests          Build or check the test artifact (every `test fn`) instead of the app or library
+  FILTER           Run only tests whose qualified name (module::name) contains FILTER
+  --output PATH    Write the Wasm artifact at PATH
+  --entry NAME     Select an export in a Wasm artifact (default: main)
+  --exit-code      run or platform: use the guest status and omit the result line
+  --fuel N         Run with at most N fuel units (positive integer; default 10000000000)
+  --no-fuel-limit  Run without an execution fuel limit
+  -h, --help       Show this help
+
+Build emits a Component, WIT and JSON at target/<host>/<name>.component.* or target/<host>/<name>.lib.component.* beside the manifest. Use --core for a Core module and JSON without the .component suffix. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, scalar options through 32 levels, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support scalar signatures, primitive options and outcomes with owned scalar parameters, and supported aggregate and borrowed String result shapes. The CLI host profile supports typed console imports for integer output (`write_i32`), Unicode scalar input (`read_scalar`; EOF is 0x110000), Unicode scalar output (`write_scalar`), UTF-8 string output (`write_str`), line input as an owned string (`read_line`, needs the alloc layer), and alloc-free line or raw byte input into a fixed `array<u8, N>` buffer (`read_line_into`, `read_into`); text input rejects invalid and truncated UTF-8 (the buffer reads leave validation to `view_str`). Run selects the engine from the Wasm encoding, applies a fuel budget and prints results by default. Use --exit-code to return the guest status. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check validates resolution, types, lowering, IR and Core Wasm layout without publishing an artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/<host>/<name>.tests.wasm) and `mb test FILE.wasm` runs it with the same report.
+";
 
 fn help() -> String {
-    HELP.replace("       mb run FILE.wasm", "       mb platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]\n       mb run FILE.wasm")
-        .replace(
-            "       mb check [--project PATH] [--lib]\n",
-            "       mb check [--project PATH] [--lib] [--locked]\n       mb lock [--check] [--project PATH]\n",
-        )
-        .replace("mb build [--project PATH] [--lib] [--core] [--output PATH] [--cache-dir DIR]", "mb build [--project PATH] [--lib] [--core] [--strip] [--fold-constants] [--dead-code] [--inline-comparisons] [--fixed-indices] [--return-copies] [--locked] [--output PATH] [--cache-dir DIR]")
-        .replace("mb run [--project PATH] [--fuel", "mb run [--project PATH] [--locked] [--fuel")
-        .replace("mb test [--project PATH] [--fuel", "mb test [--project PATH] [--locked] [--fuel")
-        .replace("  check            Run every build stage without writing an artifact", "  check            Run every build stage without writing an artifact\n  lock             Write or verify the local dependency lock file")
-        .replace("  --check          fmt: list files", "  --locked         Require and validate memobits.lock\n  --check          fmt: list files")
-        .replace(
-            "       mb fmt [--check] [--project PATH | FILE...]\n       mb --help",
-            "       mb fmt [--check] [--project PATH | FILE...]\n       mb lsp\n       mb --help",
-        )
-        .replace(
-            "  project          Display the manifest and sorted source-module inventory",
-            "  lsp              Start the Language Server Protocol over stdio\n  project          Display the manifest and sorted source-module inventory",
-        )
+    HELP.to_owned()
 }
 
 fn plural(count: usize, noun: &str) -> String {

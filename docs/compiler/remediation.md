@@ -340,3 +340,42 @@ not certify physical hardware. Real device checks remain manual.
 **R6 local gate.** Workspace 2925 passed, light 1620 passed.
 Extended fixed workload and 425 guide tests passed on both profiles.
 Formatting, workspace check, Clippy and documentation routing passed.
+
+## R7 · Public surface and bounded editor work
+
+The rendered help assertion failed on `a5632923`. The CLI now spells out
+Core execution, grants and engine choices. The known-limits suite pins
+F04, F38, F39, F40 and BE005. Direct temporary concatenations in a tuple
+hit TE017 before transport. Binding both owned strings first reaches the
+intended LE900 backend refusal without publishing an artifact. No new
+source forms are admitted.
+
+Follow [LSP burst profiling](../language/lsp.md#burst-profiling-on-linux).
+Matched release binaries returned identical diagnostics for seven snapshots
+including three repairs. The 300-function, three-version burst issued 72
+requests. Sampled process peaks include the reader and support threads.
+Only four asynchronous handlers can be active. The queue admits up to
+16 frames and 64 MiB of encoded bodies plus one reader frame. This is
+not a bound on process RSS. Requests behind unread input can wait.
+
+| Burst | Peak threads before / after | Resident high water KiB | Version 3 published ms from launch |
+|---|---:|---:|---:|
+| No cancellations | 49 / 8 | 114708 / 32404 | 163 / 287 |
+| Cancel every fourth | 41 / 9 | 93988 / 34908 | 80 / 161 |
+
+These are individual bursts. Lower peak memory trades off publication
+latency under saturation. Ten-function cold-open medians (10 opens)
+were 1.041 / 1.002 ms. Small ownership serial edits (30 edits) measured
+0.932 / 0.905 ms median but 1.191 / 1.451 ms p95. Keep inventory checks
+and track tails separately. To roll back the window, revert the LSP
+implementation and corresponding tests together.
+
+```sh
+cargo test --locked -p memobits-cli --test host_selection --test known_limits --test lsp
+cargo test --locked -p memobits-cli --bin mb lsp::
+python3 docs/compiler/refactor/semantic-latency.py "$MB" --sizes 10 100 300 --opens 10 --edits 30
+```
+
+**R7 local gate.** Workspace 2934 passed, light 1629 passed.
+Extended fixed workload and 425 guide tests passed on both profiles.
+Formatting, workspace check, Clippy and documentation routing passed.

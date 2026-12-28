@@ -1542,3 +1542,44 @@ fn a_removed_root_clears_its_manifest_diagnostic() {
     assert_eq!(updates[0][0]["code"], "PE002");
     assert_eq!(updates[1], &json!([]));
 }
+
+#[test]
+fn formatting_burst_observes_ordered_snapshots_and_drains_after_exit() {
+    let f = Fixture::new("memobits-lsp-burst");
+    f.write(
+        "project.toml",
+        "[package]\nname='burst'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main()->i32{0}\n");
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let mut requests = vec![
+        json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":"fn main()->i32{1}\n","version":1}}}),
+    ];
+    for id in 2..26 {
+        if id == 14 {
+            requests.push(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"fn main()->i32{2}\n"}]}}));
+        }
+        if id == 20 {
+            requests.push(json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":uri},"text":"fn main()->i32{3}\n"}}));
+        }
+        requests.push(json!({"id":id,"method":"textDocument/formatting","params":{"textDocument":{"uri":uri}}}));
+    }
+    requests.push(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
+    let messages = session(&f, requests);
+    for id in 2..26 {
+        let mut matching = messages.iter().filter(|m| m["id"] == id);
+        let response = matching.next().unwrap();
+        let value = match id {
+            2..=13 => 1,
+            14..=19 => 2,
+            _ => 3,
+        };
+        assert_eq!(
+            response["result"][0]["newText"],
+            format!("fn main() -> i32 {{ {value} }}\n")
+        );
+        assert!(matching.next().is_none());
+    }
+}
