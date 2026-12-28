@@ -2,8 +2,9 @@
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
 These changes leave the language, public artifact versions, default memory
-policy and default optimizer selection unchanged. This is a local review,
-with no tag, release, deployment or hosted CI run.
+policy and default optimizer selection unchanged. This report records local checks only.
+[Full CI](../../.github/CI.md) runs separately on pushes to main. A passing
+workflow does not publish a release or verify physical devices.
 
 | Work | Implementation and verification |
 | --- | --- |

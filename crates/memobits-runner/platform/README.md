@@ -95,15 +95,18 @@ authentication, push registration and remote WebRTC signalling.
 
 ## Portable artifact evidence
 
-The local Chromium 161.0.8219.4 run exercised both page and Worker with
-the same file used by Wasmi and Wasmtime. Hashes identify the compiled
-guest, excluding the host policy, SDK JavaScript and response fixtures.
-Rebuild the descriptor whenever the module changes.
+The [cross-host driver](verify.py) builds each portable guest once, runs
+it on Wasmi and Wasmtime and passes its SHA-256 to the [Chromium check](verify.cjs)
+for page and Worker execution. The digest covers the guest bytes. Rebuild
+the descriptor whenever the module changes. See the [local acceptance
+record](../../../docs/development/README.md#local-acceptance-record) for
+the typed inventory and UI digests. Older [Phase 3 measurements](../../../docs/compiler/refactor/phase-3.md)
+refer to the source revision used in that experiment.
 
-| Guest | SHA-256 | Result in all four executions |
-| --- | --- | --- |
-| Inventory | `3b9b8d742a03066fb61d9f445f4aebeb4afcce2efe348417c7a0b0b8aea5101a` | 42 |
-| CSV | `8cf7c0849b8d611cd1cb12704438fcf61af9d4c7d6a95272d093c8f05b90610c` | 160000 for 1,120,000 bytes, −2 for a malformed field, −3 for an incomplete record |
+| Guest | Expected result across the four executions |
+| --- | --- |
+| Inventory | 42 for the sample, −1 for network denial. The [installation checks](../../../benchmarks/development/verify/README.md) also exercise empty, short, reserved and missing inputs. |
+| CSV | 160000 for 1,120,000 bytes, −2 for a malformed field, −3 for an incomplete record |
 
 ## API boundaries
 

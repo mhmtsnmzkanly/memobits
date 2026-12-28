@@ -45,6 +45,14 @@ parse, tokens and local symbol index within that revision. An edit to a
 tracked file without a preceding open also establishes an in-memory overlay
 until close.
 
+Navigation keeps top-level names, kinds and byte spans for each immutable
+document. It resolves module aliases against the requesting workspace.
+An interrupted scan cannot install an incomplete index. Closed documents
+can retain this index without keeping a parse tree. For a matching open
+buffer, a resolution with no errors or warnings can establish an empty
+syntax diagnostic list before navigation asks for tokens. See the
+[editor replay](../development/editor.md) for the memory and latency costs.
+
 Before publishing diagnostics the server refreshes the workspace inventory,
 checks closed files by content and clears removed files. Open buffers take
 precedence. The server resolves dependencies and resources on each publication.

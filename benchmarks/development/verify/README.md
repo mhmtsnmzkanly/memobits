@@ -32,7 +32,10 @@ the missing Wasmtime diagnostic on light builds. Core runs explicitly use
 Wasmi and, on default builds, Wasmtime. Failures end the run immediately.
 
 The inventory guest uses a loopback origin and fresh SQLite database per
-native case. It must return 42 and write the two counts at key 7. Removing
+native case. The sample returns 42 and writes the two counts at key 7.
+The empty warehouse case stores four zero bytes at key 7 and returns
+131069, above the largest valid total. Zero denotes a pending turn.
+Removing
 the network grant must yield -1 with no stock request or stored value.
 A three-byte snapshot returns -2, a reserved count -3 and a missing HTTP
 resource -1. Each allowed case must reach the local endpoint. Invalid input
