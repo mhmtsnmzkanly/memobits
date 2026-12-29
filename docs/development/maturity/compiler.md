@@ -1,5 +1,8 @@
 # Compiler and editor verification
 
+See the [artifact and guest measurements](codegen.md) for cross-revision
+comparison, optimizer controls and reproducible browser measurements.
+
 ## Pipeline
 
 | Stage | Implementation | Contract |

@@ -102,18 +102,37 @@ def compare(name, project, mode, tools, order, root, options):
         if mode != "check":
             flags.extend(["--output", wasm])
 
+        seed = {}
+        if mode != "check":
+            # A different valid artifact exercises replacement and ownership
+            # checks without relying on inode changes. Keep companion files
+            # together so publication can verify the destination.
+            seed_project = root / "seed"
+            (seed_project / "src").mkdir(parents=True, exist_ok=True)
+            (seed_project / "project.toml").write_text(
+                "[package]\nname='seed'\n[host.cli]\nentry='main::main'\n")
+            (seed_project / "src/main.mb").write_text("fn main()->i32 { 0 }")
+            seed_command = [tools["old"], "build", "--project", seed_project / "project.toml",
+                            "--output", wasm]
+            if mode != "component":
+                seed_command.append("--core")
+            invoke(seed_command)
+            seed = {p.name: p.read_bytes() for p in work.iterdir() if p.is_file()}
+            for file in work.iterdir():
+                file.unlink()
+
         def trial(side, timed=False):
             command = [tools[side], *flags]
             if not timed and mode == "auto":
                 command.append("--explain-optimizations")
-            previous = wasm.open("rb") if timed and wasm.exists() else None
-            try:
-                streams, point = invoke(command, rss if timed else None)
-                if previous and os.path.samestat(os.fstat(previous.fileno()), wasm.stat()):
-                    raise RuntimeError((command, "stale output"))
-            finally:
-                if previous:
-                    previous.close()
+            # An unchanged build may retain the destination inode. Restore a
+            # different valid artifact before timing replacement instead.
+            for file in work.iterdir():
+                file.unlink()
+            if timed:
+                for filename, contents in seed.items():
+                    (work / filename).write_bytes(contents)
+            streams, point = invoke(command, rss if timed else None)
             artifacts = {str(p.relative_to(work)): digest(p)
                          for p in sorted(work.rglob("*")) if p.is_file()}
             if mode != "check":
@@ -122,6 +141,8 @@ def compare(name, project, mode, tools, order, root, options):
                     required.add("app.wit")
                 if not required.issubset(artifacts):
                     raise RuntimeError((command, "missing output", artifacts))
+                if timed and wasm.read_bytes() == seed["app.wasm"]:
+                    raise RuntimeError((command, "stale output"))
             guest = None
             if not timed and "--core" in flags and (name in FIXTURES or options.run_core):
                 guest, _ = invoke([tools[side], "run", wasm, "--allow", "console"])
@@ -130,11 +151,8 @@ def compare(name, project, mode, tools, order, root, options):
             return dict(streams=streams, artifacts=artifacts, guest=guest), point
 
         # Use the same output name for both sides, including path-bearing JSON.
-        # Give each untimed probe an empty directory before measuring replacement.
         first, second = order
         before, _ = trial(first)
-        for file in work.iterdir():
-            file.unlink()
         after, _ = trial(second)
         if before != after:
             raise RuntimeError((name, mode, order, before, after))
