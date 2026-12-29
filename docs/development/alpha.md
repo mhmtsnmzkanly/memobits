@@ -52,3 +52,39 @@ decisions. External distribution still needs an approved list, license and
 dependency review, designated contacts and a written maintenance policy.
 Other operating systems, browser engines, physical devices, remote
 services and broader Web or ABI promises remain outside the evidence.
+
+## A1. Frozen behavior
+
+The [eight-case corpus](../../benchmarks/development/alpha/behavior.md)
+contains its own sources and fixed outputs. Both extracted pairs ran each
+source and both readers checked each writer's artifacts. In each of four
+writer and reader combinations, default completed 48 checks and light 32.
+The 320 checks include 64 light Component refusals. The grant variants
+and raw and unsigned display variants share the corresponding case count.
+The check compares whole diagnostics including caret spans, output,
+exit status and file hashes before and after reading.
+
+Cancellation stresses a single fixed heap page across 128 pending jobs,
+a stale ticket, failed reserve and a successful retry. This catches leaks
+large enough to exhaust that pool. It cannot prove the absence of every
+smaller leak. Other cases cover the missing console grant, addition
+overflow, division by zero, signed zeros, the binary32 and binary64 power
+display corrections and both unsigned integer widths. The changed files
+were the cancellation and power programs' Core and Component files and
+their JSON locators. Their WIT and checked behavior were unchanged.
+No source or data migration was needed.
+
+The [numeric driver](../../benchmarks/development/numerics/verify.sh) ran
+with each default release compiler, the same fixtures and MPFR 4.2.1.
+Use a fresh directory per invocation. Preserve the [independent checks](numerics.md)
+alongside the two-way compatibility results. Byte equality is not required
+between writers.
+
+All eleven reports per compiler agreed outside their module records.
+The direct sweep covered 58,904 inputs across eight elementary functions.
+Its maximum was three ULP for tangent. The smaller 1,560-input boundary
+set had the same maximum of two ULP on both fixed and growable memory.
+The 698 regression inputs reported zero failures. The suite also covered
+100 cast pairs, 1,024 operator assertions, 1,076 floating cases, 135 decimal
+cases, 228 parse cases and 12 bounded integer examples. These are sampled
+bounds. Correct rounding over an entire domain remains unproven.
