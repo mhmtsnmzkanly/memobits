@@ -159,3 +159,31 @@ hashes, measured 44.84 → 44.10 ms elapsed, 44.12 → 43.51 ms CPU and
 25,272 → 25,400 KiB peak RSS. RGB art took 16.66 → 17.06 ms elapsed,
 16.28 → 16.58 ms CPU and 18,304 KiB on both builds. The reliable benefit
 here is the smaller artifact. Timings do not support a general speedup.
+
+## A3. Clean installation and rollback
+
+Both profiles passed the [installation rehearsal](../../benchmarks/development/verify/README.md#compatibility-rehearsal)
+with `--compat --previous-bin`, the previous guide and `--browser`.
+The input tree also contained local fixtures and trial scripts, so the
+orchestration report marks it dirty. Each installation ran outside the
+checkout with the executable hashes recorded at A0. Default completed
+30 current checks plus 14 per cross-version direction. Light completed
+22 plus 11 per direction, including the required Component refusal.
+
+The CLI exercise restored archive contents and hashes, ran the recovered
+entry after source removal, checked stale locks and corrupted locators,
+and caught a changed external dependency before running it. It covered
+internal, isolated, bundled and external packages, owned byte results
+and Component companions. The inventory fixture additionally checked
+stored SQLite values and denied network effects.
+
+The [Web upgrade matrix](../../benchmarks/development/verify/web-upgrade.cjs)
+passed 48 checks per profile. Inventory guest and host bytes were the same
+between versions, so that matrix alone cannot show a changed app rolling
+back. The [Dispatch Desk drill](../../benchmarks/development/alpha/restore.md)
+used two distinct bundles. In each profile, page and dedicated Worker
+executions recovered the exact 51-byte IndexedDB record and original board
+text after an aborted update, successful retry and rollback. Each drill
+closed five sessions. All servers used loopback. Coverage excludes schema
+changes, concurrent writes from multiple tabs, quota exhaustion, eviction,
+hardware loss and Service Worker cache migration.
