@@ -13,6 +13,11 @@ directory and matching compiler, runtime and SDK. The libraries, staging
 adapters, application source and assets are distributed as repository
 source. They are separate from the compiler tool archive.
 
+The [acceptance report](verification.md) covers commands, independent
+reviews, clean consumer trials and limits. The [public API check](../../../benchmarks/maturity/public-docs.md)
+compares the [two libraries and staged adapters](../../../benchmarks/maturity/public-api.md)
+with the checked-in source.
+
 ## Evidence by boundary
 
 | Question | Decision and verification |

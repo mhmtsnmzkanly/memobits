@@ -1,0 +1,411 @@
+{
+  "platform": "linux",
+  "arch": "x64",
+  "cases": [
+    {
+      "id": "game-lab",
+      "mode": "desktop",
+      "metrics": {
+        "elapsedMs": 5488,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.7,
+          "p95": 183.3
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 33.4,
+          "p95": 200
+        },
+        "turnMs": {
+          "p50": 1.7,
+          "p95": 10.2
+        },
+        "heapBytesApproximate": {
+          "p50": 10600000,
+          "p95": 10600000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "72",
+          "score": "0",
+          "carried": "0",
+          "items": "50",
+          "zoom": "100",
+          "transferred": "67688",
+          "latency": "4.400000035762787",
+          "draws": "31",
+          "calls": "15758",
+          "handles": "1",
+          "pages": "17",
+          "bytesRead": "67688",
+          "bytesWritten": "0"
+        }
+      }
+    },
+    {
+      "id": "mini-market",
+      "mode": "desktop",
+      "metrics": {
+        "elapsedMs": 4320,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.7,
+          "p95": 66.7
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 33.4,
+          "p95": 116.7
+        },
+        "turnMs": {
+          "p50": 0.8,
+          "p95": 4.5
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "72",
+          "score": "0",
+          "carried": "0",
+          "items": "76",
+          "zoom": "100",
+          "transferred": "106776",
+          "latency": "0.30000001192092896",
+          "draws": "29",
+          "calls": "16093",
+          "handles": "1",
+          "pages": "17",
+          "bytesRead": "55136",
+          "bytesWritten": "0"
+        }
+      }
+    },
+    {
+      "id": "garden",
+      "mode": "desktop",
+      "metrics": {
+        "elapsedMs": 6717,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 116.6,
+          "p95": 216.7
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 116.7,
+          "p95": 300
+        },
+        "turnMs": {
+          "p50": 1.2,
+          "p95": 4
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "190",
+          "score": "0",
+          "carried": "0",
+          "items": "33",
+          "zoom": "100",
+          "transferred": "91488",
+          "latency": "5.099999964237213",
+          "draws": "51",
+          "calls": "753",
+          "handles": "71",
+          "pages": "17",
+          "bytesRead": "88680",
+          "bytesWritten": "0"
+        }
+      }
+    },
+    {
+      "id": "game-lab",
+      "mode": "mobile emulation",
+      "metrics": {
+        "elapsedMs": 3215,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.7,
+          "p95": 16.8
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 33.3,
+          "p95": 50
+        },
+        "turnMs": {
+          "p50": 0.7,
+          "p95": 5.7
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "64",
+          "score": "0",
+          "carried": "0",
+          "items": "50",
+          "zoom": "100",
+          "transferred": "70312",
+          "latency": "0.40000003576278687",
+          "draws": "33",
+          "calls": "16733",
+          "handles": "1",
+          "pages": "17",
+          "bytesRead": "57928",
+          "bytesWritten": "0"
+        }
+      },
+      "checks": [
+        "touch movement",
+        "pause"
+      ]
+    },
+    {
+      "id": "mini-market",
+      "mode": "mobile emulation",
+      "metrics": {
+        "elapsedMs": 4233,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.7,
+          "p95": 50.1
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 33.4,
+          "p95": 83.3
+        },
+        "turnMs": {
+          "p50": 0.9,
+          "p95": 6.1
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "70",
+          "score": "0",
+          "carried": "0",
+          "items": "76",
+          "zoom": "100",
+          "transferred": "107176",
+          "latency": "1.399999976158142",
+          "draws": "28",
+          "calls": "15601",
+          "handles": "1",
+          "pages": "17",
+          "bytesRead": "80944",
+          "bytesWritten": "0"
+        }
+      },
+      "checks": [
+        "touch movement",
+        "pause"
+      ]
+    },
+    {
+      "id": "garden",
+      "mode": "mobile emulation",
+      "metrics": {
+        "elapsedMs": 3497,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.7,
+          "p95": 133.4
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 116.6,
+          "p95": 183.3
+        },
+        "turnMs": {
+          "p50": 1.3,
+          "p95": 5
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "112",
+          "score": "0",
+          "carried": "0",
+          "items": "52",
+          "zoom": "100",
+          "transferred": "56672",
+          "latency": "2.699999988079071",
+          "draws": "33",
+          "calls": "498",
+          "handles": "71",
+          "pages": "17",
+          "bytesRead": "54528",
+          "bytesWritten": "0"
+        }
+      },
+      "checks": [
+        "touch movement",
+        "pause"
+      ]
+    },
+    {
+      "id": "game-lab",
+      "mode": "iso",
+      "metrics": {
+        "elapsedMs": 6229,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.7,
+          "p95": 100
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 33.4,
+          "p95": 133.3
+        },
+        "turnMs": {
+          "p50": 1.5,
+          "p95": 6.2
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "78",
+          "score": "0",
+          "carried": "0",
+          "items": "50",
+          "zoom": "100",
+          "transferred": "63480",
+          "latency": "1.5",
+          "draws": "29",
+          "calls": "14795",
+          "handles": "1",
+          "pages": "17",
+          "bytesRead": "28232",
+          "bytesWritten": "0"
+        }
+      },
+      "checks": [
+        "pause",
+        "save",
+        "restore",
+        "denied write",
+        "invalid restore",
+        "restart",
+        "touch",
+        "finish",
+        "resize",
+        "sound opt-in"
+      ]
+    },
+    {
+      "id": "game-lab",
+      "mode": "gl",
+      "metrics": {
+        "elapsedMs": 8137,
+        "frameSamples": 60,
+        "frameMs": {
+          "p50": 16.8,
+          "p95": 416.6
+        },
+        "renderedChangeIntervalMs": {
+          "p50": 216.7,
+          "p95": 433.2
+        },
+        "turnMs": {
+          "p50": 2.1,
+          "p95": 8.6
+        },
+        "heapBytesApproximate": {
+          "p50": 10000000,
+          "p95": 10000000
+        },
+        "observed": {
+          "stage": "1",
+          "tick": "124",
+          "score": "0",
+          "carried": "0",
+          "items": "34",
+          "zoom": "100",
+          "transferred": "56904",
+          "latency": "1.199999988079071",
+          "draws": "35",
+          "calls": "280",
+          "handles": "71",
+          "pages": "17",
+          "bytesRead": "54056",
+          "bytesWritten": "0"
+        }
+      },
+      "checks": [
+        "pause",
+        "save",
+        "restore",
+        "denied write",
+        "invalid restore",
+        "restart",
+        "touch",
+        "finish",
+        "resize",
+        "sound opt-in",
+        "context loss"
+      ]
+    },
+    {
+      "id": "game-lab",
+      "mode": "deny",
+      "checks": [
+        "incompatible grants rejected"
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "id": "game-lab",
+      "sha256": "4d9c5a23de8c2b2f024f3fa0d9562ff9f75c2e316af99a7cc62774555972e6e8",
+      "bytes": 75576,
+      "wasmi": 42,
+      "wasmtime": 42,
+      "page": 42,
+      "worker": 42
+    },
+    {
+      "id": "mini-market",
+      "sha256": "d183a98a81eca3cd00fdef10172764a156f7d4bb50395f34cf76440add54f44a",
+      "bytes": 43714,
+      "wasmi": 42,
+      "wasmtime": 42,
+      "page": 42,
+      "worker": 42
+    },
+    {
+      "id": "garden",
+      "sha256": "daa0c7f95ea8d52796dfb50d88c90685353bedb05d85e0f301c41565faf217a8",
+      "bytes": 43546,
+      "wasmi": 42,
+      "wasmtime": 42,
+      "page": 42,
+      "worker": 42
+    },
+    {
+      "id": "colony",
+      "sha256": "9b465b8b550611ca6249474a0c051362908c31e09960b818e142704441b94a83",
+      "bytes": 32728,
+      "wasmi": 42,
+      "wasmtime": 42,
+      "page": 42,
+      "worker": 42
+    }
+  ],
+  "chromium": "161.0.8219.4",
+  "graphics": "SwiftShader requested; software rendering",
+  "pageErrors": []
+}
