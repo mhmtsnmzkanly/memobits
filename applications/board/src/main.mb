@@ -1,0 +1,165 @@
+use http;
+use http::{Status, Request, Method, Route};
+use http_host;
+use http_host::Event;
+use http_sql;
+use http_sql::{Value, Completion};
+use http_stream;
+use wire;
+use system;
+use views;
+
+fn fatal() -> i32 {
+    wire::send(1404, 0, 0, 0, 0, 0, 0, "");
+    98
+}
+fn response(handle: i32, status: Status, body: borrow string) {
+    http_host::respond(handle, http::json(status, body).borrow(), 0);
+}
+fn init(statement: i32) -> bool {
+    let args: List<Value> = [];
+    http_sql::query(statement * 4, statement, args.borrow())
+}
+fn query(handle: i32, action: i32, statement: i32, args: borrow List<Value>) {
+    if !http_sql::query(handle * 32 + action * 4, statement, args) {
+        response(handle, Status::Internal500, `{"error":"storage unavailable"}`);
+    }
+}
+fn request(handle: i32, req: borrow Request) {
+    if http::code(http::middleware(req, 2048)) != 200 {
+        response(handle, Status::Bad400, `{"error":"invalid request"}`); return;
+    }
+    let routes: List<Route> = [
+        http::route(Method::Get, "/", 1),
+        http::route(Method::Get, "/theme.css", 2),
+        http::route(Method::Get, "/events", 3),
+        http::route(Method::Get, "/session", 4),
+        http::route(Method::Post, "/advance", 5),
+        http::route(Method::Post, "/shutdown", 6)
+    ];
+    let route := http::dispatch(routes.borrow(), req);
+    if route == 1 {
+        http_host::respond(handle, http::html(Status::Ok200, views::page().borrow()).borrow(), 0); return;
+    }
+    if route == 2 {
+        http_host::respond(handle, http::css(Status::Ok200, views::css().borrow()).borrow(), 0); return;
+    }
+    let args: List<Value> = [];
+    if route == 3 { http_stream::begin(handle, http_stream::Kind::Sse); return; }
+    if route == 4 { query(handle, 2, 4, args.borrow()); return; }
+    if route == -404 { response(handle, Status::NotFound404, `{"error":"not found"}`); return; }
+    if route == -405 { response(handle, Status::Method405, `{"error":"method not allowed"}`); return; }
+    if !req.content_type.starts_with("application/x-www-form-urlencoded") {
+        response(handle, Status::Bad400, `{"error":"expected form"}`); return;
+    }
+    let body := try http::body_text(req) else { response(handle, Status::Bad400, `{"error":"invalid body"}`); return; };
+    let token := try http::form_value(body.borrow(), "csrf") else { response(handle, Status::Bad400, `{"error":"missing token"}`); return; };
+    if token.len() != 64 { response(handle, Status::Bad400, `{"error":"invalid token"}`); return; }
+    if route == 6 {
+        let params: List<Value> = [Value::Text(token)];
+        query(handle, 5, 6, params.borrow()); return;
+    }
+    let id_text := try http::form_value(body.borrow(), "id") else { response(handle, Status::Bad400, `{"error":"missing id"}`); return; };
+    let id := if id_text.len() == 1 && id_text.starts_with("1") { 1 }
+        else if id_text.len() == 1 && id_text.starts_with("2") { 2 }
+        else if id_text.len() == 1 && id_text.starts_with("3") { 3 } else { 0 };
+    if id == 0 { response(handle, Status::Bad400, `{"error":"invalid id"}`); return; }
+    let params: List<Value> = [Value::Int(id), Value::Text(token)];
+    query(handle, 3, 5, params.borrow());
+}
+fn snapshot(handle: i32) {
+    let args: List<Value> = [];
+    if !http_sql::query(handle * 32 + 16, 3, args.borrow()) { http_stream::cancel(handle); }
+}
+fn frame(handle: i32, rows: borrow string) {
+    var data := "data: ";
+    data.push_str(rows);
+    data.push_str("\n\n");
+    var bytes: List<u8> = [];
+    loop i in 0..data.len() { bytes.push(data.byte_at(i) ?? 0u8); }
+    if !http_stream::chunk(handle, bytes.borrow()) { http_stream::cancel(handle); }
+}
+
+fn main() -> i32 {
+    if wire::kind() == 0 {
+        if !init(1) { return fatal(); }
+        return 0;
+    }
+    if wire::kind() == 50 {
+        let timer := wire::id();
+        if timer == 1900000 { http_host::stop(); return 0; }
+        if timer > 4000000 && timer < 5000000 {
+            snapshot(timer - 4000000); return 0;
+        }
+        if timer > 5000000 && timer < 6000000 {
+            snapshot(timer - 5000000); return 0;
+        }
+        if timer > 3000000 && timer < 4000000 {
+            http_stream::finish(timer - 3000000); return 0;
+        }
+        if timer > 2000000 && timer < 3000000 {
+            snapshot(timer - 2000000); return 0;
+        }
+    }
+    match http_stream::poll() {
+        http_stream::Event::Started(handle) => {
+            http_host::resume();
+            system::timer(2000000 + handle, 500, 0);
+            system::timer(4000000 + handle, 1000, 0);
+            system::timer(5000000 + handle, 1500, 0);
+            system::timer(3000000 + handle, 1800, 0);
+            snapshot(handle);
+            return 0;
+        }
+        http_stream::Event::Wrote(_) => { return 0; }
+        http_stream::Event::Finished(_) => { return 0; }
+        http_stream::Event::Cancelled(_) => { return 0; }
+        http_stream::Event::Failed(handle, _) => {
+            if wire::id() % 4 == 0 {
+                http_stream::cancel(handle);
+                http_host::resume();
+            }
+            return 0;
+        }
+        http_stream::Event::Idle => {}
+    }
+    match http_sql::poll() {
+        Completion::Error(token, _) => {
+            if token < 32 { return fatal(); }
+            let handle := token / 32;
+            if (token % 32) / 4 == 4 { http_stream::cancel(handle); }
+            else { response(handle, Status::Internal500, `{"error":"storage failure"}`); }
+            return 0;
+        }
+        Completion::Changed(token, count) => {
+            if token == 4 { if !init(2) { return fatal(); } }
+            else if token == 8 { http_host::start(1); }
+            else if (token % 32) / 4 == 3 {
+                if count == 1 { response(token / 32, Status::Ok200, `{"changed":1}`); }
+                else { response(token / 32, Status::Bad400, `{"error":"invalid token or task"}`); }
+            } else { return fatal(); }
+            return 0;
+        }
+        Completion::Rows(token, rows) => {
+            let handle := token / 32;
+            let action := (token % 32) / 4;
+            if action == 4 { frame(handle, rows.borrow()); }
+            else if action == 2 { response(handle, Status::Ok200, rows.borrow()); }
+            else if action == 5 {
+                if rows.find(`"rows":[[1]]`).is_some() {
+                    response(handle, Status::Ok200, `{"closed":true}`);
+                    system::timer(1900000, 100, 0);
+                } else { response(handle, Status::Bad400, `{"error":"invalid token"}`); }
+            } else { response(handle, Status::Internal500, `{"error":"unexpected result"}`); }
+            return 0;
+        }
+        Completion::Unrelated => {}
+    }
+    match http_host::poll() {
+        Event::Idle => {}
+        Event::Ready(handle, req) => { request(handle, req.borrow()); }
+        Event::Failed(_) => { return fatal(); }
+        Event::Closed => { return 99; }
+    }
+    0
+}

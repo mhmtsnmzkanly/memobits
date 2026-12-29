@@ -1,0 +1,72 @@
+pub fn page() -> string {
+    `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay | Task board</title><link rel="stylesheet" href="/theme.css"></head>
+<body><main><header><div class="eyebrow">RELAY / WORKSPACE</div>
+<h1>Delivery board</h1><p>Shared tasks · Updates appear automatically across connected sessions.</p>
+<div id="connection" role="status">Connecting to live feed</div></header>
+<section id="board" aria-label="Task board"></section>
+<p id="notice" role="status"></p><footer>Relay workspace · Local collaboration</footer></main>
+<script>
+const board = document.getElementById('board');
+const notice = document.getElementById('notice');
+const connection = document.getElementById('connection');
+let csrf = '';
+fetch('/session').then(r => { if (!r.ok) throw Error(); return r.json(); })
+  .then(data => { csrf = data.rows[0][0]; }).catch(() => { notice.textContent = 'Session unavailable. Reload to retry.'; });
+async function advance(id) {
+  try {
+    const response = await fetch('/advance', {method:'POST', body:new URLSearchParams({id, csrf})});
+    if (!response.ok) throw Error();
+    notice.textContent = 'Task updated.';
+  } catch (_) { notice.textContent = 'Update failed. Please retry.'; }
+}
+const feed = new EventSource('/events');
+feed.onopen = () => { connection.textContent = 'Live connection'; };
+feed.onerror = () => { connection.textContent = 'Reconnecting to live feed'; };
+feed.onmessage = event => {
+  try {
+    const rows = JSON.parse(event.data).rows;
+    const columns = new Map();
+    const fragment = document.createDocumentFragment();
+    for (const state of ['Todo','Doing','Done']) {
+      const column = document.createElement('article');
+      const title = document.createElement('h2');
+      title.textContent = state;
+      column.append(title);
+      columns.set(state, column);
+      fragment.append(column);
+    }
+    for (const [id,title,state,revision] of rows) {
+      const column = columns.get(state);
+      if (!column) continue;
+      const card = document.createElement('div');
+      card.className = 'card';
+      const name = document.createElement('h3');
+      name.textContent = title;
+      const meta = document.createElement('small');
+      meta.textContent = 'Task ' + id + ' · Revision ' + revision;
+      const button = document.createElement('button');
+      button.textContent = 'Advance task';
+      button.onclick = () => advance(id);
+      card.append(name, meta, button);
+      column.append(card);
+    }
+    board.replaceChildren(fragment);
+  } catch (_) { notice.textContent = 'Invalid update received.'; }
+};
+</script></body></html>`
+}
+pub fn css() -> string {
+    `*{box-sizing:border-box}body{margin:0;background:#101b2c;color:#e9f0fa;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:clamp(20px,5vw,64px)}header{border-bottom:1px solid #354960;padding-bottom:24px}
+.eyebrow{color:#70d8cb;font-size:.78rem;font-weight:750;letter-spacing:.18em}h1{font-size:clamp(2.2rem,5vw,4rem);letter-spacing:-.05em;margin:8px 0}
+p,small,footer{color:#aabbd0}#connection{display:inline-block;border:1px solid #397b78;color:#8fe5d7;border-radius:30px;padding:4px 14px;font-size:.85rem}
+#board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:26px}
+article{background:#18283d;border:1px solid #30445f;border-radius:14px;padding:18px;min-height:210px}
+h2{font-size:1.15rem;margin:0 0 16px;color:#82d8d0}h3{font-size:1rem;margin:0 0 6px}
+.card{background:#223650;border-radius:10px;padding:16px;margin:12px 0}.card small{display:block}
+button{margin-top:12px;background:#76d5c6;color:#102333;border:0;border-radius:7px;padding:8px 12px;font-weight:650;cursor:pointer}
+button:focus-visible{outline:3px solid white;outline-offset:3px}footer{margin-top:36px;font-size:.8rem}
+@media(max-width:680px){#board{grid-template-columns:1fr}}`
+}
