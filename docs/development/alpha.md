@@ -88,3 +88,74 @@ The 698 regression inputs reported zero failures. The suite also covered
 100 cast pairs, 1,024 operator assertions, 1,076 floating cases, 135 decimal
 cases, 228 parse cases and 12 bounded integer examples. These are sampled
 bounds. Correct rounding over an entire domain remains unproven.
+
+## A2. Cost of ordinary builds and execution
+
+See the [reproduction instructions](../../benchmarks/development/alpha/stages.md).
+These application builds use the default compiler settings. See the
+[separate optimized measurements](size.md#linux-release-comparison) for
+`--optimize` and detached maps. Three runs each used three warmups and ten
+alternating pairs. The entries below are pooled medians. Native execution
+includes launch and startup of the same candidate reader for both writers.
+Browser times cover the guest entry and callbacks only. Each published
+Core hash was checked again on both the page and Worker. All three
+applications matched the frozen README output. Independent grids for
+sine, cosine and sigmoid retained their sampled accuracy.
+
+| Application | Core bytes | Component bytes | Build ms | Build peak RSS KiB | Wasmi ms | Wasmtime ms | Page ms | Worker ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PID Robot | 42,108 → 41,533 | 42,885 → 42,310 | 16.27 → 16.48 | 17,664 → 17,536 | 19.52 → 19.21 | 34.89 → 34.84 | 0.760 → 0.742 | 0.730 → 0.742 |
+| XOR MLP | 14,618 → 14,508 | 14,984 → 14,874 | 13.09 → 12.84 | 16,896 → 16,896 | 53.49 → 54.31 | 37.55 → 37.22 | 6.970 → 6.973 | 6.957 → 6.970 |
+| Stream Report | 87,077 → 86,967 | 87,134 → 87,024 | 89.41 → 87.55 | 24,284 → 24,228 | 5.66 → 5.59 | 64.82 → 63.33 | 0.065 → 0.062 | 0.0425 → 0.045 |
+
+PID and XOR declare 17 initial pages and a 65,535-page maximum. Stream
+Report declares 18 fixed pages. None changed. Stream Report keeps memory
+private, so its browser page counters are unavailable. The 19-page
+ring-reserve test also held its page count over repeated calls and returned
+42. It changed from 7,002 to 6,892 bytes and 3,409 to 3,360 instructions.
+
+The Stream Report Worker exceeded the 5% threshold in the first two short
+runs (45 → 50 µs each). The third was 40 → 40 µs. A separate 200-pair
+trial per ordering with 20 warmups found 25 → 25 and 20 → 20 µs for a
+single call. With 64 calls per instance, both orders yielded 12.27 → 12.34
+µs per call. One 5 µs step is large relative to a single short sample.
+The larger trial did not reproduce the original gap. The first PID Wasmi
+increase of 5.2% also disappeared on both repeats.
+
+### Inside a source run
+
+Two independent instrumented builds per comparison used the reference and
+`dd51892d` source snapshots with separate Cargo targets. The candidate
+snapshot contains the same production sources as `a9ff85ce`. Each run
+used three warmups and ten pairs per engine. Pooled medians in ms follow.
+A first PID Wasmtime package-load increase of 10.2% reversed on repeat.
+No pooled stage increased by 5%.
+
+| Application and engine | Package loading | Source compilation | Engine startup | Guest call |
+| --- | ---: | ---: | ---: | ---: |
+| PID Robot, Wasmi | 1.125 → 1.117 | 11.173 → 11.192 | 0.903 → 0.876 | 14.901 → 14.925 |
+| PID Robot, Wasmtime | 1.134 → 1.103 | 11.325 → 11.245 | 29.320 → 28.117 | 1.824 → 1.847 |
+| XOR MLP, Wasmi | 1.395 → 1.341 | 7.900 → 7.979 | 0.727 → 0.733 | 46.375 → 46.538 |
+| XOR MLP, Wasmtime | 1.395 → 1.360 | 7.938 → 8.007 | 10.069 → 9.749 | 22.541 → 22.250 |
+| Stream Report, Wasmi | 13.054 → 13.216 | 65.994 → 65.429 | 1.070 → 1.078 | 1.400 → 1.395 |
+| Stream Report, Wasmtime | 13.400 → 13.362 | 67.878 → 66.650 | 55.731 → 55.428 | 0.101 → 0.104 |
+
+### Local application fixtures
+
+Two full [guest comparisons](guest-performance.md#measurements) used four
+pairs per RGB pattern per run. The eight stripped libraries totalled
+220,919 → 220,039 bytes. Across seven patterns the generation medians
+varied by −4.6% to +3.4%. The page counts stayed identical per pattern
+(1,038 to 2,092). The Mirror tiles renderer delta increased 5.6% in one run
+and fell 7.0% on repeat. Renderer memory includes browser allocations.
+
+Gelgit V2 shrank from 135,649 to 135,539 bytes at 17 pages. In each order,
+38,436 steps and 768 batch boundaries matched. Single-step medians stayed
+between 3.415 and 3.480 ms per 100 ticks. The first build comparison
+(55.48 → 62.45 ms) had individual samples spanning 44 to 138 ms. The
+repeat gave 43.77 → 43.92 ms. A further 48 alternating build pairs after
+four warmups, with per-child Linux wait4 counters and identical artifact
+hashes, measured 44.84 → 44.10 ms elapsed, 44.12 → 43.51 ms CPU and
+25,272 → 25,400 KiB peak RSS. RGB art took 16.66 → 17.06 ms elapsed,
+16.28 → 16.58 ms CPU and 18,304 KiB on both builds. The reliable benefit
+here is the smaller artifact. Timings do not support a general speedup.

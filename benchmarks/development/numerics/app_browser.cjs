@@ -6,8 +6,8 @@ const {join} = require('node:path');
 const {chromium} = require('playwright');
 
 // This function runs unchanged in the page and in a dedicated Worker.
-async function measure({app, binaries, warmup, pairs}) {
-    const sides = ['before', 'after'];
+async function measure({app, binaries, warmup, pairs, batch = 1, reverse = false}) {
+    const sides = reverse ? ['after', 'before'] : ['before', 'after'];
     const modules = {};
     const report = {};
     for (const side of sides) {
@@ -45,7 +45,15 @@ async function measure({app, binaries, warmup, pairs}) {
         const initial = pages();
         const start = performance.now();
         const value = main();
-        const elapsed = performance.now() - start;
+        // The focused stream trial also checks reuse of this fixed heap.
+        // Never repeat the stateful console or descriptor-returning apps.
+        if (batch > 1) {
+            if (app !== 'stream-report') throw Error('unexpected batch request');
+            for (let i = 1; i < batch; i++) {
+                if (main() !== 42) throw Error('failed stream batch');
+            }
+        }
+        const elapsed = (performance.now() - start) / batch;
         const final = pages();
         if (app === 'stream-report') {
             if (value !== 42) throw Error('expected stream-report i32(42)');
@@ -98,7 +106,9 @@ async function measureWorker({code, input}) {
 
 (async () => {
     const dirs = process.argv.slice(2);
-    if (dirs.length !== 2) throw Error('usage: node app_browser.cjs DIR_BEFORE DIR_AFTER');
+    const focused = dirs[0] === '--stream-samples';
+    if (focused) dirs.shift();
+    if (dirs.length !== 2) throw Error('usage: node app_browser.cjs [--stream-samples] DIR_BEFORE DIR_AFTER');
     const browser = await chromium.launch();
     try {
         const page = await browser.newPage();
@@ -115,25 +125,29 @@ async function measureWorker({code, input}) {
         await page.goto('https://numerics.invalid/');
         const code = 'onmessage = e => (' + measure.toString() +
             ')(e.data).then(v => postMessage(v), err => postMessage({error: String(err)}))';
-        const warmup = 3, pairs = 10;
+        const warmup = focused ? 20 : 3, pairs = focused ? 200 : 10;
         const apps = {};
-        for (const app of ['pid-robot', 'xor-mlp', 'stream-report']) {
+        for (const app of focused ? ['stream-report'] : ['pid-robot', 'xor-mlp', 'stream-report']) {
             const binaries = {}, hashes = {};
             for (const [i, side] of ['before', 'after'].entries()) {
                 const bytes = readFileSync(join(dirs[i], app + '.wasm'));
                 hashes[side] = createHash('sha256').update(bytes).digest('hex');
                 binaries[side] = bytes.toString('base64');
             }
-            const input = {app, binaries, warmup, pairs};
-            const main = await page.evaluate(measure, input);
-            const worker = await page.evaluate(measureWorker, {code, input});
-            assert.equal(main.stdout, worker.stdout, app + ' Worker stdout');
-            for (const side of ['before', 'after']) {
-                assert.equal(main.report[side].sha256, hashes[side]);
-                assert.equal(worker.report[side].sha256, hashes[side]);
-                assert.deepEqual(main.report[side].pages, worker.report[side].pages);
+            const modes = focused ? [[1, false], [1, true], [64, false], [64, true]] : [[1, false]];
+            for (const [batch, reverse] of modes) {
+                const input = {app, binaries, warmup, pairs, batch, reverse};
+                const main = await page.evaluate(measure, input);
+                const worker = await page.evaluate(measureWorker, {code, input});
+                assert.equal(main.stdout, worker.stdout, app + ' Worker stdout');
+                for (const side of ['before', 'after']) {
+                    assert.equal(main.report[side].sha256, hashes[side]);
+                    assert.equal(worker.report[side].sha256, hashes[side]);
+                    assert.deepEqual(main.report[side].pages, worker.report[side].pages);
+                }
+                const key = focused ? app + '-' + batch + (reverse ? '-reversed' : '') : app;
+                apps[key] = {stdout: main.stdout, page: main.report, worker: worker.report};
             }
-            apps[app] = {stdout: main.stdout, page: main.report, worker: worker.report};
         }
         console.log(JSON.stringify({version: browser.version(), unit: 'ms', warmup, pairs, apps}));
     } finally {
