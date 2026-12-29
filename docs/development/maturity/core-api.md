@@ -261,7 +261,7 @@ Family evidence · [crates/memobits-cli/tests/core_receiver_matrix.rs](../../../
 
 | API | Signature or registry contract |
 | --- | --- |
-| `EqMap` | `type EqMap<K, V> {  } where K: KeyEquality` |
+| `EqMap` | `type EqMap<K, V> where K: KeyEquality {  }` |
 | `EqMap::new` | `EqMap::new<K, V>() -> EqMap<K, V> where K: KeyEquality` |
 | `EqMap::with_capacity` | `EqMap::with_capacity<K, V>(n: u32) -> EqMap<K, V> where K: KeyEquality` |
 | `EqMap<K, V>::capacity` | `capacity(borrow self) -> u32` |
@@ -278,7 +278,7 @@ Family evidence · [crates/memobits-cli/tests/core_receiver_matrix.rs](../../../
 | `EqMap<K, V>::try_reserve` | `try_reserve(share self, additional: u32) -> bool` |
 | `EqMap<K, V>::update` | `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?` |
 | `EqMap<K, V>::visit` | `visit(borrow self, visitor: share fn(borrow K, borrow V) -> bool) -> bool` |
-| `EqSet` | `type EqSet<T> {  } where T: KeyEquality` |
+| `EqSet` | `type EqSet<T> where T: KeyEquality {  }` |
 | `EqSet::new` | `EqSet::new<T>() -> EqSet<T> where T: KeyEquality` |
 | `EqSet::with_capacity` | `EqSet::with_capacity<T>(n: u32) -> EqSet<T> where T: KeyEquality` |
 | `EqSet<T>::capacity` | `capacity(borrow self) -> u32` |
@@ -296,7 +296,7 @@ Family evidence · [crates/memobits-cli/tests/core_receiver_matrix.rs](../../../
 | `KeyEquality::key_eq` | `key_eq(borrow self, other: borrow Other) -> bool` |
 | `KeyIdentity` | `interface KeyIdentity` |
 | `KeyIdentity::key_id` | `key_id(borrow self) -> u32` |
-| `KeyMap` | `type KeyMap<K, V> {  } where K: KeyIdentity` |
+| `KeyMap` | `type KeyMap<K, V> where K: KeyIdentity {  }` |
 | `KeyMap::new` | `KeyMap::new<K, V>() -> KeyMap<K, V> where K: KeyIdentity` |
 | `KeyMap::with_capacity` | `KeyMap::with_capacity<K, V>(n: u32) -> KeyMap<K, V> where K: KeyIdentity` |
 | `KeyMap<K, V>::capacity` | `capacity(borrow self) -> u32` |
@@ -313,7 +313,7 @@ Family evidence · [crates/memobits-cli/tests/core_receiver_matrix.rs](../../../
 | `KeyMap<K, V>::try_reserve` | `try_reserve(share self, additional: u32) -> bool` |
 | `KeyMap<K, V>::update` | `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?` |
 | `KeyMap<K, V>::visit` | `visit(borrow self, visitor: share fn(borrow K, borrow V) -> bool) -> bool` |
-| `KeySet` | `type KeySet<T> {  } where T: KeyIdentity` |
+| `KeySet` | `type KeySet<T> where T: KeyIdentity {  }` |
 | `KeySet::new` | `KeySet::new<T>() -> KeySet<T> where T: KeyIdentity` |
 | `KeySet::with_capacity` | `KeySet::with_capacity<T>(n: u32) -> KeySet<T> where T: KeyIdentity` |
 | `KeySet<T>::capacity` | `capacity(borrow self) -> u32` |
@@ -610,7 +610,7 @@ Source tests (family evidence) · [rehash](../../../crates/memobits-core/portabl
 | `HashPolicy` | `interface HashPolicy<K>` | No direct source reference found |
 | `HashPolicy::hash` | `hash(borrow self, key: borrow K) -> u32` | No direct source reference found |
 | `HashPolicy::same` | `same(borrow self, left: borrow K, right: borrow K) -> bool` | No direct source reference found |
-| `KeyedSet` | `type KeyedSet<K, P> {  } where P: HashPolicy<K>` | [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285), [visits_and_retains_owned_set_keys](../../../crates/memobits-core/portable/src/keyed.mb#L384) |
+| `KeyedSet` | `type KeyedSet<K, P> where P: HashPolicy<K> {  }` | [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285), [visits_and_retains_owned_set_keys](../../../crates/memobits-core/portable/src/keyed.mb#L384) |
 | `KeyedSet<K, P>::capacity` | `capacity(borrow self) -> u32` | [reserve_visit_and_retain_mixed_owners](../../../crates/memobits-core/portable/src/keyed.mb#L314), [reserve_checks_directory_size_and_entry_count_before_growth](../../../crates/memobits-core/portable/src/keyed.mb#L447) |
 | `KeyedSet<K, P>::clear` | `clear(share self)` | [reserve_visit_and_retain_mixed_owners](../../../crates/memobits-core/portable/src/keyed.mb#L314) |
 | `KeyedSet<K, P>::contains` | `contains(borrow self, key: borrow K) -> bool` | [rehash](../../../crates/memobits-core/portable/src/keyed.mb#L216), [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285) |
@@ -621,7 +621,7 @@ Source tests (family evidence) · [rehash](../../../crates/memobits-core/portabl
 | `KeyedSet<K, P>::try_insert` | `try_insert(share self, key: K) -> K?` | [rehash](../../../crates/memobits-core/portable/src/keyed.mb#L216), [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285) |
 | `KeyedSet<K, P>::try_reserve` | `try_reserve(share self, additional: u32) -> bool` | [reserve_visit_and_retain_mixed_owners](../../../crates/memobits-core/portable/src/keyed.mb#L314), [reserve_checks_directory_size_and_entry_count_before_growth](../../../crates/memobits-core/portable/src/keyed.mb#L447) |
 | `KeyedSet<K, P>::visit` | `visit(borrow self, action: share fn(borrow K) -> bool) -> bool` | [reserve_visit_and_retain_mixed_owners](../../../crates/memobits-core/portable/src/keyed.mb#L314), [visits_and_retains_owned_set_keys](../../../crates/memobits-core/portable/src/keyed.mb#L384) |
-| `Table` | `type Table<K, V, P> {  } where P: HashPolicy<K>` | [rehash](../../../crates/memobits-core/portable/src/keyed.mb#L216), [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285) |
+| `Table` | `type Table<K, V, P> where P: HashPolicy<K> {  }` | [rehash](../../../crates/memobits-core/portable/src/keyed.mb#L216), [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285) |
 | `Table<K, V, P>::buckets` | `buckets(borrow self) -> u32` | [rehash](../../../crates/memobits-core/portable/src/keyed.mb#L216), [collisions_and_owned_keys_survive_growth](../../../crates/memobits-core/portable/src/keyed.mb#L285) |
 | `Table<K, V, P>::capacity` | `capacity(borrow self) -> u32` | [reserve_visit_and_retain_mixed_owners](../../../crates/memobits-core/portable/src/keyed.mb#L314), [reserve_checks_directory_size_and_entry_count_before_growth](../../../crates/memobits-core/portable/src/keyed.mb#L447) |
 | `Table<K, V, P>::clear` | `clear(share self)` | [reserve_visit_and_retain_mixed_owners](../../../crates/memobits-core/portable/src/keyed.mb#L314) |
@@ -729,7 +729,7 @@ Source tests (family evidence) · [exchange_owned_values](../../../crates/memobi
 
 | API | Signature | Source tests mentioning the name |
 | --- | --- | --- |
-| `PriorityQueue` | `type PriorityQueue<T> {  } where T: Ranked` | [test_heap_orders_plain_values](../../../crates/memobits-core/portable/src/priority.mb#L97), [test_heap_moves_owned_elements](../../../crates/memobits-core/portable/src/priority.mb#L120) |
+| `PriorityQueue` | `type PriorityQueue<T> where T: Ranked {  }` | [test_heap_orders_plain_values](../../../crates/memobits-core/portable/src/priority.mb#L97), [test_heap_moves_owned_elements](../../../crates/memobits-core/portable/src/priority.mb#L120) |
 | `PriorityQueue<T>::is_empty` | `is_empty(borrow self) -> bool` | [test_heap_orders_plain_values](../../../crates/memobits-core/portable/src/priority.mb#L97) |
 | `PriorityQueue<T>::len` | `len(borrow self) -> u32` | [test_heap_orders_plain_values](../../../crates/memobits-core/portable/src/priority.mb#L97), [test_heap_moves_owned_elements](../../../crates/memobits-core/portable/src/priority.mb#L120) |
 | `PriorityQueue<T>::peek_rank` | `peek_rank(borrow self) -> i64?` | [test_heap_orders_plain_values](../../../crates/memobits-core/portable/src/priority.mb#L97), [test_priority_queue_pops_none](../../../crates/memobits-core/portable/src/priority.mb#L133) |

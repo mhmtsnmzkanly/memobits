@@ -2101,6 +2101,7 @@ fn diagnostics_follow_cli_through_incremental_edit_and_undo() {
     let uri = format!("{root}/src/main.mb");
     let cases = [
         ("fn main() -> i32 { true }\n", "TE002"),
+        ("fn main() -> i32 { /* 🐸 */ true }\n", "TE002"),
         ("fn main() -> i32 { }\n", "TE002"),
         ("fn main( -> i32 { 42 }\n", "SE002"),
         ("const A: u8 = 255 + 1;\nfn main() -> i32 { 0 }\n", "LE001"),
@@ -2112,7 +2113,15 @@ fn diagnostics_follow_cli_through_incremental_edit_and_undo() {
         let cli = f.run(&["check"]);
         assert_eq!(cli.status.code(), Some(1), "{cli:?}");
         let stderr = String::from_utf8(cli.stderr).unwrap();
-        assert!(stderr.contains(&format!("error[{code}]")), "{stderr}");
+        let mut lines = stderr.lines();
+        lines
+            .find(|line| line.starts_with(&format!("error[{code}]")))
+            .unwrap_or_else(|| panic!("{stderr}"));
+        let location = lines.next().unwrap().trim().strip_prefix("--> ").unwrap();
+        let mut parts = location.rsplitn(3, ':');
+        let cli_column: usize = parts.next().unwrap().parse().unwrap();
+        let cli_line: usize = parts.next().unwrap().parse().unwrap();
+        assert!(parts.next().unwrap().ends_with("main.mb"), "{location}");
         let last_line = good.trim_end().encode_utf16().count();
         let messages = session(
             &f,
@@ -2146,10 +2155,16 @@ fn diagnostics_follow_cli_through_incremental_edit_and_undo() {
                 .find(|d| d["code"] == code)
                 .unwrap_or_else(|| panic!("{bad}: {report:?}"));
             let start = &diagnostic["range"]["start"];
-            let line = start["line"].as_u64().unwrap() + 1;
-            let column = start["character"].as_u64().unwrap() + 1;
-            assert!(
-                stderr.contains(&format!("main.mb:{line}:{column}")),
+            let line = start["line"].as_u64().unwrap() as usize;
+            let character = start["character"].as_u64().unwrap() as usize;
+            let source_line = bad.lines().nth(line).unwrap_or("");
+            // CLI columns count Unicode scalars. LSP positions use UTF-16 units.
+            let prefix: Vec<_> = source_line.encode_utf16().take(character).collect();
+            assert_eq!(prefix.len(), character);
+            let column = String::from_utf16(&prefix).unwrap().chars().count() + 1;
+            assert_eq!(
+                (cli_line, cli_column),
+                (line + 1, column),
                 "{stderr} {diagnostic}"
             );
         }

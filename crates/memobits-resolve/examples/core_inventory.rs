@@ -90,6 +90,53 @@ fn method(m: &InterfaceMethod) -> String {
         p.join(", ")
     )
 }
+fn type_signature(
+    name: &str,
+    parameters: &[GenericParameter],
+    base: &str,
+    definition: &str,
+    bounds: &str,
+) -> String {
+    format!(
+        "type {name}{}{base}{bounds}{definition}",
+        generics(parameters)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_bounds_precede_the_body() {
+        let source = "type Entry<T> where T: KeyEquality { }";
+        let parsed = parse(SourceId(0), source);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let ItemKind::Type {
+            name,
+            generic_parameters,
+            ..
+        } = &parsed.module.items[0].kind
+        else {
+            panic!("expected type");
+        };
+        let signature = type_signature(
+            name,
+            generic_parameters,
+            "",
+            " { }",
+            " where T: KeyEquality",
+        );
+        assert_eq!(signature, source);
+        let reparsed = parse(SourceId(0), &signature);
+        assert!(
+            reparsed.diagnostics.is_empty(),
+            "{:?}",
+            reparsed.diagnostics
+        );
+    }
+}
+
 fn emit(group: &str, name: &str, sig: &str) {
     println!("{group}\t{name}\t{sig}");
 }
@@ -190,7 +237,7 @@ fn items(group: &str, module: Module, exports: Option<&[String]>) {
                 emit(
                     group,
                     &name,
-                    &format!("type {name}{}{b}{d}{w}", generics(&generic_parameters)),
+                    &type_signature(&name, &generic_parameters, &b, &d, &w),
                 );
             }
             ItemKind::Interface {

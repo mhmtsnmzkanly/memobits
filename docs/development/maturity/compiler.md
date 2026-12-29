@@ -37,6 +37,23 @@ copying and movement remain subject to the language rules and known limits in
 `docs/language/known-limits.md`. The parity test compares diagnostic starts,
 not every secondary label or end position.
 
+Generic receiver method bodies are checked when selected for specialization.
+For example, the following program checks successfully.
+
+```text
+type Wrap<T> { value: T } extend {
+    fn broken(borrow self) -> i32 { true }
+    fn valid(borrow self) -> i32 { 42 }
+}
+fn main() -> i32 { let w := Wrap<i32> { value: 0 }; w.valid() }
+```
+
+Selecting `w.broken()`, directly or through another selected method, reports
+TE002 for the return value. Method declarations still have their signatures and
+bounds resolved even when their bodies are unused. Earlier eager specialization
+could report TE002 for the unused sibling as well. The regression suite checks
+the selected body through check, run, test and build.
+
 The added `check_cli` regressions exercise an aggregate returned through
 conditional branches in check, test, source run, Core build and standalone
 run. They also verify that a tuple signature accepted by source checking is

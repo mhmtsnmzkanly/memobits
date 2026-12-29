@@ -4,7 +4,8 @@ use common::Fixture;
 use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::{io::ErrorKind, time::Duration};
 
 #[test]
 fn checkout_cli_finds_the_web_sdk_outside_the_workspace() {
@@ -29,11 +30,24 @@ fn relocated_cli_requires_its_own_web_sdk_even_in_a_build_directory() {
     let compiler = bin.join(format!("mb{EXE_SUFFIX}"));
     fs::copy(env!("CARGO_BIN_EXE_mb"), &compiler).unwrap();
     let check = || {
-        Command::new(&compiler)
-            .current_dir(&f.0)
-            .arg("check")
-            .output()
-            .unwrap()
+        // Linux can briefly retain a writable reference to the copied executable
+        // in a concurrently forked process. Retry only a failed exec.
+        for attempt in 0..20 {
+            match Command::new(&compiler)
+                .current_dir(&f.0)
+                .arg("check")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(child) => return child.wait_with_output().unwrap(),
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && attempt < 19 => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("could not start relocated compiler: {error}"),
+            }
+        }
+        unreachable!()
     };
     let missing = check();
     assert!(!missing.status.success(), "{missing:?}");
