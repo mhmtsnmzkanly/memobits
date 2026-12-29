@@ -159,7 +159,7 @@ covers limits, cost weights and a runnable example. The profile is optional.
 
 Experimental build flags select [IR passes](../../docs/compiler/typed-ir.md).
 `--fold-constants` evaluates safe operations on integer literals of the same type.
-`--dead-code` prunes constant branches and unused literals in scalar
+`--dead-code` prunes constant branches and chains of unused total computations in scalar
 functions. `--inline-comparisons` replaces direct calls to small `i32`
 comparison helpers in loops. `--fixed-indices` omits bounds checks only
 for verified in-range fixed-array literals. `--return-copies` forwards a

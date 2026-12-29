@@ -1,3 +1,5 @@
+mod liveness;
+
 use memobits_core::{
     integer::{self, Arith},
     IntKind,
@@ -99,42 +101,19 @@ fn scalar(f: &Function) -> bool {
         .all(|ty| matches!(ty, Type::Primitive(_)))
 }
 
-fn pruning_candidate(f: &Function, facts: &Facts) -> bool {
+fn pruning_sites(f: &Function, facts: &Facts) -> usize {
     if !scalar(f) {
-        return false;
+        return 0;
     }
     if !facts.replacements.is_empty() {
-        return true;
+        // Manual joint selection sees future folds before pruning.
+        return 1;
     }
-    let mut unused = vec![false; f.values.len()];
-    for block in &f.blocks {
-        if let Term::Branch { condition, .. } = block.terminator.kind {
-            if matches!(literal(&facts.known, condition), Some(Literal::Bool(_))) {
-                return true;
-            }
-        }
-        for inst in &block.instructions {
-            if let Some(id) = inst.output {
-                if let Some(slot) = unused.get_mut(id.0 as usize) {
-                    *slot = super::discardable(inst);
-                }
-            }
-        }
-    }
-    let mut mark = |o: &Operand| {
-        if let Source::Value(id) = o.source {
-            if let Some(slot) = unused.get_mut(id.0 as usize) {
-                *slot = false;
-            }
-        }
-    };
-    for block in &f.blocks {
-        for inst in &block.instructions {
-            inst.kind.for_each_operand(&mut mark);
-        }
-        block.terminator.kind.for_each_operand(&mut mark);
-    }
-    unused.contains(&true)
+    let branch = f
+        .blocks
+        .iter()
+        .any(|block| chosen(&block.terminator.kind, &facts.known).is_some());
+    usize::from(branch) + liveness::analyze(f).map_or(0, |dead| dead.count())
 }
 
 /// Read-only selection avoids cloning and revalidating unchanged programs.
@@ -149,7 +128,7 @@ pub fn select_scalar(program: &Program, folding: bool, pruning: bool) -> Vec<sup
     for f in &program.functions {
         let facts = scan(f, folding);
         fold_needed |= !facts.replacements.is_empty();
-        prune_needed |= pruning && pruning_candidate(f, &facts);
+        prune_needed |= pruning && pruning_sites(f, &facts) > 0;
         if fold_needed == folding && prune_needed == pruning {
             break;
         }
@@ -248,7 +227,7 @@ pub(super) fn returns(program: &[memobits_ir::Function]) -> usize {
     program.iter().filter(|f| return_copy(f).is_some()).count()
 }
 
-// A profile weights branch work only. A dead call saves code even in
+// A profile weights branch and definition work. A dead call saves code even in
 // a cold function, and never saves dynamic work on an untaken path.
 pub(super) fn pruning_counts(program: &Program, counts: Option<&[u64]>) -> (usize, usize, usize) {
     let safe = removable_dependencies(program);
@@ -258,20 +237,36 @@ pub(super) fn pruning_counts(program: &Program, counts: Option<&[u64]>) -> (usiz
             continue;
         }
         let facts = scan(f, false);
-        if !pruning_candidate(f, &facts) {
+        let Some(dead) = liveness::analyze(f) else {
+            continue;
+        };
+        let branch = |b: &memobits_ir::Block| chosen(&b.terminator.kind, &facts.known).is_some();
+        let weight = counts.map_or(1, |c| c[i].min(64) as usize);
+        let definitions = dead.count();
+        if !f.blocks.iter().any(branch) {
+            sites += definitions;
+            ops += definitions * weight;
             continue;
         }
-        sites += 1;
-        ops += counts.map_or(1, |c| c[i].min(64) as usize);
         let live = reachable(f, &facts.known);
-        calls += f
-            .blocks
-            .iter()
-            .zip(live)
-            .filter(|(_, live)| !live)
-            .flat_map(|(b, _)| &b.instructions)
-            .filter(|inst| matches!(inst.kind, Inst::Call { .. }))
-            .count();
+        // Static byte credits include unreachable definitions. A profile
+        // must never charge their work to a hot caller.
+        let mut dynamic = 0;
+        let mut folded = false;
+        for (b, taken) in f.blocks.iter().zip(live) {
+            if taken {
+                folded |= branch(b);
+                dynamic += b.instructions.iter().filter(|op| dead.contains(op)).count();
+            } else {
+                calls += b
+                    .instructions
+                    .iter()
+                    .filter(|op| matches!(op.kind, Inst::Call { .. }))
+                    .count();
+            }
+        }
+        sites += usize::from(folded) + definitions;
+        ops += (usize::from(folded) + dynamic) * weight;
     }
     (sites, ops, calls)
 }
@@ -332,12 +327,6 @@ fn prune_where(program: &mut Program, eligible: impl Fn(usize, &Function) -> boo
 
 fn prune(f: &mut Function, live: &[bool]) {
     let mut blocks = vec![BlockId(0); live.len()];
-    let mut used = vec![false; f.values.len()];
-    let mut mark = |o: &Operand| {
-        if let Source::Value(id) = o.source {
-            used[id.0 as usize] = true
-        }
-    };
     let mut next = 0;
     f.blocks = std::mem::take(&mut f.blocks)
         .into_iter()
@@ -348,15 +337,12 @@ fn prune(f: &mut Function, live: &[bool]) {
             }
             blocks[i] = BlockId(next);
             next += 1;
-            for inst in &b.instructions {
-                inst.kind.for_each_operand(&mut mark);
-            }
-            b.terminator.kind.for_each_operand(&mut mark);
             Some(b)
         })
         .collect();
     f.entry = blocks[f.entry.0 as usize];
-    let mut ids = vec![None; used.len()];
+    let dead = liveness::analyze(f).expect("verified scalar definitions");
+    let mut ids = vec![None; f.values.len()];
     let old = std::mem::take(&mut f.values);
     let mut define = |id: &mut ValueId| {
         let i = id.0 as usize;
@@ -367,11 +353,10 @@ fn prune(f: &mut Function, live: &[bool]) {
     for block in &mut f.blocks {
         block.parameters.iter_mut().for_each(&mut define);
         block.instructions.retain_mut(|inst| {
-            let discardable = super::discardable(inst);
+            if dead.contains(inst) {
+                return false;
+            }
             if let Some(id) = &mut inst.output {
-                if !used[id.0 as usize] && discardable {
-                    return false;
-                }
                 define(id);
             }
             true

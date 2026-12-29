@@ -64,6 +64,17 @@ reverse call edges on each inspection and again before rewriting. A cached
 caller alone cannot establish the safety of an edited dependency.
 Reachable calls and traps stay in place, even with unused results.
 
+Both automatic pruning and explicit `--dead-code` run backward liveness
+after removing unreachable blocks in eligible scalar functions. Terminators
+(including every edge argument), calls, mutable writes, potentially trapping
+operations and unknown instructions keep their inputs live. Each live use
+retains its definition and transitively its inputs, regardless of block
+order. A dead chain may contain primitive literals, read-only copies and
+captures, comparisons, saturation, logical or bitwise operations and unary
+plus. Ordinary immutable local initializers can disappear only for a single
+assignment consuming such a primitive SSA result. Parameter writes, local
+moves, loans, block parameters and local declarations stay in place.
+
 The cache separates the automatic flag
 and compiler build identity from manual selections, and stores semantic
 evidence before rewrites and Wasm bodies after rewrites.
@@ -88,7 +99,7 @@ and [dependency measurements](../../benchmarks/optimizer/dependencies.md).
 | Rule | Required evidence | Decline example |
 | --- | --- | --- |
 | Fold | Same integer kind, literal inputs and a defined checked result | Division by zero or overflow |
-| Prune | Scalar control flow with a proven condition or unused discardable literal | A transitive host import |
+| Prune | Scalar control flow with a proven condition or unused total scalar computation | A transitive host import |
 | ReuseScalar | [Same total operation](optimizer-scalar.md) on two unchanged parameters | Checked division |
 | HoistInvariant | Same input proof in a bounded cycle search | Mutable parameter |
 | Collections | Adjacent length or capacity queries on the same List | Intervening update |
@@ -115,7 +126,7 @@ slot nor changes the input to the next rule.
 | Site | Saved operations | Estimated Wasm bytes saved | Extra operations |
 | --- | ---: | ---: | ---: |
 | Fold | 2 | 0 | 0 |
-| Prune, once per eligible function | 1 | 2 | 0 |
+| Prune, once per function with a proven branch and per dead definition | 1 | 2 | 0 |
 | Prune, additional credit per unreachable direct call | 0 | 12 | 0 |
 | ReuseScalar | 2 | 3 | 0 |
 | HoistInvariant | 32 | 0 | 2 |
@@ -130,8 +141,9 @@ Compilation work is one point per started group of 128 IR units. Recount
 after pruning. Cap this charge at 12 for loop hoisting, inlining and a
 buffer pass containing a scan. Apply the same cap when pruning removes
 a direct call. The twelve-byte estimate allows for argument setup, the
-call and a potentially unreferenced callee. A profile weights branch work
-only. The unreachable call earns no execution savings. This keeps unrelated code from outweighing
+call and a potentially unreferenced callee. A profile weights branches and
+dead definitions. The unreachable call earns no execution savings.
+This keeps unrelated code from outweighing
 the assumed repeated work of a short loop or scan. The separate 250,000
 unit admission gate still applies.
 

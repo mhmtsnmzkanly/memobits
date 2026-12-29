@@ -131,7 +131,7 @@ Options:
   --return-copies  build: forward final scalar local reads
   --fixed-indices  build: remove proven fixed-array bounds checks
   --inline-comparisons  build: inline direct i32 comparisons in small loops
-  --dead-code      build: prune constant scalar branches and unused literals
+  --dead-code      build: prune constant scalar branches and unused total computations
   --split-debug    build: detach trap locations into FILE.wasm.debug
   --debug-file PATH  run/test FILE.wasm: use matching detached trap locations
   --strip          build: omit the trap location table (smaller artifact, traps report no source location)
