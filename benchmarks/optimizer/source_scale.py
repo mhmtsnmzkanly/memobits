@@ -36,7 +36,29 @@ def trial(directory, binary, mode, scenario, rounds):
     return rows
 
 
-def measure(directory, binaries, lines, rounds, cases, cold_only, live_only):
+def child_cpu():
+    # These probes run one child at a time. Include startup and destruction
+    # in process CPU, separate from the per-edit Session::check wall times.
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def paired(directory, binaries, lines, rounds, case, pairs):
+    for binary in binaries.values():
+        trial(directory, binary, "oracle", case, 3)
+    for pair in range(pairs):
+        for name in reversed(binaries) if pair % 2 else binaries:
+            start = child_cpu()
+            rows = trial(directory, binaries[name], "live", case, rounds)
+            cpu_us = round((child_cpu() - start) * 1_000_000)
+            for row in rows:
+                print(lines, case, name, row["iteration"], row["ns"], row["rss_kib"],
+                      row["functions"], row["errors"], row["semantic"], row["checked_hits"],
+                      row["relocated_functions"], row["structural_hits"], row["ownership_hits"],
+                      row["declaration_edit"], pair, cpu_us, sep=",", flush=True)
+
+
+def measure(directory, binaries, lines, rounds, cases, cold_only, live_only, pairs=None):
     count = (lines - 10) // 10
     source = "".join(partition(i) for i in range(count))
     source += f"""fn main()->i32 {{
@@ -70,6 +92,9 @@ def measure(directory, binaries, lines, rounds, cases, cold_only, live_only):
         edited = cases_to_run[case]
         assert edited != source
         (directory / "input1").write_text(edited)
+        if pairs is not None:
+            paired(directory, binaries, lines, rounds, case, pairs)
+            continue
         for name, binary in binaries.items():
             # Equality runs are deliberately separate from timing.
             if not cold_only and not live_only:
@@ -95,6 +120,8 @@ def main():
                           help="repeat fresh checks without a live session or equality oracle")
     isolated.add_argument("--live-only", action="store_true",
                           help="measure the live session alone, without establishing parity")
+    isolated.add_argument("--pairs", type=int,
+                          help="alternate both binaries within each case after parity checks, with CPU and reuse data")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--cases", nargs="+", choices=["prefix", "digit", "recovery", "dependency", "multi"],
                         default=["prefix", "digit", "recovery", "dependency"])
@@ -102,13 +129,18 @@ def main():
     if args.rounds < 3 or any(n < 30 or n % 10 for n in args.lines):
         parser.error("use at least three rounds and multiples of ten lines starting at 30")
     binaries = {name: getattr(args, name).resolve(strict=True) for name in args.sides}
-    print("lines,case,tool,iteration,ns,rss_kib,functions,errors,semantic,reused,moved", flush=True)
+    header = "lines,case,tool,iteration,ns,rss_kib,functions,errors,semantic,reused,moved"
+    if args.pairs is not None:
+        if len(binaries) != 2 or args.pairs < 2 or args.pairs % 2 or args.rounds % 2 == 0:
+            parser.error("use both tools, a positive even pair count and odd rounds for equal edits and undos")
+        header += ",structural,ownership,declaration_edit,pair,process_cpu_us"
+    print(header, flush=True)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "project.toml").write_text("[package]\nname='pricing'\n[host.cli]\nentry='main::main'\n")
         (root / "src").mkdir()
         for lines in args.lines:
-            measure(root, binaries, lines, args.rounds, args.cases, args.cold_only, args.live_only)
+            measure(root, binaries, lines, args.rounds, args.cases, args.cold_only, args.live_only, args.pairs)
 
 
 if __name__ == "__main__":
