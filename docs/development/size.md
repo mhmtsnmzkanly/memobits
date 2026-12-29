@@ -6,8 +6,14 @@ Run these commands from the repository root with `mb` on the path.
 mb build --core --project examples/guide/project.toml --output target/guide.wasm
 mb size target/guide.wasm
 mb build --core --function-names --project examples/guide/project.toml --output target/guide-named.wasm
-mb size target/guide-named.wasm --json
+mb size target/guide-named.wasm --json > target/guide-named.size.json
 ```
+
+Keep `target/guide-named.json` intact. It is the artifact locator used by
+the native runners. Redirect a JSON size report to a different path, such
+as `target/guide-named.size.json`. Shell redirection truncates the destination
+before `mb size` starts. If a locator is lost, restore the complete artifact
+set from a trusted backup or rebuild to a fresh output name.
 
 The command validates and reads one Core module or Component without
 instantiating it. The input file is the complete measurement boundary.

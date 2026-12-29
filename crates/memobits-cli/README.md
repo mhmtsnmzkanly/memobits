@@ -48,6 +48,11 @@ from that project directory.
 | `mb init --lib library` | `mb check --lib` and `mb test` | `mb build --lib --core` |
 | `mb init --web notebook` | `mb check` and `mb test` | `mb build --web --output ../site` |
 
+From the parent directory of a CLI project, pass the manifest file, for
+example `mb check --project hello/project.toml` or
+`mb run --project hello/project.toml`. For a manifest-free Web project
+pass the directory, as in `mb check --project notebook`.
+
 The [Web starter](../memobits-runner/web/platform/build.md) requires the
 matching SDK. Preview the new site with `mb serve ../site` on loopback.
 Use a fresh destination outside the project. `mb web-descriptor FILE.wasm`

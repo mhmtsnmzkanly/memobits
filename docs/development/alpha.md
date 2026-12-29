@@ -235,6 +235,8 @@ exit 1 with BE005 and BE001 from the invalid projects, including the
 previously masked checks. A smaller task followed just by `task.cancel()`
 and `task.poll(None)` also produced BE001. The two valid UI source changes
 and policy bytes were compared directly with the installed templates.
+The replay checked the original Chromium logs. It did not launch another
+browser session.
 
 ### Running a human trial
 
@@ -254,3 +256,61 @@ and location. Check the edited notebook against its installed starter and
 compare policy bytes. State whether the participants were people or
 automated proxies. Record preparation and queue time separately from
 commands. Use the same timing boundaries when comparing two attempts.
+
+## A5. Priorities and release decision
+
+**Keep the developer alpha local.** The automated operation matrix passed
+within its target boundary. Two independent human trials remain open.
+No product failure recurred across 12 initial agent attempts and 12 repeats.
+The evidence supports retaining the current syntax, ownership checks and
+artifact versions for the next trial.
+
+| Priority | Evidence and impact | Action or exit condition |
+| --- | --- | --- |
+| Release blocker | Zero independent human sessions. The agents shared a model and had access to selected documentation. | Repeat the assignment with two external developers using independently installed tools and published instructions. Preserve failures and repeat blocked tasks after repairs. |
+| Release blocker | Scope, redistribution rights, support lifetime, maintenance contacts and reporting process are unapproved. | The project owner must approve these and the target list before distribution. Keep the successful rollback rehearsal pinned to these tool identities. |
+| Trial quality | One logging wrapper masked negative exit codes. One repeated parser probe initially reused its active directory. No user program needed a workaround. | Capture exit codes directly and repeat negatives in clean copies. Use the coordinator checklist above. |
+| Documentation | The file capability harness initially passed the project directory as a CLI manifest. This happened during A0 and blocked neither author. | Show the CLI manifest and manifest-free Web directory side by side in the [starter instructions](../../crates/memobits-cli/README.md#starter-projects). |
+| Measurement | Small loader and lookup intervals crossed the review threshold. The short Worker result depended on sampling. | Preserve stage samples, both compilation orders and repeated-call trials. Retest on a second machine before setting performance commitments. |
+
+The two expected compiler refusals protected a live loan and a consumed
+task. In the first case moving the length query before the mutation ends
+the loan at its last use. In the second, a fresh task needs its own poll
+and ticket. Accepting either rejected program unchanged would alter
+ownership or effect order. No trial justified such a rule change. If human
+users encounter difficulty, first test an example, diagnostic or library
+improvement. Any later language proposal must compare evaluation order,
+loan lifetime, failed operations, formatting, editor diagnostics and
+migration on a concrete program, then obtain the owner's decision.
+
+The [beta checklist](beta.md) and [ABI and Web candidates](abi-web-candidates.md)
+remain proposals. A public beta decision is premature. No public tag,
+push, deployment or external CI was part of this rehearsal.
+
+### Verification record
+
+The production compiler and runner code under test is `a9ff85ce`.
+The subsequent commits contain review tools, fixtures and documentation.
+All native tests here ran on Linux with one build or heavy test group at
+a time. Local debug test builds used three Cargo jobs, no incremental
+compilation and disabled debug symbols. Counts overlap across profiles.
+
+| Check | Result |
+| --- | --- |
+| Locked workspace, default features | 3,125 passed, 0 failed, 2 ignored during the normal run |
+| Locked CLI and runner, no default features | 1,714 passed, 0 failed, 2 ignored during the normal run |
+| Explicit fixed scalar pair and extended fixed workloads | Both passed separately in each profile |
+| Editor timings feature, CLI unit tests | 67 passed |
+| Documented projects | 68 projects and 1,085 tests, matching source and standalone Core results on both engines |
+| Format, workspace checks, Clippy and CLI smoke tests | Passed on the local [verification paths](../compiler/verification.md#local-and-ci-checks) |
+| [V3](../compiler/tools/v3-matrix.sh) and [ownership](../compiler/tools/owner-matrix.sh) matrices | Passed |
+| [Host matrix](../compiler/tools/host-matrix.sh) | 57 commands passed, including Chromium, isolated Workers, offline storage and device simulations |
+
+The ignored scalar test needs a trusted, private-memory `i32` entry.
+An initial outcome-returning sample exposed its memory and was rejected
+by the harness. The [ring-reserve fixture](../../benchmarks/development/ring-reserve/README.md)
+met the documented precondition on both builds. Use a separate filename
+for size reports. During a guide check a redirected
+report overwrote a temporary locator, which the reader rejected. Rebuilding
+with a separate [report path](size.md) restored both standalone runs.
+No physical hardware or cross-platform CI results are claimed.
