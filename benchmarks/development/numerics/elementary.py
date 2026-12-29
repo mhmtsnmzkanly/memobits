@@ -40,12 +40,14 @@ def corpus():
                            (largest, 1.5 * 2.0**997), (largest, 1.25 * 2.0**997)]
     yield "exp", [(x,) for x in values + [rng.uniform(-750, 712) for _ in range(64)] +
                   [x for a in (-745.1332191019411, -708.3964185322641,
+                               -31.5 * math.log(2), 31.5 * math.log(2),
                                709.782712893384) for x in adjacent(a)]]
     yield "log", [(x,) for x in values + [rng.uniform(0.1, 2) for _ in range(64)]
                   + [x for a in (1.0, math.sqrt(2), 2**-0.5, 2**-1022) for x in adjacent(a)]]
     yield "pow", ([(x, y) for x in edges for y in edges + [-3.0, 0.5, 2.0, 3.0]] +
                   [(x, y) for x in adjacent(1.0) for y in (-2**62, -2**52, 2**52, 2**62)] +
-                  [(2.0, float(y)) for y in (-1075, -1074, -1022, 1023, 1024)] +
+                  [(2.0, y) for a in (-1075.0, 1024.0) for y in adjacent(a)] +
+                  [(2.0, float(y)) for y in (-1074, -1022, -32, -31, 31, 32, 1023)] +
                   [(x, y) for x in magnitudes for y in (-1.5, -1.0, 0.5, 1.5)] +
                   [(rng.uniform(0.2, 4), rng.uniform(-500, 500)) for _ in range(80)])
 

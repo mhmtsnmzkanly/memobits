@@ -62,6 +62,11 @@ pub fn log(x: f64) -> f64 {
 // Keep the running value normal until the final multiplication so a
 // subnormal result is rounded only once during scaling.
 fn scale_binary(value: f64, exponent: i32) -> f64 {
+    // A single exact power of two covers small exponents.
+    if exponent >= -31 && exponent <= 31 {
+        if exponent < 0 { return value / ((1u32 << ((-exponent) as u32)) as f64); }
+        return value * ((1u32 << (exponent as u32)) as f64);
+    }
     var n := exponent;
     var result := value;
     loop if n >= 64 { result = result * TWO64; n = n - 64; }
@@ -77,14 +82,23 @@ fn exp_parts(high: f64, low: f64) -> f64 {
     if high < -746.0 { return 0.0; }
     let k := (high / (LN2_HIGH + LN2_LOW)).nearest();
     let r := (high - k * LN2_HIGH) + (low - k * LN2_LOW);
-    // |r| <= log(2)/2 up to rounding. Evaluate the Taylor polynomial
-    // from its smallest contribution toward the constant term.
-    var value := 1.0;
-    var d := 15.0;
-    loop if d >= 1.0 {
-        value = 1.0 + (r * value) / d;
-        d = d - 1.0;
-    }
+    // Horner coefficients are the rounded reciprocals of 15! through 0!.
+    var value := 7.647163731819816e-13;
+    value = 1.1470745597729725e-11 + r * value;
+    value = 1.6059043836821613e-10 + r * value;
+    value = 2.08767569878681e-09 + r * value;
+    value = 2.505210838544172e-08 + r * value;
+    value = 2.755731922398589e-07 + r * value;
+    value = 2.7557319223985893e-06 + r * value;
+    value = 2.48015873015873e-05 + r * value;
+    value = 0.0001984126984126984 + r * value;
+    value = 0.001388888888888889 + r * value;
+    value = 0.008333333333333333 + r * value;
+    value = 0.041666666666666664 + r * value;
+    value = 0.16666666666666666 + r * value;
+    value = 0.5 + r * value;
+    value = 1.0 + r * value;
+    value = 1.0 + r * value;
     scale_binary(value, k as i32)
 }
 
@@ -133,6 +147,10 @@ pub fn pow(x: f64, y: f64) -> f64 {
 test fn exponential_range_and_special_values() {
     let infinity := 1.0 / 0.0;
     assert(exp(0.0) == 1.0);
+    assert(scale_binary(1.0, 31) == 2147483648.0);
+    assert(scale_binary(1.0, -31) == 1.0 / 2147483648.0);
+    assert(scale_binary(1.0, 32) == 4294967296.0);
+    assert(scale_binary(1.0, -32) == 1.0 / 4294967296.0);
     assert((exp(1.0) - 2.718281828459045).abs() < 1e-15);
     assert(exp(-745.0) > 0.0);
     assert(exp(-746.0) == 0.0);

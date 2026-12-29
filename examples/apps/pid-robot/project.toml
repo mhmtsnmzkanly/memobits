@@ -6,3 +6,8 @@ version = "0.1.0"
 entry = "main::main"
 allocator = "growable"
 permissions.required = ["console"]
+
+[dependencies.portable]
+type = "source"
+path = "../../../crates/memobits-core/portable"
+import = ["trigonometry::sin", "trigonometry::cos"]

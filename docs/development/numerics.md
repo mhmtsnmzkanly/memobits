@@ -135,8 +135,8 @@ python3 -B benchmarks/development/numerics/sweep.py
 ```
 
 The [matrix](../../benchmarks/development/numerics/elementary.py) compared
-1,546 cases under both memory policies. A separate [scalar sweep](../../benchmarks/development/numerics/sweep.py)
-called optimized Wasm exports directly in Node 20.20.2 on 58,890 inputs
+1,560 cases under both memory policies. A separate [scalar sweep](../../benchmarks/development/numerics/sweep.py)
+called optimized Wasm exports directly in Node 20.20.2 on 58,904 inputs
 including the smaller corpus. It removes decimal formatting from the
 comparison. The table lists maximum observed steps from the MPFR result.
 
@@ -154,7 +154,8 @@ comparison. The table lists maximum observed steps from the MPFR result.
 These are sample maxima. There is no claim of correct rounding everywhere.
 Both checks require matching signed zeros and nonfinite classes. The
 [constant generator](../../benchmarks/development/numerics/trig_constants.py)
-recomputes the table and split at two decimal precisions and checks the source.
+recomputes the table and split at two decimal precisions. It also checks the
+rounded reciprocal factorials in the exponential polynomial against the source.
 
 ## M4. Cancellation and linear systems
 
@@ -272,3 +273,163 @@ shows both float and unsigned parsing. For a raw standalone integer result,
 use [unsigned display](../../crates/memobits-cli/README.md#unsigned-artifact-display)
 when the producer is known to return unsigned bits. The default display
 and representation of typed outcomes remain unchanged.
+
+## M7. Application checks
+
+[PID Robot](../../examples/apps/pid-robot/README.md) now calls the portable
+sine and cosine in its motion and sensor models. The old loop could fail
+to reduce a heading of `1e20` radians. The test for this input runs only
+on the candidate. [XOR MLP](../../examples/apps/xor-mlp/README.md)
+replaces its local exponential and hard cutoff above 709. Its sigmoid
+uses a nonpositive exponent on both branches. Each manifest selects
+just the functions the application uses. The
+[streaming report](../../examples/apps/stream-report/README.md) exercises
+the shared statistics implementation under a single fixed heap page.
+Its JSON includes an integer percentage. The independent mean and variance
+checks in M1 and M4 cover floating-point accuracy separately.
+
+### Reproduce the checks
+
+Run the [serial suite](../../benchmarks/development/numerics/verify.sh)
+on the current release-profile tools. This includes the independent
+comparisons, the portable package, the navigation and invoice clients and
+the three application test suites. The two before/after commands need
+Python 3.11+ for TOML parsing, a previous default release CLI, the corresponding source tree, GNU time
+at `/usr/bin/time` and the prerequisites in M0. Set `previous_mb` to
+the absolute path of the saved compiler. Keep the reports outside the
+checkout. These commands create a fresh directory for the comparison.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/baseline"
+git archive c467c668 -- crates/memobits-core/portable examples/apps/pid-robot \
+  examples/apps/xor-mlp examples/apps/stream-report | tar -x -C "$work/baseline"
+suite=benchmarks/development/numerics
+bash "$suite/verify.sh" "$work/numeric"
+python3 -B "$suite/app_accuracy.py" --before-root "$work/baseline" \
+  --before-bin "$previous_mb" > "$work/accuracy.json"
+python3 -B "$suite/applications.py" --before-root "$work/baseline" \
+  --before-bin "$previous_mb" > "$work/applications.json"
+```
+
+[Wrapper checks](../../benchmarks/development/numerics/app_accuracy.py)
+export the application's actual math helpers as optimized scalar functions
+in temporary libraries. Node calls them directly on a uniform grid with
+both signed zeros. The PID interval is [−π, π]. The XOR interval is
+[−20, 20] plus ±709.5 and ±745. MPFR supplies the trigonometric and
+exponential targets. The sigmoid target uses 100 decimal digits before
+conversion to binary64. The grid measures these helpers independently
+of the training sequence and track trajectory.
+
+The [paired driver](../../benchmarks/development/numerics/applications.py)
+builds ordinary Core and Component files with the corresponding compiler
+and source dependency tree. It compares the entire source transcript
+from each version with both sets of artifacts on the candidate runtime.
+Each [Chromium page and Worker](../../benchmarks/development/numerics/app_browser.cjs)
+also verifies the Core SHA-256 and matches that transcript. These are
+trusted local modules. The harness supplies only the PID console imports.
+
+Three warmup pairs precede ten measured pairs with alternating order.
+Build times include CLI startup, source loading and output replacement
+with no cache directory. Native execution times include the timing tool,
+process launch and cold engine setup. RSS measures the native process.
+Browser times include only `main()` and its callbacks on fresh instances
+of compiled modules. Page counts cover linear memory including the stack.
+A private memory has no observable end count. Neither process RSS nor an
+unchanged page count proves that guest allocations were released.
+
+### Local results
+
+The [raw samples](../../benchmarks/development/numerics/linux.csv) retain
+each timing and process RSS, including outliers. The [artifact ledger](../../benchmarks/development/numerics/linux.json)
+records tool and module hashes, memory limits, browser observations and
+errors. This Linux x86-64 run used a Ryzen 9 9950X, rustc 1.99.0, default
+release tools, Wasmi 2.0.0, Wasmtime 38.0.4, Chromium 161.0.8219.4 and
+the normal CLI fuel budget. The candidate CLI was built without a revision
+stamp. Its executable hash identifies the measured binary. No optimizer
+flags were passed for the full application comparison.
+
+The table shows before → after medians in milliseconds. Native and browser
+columns have different timing boundaries.
+
+| Application | Build | Wasmi | Wasmtime | Chromium page | Chromium Worker |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PID Robot | 14.53 → 18.26 | 21.42 → 22.44 | 38.21 → 38.16 | 0.785 → 0.740 | 0.745 → 0.730 |
+| XOR MLP | 9.75 → 13.85 | 70.50 → 54.99 | 54.01 → 51.36 | 8.385 → 6.953 | 8.283 → 6.900 |
+| Stream Report | 80.89 → 87.98 | 5.62 → 5.89 | 60.96 → 62.86 | 0.058 → 0.060 | 0.048 → 0.048 |
+
+| Application | Core bytes | Component bytes | Linear memory pages | Median peak RSS in KiB, build / Wasmi / Wasmtime |
+| --- | ---: | ---: | --- | --- |
+| PID Robot | 34,544 → 42,108 | 35,321 → 42,885 | 17 before and after each call | 16,832 → 17,664 / 10,240 → 10,112 / 17,654 → 17,964 |
+| XOR MLP | 12,902 → 14,618 | 13,268 → 14,984 | 17 before and after each call | 15,744 → 16,768 / 9,600 → 9,600 / 16,384 → 16,512 |
+| Stream Report | 82,784 → 87,077 | 82,841 → 87,134 | private, minimum and maximum 18 | 23,068 → 24,260 / 10,112 → 10,112 / 19,478 → 19,432 |
+
+The PID transcript matched across builds, including the three step counts
+606, 607 and 607. XOR trained for 4,000 epochs and classified all four
+inputs. A separate profile generation and use run preserved that result
+on both Core engines and Component. The streaming example returned 42. To check the profile separately,
+use a fresh path for training. That step only writes a profile.
+
+```sh
+mb=target/release/mb
+project=examples/apps/xor-mlp/project.toml
+"$mb" build --project "$project" --profile-generate "$work/counts"
+"$mb" build --project "$project" --profile-use "$work/counts" --optimize --core --output "$work/xor.wasm"
+"$mb" run "$work/xor.wasm" --engine wasmi
+"$mb" run "$work/xor.wasm" --engine wasmtime
+"$mb" build --project "$project" --profile-use "$work/counts" --optimize --output "$work/xor.component.wasm"
+"$mb" run "$work/xor.component.wasm"
+```
+
+- For 2,050 arguments per PID helper, maximum absolute error in both
+  functions fell from 6.02e−12 to 1.11e−16. Each finished within one
+  representable step. Rebuilding the old client with the new compiler
+  produced 34,574 Core bytes. Most growth came from replacing the old
+  limited-range approximation with bounded reduction for all finite angles.
+- For 2,054 arguments per XOR helper, the old exponential clamped
+  `exp(745)` to a finite value. The candidate matched the overflow class,
+  and the maximum finite error was one step. The sigmoid's maximum error
+  fell from 36 steps to two. A first portable exponential ran slower than
+  the old client in Chromium. In an exploratory trial, retaining the original
+  division order while unrolling the loop took 8.445 ms on the page. Using precomputed reciprocal
+  factorials took 6.975 ms in the same comparison. This second variant
+  also uses a single power of two for exponents −31 through 31. It can
+  change low bits. Both variants kept the same sampled maximum errors
+  for `exp` and `pow`. The final optimized scalar sweep library grew from
+  21,143 to 22,091 bytes.
+- The old XOR client still compiled to 12,902 bytes on the candidate.
+  The new client pays for the wider range and the unrolled polynomial.
+  The extra bytes buy a measured reduction in XOR runtime on Wasmi and
+  Chromium. Wasmtime wall samples overlap substantially, with occasional
+  runs above 110 ms on both versions. The shorter PID and streaming
+  browser trials are also sensitive to timer resolution and tiering.
+- The Stream Report application source stayed the same. Its larger
+  artifact includes the revised running mean and moment code. It kept
+  its one-page fixed heap. There was no clear execution speedup.
+- All three uncached builds cost more. To isolate import selection the
+  driver also rebuilds temporary copies with all portable exports selected.
+  Selecting only sine and cosine reduced PID build time from 26.65 to
+  16.38 ms in that comparison. Selecting only exponential reduced XOR
+  from 23.69 to 12.97 ms. Both selections preserved the exact candidate
+  Core bytes. The comparison with the original applications still
+  includes loading and checking the newly added dependencies.
+
+### Verification scope
+
+The serial suite ran five Python reference tests, 99 portable package tests,
+three navigation tests, one invoice test and 18 PID, five XOR and six
+streaming tests. Its 430 Core build records include different optimizer
+and allocator configurations. Some configurations emit identical bytes.
+For each record the page and Worker checked the same Core file as the
+native engines. The direct V8 scalar sweep is a separate library test.
+
+The Linux default workspace passed 3,096 Rust tests. The light CLI and
+runner passed 1,697. Both profiles also passed the two individually
+invoked memory workloads. The [guide](../../examples/guide/README.md)
+passed all 436 tests with working source and standalone runs. Local checks
+included formatting, workspace checking, Clippy with warnings denied,
+the editor timing feature, [Core](../compiler/tools/v3-matrix.sh) and
+[owner](../compiler/tools/owner-matrix.sh) application matrices, and
+57 [host commands](../compiler/tools/host-matrix.sh). Browser hardware
+checks used diagnostics and test devices. Physical hardware, other
+operating systems and browsers, and remote CI were outside this run.

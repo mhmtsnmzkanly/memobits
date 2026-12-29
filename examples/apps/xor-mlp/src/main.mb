@@ -7,6 +7,7 @@ use self::mlp::{
     Mlp,
     count_xor_correct,
     dsigmoid,
+    exp_f64,
     init_mlp,
     predict,
     sigmoid,
@@ -58,6 +59,16 @@ test fn sigmoid_and_derivative_values() {
     assert(dsigmoid(0.5) == 0.25);
     assert(sigmoid(10.0) > 0.9999);
     assert(sigmoid(-10.0) < 0.0001);
+}
+
+test fn sigmoid_saturates_at_both_extremes() {
+    assert(exp_f64(709.5) > 1e308);
+    assert(exp_f64(710.0) == 1.0 / 0.0);
+    assert(sigmoid(-745.0) > 0.0);
+    assert(sigmoid(-1000.0) == 0.0);
+    assert(sigmoid(1000.0) == 1.0);
+    assert(dsigmoid(sigmoid(-1000.0)) == 0.0);
+    assert(dsigmoid(sigmoid(1000.0)) == 0.0);
 }
 
 test fn xor_mlp_converges_on_all_four_cases() {

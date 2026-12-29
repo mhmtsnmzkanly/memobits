@@ -7,6 +7,8 @@ This example trains a `2 -> 3 -> 1` multilayer perceptron with sigmoid activatio
 - [src/mlp.mb](src/mlp.mb): `2 -> 3 -> 1` `Mlp` with `sigmoid`, `dsigmoid`, higher-order `borrow fn(f64) -> f64` activation mapping, `loop epoch in 0..epochs`, and `share Mlp` backpropagation updates.
 - [src/main.mb](src/main.mb): `main() -> i32 ! Error` trains the network and returns the count of correctly classified XOR inputs (`Ok(4)`).
 
+The [project manifest](project.toml) loads [portable Core](../../../crates/memobits-core/portable) as a source dependency. The sigmoid calls `portable::exp` through `mlp::exp_f64`. Both branches use a nonpositive exponent so large inputs saturate without overflowing the exponential.
+
 Run from the repository root:
 
 ```sh
@@ -17,7 +19,7 @@ cargo run -p memobits-cli -- run examples/apps/xor-mlp/target/cli/xor-mlp.wasm
 
 ## Tests
 
-`test fn` items verify PRNG determinism, `Vec2`/`Vec3` operators and helpers, `sigmoid`/`dsigmoid` properties, and full XOR convergence.
+`test fn` items verify PRNG determinism, `Vec2`/`Vec3` operators and helpers, `sigmoid`/`dsigmoid` properties, saturation at extreme inputs, and full XOR convergence.
 
 ```sh
 cargo run -p memobits-cli -- test --project examples/apps/xor-mlp/project.toml
@@ -26,7 +28,7 @@ cargo run -p memobits-cli -- test --project examples/apps/xor-mlp/project.toml
 The report ends with:
 
 ```text
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 5 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

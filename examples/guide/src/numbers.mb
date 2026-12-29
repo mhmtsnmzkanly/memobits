@@ -732,6 +732,8 @@ test fn float_math_receivers_and_ties() {
 // With a source dependency named portable, portable::atan2(y, x) gives
 // radians and portable::hypot(x, y) gives length. For a complete client:
 // mb test --project benchmarks/development/numerics/navigation/project.toml
+// Its calibration_and_motion test solves a 2x2 system, projects onto an
+// axis and uses sum_f64 and dot_f64 to retain small terms during cancellation.
 // These f64 functions are exported by the dependency, not float methods.
 // The same dependency supplies FixedDecimal (signed i64 units, scale 0..18).
 // mb test --project benchmarks/development/numerics/invoice/project.toml

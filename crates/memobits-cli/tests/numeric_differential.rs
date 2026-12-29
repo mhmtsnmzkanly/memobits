@@ -112,7 +112,7 @@ fn float_arithmetic_in_static_integer_divisors() {
     ] {
         f.write(
             "src/app.mb",
-            &format!("fn main() -> i32 {{ 1 / ({divisor}) }}"),
+            format!("fn main() -> i32 {{ 1 / ({divisor}) }}"),
         );
         let check = f.run(&["check"]);
         assert_eq!(check.status.success(), !zero, "{divisor}: {check:?}");

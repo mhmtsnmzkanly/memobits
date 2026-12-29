@@ -10,6 +10,11 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+For numeric changes run the [independent comparisons](../development/numerics.md#reproduce-the-checks)
+on a release build. The suite checks MPFR targets and exact rational or
+decimal examples alongside cross-engine agreement. Keep the two application
+comparisons separate so both compiler versions and source trees are known.
+
 For [signature edits that move later functions](../development/signature-edits.md),
 run the syntax tests, IR validation suite and compiler snapshots. Check
 both movement directions, a stale caller, an indirect target change and

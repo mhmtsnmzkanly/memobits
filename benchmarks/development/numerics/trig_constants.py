@@ -1,4 +1,4 @@
-"""Regenerate the decimal split and 24-bit 2/pi words in trigonometry.mb."""
+"""Regenerate the split, 24-bit 2/pi words and reciprocal factorials."""
 from decimal import Decimal, localcontext
 import math
 from pathlib import Path
@@ -45,6 +45,10 @@ if __name__ == "__main__":
     source_words = [int(word, 16) for word in re.findall(r"0x([0-9A-F]+)_u64", text)]
     if source_words != words or any("count * " + repr(value) not in text for value in split):
         raise ArithmeticError("trigonometry constants differ from generated values")
+    exp = src.with_name("exponential.mb").read_text().split("fn exp_parts(", 1)[1]
+    coefficients = re.findall(r"\bvalue :?= ([0-9.e+-]+)", exp.split("scale_binary(", 1)[0])
+    if list(map(float, coefficients)) != [1 / math.factorial(n) for n in range(15, -1, -1)]:
+        raise ArithmeticError("exponential coefficients differ from reciprocal factorials")
     print(split)
     for start in range(0, len(words), 4):
         print("    " + " ".join(f"0x{word:06X}_u64," for word in words[start:start+4]))

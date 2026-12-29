@@ -1,50 +1,15 @@
 // 2 -> 3 -> 1 multilayer perceptron trained on XOR with backpropagation.
 
+use portable;
 use prng;
 use self::prng::Xorshift32;
 use vec;
 use self::vec::{Vec2, Vec3, vec2_splat, vec3_splat};
 
-const LN2: f64 = 0.6931471805599453;
+// Keep the example's public entry point for callers of mlp::exp_f64.
+pub fn exp_f64(x: f64) -> f64 { portable::exp(x) }
 
-// Computes exp(x) using range reduction x = k * ln(2) + r and a 12-term Taylor series.
-pub fn exp_f64(x: f64) -> f64 {
-    if x > 709.0 {
-        return 1e308;
-    }
-    if x < -745.0 {
-        return 0.0;
-    }
-
-    let scaled := x / LN2;
-    let k := if scaled >= 0.0 {
-        (scaled + 0.5) as i32
-    } else {
-        (scaled - 0.5) as i32
-    };
-    let r := x - (k as f64) * LN2;
-
-    var term := 1.0;
-    var sum := 1.0;
-    loop n in 1..=12 {
-        term = term * r / (n as f64);
-        sum += term;
-    }
-
-    var pow2 := 1.0;
-    if k > 0 {
-        loop _ in 0..k {
-            pow2 *= 2.0;
-        }
-    } else if k < 0 {
-        let neg_k := -k;
-        loop _ in 0..neg_k {
-            pow2 *= 0.5;
-        }
-    }
-    sum * pow2
-}
-
+// Use a nonpositive exponent on both branches to avoid overflow.
 pub fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
         1.0 / (1.0 + exp_f64(-x))

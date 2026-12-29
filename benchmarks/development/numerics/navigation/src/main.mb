@@ -1,3 +1,5 @@
+use portable;
+
 // Dead reckoning with a sensor whose strength halves every ten metres.
 fn verify_leg(dx: f64, dy: f64) -> f64 {
     let distance := portable::hypot(dx, dy);
@@ -18,6 +20,22 @@ fn main() -> i32 {
 test fn navigation_round_trip() {
     assert(verify_leg(-6.0, -8.0) == 10.0);
     assert(main() == 42);
+}
+
+test fn calibration_and_motion() {
+    let calibration := portable::mat2(2.0, 1.0, 1.0, 2.0);
+    let readings := portable::vec2(10.0, 11.0);
+    let v := try calibration.solve(readings.borrow()) else { assert(false); return; };
+    assert(v.x == 3.0);
+    assert(v.y == 4.0);
+    let axis := portable::vec2(2.0, 0.0);
+    let along := try v.project_onto(axis.borrow()) else { assert(false); return; };
+    assert(along.x == 3.0);
+    assert(along.y == 0.0);
+    let speeds: List<f64> = [1e16, v.x, -1e16];
+    let durations: List<f64> = [0.5, 2.0, 0.5];
+    assert((portable::sum_f64(speeds.borrow()) ?? 0.0) == 3.0);
+    assert((portable::dot_f64(speeds.borrow(), durations.borrow()) ?? 0.0) == 6.0);
 }
 
 test fn sensor_text_round_trip() {

@@ -7,6 +7,10 @@ They operate on values or fixed buffers and need no heap or host imports.
 Use the same dependency declaration as the
 [collection report](../../examples/apps/collection-report/project.toml).
 A direct `use portable;` activates the extension methods.
+The [numeric review](numerics.md) covers elementary functions, fixed
+decimals and conversion to binary32 and binary64. The
+[navigation example](../../benchmarks/development/numerics/navigation/src/main.mb)
+combines sensor parsing with bearings, a two-variable solve and projection.
 
 ## Example
 

@@ -1,5 +1,7 @@
 // Deterministic PRNG and core floating-point math helpers.
 
+use portable;
+
 pub type Prng {
     pub state: u32,
 } extend {
@@ -46,43 +48,10 @@ pub fn sqrt_f64(x: f64) -> f64 {
     x.sqrt()
 }
 
-fn wrap_pi(x: f64) -> f64 {
-    var a := x;
-    loop {
-        if a <= f64::PI { break; }
-        a -= f64::TAU;
-    }
-    loop {
-        if a >= -f64::PI { break; }
-        a += f64::TAU;
-    }
-    a
-}
+// Sensor and motion headings are in radians.
+pub fn sin_f64(x: f64) -> f64 { portable::sin(x) }
 
-// 13th-order Taylor approximation on [-pi/2, pi/2] after symmetry reduction.
-pub fn sin_f64(x: f64) -> f64 {
-    let half_pi := 1.5707963267948966;
-    var r := wrap_pi(x);
-    if r > half_pi {
-        r = f64::PI - r;
-    } else if r < -half_pi {
-        r = -f64::PI - r;
-    }
-    let r2 := r * r;
-    let t1 := r;
-    let t3 := -t1 * r2 / 6.0;
-    let t5 := -t3 * r2 / 20.0;
-    let t7 := -t5 * r2 / 42.0;
-    let t9 := -t7 * r2 / 72.0;
-    let t11 := -t9 * r2 / 110.0;
-    let t13 := -t11 * r2 / 156.0;
-    let t15 := -t13 * r2 / 210.0;
-    t1 + t3 + t5 + t7 + t9 + t11 + t13 + t15
-}
-
-pub fn cos_f64(x: f64) -> f64 {
-    sin_f64(x + 1.5707963267948966)
-}
+pub fn cos_f64(x: f64) -> f64 { portable::cos(x) }
 
 test fn prng_is_deterministic() {
     var a := make_prng(42u32);
@@ -98,9 +67,16 @@ test fn sqrt_matches_root_two() {
 }
 
 test fn sin_matches_reference() {
+    // At 1e20, subtracting a single turn no longer changes the input.
+    assert(abs_f64(sin_f64(1e20) + 0.6452512852657808) < 4e-16);
+    assert(sin_f64(-1e20) > 0.0);
+    assert(1.0 / sin_f64(-0.0) < 0.0);
     assert(abs_f64(sin_f64(0.5) - 0.479425538604203) < 1.0e-12);
 }
 
 test fn cos_matches_reference() {
+    assert(abs_f64(cos_f64(1e20) - 0.7639704044417283) < 4e-16);
+    assert(cos_f64(-1e20) > 0.0);
+    assert(cos_f64(f64::PI) < 0.0);
     assert(abs_f64(cos_f64(0.5) - 0.8775825618903728) < 1.0e-12);
 }
