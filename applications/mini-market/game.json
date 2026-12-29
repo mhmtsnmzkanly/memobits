@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "mini-market",
+  "title": "Marigold Market",
+  "description": "A little village market at harvest time. Gather fruit, set out a crate and supply the stall.",
+  "objective": "Collect three harvest fruits, place the delivery crate beside the keeper, then speak to them to complete the order.",
+  "action": "E gathers fruit or delivers an order. B places the crate near the keeper once you have all three fruits.",
+  "seed": 41,
+  "renderer": "iso",
+  "controls": ["place", "interact", "zoom"],
+  "grants": ["draw.iso", "input", "storage", "sound"]
+}

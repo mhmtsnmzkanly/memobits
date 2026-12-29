@@ -76,8 +76,11 @@ axis-separated AABB movement. Players move 120 units per tick on a cardinal
 axis and 84 per axis diagonally. NPC directions change on seeded 12-tick
 intervals. Gravity uses bounded vertical velocity. Interaction collects
 nearby collectibles and increments the score, or emits an interaction event
-for an NPC or goal. Placement adds a solid ahead of the player when space
-permits. Consumers define objectives, timing, scene transitions and victory.
+for an NPC or goal. Reach is a three-dimensional distance of 1500 units
+between entity centers. Placement adds a visible crate (asset 8) ahead of the
+player when its actual box clears solids and the player. Downward motion
+lands exactly on the ground or the highest crossed supporting surface.
+Consumers define objectives, timing, scene transitions and victory.
 
 Action bits 1 and 2 move left and right, 4 and 8 move toward negative and
 positive Z, 16 interacts, 32 jumps, and 64 places. Opposing directions cancel.

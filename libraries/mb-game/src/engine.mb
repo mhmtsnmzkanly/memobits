@@ -290,6 +290,28 @@ fn move_axis(w: share World, index: u32, axis: u32, amount: i32) -> bool {
     true
 }
 
+// Resolve downward motion to the first supporting surface, including the
+// implicit ground plane. A rejected sweep alone would leave the actor afloat.
+fn fall(w: share World, index: u32, amount: i32) {
+    let p := w.entities[index].position.borrow();
+    let h := w.entities[index].half.borrow();
+    var bottom := p.y - h.y + amount;
+    if bottom < 0 { bottom = 0; }
+    loop j, e in w.entities {
+        if j != index && (e.kind == 3 || e.kind == 7)
+            && p.x - h.x < e.position.x + e.half.x
+            && p.x + h.x > e.position.x - e.half.x
+            && p.z - h.z < e.position.z + e.half.z
+            && p.z + h.z > e.position.z - e.half.z {
+            let top := e.position.y + e.half.y;
+            if top <= p.y - h.y && top > bottom { bottom = top; }
+        }
+    }
+    let y := bottom + h.y;
+    if y > p.y + amount { w.entities[index].vertical = 0; }
+    w.entities[index].position.y = y;
+}
+
 fn random(w: share World) -> u32 {
     w.seed = (((w.seed as u64) * 1664525u64 + 1013904223u64) % 4294967296u64) as u32;
     w.seed
@@ -352,7 +374,9 @@ pub fn step(w: share World, input: Action) -> bool {
                     w.entities[i].vertical - 25
                 } else { -500 };
                 w.entities[i].vertical = v;
-                if !move_axis(w.share(), i, 1, v) { w.entities[i].vertical = 0; }
+                if v < 0 {
+                    fall(w.share(), i, v);
+                } else if !move_axis(w.share(), i, 1, v) { w.entities[i].vertical = 0; }
             }
         } else if kind == 2 {
             if w.tick % 12 == 0 {
@@ -374,8 +398,9 @@ pub fn step(w: share World, input: Action) -> bool {
             let target := Vec3 { x: p.x + 1000, y: 500, z: p.z };
             if valid_position(target.borrow()) {
                 let h := Vec3 { x: 250, y: 500, z: 250 };
-                if !blocked(w, index, target.borrow()) {
-                    spawn(w.share(), Spawn { kind: 3, asset: 0, position: target, half: h });
+                if !blocked(w, index, target.borrow())
+                    && !overlap(target.borrow(), h.borrow(), p, w.entities[index].half.borrow()) {
+                    spawn(w.share(), Spawn { kind: 3, asset: 8, position: target, half: h });
                 }
             }
         }
@@ -911,4 +936,35 @@ test fn invalid_camera_and_snapshot_are_rejected() {
     assert(!restore_words(w.share(), [1, 2, 3].borrow()));
     let after := save_words(w.borrow());
     assert(same_words(before.borrow(), after.borrow()));
+}
+
+test fn placement_uses_visible_box_and_rejects_overlap() {
+    var w := world(1);
+    let player := spawn(w.share(), fixture(1, 0, 200, 0));
+    assert(step(w.share(), Action { x: 0, z: 0, interact: false, jump: false, place: true }));
+    let crate := entity(w.borrow(), player + 1) ?? { assert(false); return; };
+    assert(crate.asset == 8);
+    assert(crate.position.y == crate.half.y);
+    assert(crate.half.x == 250);
+    assert(step(w.share(), Action { x: 0, z: 0, interact: false, jump: false, place: true }));
+    assert(w.count() == 2);
+    var wide := world(1);
+    spawn(wide.share(), Spawn { kind: 1, asset: 1, position: point(0, 200, 0), half: point(900, 200, 200) });
+    step(wide.share(), Action { x: 0, z: 0, interact: false, jump: false, place: true });
+    assert(wide.count() == 1);
+}
+
+test fn landing_and_vertical_reach() {
+    var w := world(1);
+    let player := spawn(w.share(), fixture(1, 0, 250, 0));
+    spawn(w.share(), fixture(4, 0, 3000, 0));
+    set_gravity(w.share(), true);
+    step(w.share(), Action { x: 0, z: 0, interact: true, jump: false, place: false });
+    assert(w.score() == 0);
+    loop i in 0..12 { step(w.share(), idle()); }
+    let landed := entity(w.borrow(), player) ?? { assert(false); return; };
+    assert(landed.position.y == 200);
+    step(w.share(), Action { x: 0, z: 0, interact: false, jump: true, place: false });
+    let jumped := entity(w.borrow(), player) ?? { assert(false); return; };
+    assert(jumped.position.y > 200);
 }
