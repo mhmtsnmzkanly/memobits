@@ -6,8 +6,9 @@ The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
 [revision reuse comparison](revision-reuse.md),
 [declaration edits and CLI costs](declaration-reuse.md),
 [V4–V12 measurements and release evidence](v4-v12.md),
-[later edits and upgrade checks](verified-upgrades.md) and
-[signature edit measurements](signature-edits.md)
+[later edits and upgrade checks](verified-upgrades.md),
+[signature edit measurements](signature-edits.md) and
+[application and release readiness](application-readiness.md)
 track readiness for a first stable release and the current compiler checks.
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.

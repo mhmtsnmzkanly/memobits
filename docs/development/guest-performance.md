@@ -66,6 +66,58 @@ and from 16.45 to 17.26 ms for RGB art. The pairs do not isolate the cost
 of the extra scan. A cold compiler and a guest running in a browser have
 separate costs.
 
+## Independent repeat on the integrated compiler
+
+The [second full run](../../benchmarks/development/guest-pairs/linux-integrated.json)
+used the extracted Linux default compiler from `37a1e6ee` and the same
+reference, fixture files, browser, four alternating pairs and inputs.
+All nine artifact hashes on each side matched the corresponding first
+run. The earlier correctness run compared 17 full 4096-square RGBA
+frames byte for byte against the JavaScript reference with zero differing
+bytes, verified 16,777,216 unique colors on each of ten applicable
+patterns and decoded PNG and WebP. Gelgit passed 40 source tests, the
+desktop and narrow browser scenarios, and save recovery checks.
+
+| Pattern | Generation ms | Worker ms | Guest pages, both | Renderer delta MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential | 131 → 134 | 270.5 → 284.5 | 1,073 | 141 → 151 |
+| Mirror tiles | 134.5 → 149.5 | 360 → 280.5 | 1,073 | 141.5 → 145 |
+| Random grid | 192 → 142 | 235 → 163 | 1,052 | 142.5 → 142 |
+| Photo grid | 250.5 → 170.5 | 297.5 → 192 | 2,092 | 225 → 224.5 |
+| Truchet | 928.5 → 746 | 997.5 → 769 | 2,050 | 222 → 223 |
+| Quadtree | 284 → 215 | 332 → 241 | 1,038 | 280 → 290 |
+| AllRGB photo | 890 → 824 | 1,042 → 952 | 2,069 | 223 → 222.5 |
+
+Five patterns had lower generation medians in both full runs. The
+renderer deltas moved in both directions despite equal guest page
+counts. For Gelgit the two starting orders measured 3.425 → 3.46
+and 3.44 → 3.43 ms per 100 individual ticks. Groups of ten measured
+0.37 → 0.36 ms, groups of 100 measured 0.07 → 0.07 ms and both guests
+used 17 pages. All 38,436 steps and 768 batch boundaries agreed in
+each ordering. The median build times were 43.64 → 44.18 ms for Gelgit
+and 16.36 → 16.63 ms for RGB art. These are small local build costs.
+The measurements do not isolate the effect of an individual pass.
+
+### Check the two inconsistent patterns
+
+For [16 additional pairs](../../benchmarks/development/guest-pairs/linux-focus.json)
+use the same command with `--pairs 16 --patterns sequential mirror_tiles`.
+The samples are in chronological pair order on each side.
+
+| Pattern | Generation ms | Median paired change ms | Faster / tied / slower | Worker ms | Renderer delta MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sequential | 140.5 → 136.5 | −4.5 | 10 / 1 / 5 | 283.5 → 276.5 | 143 → 150 |
+| Mirror tiles | 140.5 → 140.5 | +2.5 | 3 / 2 / 11 | 283 → 283.5 | 150 → 140 |
+
+The paired change is the median of the differences within the same
+round. The two separate medians can coincide even with an imbalance in
+paired differences. Both workloads used 1,073 guest pages. The initial
+large Mirror tiles gap did not repeat at the same size. The frequency
+of slower samples still warrants investigation before claiming improved
+throughput on that pattern. The focus run also repeated the simulation.
+Both orders were slightly slower for individual ticks, 3.43 → 3.465 and
+3.475 → 3.525 ms per 100. Groups of 100 stayed at 0.07 ms.
+
 ## Implementation limits
 
 A generic vector rewrite must preserve lane order, the first failing

@@ -21,6 +21,10 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [five-phase application review](development/application-readiness.md)
+connects the guest measurements, language fixes, developer tools and
+independent Web app exercise to [potential ABI and Web commitments](development/abi-web-candidates.md).
+
 The [source inspection workflow](development/inspection.md) covers debugging,
 profiling, unit-test coverage and package explanations. [Dispatch Desk](../benchmarks/development/dispatch-desk/README.md)
 exercises the manifest-free Web workflow from pure tests to an offline UI.

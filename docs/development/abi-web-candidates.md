@@ -27,7 +27,10 @@ nor every cleanup path. The [v12 fixtures](../../crates/memobits-package-abi/REA
 include independent literal bytes, prefix truncations, adjacent version
 refusals and mock allocation cleanup. The [executable rehearsal](../../benchmarks/development/verify/README.md)
 adds actual writer and reader pairs, source removal, damaged locators,
-external dependency mismatch and archived rollback. A mock allocator
+external dependency mismatch and archived rollback. The codec exercises
+text and a public record. A [separate owned byte fixture](../../benchmarks/development/verify/README.md#owned-byte-lists-across-package-versions)
+passes lists directly across isolated Core memories. The record containing
+a list still has only the literal fixture and mock release here. A mock allocator
 cannot certify a native or guest allocator. Keep fixed-memory and
 failure-path tests alongside it.
 
