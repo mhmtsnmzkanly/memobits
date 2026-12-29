@@ -82,13 +82,14 @@ pub fn grapheme_count(text: borrow string) -> u32 {
     count
 }
 
-fn decompose(out: share List<u32>, code: u32, compatibility: bool) {
+fn decompose(out: share List<u32>, code: u32, compatibility: bool) -> bool {
     if code >= 0xAC00 && code < 0xD7A4 {
+        if !out.try_reserve(3) { return false; }
         let syllable := code - 0xAC00;
         out.push(0x1100 + syllable / 588);
         out.push(0x1161 + (syllable % 588) / 28);
         if syllable % 28 != 0 { out.push(0x11A7 + syllable % 28); }
-        return;
+        return true;
     }
     let index := embed_bytes("data/index.bin");
     let pool := embed_bytes("data/pool.bin");
@@ -100,11 +101,14 @@ fn decompose(out: share List<u32>, code: u32, compatibility: bool) {
         if code < candidate { hi = mid; } else if code > candidate { lo = mid + 1; } else {
             let offset := if compatibility { 2u32 } else { 1u32 };
             let base := word(index, mid * 3 + offset);
+            if !out.try_reserve(word(pool, base)) { return false; }
             loop i in 0..word(pool, base) { out.push(word(pool, base + 1 + i)); }
-            return;
+            return true;
         }
     }
+    if !out.try_reserve(1) { return false; }
     out.push(code);
+    true
 }
 
 fn composite(a: u32, b: u32) -> u32? {
@@ -128,7 +132,7 @@ fn composite(a: u32, b: u32) -> u32? {
 }
 
 // Stable canonical ordering, with counting sort for long combining runs.
-fn reorder_run(codes: share List<u32>, start: u32, end: u32) {
+fn reorder_run(codes: share List<u32>, start: u32, end: u32) -> bool {
     if end - start <= 32 {
         loop i in start..end {
             let cls := properties(codes[i]) >> 8u32;
@@ -138,11 +142,11 @@ fn reorder_run(codes: share List<u32>, start: u32, end: u32) {
                 j -= 1;
             }
         }
-        return;
+        return true;
     }
     var counts: array<u32, 256> = [0; 256];
     var sorted: List<u32> = [];
-    sorted.reserve(end - start);
+    if !sorted.try_reserve(end - start) { return false; }
     loop i in start..end {
         let cls := properties(codes[i]) >> 8u32;
         counts[cls] += 1;
@@ -160,16 +164,17 @@ fn reorder_run(codes: share List<u32>, start: u32, end: u32) {
         counts[cls] += 1;
     }
     loop i in start..end { codes[i] = sorted[i - start]; }
+    true
 }
 
-fn reorder(codes: share List<u32>) {
+fn reorder(codes: share List<u32>) -> bool {
     var start := 0u32;
     var last := 0u32;
     var ordered := true;
     loop i in 0..codes.len() {
         let cls := properties(codes[i]) >> 8u32;
         if cls == 0 {
-            if !ordered { reorder_run(codes.share(), start, i); }
+            if !ordered && !reorder_run(codes.share(), start, i) { return false; }
             start = i + 1;
             ordered = true;
         } else if cls < last { ordered = false; }
@@ -177,19 +182,20 @@ fn reorder(codes: share List<u32>) {
     }
     if !ordered {
         let n := codes.len();
-        reorder_run(codes.share(), start, n);
+        if !reorder_run(codes.share(), start, n) { return false; }
     }
+    true
 }
 
-fn normalize(text: borrow string, compatibility: bool, compose: bool) -> string {
+fn normalize(text: borrow string, compatibility: bool, compose: bool) -> string? {
     var codes: List<u32> = [];
     var pos := 0u32;
     loop if pos < text.len() {
         let step := try text.next_scalar(pos) else { break; };
-        decompose(codes.share(), step.0, compatibility);
+        if !decompose(codes.share(), step.0, compatibility) { return None; }
         pos = step.1;
     }
-    reorder(codes.share());
+    if !reorder(codes.share()) { return None; }
     var used := 0u32;
     var starter := 0u32;
     var last := 0u32;
@@ -208,18 +214,45 @@ fn normalize(text: borrow string, compatibility: bool, compose: bool) -> string 
         used += 1;
     }
     var result := "";
+    var scratch: array<u8, 4> = [0; 4];
+    var error := Utf8Error { code: 0, offset: None };
     loop i in 0..used {
-        let scalar := char::from_u32(codes[i]) ?? '?';
-        let encoded := "{scalar}";
-        result.push_str(encoded.borrow());
+        let code := codes[i];
+        var count := 1u32;
+        if code < 0x80 {
+            scratch[0] = code as u8;
+        } else if code < 0x800 {
+            count = 2;
+            scratch[0] = (0xC0 | (code >> 6u32)) as u8;
+            scratch[1] = (0x80 | (code & 63u32)) as u8;
+        } else if code < 0x10000 {
+            count = 3;
+            scratch[0] = (0xE0 | (code >> 12u32)) as u8;
+            scratch[1] = (0x80 | ((code >> 6u32) & 63u32)) as u8;
+            scratch[2] = (0x80 | (code & 63u32)) as u8;
+        } else {
+            count = 4;
+            scratch[0] = (0xF0 | (code >> 18u32)) as u8;
+            scratch[1] = (0x80 | ((code >> 12u32) & 63u32)) as u8;
+            scratch[2] = (0x80 | ((code >> 6u32) & 63u32)) as u8;
+            scratch[3] = (0x80 | (code & 63u32)) as u8;
+        }
+        let Some(chunk) := scratch.view_str_checked(0, count, error.share()) else { return None; };
+        if !result.try_push_str(chunk) { return None; }
     }
-    result
+    Some(result)
 }
 
-pub fn nfc(text: borrow string) -> string { normalize(text, false, true) }
-pub fn nfd(text: borrow string) -> string { normalize(text, false, false) }
-pub fn nfkc(text: borrow string) -> string { normalize(text, true, true) }
-pub fn nfkd(text: borrow string) -> string { normalize(text, true, false) }
+pub fn try_nfc(text: borrow string) -> string? { normalize(text, false, true) }
+pub fn try_nfd(text: borrow string) -> string? { normalize(text, false, false) }
+pub fn try_nfkc(text: borrow string) -> string? { normalize(text, true, true) }
+pub fn try_nfkd(text: borrow string) -> string? { normalize(text, true, false) }
+
+// The original APIs retain their infallible allocation contract.
+pub fn nfc(text: borrow string) -> string { try try_nfc(text) else { assert(false); return ""; } }
+pub fn nfd(text: borrow string) -> string { try try_nfd(text) else { assert(false); return ""; } }
+pub fn nfkc(text: borrow string) -> string { try try_nfkc(text) else { assert(false); return ""; } }
+pub fn nfkd(text: borrow string) -> string { try try_nfkd(text) else { assert(false); return ""; } }
 
 test fn clusters_and_forms() {
     assert(grapheme_count("é👩‍🚀🇹🇷") == 3);
@@ -345,4 +378,18 @@ test fn unicode_case_expands_and_handles_context() {
     assert(tr.len() == 17);
     assert(tr.starts_with("istanbul ığdır"));
     assert(try_uppercase("").is_some());
+}
+
+test fn fallible_normalization_matches_and_encodes_all_widths() {
+    let input := "Aé水😀éﬁ①";
+    let a := try try_nfc(input.borrow()) else { assert(false); return; };
+    let b := try try_nfd(input.borrow()) else { assert(false); return; };
+    let c := try try_nfkc(input.borrow()) else { assert(false); return; };
+    let d := try try_nfkd(input.borrow()) else { assert(false); return; };
+    assert(a.len() == nfc(input.borrow()).len());
+    assert(a.starts_with("Aé水😀éﬁ①"));
+    assert(b.starts_with("Aé水😀éﬁ①"));
+    assert(c.starts_with("Aé水😀éfi1"));
+    assert(d.starts_with("Aé水😀éfi1"));
+    assert(try_nfc("").is_some());
 }

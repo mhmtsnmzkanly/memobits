@@ -130,6 +130,14 @@ fn main() -> u32 {
         if !verify(text.borrow(), checks, base + 4, nfd(row)) { return 2000000 + i; }
         if !verify(text.borrow(), checks, base + 6, nfkc(row)) { return 3000000 + i; }
         if !verify(text.borrow(), checks, base + 8, nfkd(row)) { return 4000000 + i; }
+        let a := try try_nfc(row) else { return 9; };
+        let b := try try_nfd(row) else { return 10; };
+        let c := try try_nfkc(row) else { return 11; };
+        let d := try try_nfkd(row) else { return 12; };
+        if !verify(text.borrow(), checks, base + 2, a) { return 9000000 + i; }
+        if !verify(text.borrow(), checks, base + 4, b) { return 10000000 + i; }
+        if !verify(text.borrow(), checks, base + 6, c) { return 11000000 + i; }
+        if !verify(text.borrow(), checks, base + 8, d) { return 12000000 + i; }
     }
     0
 }
@@ -142,5 +150,5 @@ const bytes = require('node:fs').readFileSync(process.argv[1]);
 const code = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.main();
 if (code !== 0) throw Error('conformance failure ' + code);
 """, wasm], check=True)
-    print(f"{len(clusters)//16} cluster spans, {len(checks)//10} normalization assertions")
+    print(f"{len(clusters)//16} cluster spans, {len(checks)//10} normalization assertions per API family, {2 * (len(checks)//10)} combined")
     print(f"{len(cases)//10} case assertions")

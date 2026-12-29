@@ -10,7 +10,10 @@ or run a client from this checkout.
   Begin at zero and pass back each returned offset. An invalid scalar
   position or end gives None. A scalar position inside a cluster restarts
   context there. Use `grapheme_count(text)` to scan the entire string.
-- `nfc`, `nfd`, `nfkc`, `nfkd` return owned strings following
+- `try_nfc`, `try_nfd`, `try_nfkc`, `try_nfkd` return `string?`.
+  Allocation refusal returns None and releases intermediate storage.
+  The original `nfc`, `nfd`, `nfkc`, `nfkd` return owned strings and trap
+  on allocation refusal. Both families follow
   [Unicode normalization](https://www.unicode.org/reports/tr15/).
   Compatibility forms may erase distinctions. Equality and hashing of
   existing keys still use exact bytes.
@@ -31,7 +34,10 @@ or run a client from this checkout.
   allocations have separate costs.
 - Cluster traversal uses bounded scalar state. Normalization buffers the
   decomposed scalars, reorders long combining runs with extra linear scratch,
-  then builds the output. Expansion can exhaust a fixed heap and trap.
+  then builds the output. Scratch storage grows linearly with decomposed
+  scalar count. Long unordered runs use counting sort with 256 counters
+  and a second scalar buffer. The fallible forms check allocation of both
+  buffers and output. UTF-8 encoding uses a four-byte stack buffer.
   The four static tables cost about 216 KiB together.
 
 ## Reproduce the tables and conformance tests
@@ -47,9 +53,10 @@ for f in UnicodeData.txt CaseFolding.txt SpecialCasing.txt DerivedNormalizationP
 done
 python3 generate.py "$ucd"
 python3 verify.py "$ucd" mb
+python3 verify_low_memory.py mb
 mb test --project project.toml
 ```
 
 Both scripts verify the input digests. The conformance guest checks 1,391
-cluster spans, 400,680 normalization results and 12,156 case results in a
+cluster spans, 400,680 normalization results per API family and 12,156 case results in a
 temporary Core Wasm module. Routine workspace tests use the checked-in tables offline.

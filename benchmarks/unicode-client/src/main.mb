@@ -1,11 +1,14 @@
 fn main() -> i32 ! Error {
     let title := "İstanbul 👩‍🚀🇹🇷";
-    let display := uc::nfc(title.borrow());
+    let display := try uc::try_nfc(title.borrow()) else { return Ok(1); };
     assert(display.starts_with("İstanbul"));
     assert(uc::grapheme_count(display.borrow()) == 11);
-    assert(uc::nfkc("ﬁ").starts_with("fi"));
-    assert(uc::nfd("é").len() == 3);
-    assert(uc::nfkd("①").starts_with("1"));
+    let compat := try uc::try_nfkc("ﬁ") else { return Ok(2); };
+    assert(compat.starts_with("fi"));
+    let decomposed := try uc::try_nfd("é") else { return Ok(3); };
+    assert(decomposed.len() == 3);
+    let folded := try uc::try_nfkd("①") else { return Ok(4); };
+    assert(folded.starts_with("1"));
     assert((uc::next_grapheme("🇹🇷", 0) ?? 0) == 8);
     Ok(42)
 }
