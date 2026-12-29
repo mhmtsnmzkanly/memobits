@@ -1,5 +1,6 @@
 """Exercise installed tools in a fresh temporary directory and print one JSON report."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import sys
 import tempfile
 import threading
 
-from compatibility import rehearse
+from compatibility import hashes, rehearse
 from support import ROOT, OK, digest, require, run
 
 NATIVE = ROOT / "crates/memobits-runner/platform"
@@ -22,10 +23,19 @@ EXE = ".exe" if os.name == "nt" else ""
 SDK = Path("share/memobits/web")
 
 
-def smoke(work, mb, runtime, report):
+def smoke(work, mb, runtime, report, label="current", previous_guide=None):
     for name in ["topics/numeric", "guide"]:
         project = work / Path(name).name
-        shutil.copytree(ROOT / "examples" / name, project, ignore=shutil.ignore_patterns("target"))
+        source = ROOT / "examples" / name
+        if name == "guide" and previous_guide is not None:
+            source = previous_guide
+        shutil.copytree(source, project, ignore=shutil.ignore_patterns("target"))
+        if name == "guide":
+            files = {path.as_posix(): sha for path, sha in hashes(project).items()}
+            report["guides"][label] = {
+                "source": "previous-guide" if previous_guide is not None else "checkout",
+                "sha256": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest(),
+            }
         manifest = project / "project.toml"
         artifact = project.with_suffix(".wasm")
         run(mb, "run", "--project", manifest, cwd=work, expected=OK)
@@ -40,6 +50,7 @@ def smoke(work, mb, runtime, report):
     require(count and int(count[1]) and summary in (project / "README.md").read_text(encoding="utf-8"),
             f"guide summary does not match README: {summary}")
     report["guide_tests"] = int(count[1])
+    report["guides"][label]["tests"] = report["guide_tests"]
     component = work / "component.wasm"
     run(mb, "build", "--project", manifest, "--output", component, cwd=work)
     require(component.with_suffix(".json").is_file() and
@@ -133,13 +144,21 @@ def main():
     parser.add_argument("--compat", action="store_true")
     parser.add_argument("--previous-bin", type=Path,
                         help="repeat with the previous writer and current reader, then reverse")
+    parser.add_argument("--previous-guide", type=Path, metavar="DIR",
+                        help="use this guide tree only with the previous writer during upgrade")
     options = parser.parse_args()
+    if options.previous_guide is not None:
+        if not (options.compat and options.previous_bin):
+            parser.error("--previous-guide requires --compat and --previous-bin")
+        for name in ("project.toml", "README.md", "src/main.mb"):
+            if not (options.previous_guide / name).is_file():
+                parser.error(f"--previous-guide missing {name} in {options.previous_guide}")
     if options.previous_bin and not options.compat:
         parser.error("--previous-bin requires --compat")
     options.bin = options.bin.resolve()
     report = dict(schema=1, mode=options.mode, system=platform.system(), machine=platform.machine(),
                   engines=["wasmi"] + (["wasmtime"] if options.mode == "default" else []),
-                  checks=[], tools={}, skipped={}, status="failed")
+                  checks=[], guides={}, tools={}, skipped={}, status="failed")
     try:
         report["source"] = run("git", "rev-parse", "HEAD", cwd=ROOT)
         report["dirty"] = bool(run("git", "status", "--porcelain", cwd=ROOT))
@@ -169,7 +188,8 @@ def main():
                         folder = work / label
                         folder.mkdir()
                         row = {**report, "checks": []}
-                        smoke(folder, writer, reader, row)
+                        smoke(folder, writer, reader, row, label,
+                              options.previous_guide if label == "upgrade" else None)
                         rehearse(folder, writer, reader, row)
                         report[label] = row["checks"]
                 else:

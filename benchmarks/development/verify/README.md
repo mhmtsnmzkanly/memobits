@@ -100,5 +100,39 @@ profile, add `--previous-bin /absolute/previous/bin` to a `--compat`
 command. The runner records both pairs of executable hashes. In fresh
 directories it tests prior writer → current runtime and current writer →
 prior runtime, including the frozen fixtures and all four package modes.
-The second installation must support the same CLI commands and source
-examples. The test does not establish long-term binary compatibility.
+Both installations must support the same CLI commands. By default both
+writers compile the checkout's examples. The test does not establish
+long-term binary compatibility.
+
+### Rehearsing an older guide
+
+The compiler at `09076378` predates the guide's owned record parameter
+defaults. To test artifacts from that writer, extract its entire guide,
+including the README and assets. Set `candidate` and `previous` to the
+matching default installation directories. Run from the checkout root.
+
+```sh
+(
+  set -eo pipefail
+  scratch=$(mktemp -d)
+  trap 'rm -r -- "$scratch"' EXIT
+  git archive 09076378 examples/guide | tar -x -C "$scratch"
+  python3 -B benchmarks/development/verify/run.py --mode default --compat \
+    --bin "$candidate" --previous-bin "$previous" \
+    --previous-guide "$scratch/examples/guide"
+)
+```
+
+Use `--mode light` for two light installations. Only the upgrade run
+(previous writer → current runtime) uses the supplied guide. Its test
+summary must match its own README (432 tests at `09076378`). The current
+run and rollback use the checkout's guide (433 tests when the record
+example was added). All other sources stay the same. A failure stops the
+rehearsal without retrying with different sources.
+
+The JSON report keeps `guide_tests` for the current run. Each entry in
+`guides` (`current`, `upgrade`, `rollback` when requested) records `source`
+(`checkout` or `previous-guide`), `tests` and a `sha256` digest of the staged
+guide before compilation. The digest covers the sorted JSON mapping of
+relative paths to file hashes, excluding build targets. Record the chosen
+revision alongside the report.
