@@ -1,0 +1,315 @@
+use portable::quoted_string;
+
+pub type Method = enum [Get, Post, Put, Patch, Delete, Other];
+pub type Status = enum [Ok200, Bad400, NotFound404, Method405, Conflict409, TooLarge413, Internal500];
+pub type Request { pub method: Method, pub path: string, pub query: string, pub body: List<u8>, pub content_type: string, pub request_id: string }
+pub type Response { pub status: Status, pub content_type: string, pub body: string }
+pub type Route { pub method: Method, pub pattern: string, pub handler: i32 }
+
+fn equal(a: borrow string, b: borrow string) -> bool {
+    a.len() == b.len() && a.starts_with(b)
+}
+
+pub fn method(s: borrow string) -> Method {
+    if equal(s, "GET") { return Get; }
+    if equal(s, "POST") { return Post; }
+    if equal(s, "PUT") { return Put; }
+    if equal(s, "PATCH") { return Patch; }
+    if equal(s, "DELETE") { return Delete; }
+    Other
+}
+
+pub fn code(s: Status) -> i32 {
+    match s {
+        Ok200 => 200, Bad400 => 400, NotFound404 => 404, Method405 => 405,
+        Conflict409 => 409, TooLarge413 => 413, Internal500 => 500
+    }
+}
+
+pub fn text(status: Status, body: borrow string) -> Response {
+    var copy := "";
+    copy.push_str(body);
+    Response { status, content_type: "text/plain; charset=utf-8", body: copy }
+}
+pub fn html(status: Status, body: borrow string) -> Response {
+    var copy := "";
+    copy.push_str(body);
+    Response { status, content_type: "text/html; charset=utf-8", body: copy }
+}
+pub fn json(status: Status, body: borrow string) -> Response {
+    var copy := "";
+    copy.push_str(body);
+    Response { status, content_type: "application/json", body: copy }
+}
+
+pub fn css(status: Status, body: borrow string) -> Response {
+    var copy := "";
+    copy.push_str(body);
+    Response { status, content_type: "text/css; charset=utf-8", body: copy }
+}
+
+pub fn escape_html(s: borrow string) -> string {
+    var out := "";
+    loop ch in s {
+        if ch == '&' { out.push_str("&amp;"); }
+        else if ch == '<' { out.push_str("&lt;"); }
+        else if ch == '>' { out.push_str("&gt;"); }
+        else if ch == '"' { out.push_str("&quot;"); }
+        else if ch as u32 == 39 { out.push_str("&#39;"); }
+        else {
+            let part := "{ch}";
+            out.push_str(part.borrow());
+        }
+    }
+    out
+}
+
+fn space(s: borrow string, start: u32) -> u32 {
+    var i := start;
+    loop if i < s.len() {
+        let b := s.byte_at(i) ?? 0u8;
+        if b != 32u8 && b != 10u8 && b != 13u8 && b != 9u8 { break; }
+        i += 1;
+    }
+    i
+}
+
+// Parse the bounded native host envelope, preserving arbitrary body bytes.
+pub fn parse(s: borrow string) -> Request? {
+    if s.len() > 262144 { return None; }
+    var i := space(s, 0);
+    if (s.byte_at(i) ?? 0u8) != 123u8 { return None; }
+    i += 1;
+    var verb := "";
+    var full := "";
+    var content := "";
+    var rid := "";
+    var body: List<u8> = [];
+    var got_method := false;
+    var got_path := false;
+    var got_body := false;
+    var got_content := false;
+    var got_id := false;
+    loop {
+        i = space(s, i);
+        let key := try quoted_string(s, i) else { return None; };
+        i = space(s, key.1);
+        if (s.byte_at(i) ?? 0u8) != 58u8 { return None; }
+        i = space(s, i + 1);
+        if equal(key.0.borrow(), "body") {
+            if got_body || (s.byte_at(i) ?? 0u8) != 91u8 { return None; }
+            got_body = true;
+            i = space(s, i + 1);
+            if (s.byte_at(i) ?? 0u8) != 93u8 {
+                loop {
+                    var n := 0u32;
+                    var digits := 0u32;
+                    loop if i < s.len() {
+                        let b := (s.byte_at(i) ?? 0u8) as u32;
+                        if b < 48 || b > 57 { break; }
+                        if digits > 0 && n == 0 { return None; }
+                        n = n * 10 + b - 48;
+                        if n > 255 { return None; }
+                        digits += 1;
+                        i += 1;
+                    }
+                    if digits == 0 || body.len() >= 65536 { return None; }
+                    body.push(n as u8);
+                    i = space(s, i);
+                    if (s.byte_at(i) ?? 0u8) != 44u8 { break; }
+                    i = space(s, i + 1);
+                }
+            }
+            if (s.byte_at(i) ?? 0u8) != 93u8 { return None; }
+            i += 1;
+        } else {
+            let value := try quoted_string(s, i) else { return None; };
+            let (decoded, end) := value;
+            i = end;
+            if equal(key.0.borrow(), "method") {
+                if got_method { return None; }
+                got_method = true;
+                verb = decoded;
+            } else if equal(key.0.borrow(), "path") {
+                if got_path { return None; }
+                got_path = true;
+                full = decoded;
+            } else if equal(key.0.borrow(), "contentType") {
+                if got_content { return None; }
+                got_content = true;
+                content = decoded;
+            } else if equal(key.0.borrow(), "requestId") {
+                if got_id { return None; }
+                got_id = true;
+                rid = decoded;
+            } else { return None; }
+        }
+        i = space(s, i);
+        if (s.byte_at(i) ?? 0u8) == 125u8 { i += 1; break; }
+        if (s.byte_at(i) ?? 0u8) != 44u8 { return None; }
+        i += 1;
+    }
+    if !got_method || !got_path || !got_body || space(s, i) != s.len() || !full.starts_with("/") { return None; }
+    if got_content != got_id { return None; }
+    let split := full.find("?") ?? full.len();
+    let path := full.slice(0, split) ?? "";
+    var query := "";
+    if split < full.len() { query = full.slice(split + 1, full.len()) ?? ""; }
+    Some(Request { method: method(verb.borrow()), path, query, body, content_type: content, request_id: rid })
+}
+
+// Literal segments and :name placeholders, with the first capture returned.
+pub fn match_route(pattern: borrow string, path: borrow string) -> string? {
+    var a := 0u32;
+    var b := 0u32;
+    var capture := "";
+    loop {
+        let pa := try pattern.split_next("/", a) else { return None; };
+        let pb := try path.split_next("/", b) else { return None; };
+        let sa := pattern.slice(a, pa.0) ?? "";
+        let sb := path.slice(b, pb.0) ?? "";
+        if sa.starts_with(":") && sa.len() > 1 {
+            if sb.len() == 0 { return None; }
+            if capture.len() == 0 { capture = sb; }
+        } else if !equal(sa.borrow(), sb.borrow()) { return None; }
+        if !pa.2 || !pb.2 {
+            if pa.2 != pb.2 { return None; }
+            return Some(capture);
+        }
+        a = pa.1;
+        b = pb.1;
+    }
+    None
+}
+
+pub fn route(m: Method, pattern: borrow string, handler: i32) -> Route {
+    var copy := "";
+    copy.push_str(pattern);
+    Route { method: m, pattern: copy, handler }
+}
+
+// Register literal routes before parameterized routes. Negative values are
+// reserved for HTTP errors, positive values identify application handlers.
+pub fn dispatch(routes: borrow List<Route>, request: borrow Request) -> i32 {
+    var found := false;
+    loop i in 0..routes.len() {
+        if match_route(routes[i].pattern.borrow(), request.path.borrow()).is_some() {
+            found = true;
+            if routes[i].method == request.method { return routes[i].handler; }
+        }
+    }
+    if found { return -405; }
+    -404
+}
+
+// Query values remain URL encoded. Validate and decode before treating as IDs.
+pub fn query_value(query: borrow string, key: borrow string) -> string? {
+    var i := 0u32;
+    loop {
+        let part := try query.split_next("&", i) else { return None; };
+        let field := query.slice(i, part.0) ?? "";
+        let sep := field.find("=") ?? field.len();
+        let name := field.slice(0, sep) ?? "";
+        if equal(name.borrow(), key) {
+            if sep == field.len() { return Some(""); }
+            return field.slice(sep + 1, field.len());
+        }
+        if !part.2 { break; }
+        i = part.1;
+    }
+    None
+}
+
+// Validation middleware runs before application dispatch.
+pub fn middleware(request: borrow Request, limit: u32) -> Status {
+    if request.body.len() > limit { return TooLarge413; }
+    if request.method == Other { return Bad400; }
+    Ok200
+}
+
+test fn parse_envelope_and_query() {
+    let request := try parse(`{"body":[0,255,65],"contentType":"application/json","method":"POST","path":"/items/42?q=blue","requestId":"7"}`) else { assert(false); return; };
+    assert(request.method == Post);
+    assert(equal(request.path.borrow(), "/items/42"));
+    assert(request.body.len() == 3);
+    assert(equal(request.content_type.borrow(), "application/json"));
+    assert(equal(request.request_id.borrow(), "7"));
+    assert(match query_value(request.query.borrow(), "q") {
+        Some(v) => equal(v.borrow(), "blue"), None => false
+    });
+}
+
+test fn malformed_envelopes_are_rejected() {
+    assert(parse(`{"body":[256],"method":"GET","path":"/"}`).is_none());
+    assert(parse(`{"body":[01],"method":"GET","path":"/"}`).is_none());
+    assert(parse(`{"body":[],"method":"GET","method":"POST","path":"/"}`).is_none());
+    assert(parse(`{"body":[],"method":"GET","path":"/"}x`).is_none());
+    assert(parse(`{"body":[],"method":"GET","path":"/","extra":"x"}`).is_none());
+}
+
+test fn route_and_middleware() {
+    let routes: List<Route> = [route(Get, "/items", 1), route(Post, "/items/:id", 2)];
+    let req := try parse(`{"body":[],"method":"POST","path":"/items/42"}`) else { assert(false); return; };
+    assert(dispatch(routes.borrow(), req.borrow()) == 2);
+    assert(match match_route("/items/:id", req.path.borrow()) {
+        Some(v) => equal(v.borrow(), "42"), None => false
+    });
+    assert(middleware(req.borrow(), 0) == Ok200);
+    let wrong := try parse(`{"body":[1],"method":"PUT","path":"/items"}`) else { assert(false); return; };
+    assert(dispatch(routes.borrow(), wrong.borrow()) == -405);
+    assert(middleware(wrong.borrow(), 0) == TooLarge413);
+    assert(match_route("/items/:id", "/items/").is_none());
+    assert(code(NotFound404) == 404);
+    assert(equal(escape_html("<a>&").borrow(), "&lt;a&gt;&amp;"));
+}
+
+fn hex(b: u8) -> u8? {
+    if b >= 48u8 && b <= 57u8 { return Some(b - 48u8); }
+    if b >= 65u8 && b <= 70u8 { return Some(b - 55u8); }
+    if b >= 97u8 && b <= 102u8 { return Some(b - 87u8); }
+    None
+}
+
+// Decode one application/x-www-form-urlencoded field. Reject invalid
+// escapes and invalid UTF-8. The cap bounds temporary storage.
+fn form_decode(value: borrow string) -> string? {
+    if value.len() > 4096 { return None; }
+    var bytes: array<u8, 4096> = [0; 4096];
+    var i := 0u32;
+    var n := 0i32;
+    loop if i < value.len() {
+        let b := value.byte_at(i) ?? 0u8;
+        if b == 37u8 {
+            if value.len() - i < 3 { return None; }
+            let hi := try hex(value.byte_at(i + 1) ?? 0u8) else { return None; };
+            let lo := try hex(value.byte_at(i + 2) ?? 0u8) else { return None; };
+            bytes[n] = hi * 16u8 + lo;
+            i += 3;
+        } else {
+            bytes[n] = if b == 43u8 { 32u8 } else { b };
+            i += 1;
+        }
+        n += 1;
+    }
+    match bytes.to_utf8_string(n) { Ok(s) => Some(s), Err(_) => None }
+}
+
+pub fn form_value(form: borrow string, key: borrow string) -> string? {
+    let raw := try query_value(form, key) else { return None; };
+    form_decode(raw.borrow())
+}
+
+pub fn body_text(request: borrow Request) -> string? {
+    if request.body.len() > 16384 { return None; }
+    var bytes: array<u8, 16384> = [0; 16384];
+    loop i in 0..request.body.len() { bytes[i] = request.body.get(i) ?? 0u8; }
+    match bytes.to_utf8_string(request.body.len() as i32) { Ok(s) => Some(s), Err(_) => None }
+}
+
+test fn form_decoding_checks_utf8_and_escapes() {
+    assert(match form_value("name=hello+%C3%A9", "name") {
+        Some(s) => equal(s.borrow(), "hello é"), None => false
+    });
+    assert(form_value("name=%FF", "name").is_none());
+    assert(form_value("name=%0", "name").is_none());
+}
