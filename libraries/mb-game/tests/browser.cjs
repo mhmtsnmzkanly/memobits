@@ -198,16 +198,17 @@ async function labChecks(browser,id,mode) {
       await page.evaluate(({k,v})=>localStorage.setItem(k,JSON.stringify(v)),{k:key,v:damaged});
       await page.evaluate(()=>{document.querySelector('#notice').textContent='';});
       await page.click('#load');
-      await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('rejected') ||
+      await page.waitForFunction(()=>document.querySelector('#notice').textContent === 'Saved game was rejected. Current game kept.' ||
         document.querySelector('#notice').textContent.includes('Could not load'));
       assert.equal(await page.locator('body').getAttribute('data-tick'),tick);
       assert.equal(await page.locator('#primary').textContent(),'Resume →');
     }
     await page.click('#primary'); // resume
     const oldPosition=await page.evaluate(()=>window.__testPosition);
-    await page.keyboard.down('ArrowRight');
-    await page.waitForFunction(p=>window.__testPosition.some((v,i)=>v!==p[i]),oldPosition);
-    await page.keyboard.up('ArrowRight');
+    const moveKey=oldPosition[0]>0?'ArrowLeft':'ArrowRight';
+    await page.keyboard.down(moveKey);
+    try { await page.waitForFunction(p=>window.__testPosition.some((v,i)=>v!==p[i]),oldPosition); }
+    finally { await page.keyboard.up(moveKey); }
     await page.evaluate(()=>{window.__resetSeen=false;});
     await page.click('#restart');
     await page.waitForFunction(()=>document.body.dataset.stage==='1' && window.__resetSeen);
@@ -276,6 +277,7 @@ async function mobile(browser,id) {
   const browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   results.chromium=browser.version(); results.graphics='SwiftShader requested; software rendering';
   try {
+    if (process.env.GAME_FOCUSED) { await labChecks(browser,'game-lab','iso'); return; }
     await startupRetry(browser);
     for (const id of ids) {
       console.log('Desktop',id);
