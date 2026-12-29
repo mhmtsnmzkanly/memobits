@@ -1,3 +1,5 @@
+use summation::{product_error, sum_error};
+
 // Two-dimensional Cartesian coordinates. Operations borrow both inputs.
 pub type Vec2 { pub x: f64, pub y: f64 } extend {
     pub fn plus(borrow self, rhs: borrow Vec2) -> Vec2 {
@@ -37,6 +39,32 @@ pub type Vec2 { pub x: f64, pub y: f64 } extend {
         let y := self.y / scale;
         let norm := (x * x + y * y).sqrt();
         Some(vec2(x / norm, y / norm))
+    }
+
+    // Orthogonal projection onto the line through the origin in direction axis.
+    pub fn project_onto(borrow self, axis: borrow Vec2) -> Vec2? {
+        if !self.is_finite() || !axis.is_finite() { return None; }
+        let scale := if axis.x.abs() == axis.y.abs() { axis.x.abs() } else {
+            binary_scale(largest_abs(axis.x, axis.y))
+        };
+        if scale == 0.0 { return None; }
+        if axis.x == 0.0 { return Some(vec2(0.0, self.y)); }
+        if axis.y == 0.0 { return Some(vec2(self.x, 0.0)); }
+        let x := axis.x / scale;
+        let y := axis.y / scale;
+        if x == 0.0 || y == 0.0 { return None; }
+        let square := x * x + y * y;
+        let dot := product_difference(self.x, x, -self.y, y);
+        let factor := if dot.is_finite() { 1.0 } else { 8.0 };
+        let safe := if factor == 1.0 {
+            dot
+        } else {
+            product_difference(self.x / factor, x, -self.y / factor, y)
+        };
+        let along := safe / square;
+        let result := vec2(x * along * factor, y * along * factor);
+        if !result.is_finite() { return None; }
+        Some(result)
     }
 }
 
@@ -82,6 +110,31 @@ fn inverse_entry(value: f64, det: f64, scale: f64) -> f64 {
     value / det / scale
 }
 
+// Scale rows by powers of two. Arbitrary division can erase the entire
+// determinant of a nearly singular matrix before its products are formed.
+// The caller supplies a finite, nonnegative maximum.
+fn binary_scale(maximum: f64) -> f64 {
+    if maximum == 0.0 { return 0.0; }
+    let jump := 4294967296.0;
+    var value := maximum;
+    var factor := 1.0;
+    loop if value >= jump { value = value / jump; factor = factor * jump; }
+    loop if value < 1.0 / jump { value = value * jump; factor = factor / jump; }
+    loop if value >= 2.0 { value = value * 0.5; factor = factor * 2.0; }
+    loop if value < 1.0 { value = value * 2.0; factor = factor * 0.5; }
+    factor
+}
+
+// Retain product roundoff when the two terms almost cancel.
+fn product_difference(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    let left := a * b;
+    let right := c * d;
+    let diff := left - right;
+    if !diff.is_finite() { return diff; }
+    let tail := product_error(a, b, left) - product_error(c, d, right);
+    diff + (sum_error(left, -right, diff) + tail)
+}
+
 // Row-major matrix acting on column vectors.
 pub type Mat2 { pub a: f64, pub b: f64, pub c: f64, pub d: f64 } extend {
     pub fn is_finite(borrow self) -> bool {
@@ -108,6 +161,41 @@ pub type Mat2 { pub a: f64, pub b: f64, pub c: f64, pub d: f64 } extend {
 
     pub fn determinant(borrow self) -> f64 { self.a * self.d - self.b * self.c }
 
+    // Solve both row equations directly, including cases where forming
+    // the inverse would overflow. Each row has its own nonzero scale.
+    pub fn solve(borrow self, rhs: borrow Vec2) -> Vec2? {
+        if !self.is_finite() || !rhs.is_finite() { return None; }
+        let top := binary_scale(largest_abs(self.a, self.b));
+        let bottom := binary_scale(largest_abs(self.c, self.d));
+        if top == 0.0 || bottom == 0.0 { return None; }
+        let aa := self.a / top;
+        let bb := self.b / top;
+        let cc := self.c / bottom;
+        let dd := self.d / bottom;
+        if (self.a != 0.0 && aa == 0.0) || (self.b != 0.0 && bb == 0.0)
+            || (self.c != 0.0 && cc == 0.0) || (self.d != 0.0 && dd == 0.0) { return None; }
+        let det := product_difference(aa, dd, bb, cc);
+        if det == 0.0 { return None; }
+        let u := rhs.x / top;
+        let v := rhs.y / bottom;
+        var x := product_difference(u, dd, v, bb);
+        var y := product_difference(v, aa, u, cc);
+        // A normalized row can have two terms as large as the solution.
+        // Retry with headroom if either scaled RHS or numerator overflowed.
+        if !x.is_finite() || !y.is_finite() {
+            let p := (rhs.x * 0.0625) / top;
+            let q := (rhs.y * 0.0625) / bottom;
+            x = (product_difference(p, dd, q, bb)) / det * 16.0;
+            y = (product_difference(q, aa, p, cc)) / det * 16.0;
+        } else {
+            x = x / det;
+            y = y / det;
+        }
+        let result := vec2(x, y);
+        if !result.is_finite() { return None; }
+        Some(result)
+    }
+
     // Normalize each row independently. The inverse then needs column scaling.
     pub fn inverse(borrow self) -> Mat2? {
         if !self.is_finite() { return None; }
@@ -133,7 +221,27 @@ pub type Mat2 { pub a: f64, pub b: f64, pub c: f64, pub d: f64 } extend {
 
 pub fn mat2(a: f64, b: f64, c: f64, d: f64) -> Mat2 { Mat2 { a, b, c, d } }
 
-// Welford's online second central moment. Check all patches before committing.
+// Combine the two weighted means before division. The low part retains
+// cancellation terms such as the middle sample of [1e16, 1, -1e16].
+fn merged_mean(a: f64, da: f64, na: f64, b: f64, db: f64, nb: f64) -> (f64, f64) {
+    // Equal means are common and multiplying a repeated MAX by its count
+    // would overflow. Distinct inputs that large are rejected by the moment.
+    if a == b && da == db { return (a, da); }
+    let left := a * na;
+    let right := b * nb;
+    let sum := left + right;
+    let terms := (product_error(a, na, left) + da * na)
+        + (product_error(b, nb, right) + db * nb);
+    let extra := sum_error(left, right, sum) + terms;
+    let n := na + nb;
+    let quotient := sum / n;
+    let check := quotient * n;
+    let error := ((sum - check) - product_error(quotient, n, check) + extra) / n;
+    let mean := quotient + error;
+    (mean, sum_error(quotient, error, mean))
+}
+
+// Online second central moment. Check all patches before committing.
 pub type RunningStats {
     n: u32,
     average: f64,
@@ -194,14 +302,14 @@ pub type RunningStats {
         // account for the entire spread between two nearby observations.
         let delta := (batch.average - self.average) + (batch.residual - self.residual);
         let weight := (batch.n as f64) / (n as f64);
-        // TwoSum keeps the rounding error for the next update.
-        let step := self.residual + delta * weight;
-        let average := self.average + step;
-        let applied := average - self.average;
-        let residual := (self.average - (average - applied)) + (step - applied);
         let spread := delta * (weight * (self.n as f64)) * delta;
         let m2 := self.m2 + batch.m2 + spread;
-        if !average.is_finite() || !residual.is_finite() || !m2.is_finite() || m2 < 0.0 { return false; }
+        if !m2.is_finite() || m2 < 0.0 { return false; }
+        let (average, residual) := merged_mean(
+            self.average, self.residual, self.n as f64,
+            batch.average, batch.residual, batch.n as f64,
+        );
+        if !average.is_finite() || !residual.is_finite() { return false; }
         if batch.low < self.low { self.low = batch.low; }
         if batch.high > self.high { self.high = batch.high; }
         self.average = average;
@@ -352,6 +460,19 @@ test fn streaming_stats_keep_the_unrounded_midpoint() {
     assert((forward.sample_variance() ?? 0.0) == 4.0);
 }
 
+test fn weighted_mean_keeps_cancellation_and_repeated_extremes() {
+    var data := running_stats();
+    assert(data.try_push(1e16));
+    assert(data.try_push(1.0));
+    assert(data.try_push(-1e16));
+    assert((data.mean() ?? 0.0) == 1.0 / 3.0);
+    var repeated := running_stats();
+    assert(repeated.try_push(f64::MAX));
+    assert(repeated.try_push(f64::MAX));
+    assert((repeated.mean() ?? 0.0) == f64::MAX);
+    assert((repeated.population_variance() ?? 1.0) == 0.0);
+}
+
 test fn streaming_stats_merge_corrected_means() {
     let x := 1e16;
     var left := running_stats();
@@ -454,4 +575,74 @@ test fn closed_bounds_clip_and_intersect_without_coordinate_subtraction() {
     assert(bounds2(a.borrow(), bad.borrow()).is_none());
     assert(area.closest(bad.borrow()).is_none());
     assert(!area.contains(bad.borrow()));
+}
+
+test fn solve_scales_rows_and_handles_large_numerators() {
+    let rows := mat2(1e200, 1e200, 1e-200, 2e-200);
+    let rhs := vec2(3e200, 5e-200);
+    let point := try rows.solve(rhs.borrow()) else { assert(false); return; };
+    assert((point.x - 1.0).abs() < 1e-14);
+    assert((point.y - 2.0).abs() < 1e-14);
+    let tiny := mat2(0.0, 5e-324, 1.0, 0.0);
+    let swapped := vec2(5e-324, 2.0);
+    let pair := try tiny.solve(swapped.borrow()) else { assert(false); return; };
+    assert(pair.x == 2.0);
+    assert(pair.y == 1.0);
+    let mixed := mat2(1.0, 1.0, 1.0, -1.0);
+    let large := vec2(1e308, 1e308);
+    let answer := try mixed.solve(large.borrow()) else { assert(false); return; };
+    assert(answer.x == 1e308);
+    assert(answer.y == 0.0);
+}
+
+test fn solve_rejects_singular_and_nonfinite_cases() {
+    let singular := mat2(2.0, 1.0, 4.0, 2.0);
+    let empty := mat2(0.0, 0.0, 0.0, 1.0);
+    let rhs := vec2(1.0, 2.0);
+    assert(singular.solve(rhs.borrow()).is_none());
+    assert(empty.solve(rhs.borrow()).is_none());
+    let bad := mat2(1.0, 0.0, 0.0, 1.0 / 0.0);
+    assert(bad.solve(rhs.borrow()).is_none());
+    let tiny := mat2(5e-324, 0.0, 0.0, 1.0);
+    assert(tiny.solve(rhs.borrow()).is_none());
+    let bad_rhs := vec2(0.0 / 0.0, 1.0);
+    let identity := mat2(1.0, 0.0, 0.0, 1.0);
+    assert(identity.solve(bad_rhs.borrow()).is_none());
+}
+
+test fn projection_accepts_unscaled_axes_and_rejects_invalid_inputs() {
+    let v := vec2(4.0, 2.0);
+    let axis := vec2(-1e-300, -1e-300);
+    let p := try v.project_onto(axis.borrow()) else { assert(false); return; };
+    assert(p.x == 3.0);
+    assert(p.y == 3.0);
+    let large := vec2(1e308, 1e308);
+    let q := try large.project_onto(large.borrow()) else { assert(false); return; };
+    assert(q.x == 1e308);
+    assert(q.y == 1e308);
+    let mixed := vec2(1e308, 1e-300);
+    let vertical := vec2(0.0, 1e200);
+    let r := try mixed.project_onto(vertical.borrow()) else { assert(false); return; };
+    assert(r.x == 0.0);
+    assert(r.y == 1e-300);
+    let empty := vec2(0.0, 0.0);
+    let bad := vec2(0.0, 1.0 / 0.0);
+    assert(v.project_onto(empty.borrow()).is_none());
+    assert(v.project_onto(bad.borrow()).is_none());
+    assert(bad.project_onto(axis.borrow()).is_none());
+}
+
+test fn near_parallel_rows_and_perpendicular_projection() {
+    let n := 134217728.0;
+    let a := mat2(n + 1.0, n, n, n - 1.0);
+    let rhs := vec2(1.0, 1.0);
+    let answer := try a.solve(rhs.borrow()) else { assert(false); return; };
+    assert(answer.x == 1.0);
+    assert(answer.y == -1.0);
+    let axis := vec2(n, n + 1.0);
+    let v := vec2(n, 1.0 - n);
+    let projected := try v.project_onto(axis.borrow()) else { assert(false); return; };
+    assert(projected.x == n / axis.dot(axis.borrow()));
+    let extreme := vec2(f64::MAX, 1e-32);
+    assert(v.project_onto(extreme.borrow()).is_none());
 }

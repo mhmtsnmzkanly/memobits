@@ -27,7 +27,7 @@ process.stdout.write(result);
 
 def build(root):
     (root / "src").mkdir()
-    for module in ["geometry", "trigonometry", "exponential"]:
+    for module in ["geometry", "trigonometry", "exponential", "summation"]:
         shutil.copy(CORE / "src" / (module + ".mb"), root / "src")
     exports = [line for line in (CORE / "project.toml").read_text().splitlines()
                if line.partition(" = ")[0] in LIMITS]

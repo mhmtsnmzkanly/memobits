@@ -91,6 +91,13 @@ Storage is constant and no sample history is retained.
 merge order. Applications that render zero for missing data can explicitly
 select that policy with `stats.sample_variance() ?? 0.0`.
 
+### Compensated reductions
+
+Use `portable::sum_f64` to sum a borrowed list and `portable::dot_f64`
+to combine two equally long borrowed lists. The [accuracy checks](numerics.md#m4-cancellation-and-linear-systems)
+also document `CompensatedSum`, `Vec2.project_onto` and `Mat2.solve`,
+including finite-precision limits.
+
 ## Calendar and durations
 
 The [scheduler](../../examples/apps/generic-scheduler/src/main.mb) adds

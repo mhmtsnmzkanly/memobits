@@ -155,3 +155,39 @@ These are sample maxima. There is no claim of correct rounding everywhere.
 Both checks require matching signed zeros and nonfinite classes. The
 [constant generator](../../benchmarks/development/numerics/trig_constants.py)
 recomputes the table and split at two decimal precisions and checks the source.
+
+## M4. Cancellation and linear systems
+
+Use [compensated_sum](../../crates/memobits-core/portable/src/summation.mb)
+for a stream. `try_push` and `try_merge` retain both parts on refusal.
+`total()` returns zero for an empty stream. `sum_f64(xs.borrow())` and
+`dot_f64(xs.borrow(), ys.borrow())` use constant extra space and return
+`None` for a nonfinite input or intermediate total. Dot products also
+reject mismatched lengths. They compensate the rounding of multiplication
+before accumulation. No intermediate wider than binary64 is required.
+
+- Left-to-right addition of `[1e16, 1, -1e16]` gives 0. The compensated
+  result is 1. The running mean now combines weighted high and low parts
+  before division and returns 1/3 for this stream.
+- The rounded product `(2^27 + 1)(2^27 - 1)` can lose its final unit.
+  The compensated dot with a second term of `-2^54` recovers −1.
+- `Mat2.solve(rhs.borrow())` normalizes rows by powers of two and retains
+  product residuals. For rows `(n+1,n)`, `(n,n−1)` with `n=2^27`, the
+  naive determinant rounds to zero. For RHS `(1,1)`, solve returns
+  `(1,−1)`. `Vec2.project_onto(axis.borrow())` projects onto a line
+  through the origin. Both return an option and reject nonfinite inputs,
+  degenerate directions or systems, and a nonzero coefficient or axis
+  coordinate lost entirely during scaling.
+
+These operations remain finite-precision. Contributions below the smallest
+subnormal can vanish, including a residual of half that value. There is
+no condition estimate. Intermediate overflow can refuse an otherwise
+representable answer. Existing plain dot, determinant and inverse APIs
+retain their behavior.
+
+Run `python3 -B benchmarks/development/numerics/reductions.py`. The
+[exact rational checks](../../benchmarks/development/numerics/reductions.py)
+matched all 52 sampled outputs across the M0 paths. They include input
+permutations, separate groups and a cancelling dot. Sharing the residual
+helpers reduced the optimized scalar library in the M3 sweep from 21,581
+to 21,143 bytes with the same observed accuracy.

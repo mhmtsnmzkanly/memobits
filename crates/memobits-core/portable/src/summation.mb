@@ -1,0 +1,157 @@
+// Neumaier summation. Preserve the small addend even when the next input
+// exceeds the running sum. Every accepted state has a finite total.
+pub type CompensatedSum {
+    sum: f64,
+    correction: f64,
+} extend {
+    pub fn total(borrow self) -> f64 { self.sum + self.correction }
+
+    pub fn try_push(share self, value: f64) -> bool {
+        if !value.is_finite() { return false; }
+        let next := self.sum + value;
+        if !next.is_finite() { return false; }
+        let correction := self.correction + sum_error(self.sum, value, next);
+        if !(next + correction).is_finite() { return false; }
+        self.sum = next;
+        self.correction = correction;
+        true
+    }
+
+    // Feeding the rounded batch total would discard its low part. Stage
+    // both additions so failure of either leaves the receiver unchanged.
+    pub fn try_merge(share self, batch: borrow CompensatedSum) -> bool {
+        var next := CompensatedSum { sum: self.sum, correction: self.correction };
+        if !next.try_push(batch.sum) { return false; }
+        if !next.try_push(batch.correction) { return false; }
+        self.sum = next.sum;
+        self.correction = next.correction;
+        true
+    }
+}
+
+pub fn compensated_sum() -> CompensatedSum {
+    CompensatedSum { sum: 0.0, correction: 0.0 }
+}
+
+pub fn sum_f64(xs: borrow List<f64>) -> f64? {
+    var acc := compensated_sum();
+    loop i in 0..xs.len() {
+        if !acc.try_push(xs[i]) { return None; }
+    }
+    Some(acc.total())
+}
+
+// Residual helpers for sibling modules. The final argument must be the
+// finite rounded result of the corresponding operation on a and b.
+pub fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
+    if a.abs() >= b.abs() { (a - sum) + b } else { (b - sum) + a }
+}
+
+// Dekker's split recovers the rounding error of a finite product, up to
+// underflow. Transfer a power of two between factors to protect the split
+// for very large inputs. Halve large products to protect the high product.
+pub fn product_error(x: f64, y: f64, product: f64) -> f64 {
+    if product == 0.0 { return 0.0; }
+    var a := x;
+    var b := y;
+    if a.abs() > 1e300 {
+        a = a / 4294967296.0;
+        b = b * 4294967296.0;
+    } else if b.abs() > 1e300 {
+        b = b / 4294967296.0;
+        a = a * 4294967296.0;
+    }
+    let scale := if product.abs() > 1e300 { 2.0 } else { 1.0 };
+    a = a / scale;
+    bounded_product_error(a, b, product / scale) * scale
+}
+
+// Internal fast path when both split operands and the high product fit.
+pub fn bounded_product_error(a: f64, b: f64, product: f64) -> f64 {
+    let sa := a * 134217729.0;
+    let sb := b * 134217729.0;
+    let ah := sa - (sa - a);
+    let bh := sb - (sb - b);
+    let al := a - ah;
+    let bl := b - bh;
+    (((ah * bh - product) + ah * bl) + al * bh) + al * bl
+}
+
+pub fn dot_f64(xs: borrow List<f64>, ys: borrow List<f64>) -> f64? {
+    if xs.len() != ys.len() { return None; }
+    var acc := compensated_sum();
+    loop i in 0..xs.len() {
+        let x := xs[i];
+        let y := ys[i];
+        let product := x * y;
+        if !acc.try_push(product) { return None; }
+        if !acc.try_push(product_error(x, y, product)) { return None; }
+    }
+    Some(acc.total())
+}
+
+test fn compensated_batches_keep_the_low_part() {
+    var batch := compensated_sum();
+    assert(batch.total() == 0.0);
+    assert(batch.try_push(1e16));
+    assert(batch.try_push(1.0));
+    var acc := compensated_sum();
+    assert(acc.try_push(-1e16));
+    assert(acc.try_merge(batch.borrow()));
+    assert(acc.total() == 1.0);
+    assert(batch.try_push(-1e16));
+    assert(batch.total() == 1.0);
+}
+
+test fn compensated_refusals_preserve_both_parts() {
+    var acc := compensated_sum();
+    assert(acc.try_push(f64::MAX));
+    assert(acc.try_push(1.0));
+    assert(!acc.try_push((-1.0).sqrt()));
+    assert(!acc.try_push(f64::MAX));
+    var other := compensated_sum();
+    assert(other.try_push(f64::MAX));
+    assert(!acc.try_merge(other.borrow()));
+    assert(acc.try_push(-f64::MAX));
+    assert(acc.total() == 1.0);
+}
+
+test fn compensated_list_operations() {
+    let empty: List<f64> = [];
+    let values: List<f64> = [1e16, 1.0, -1e16];
+    let ones: List<f64> = [1.0, 1.0, 1.0];
+    assert((sum_f64(empty.borrow()) ?? -1.0) == 0.0);
+    assert((dot_f64(empty.borrow(), empty.borrow()) ?? -1.0) == 0.0);
+    assert((sum_f64(values.borrow()) ?? -1.0) == 1.0);
+    assert((dot_f64(values.borrow(), ones.borrow()) ?? -1.0) == 1.0);
+    assert(dot_f64(values.borrow(), empty.borrow()).is_none());
+    let bad: List<f64> = [1.0 / 0.0];
+    assert(sum_f64(bad.borrow()).is_none());
+    assert(dot_f64(bad.borrow(), bad.borrow()).is_none());
+}
+
+test fn compensated_products_recover_cancellation() {
+    // (2^27 + 1)(2^27 - 1) rounds to 2^54, losing the unit.
+    let xs: List<f64> = [134217729.0, -134217728.0];
+    let ys: List<f64> = [134217727.0, 134217728.0];
+    assert((dot_f64(xs.borrow(), ys.borrow()) ?? 0.0) == -1.0);
+    let large: List<f64> = [f64::MAX];
+    let one: List<f64> = [1.0];
+    assert((dot_f64(large.borrow(), one.borrow()) ?? 0.0) == f64::MAX);
+    assert(dot_f64(large.borrow(), large.borrow()).is_none());
+}
+
+test fn failed_second_merge_addition_rolls_back() {
+    let h := 4.49423283715579e307;
+    let t := h / 9007199254740992.0;
+    var data := compensated_sum();
+    assert(data.try_push(f64::MAX));
+    assert(data.try_push(t));
+    var batch := compensated_sum();
+    assert(batch.try_push(h));
+    assert(batch.try_push(t));
+    assert(batch.try_push(-h));
+    assert(!data.try_merge(batch.borrow()));
+    assert(data.try_push(-f64::MAX));
+    assert(data.total() == t);
+}

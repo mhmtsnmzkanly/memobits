@@ -1,24 +1,10 @@
+use summation::{bounded_product_error, sum_error};
+
 // The high part has enough trailing zeros for multiplication by any
 // binary64 exponent to be exact. The low part stores the remainder.
 const LN2_HIGH: f64 = 0.6931471803691238;
 const LN2_LOW: f64 = 1.9082149292705877e-10;
 const TWO64: f64 = 18446744073709551616.0;
-
-// Dekker product residual. Callers bound both arguments before splitting.
-fn product_error(a: f64, b: f64, product: f64) -> f64 {
-    let sa := 134217729.0 * a;
-    let sb := 134217729.0 * b;
-    let ah := sa - (sa - a);
-    let bh := sb - (sb - b);
-    let al := a - ah;
-    let bl := b - bh;
-    (((ah * bh - product) + ah * bl) + al * bh) + al * bl
-}
-
-fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
-    let taken := sum - a;
-    (a - (sum - taken)) + (b - taken)
-}
 
 // Positive finite input. At most 17 large steps and 64 small steps,
 // including normalization of the smallest subnormal.
@@ -36,10 +22,10 @@ fn log_parts(x: f64) -> (f64, f64) {
     let denominator := m + 1.0;
     let z := numerator / denominator;
     let p := z * denominator;
-    let rem := (numerator - p) - product_error(z, denominator, p);
+    let rem := (numerator - p) - bounded_product_error(z, denominator, p);
     let dz := (rem - z * sum_error(m, 1.0, denominator)) / denominator;
     let square := z * z;
-    let dsquare := product_error(z, z, square) + 2.0 * z * dz;
+    let dsquare := bounded_product_error(z, z, square) + 2.0 * z * dz;
 
     // |z| < 0.172. Retain through z^37, with the low part of each
     // reciprocal and Horner step carried to the next iteration.
@@ -48,16 +34,16 @@ fn log_parts(x: f64) -> (f64, f64) {
     var d := 37.0;
     loop if d >= 1.0 {
         let c := 1.0 / d;
-        let dc := ((1.0 - c * d) - product_error(c, d, c * d)) / d;
+        let dc := ((1.0 - c * d) - bounded_product_error(c, d, c * d)) / d;
         let term := square * s;
-        let dt := product_error(square, s, term) + dsquare * s + square * tail;
+        let dt := bounded_product_error(square, s, term) + dsquare * s + square * tail;
         let next := c + term;
         tail = ((c - next) + term) + (dc + dt);
         s = next;
         d = d - 2.0;
     }
     let local := z * s;
-    let extra := product_error(z, s, local) + dz * s + z * tail;
+    let extra := bounded_product_error(z, s, local) + dz * s + z * tail;
     let scale := k * LN2_HIGH;
     let total := scale + 2.0 * local;
     let correction := sum_error(scale, 2.0 * local, total) + k * LN2_LOW + 2.0 * extra;
@@ -117,7 +103,7 @@ fn positive_power(base: f64, y: f64) -> f64 {
     }
     let (high, low) := log_parts(base);
     let product := high * y;
-    let error := product_error(high, y, product) + low * y;
+    let error := bounded_product_error(high, y, product) + low * y;
     exp_parts(product, error)
 }
 

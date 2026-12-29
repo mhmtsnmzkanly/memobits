@@ -1,3 +1,5 @@
+use summation::{bounded_product_error, sum_error};
+
 // Radians. Keep the low parts separate when subtracting a reduced angle.
 const HALF_PI: f64 = 1.5707963267948966;
 const HALF_PI_LOW: f64 = 6.123233995736766e-17;
@@ -62,20 +64,6 @@ fn scaled_norm(a: f64, b: f64) -> f64 {
     (a * a + b * b).sqrt()
 }
 
-// Dekker split for scaled inputs. Recover the bits lost in x * x.
-fn square_error(x: f64, product: f64) -> f64 {
-    let split := 134217729.0 * x;
-    let high := split - (split - x);
-    let low := x - high;
-    return ((high * high - product) + (2.0 * high) * low) + low * low;
-}
-
-// TwoSum residual, independent of the relative magnitudes of the inputs.
-fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
-    let part := sum - a;
-    (a - (sum - part)) + (b - part)
-}
-
 // After scaling by 2^-1024 the overflow midpoint squared is exactly
 // (1 - 2^-54)^2 = (1 - 2^-53) + 2^-108. A tie rounds up to infinity.
 fn norm_overflows(larger: f64, smaller: f64) -> bool {
@@ -89,8 +77,8 @@ fn norm_overflows(larger: f64, smaller: f64) -> bool {
     if sum > 1.0 { return true; }
     if sum < 0.9999999999999998 { return false; }
     let delta := (sum - 0.9999999999999999) + sum_error(aa, bb, sum);
-    let ea := square_error(a, aa);
-    let eb := square_error(b, bb);
+    let ea := bounded_product_error(a, a, aa);
+    let eb := bounded_product_error(b, b, bb);
     let first := delta + ea;
     let rest := sum_error(delta, ea, first) - 3.0814879110195774e-33;
     let second := first + eb;

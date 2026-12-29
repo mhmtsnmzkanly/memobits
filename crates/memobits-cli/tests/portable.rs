@@ -138,7 +138,7 @@ fn decimal_policy_and_checked_updates_use_ordinary_interfaces() {
 
 #[test]
 fn portable_package_tests_run_in_cli() {
-    check_package("portable", 77);
+    check_package("portable", 87);
 }
 
 #[test]
