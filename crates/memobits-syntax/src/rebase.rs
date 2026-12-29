@@ -372,7 +372,12 @@ fn shifted_comparison_agrees_with_rebasing_the_complete_item() {
     let mut moved = item(&shifted);
     check(&original, &moved, true);
     check(&moved, &original, true);
-    for (from, to) in [("main", "near"), ("i32", "u32"), ("84", "85"), (" / ", " * ")] {
+    for (from, to) in [
+        ("main", "near"),
+        ("i32", "u32"),
+        ("84", "85"),
+        (" / ", " * "),
+    ] {
         check(&original, &item(&shifted.replace(from, to)), false);
     }
 
