@@ -1,0 +1,914 @@
+// World coordinates use 1000 integer units per world unit. Y points up.
+pub type Vec3 { pub x: i32, pub y: i32, pub z: i32 }
+
+pub type Spawn {
+    pub kind: u32,
+    pub asset: u32,
+    pub position: Vec3,
+    pub half: Vec3,
+}
+
+pub type Entity {
+    pub id: u32,
+    pub kind: u32,
+    pub asset: u32,
+    pub position: Vec3,
+    pub half: Vec3,
+    pub vertical: i32,
+    pub frame: u32,
+    pub direction: u32,
+}
+
+pub type Action {
+    pub x: i32,
+    pub z: i32,
+    pub interact: bool,
+    pub jump: bool,
+    pub place: bool,
+}
+
+pub type Camera {
+    pub position: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub forward: Vec3,
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+    pub mode: u32,
+}
+
+pub type DrawItem {
+    pub id: u32,
+    pub kind: u32,
+    pub asset: u32,
+    pub frame: u32,
+    pub position: Vec3,
+    pub half: Vec3,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub depth: i32,
+}
+
+pub type GameEvent { pub kind: u32, pub entity: u32, pub value: u32 }
+
+pub type World {
+    entities: List<Entity>,
+    events: List<GameEvent>,
+    seed: u32,
+    tick: u32,
+    next_id: u32,
+    scene: u32,
+    score: u32,
+    gravity: bool,
+    dropped_events: u32,
+} extend {
+    pub fn tick(borrow self) -> u32 { self.tick }
+    pub fn scene(borrow self) -> u32 { self.scene }
+    pub fn score(borrow self) -> u32 { self.score }
+    pub fn count(borrow self) -> u32 { self.entities.len() }
+    pub fn dropped_events(borrow self) -> u32 { self.dropped_events }
+}
+
+pub fn world(seed: u32) -> World {
+    World {
+        entities: [],
+        events: [],
+        seed: seed,
+        tick: 0,
+        next_id: 1,
+        scene: 0,
+        score: 0,
+        gravity: false,
+        dropped_events: 0,
+    }
+}
+
+fn copy_vec(p: borrow Vec3) -> Vec3 { Vec3 { x: p.x, y: p.y, z: p.z } }
+fn coord(n: i32) -> bool { n >= -100000 && n <= 100000 }
+fn valid_position(p: borrow Vec3) -> bool { coord(p.x) && coord(p.y) && coord(p.z) }
+
+fn valid_half(p: borrow Vec3) -> bool {
+    p.x > 0 && p.x <= 10000 && p.y > 0 && p.y <= 10000 && p.z > 0 && p.z <= 10000
+}
+
+fn emit(w: share World, kind: u32, id: u32, value: u32) {
+    if w.events.len() < 128 {
+        w.events.push(GameEvent { kind: kind, entity: id, value: value });
+    } else if w.dropped_events < 4294967295u32 {
+        w.dropped_events += 1;
+    }
+}
+
+fn index_of(w: borrow World, id: u32) -> u32? {
+    loop i, e in w.entities {
+        if e.id == id { return Some(i); }
+    }
+    None
+}
+
+pub fn entity(w: borrow World, id: u32) -> Entity? {
+    let i := index_of(w, id) ?? { return None; };
+    let e := w.entities[i].borrow();
+    Some(
+        Entity {
+            id: e.id,
+            kind: e.kind,
+            asset: e.asset,
+            position: Vec3 { x: e.position.x, y: e.position.y, z: e.position.z },
+            half: Vec3 { x: e.half.x, y: e.half.y, z: e.half.z },
+            vertical: e.vertical,
+            frame: e.frame,
+            direction: e.direction,
+        },
+    )
+}
+
+// Kinds: 1 player, 2 NPC, 3 solid, 4 collectible, 5 decoration,
+// 6 goal, 7 platform. Zero is reserved as an invalid entity ID.
+pub fn spawn(w: share World, spec: Spawn) -> u32 {
+    if w
+        .entities
+        .len() >= 256
+        || w
+        .next_id >= 4294967295u32
+        || spec
+        .kind < 1
+        || spec
+        .kind > 7
+        || !valid_position(spec.position.borrow())
+        || !valid_half(spec.half.borrow()) {
+        return 0;
+    }
+    let id := w.next_id;
+    w.next_id += 1;
+    w
+        .entities
+        .push(
+        Entity {
+            id: id,
+            kind: spec.kind,
+            asset: spec.asset,
+            position: copy_vec(spec.position.borrow()),
+            half: copy_vec(spec.half.borrow()),
+            vertical: 0,
+            frame: 0,
+            direction: 0,
+        },
+    );
+    emit(w, 1, id, spec.kind);
+    id
+}
+
+pub fn despawn(w: share World, id: u32) -> bool {
+    let i := index_of(w, id) ?? { return false; };
+    w.entities.remove(i);
+    emit(w, 2, id, 0);
+    true
+}
+
+// A scene change invalidates all entity IDs. Score and seed survive transitions.
+pub fn begin_scene(w: share World, scene: u32) {
+    w.entities.clear();
+    w.scene = scene;
+    emit(w, 3, 0, scene);
+}
+
+pub fn set_gravity(w: share World, enabled: bool) { w.gravity = enabled; }
+pub fn take_events(w: share World) -> List<GameEvent> { replace(w.events, []) }
+
+fn overlap(a: borrow Vec3, ah: borrow Vec3, b: borrow Vec3, bh: borrow Vec3) -> bool {
+    a
+        .x - ah
+        .x < b
+        .x + bh
+        .x
+        && a
+        .x + ah
+        .x > b
+        .x - bh
+        .x
+        && a
+        .y - ah
+        .y < b
+        .y + bh
+        .y
+        && a
+        .y + ah
+        .y > b
+        .y - bh
+        .y
+        && a
+        .z - ah
+        .z < b
+        .z + bh
+        .z
+        && a
+        .z + ah
+        .z > b
+        .z - bh
+        .z
+}
+
+fn blocked(w: borrow World, index: u32, position: borrow Vec3) -> bool {
+    let half := w.entities[index].half.borrow();
+    loop j, other in w.entities {
+        if j != index
+            && (other.kind == 3 || other.kind == 7)
+            && overlap(position, half, other.position.borrow(), other.half.borrow()) {
+            return true;
+        }
+    }
+    false
+}
+
+// Sweep the moving box along one axis, including thin obstacles.
+fn swept_blocked(w: borrow World, index: u32, old: borrow Vec3, next: borrow Vec3) -> bool {
+    let h := w.entities[index].half.borrow();
+    let min_x := (if old.x < next.x { old.x } else { next.x }) - h.x;
+    let max_x := (if old.x > next.x { old.x } else { next.x }) + h.x;
+    let min_y := (if old.y < next.y { old.y } else { next.y }) - h.y;
+    let max_y := (if old.y > next.y { old.y } else { next.y }) + h.y;
+    let min_z := (if old.z < next.z { old.z } else { next.z }) - h.z;
+    let max_z := (if old.z > next.z { old.z } else { next.z }) + h.z;
+    loop j, e in w.entities {
+        if j != index
+            && (e.kind == 3 || e.kind == 7)
+            && min_x < e
+            .position
+            .x + e
+            .half
+            .x
+            && max_x > e
+            .position
+            .x - e
+            .half
+            .x
+            && min_y < e
+            .position
+            .y + e
+            .half
+            .y
+            && max_y > e
+            .position
+            .y - e
+            .half
+            .y
+            && min_z < e
+            .position
+            .z + e
+            .half
+            .z
+            && max_z > e
+            .position
+            .z - e
+            .half
+            .z {
+            return true;
+        }
+    }
+    false
+}
+
+fn move_axis(w: share World, index: u32, axis: u32, amount: i32) -> bool {
+    let p := w.entities[index].position.borrow();
+    let next := Vec3 {
+        x: p.x + (if axis == 0 { amount } else { 0 }),
+        y: p.y + (if axis == 1 { amount } else { 0 }),
+        z: p.z + (if axis == 2 { amount } else { 0 }),
+    };
+    if !valid_position(next.borrow())
+        || next
+        .y < w
+        .entities[index]
+        .half
+        .y
+        || swept_blocked(w, index, p, next.borrow()) {
+        return false;
+    }
+    w.entities[index].position = next;
+    true
+}
+
+fn random(w: share World) -> u32 {
+    w.seed = (((w.seed as u64) * 1664525u64 + 1013904223u64) % 4294967296u64) as u32;
+    w.seed
+}
+
+fn near(a: borrow Vec3, b: borrow Vec3) -> bool {
+    let x := (a.x as i64) - (b.x as i64);
+    let z := (a.z as i64) - (b.z as i64);
+    let y := (a.y as i64) - (b.y as i64);
+    x * x + y * y + z * z <= 2250000i64
+}
+
+fn interact(w: share World, player: u32) {
+    let p := copy_vec(w.entities[player].position.borrow());
+    var target: u32? = None;
+    loop i in 0..w.entities.len() {
+        if (w.entities[i].kind == 4 || w.entities[i].kind == 6 || w.entities[i].kind == 2)
+            && near(p.borrow(), w.entities[i].position.borrow()) {
+            target = Some(i);
+            break;
+        }
+    }
+    if let Some(i) := target {
+        let id := w.entities[i].id;
+        let kind := w.entities[i].kind;
+        if kind == 4 {
+            if w.score < 4294967295u32 { w.score += 1; }
+            despawn(w.share(), id);
+            let score := w.score;
+            emit(w.share(), 4, id, score);
+        } else {
+            emit(w.share(), 5, id, kind);
+        }
+    }
+}
+
+// One call advances exactly one 1/60-second tick. Inputs outside -1..1
+// are rejected before any state is modified.
+pub fn step(w: share World, input: Action) -> bool {
+    if input.x < -1 || input.x > 1 || input.z < -1 || input.z > 1 || w.tick >= 4294967295u32 {
+        return false;
+    }
+    w.tick += 1;
+    var player: u32? = None;
+    loop i in 0..w.entities.len() {
+        let kind := w.entities[i].kind;
+        w.entities[i].frame = (w.tick / 6) % 4;
+        if kind == 1 {
+            if player.is_none() { player = Some(i); }
+            let speed := if input.x != 0 && input.z != 0 { 84 } else { 120 };
+            move_axis(w.share(), i, 0, input.x * speed);
+            move_axis(w.share(), i, 2, input.z * speed);
+            if w.gravity {
+                if input.jump && !move_axis(w.share(), i, 1, -1) {
+                    w.entities[i].vertical = 250;
+                    let id := w.entities[i].id;
+                    emit(w.share(), 6, id, 0);
+                }
+                let v := if w.entities[i].vertical > -500 {
+                    w.entities[i].vertical - 25
+                } else { -500 };
+                w.entities[i].vertical = v;
+                if !move_axis(w.share(), i, 1, v) { w.entities[i].vertical = 0; }
+            }
+        } else if kind == 2 {
+            if w.tick % 12 == 0 {
+                w.entities[i].direction = random(w.share()) % 5;
+            }
+            let d := w.entities[i].direction;
+            if d == 1 { move_axis(w.share(), i, 0, 40); }
+            if d == 2 { move_axis(w.share(), i, 0, -40); }
+            if d == 3 { move_axis(w.share(), i, 2, 40); }
+            if d == 4 { move_axis(w.share(), i, 2, -40); }
+        }
+    }
+    if let Some(i) := player {
+        let player_id := w.entities[i].id;
+        if input.interact { interact(w.share(), i); }
+        if input.place {
+            let index := index_of(w.borrow(), player_id) ?? { return true; };
+            let p := w.entities[index].position.borrow();
+            let target := Vec3 { x: p.x + 1000, y: 500, z: p.z };
+            if valid_position(target.borrow()) {
+                let h := Vec3 { x: 250, y: 500, z: 250 };
+                if !blocked(w, index, target.borrow()) {
+                    spawn(w.share(), Spawn { kind: 3, asset: 0, position: target, half: h });
+                }
+            }
+        }
+    }
+    true
+}
+
+pub type Projection { pub x: i32, pub y: i32, pub depth: i32 }
+
+// Scale is pixels per world unit for isometric projection, and focal length
+// in pixels for perspective. Camera basis vectors use length 1000.
+pub fn camera_iso(width: u32, height: u32, scale: u32) -> Camera {
+    Camera {
+        position: Vec3 { x: 0, y: 0, z: 0 },
+        right: Vec3 { x: 1000, y: 0, z: 0 },
+        up: Vec3 { x: 0, y: 1000, z: 0 },
+        forward: Vec3 { x: 0, y: 0, z: 1000 },
+        width: width,
+        height: height,
+        scale: scale,
+        mode: 0,
+    }
+}
+
+pub fn camera_perspective(
+    position: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> Camera {
+    Camera {
+        position: position,
+        right: right,
+        up: up,
+        forward: forward,
+        width: width,
+        height: height,
+        scale: scale,
+        mode: 1,
+    }
+}
+
+fn valid_camera(c: borrow Camera) -> bool {
+    c
+        .width > 0
+        && c
+        .width <= 16384
+        && c
+        .height > 0
+        && c
+        .height <= 16384
+        && c
+        .scale > 0
+        && c
+        .scale <= 4096
+        && valid_position(c.position.borrow())
+}
+
+fn basis_valid(v: borrow Vec3) -> bool {
+    if v.x < -1000 || v.x > 1000 || v.y < -1000 || v.y > 1000 || v.z < -1000 || v.z > 1000 {
+        return false;
+    }
+    let length := (v.x as i64) * (v.x as i64)
+        + (v.y as i64) * (v.y as i64)
+        + (v.z as i64) * (v.z as i64);
+    length >= 990000i64 && length <= 1010000i64
+}
+
+fn dot_basis(p: borrow Vec3, basis: borrow Vec3) -> i64 {
+    (
+        (p.x as i64) * (basis.x as i64)
+            + (p.y as i64) * (basis.y as i64)
+            + (p.z as i64) * (basis.z as i64)
+    ) / 1000i64
+}
+
+fn basis_dot(a: borrow Vec3, b: borrow Vec3) -> i64 {
+    (a.x as i64) * (b.x as i64) + (a.y as i64) * (b.y as i64) + (a.z as i64) * (b.z as i64)
+}
+
+pub fn project_iso(c: borrow Camera, p: borrow Vec3) -> Projection? {
+    if !valid_camera(c) || !valid_position(p) { return None; }
+    let x := p.x - c.position.x;
+    let y := p.y - c.position.y;
+    let z := p.z - c.position.z;
+    let scale := c.scale as i64;
+    Some(
+        Projection {
+            x: (c.width as i32) / 2 + (((x as i64) - (z as i64)) * scale / 1000i64) as i32,
+            y: (c.height as i32) / 2
+                + (((x as i64) + (z as i64)) * scale / 2000i64) as i32
+                - ((y as i64) * scale / 1000i64) as i32,
+            depth: -(x + z) - y / 4,
+        },
+    )
+}
+
+pub fn project_perspective(c: borrow Camera, p: borrow Vec3) -> Projection? {
+    if !valid_camera(c)
+        || !valid_position(p)
+        || !basis_valid(c.right.borrow())
+        || !basis_valid(c.up.borrow())
+        || !basis_valid(c.forward.borrow())
+        || basis_dot(c.right.borrow(), c.up.borrow())
+        .abs() > 10000i64
+        || basis_dot(c.right.borrow(), c.forward.borrow())
+        .abs() > 10000i64
+        || basis_dot(c.up.borrow(), c.forward.borrow())
+        .abs() > 10000i64 {
+        return None;
+    }
+    let delta := Vec3 { x: p.x - c.position.x, y: p.y - c.position.y, z: p.z - c.position.z };
+    let x := dot_basis(delta.borrow(), c.right.borrow());
+    let y := dot_basis(delta.borrow(), c.up.borrow());
+    let z := dot_basis(delta.borrow(), c.forward.borrow());
+    if z < 100 { return None; }
+    Some(
+        Projection {
+            x: (c.width as i32) / 2 + (x * (c.scale as i64) / z) as i32,
+            y: (c.height as i32) / 2 - (y * (c.scale as i64) / z) as i32,
+            depth: z as i32,
+        },
+    )
+}
+
+// Items are returned far to near. Equal depths retain spawn order. The
+// renderer owns mesh and sprite resources identified by the asset number.
+pub fn draw_list(w: borrow World, c: Camera) -> List<DrawItem> {
+    var items: List<DrawItem> = [];
+    if c.mode > 1 { return items; }
+    loop e in w.entities {
+        let projected := if c.mode == 0 {
+            project_iso(c.borrow(), e.position.borrow())
+        } else {
+            project_perspective(c.borrow(), e.position.borrow())
+        };
+        if let Some(p) := projected {
+            // Conservative screen culling includes the projected extent.
+            let margin := if c.mode == 0 {
+                ((e.half.x + e.half.y + e.half.z) as i64 * (c.scale as i64) / 1000i64) as i32 + 2
+            } else { 4096 };
+            if p
+                .x >= -margin
+                && p
+                .x <= (c.width as i32) + margin
+                && p
+                .y >= -margin
+                && p
+                .y <= (c.height as i32) + margin {
+                items
+                    .push(
+                    DrawItem {
+                        id: e.id,
+                        kind: e.kind,
+                        asset: e.asset,
+                        frame: e.frame,
+                        position: copy_vec(e.position.borrow()),
+                        half: copy_vec(e.half.borrow()),
+                        screen_x: p.x,
+                        screen_y: p.y,
+                        depth: p.depth,
+                    },
+                );
+            }
+        }
+    }
+    // Stable insertion sort keeps identical depth order deterministic.
+    loop i in 0..items.len() {
+        var j := i;
+        loop if j > 0 {
+            if items[j - 1].depth >= items[j].depth { break; }
+            swap(items[j - 1], items[j]);
+            j -= 1;
+        }
+    }
+    items
+}
+
+// Versioned, bounded integer snapshot. Host storage is intentionally separate.
+// The event queue is included so replay after a restore is observationally equal.
+pub fn save(w: borrow World) -> List<i32> {
+    var out: List<i32> = [];
+    out.push(1296193351);
+    out.push(1);
+    out.push(w.seed as i32);
+    out.push(w.tick as i32);
+    out.push(w.next_id as i32);
+    out.push(w.scene as i32);
+    out.push(w.score as i32);
+    out.push(if w.gravity { 1 } else { 0 });
+    out.push(w.dropped_events as i32);
+    out.push(w.entities.len() as i32);
+    out.push(w.events.len() as i32);
+    loop e in w.entities {
+        out.push(e.id as i32);
+        out.push(e.kind as i32);
+        out.push(e.asset as i32);
+        out.push(e.position.x);
+        out.push(e.position.y);
+        out.push(e.position.z);
+        out.push(e.half.x);
+        out.push(e.half.y);
+        out.push(e.half.z);
+        out.push(e.vertical);
+        out.push(e.frame as i32);
+        out.push(e.direction as i32);
+    }
+    loop e in w.events {
+        out.push(e.kind as i32);
+        out.push(e.entity as i32);
+        out.push(e.value as i32);
+    }
+    out
+}
+
+// Validate into a temporary world. Any malformed input leaves the live world
+// untouched, including its queued events and random state.
+pub fn restore(w: share World, data: borrow List<i32>) -> bool {
+    if data
+        .len() < 11
+        || data[0] != 1296193351
+        || data[1] != 1
+        || data[7] < 0
+        || data[7] > 1
+        || data[9] < 0
+        || data[9] > 256
+        || data[10] < 0
+        || data[10] > 128 {
+        return false;
+    }
+    let count := data[9] as u32;
+    let events := data[10] as u32;
+    if data.len() != 11 + count * 12 + events * 3 || (data[4] as u32) == 0 { return false; }
+    var next := world(data[2] as u32);
+    next.tick = data[3] as u32;
+    next.next_id = data[4] as u32;
+    next.scene = data[5] as u32;
+    next.score = data[6] as u32;
+    next.gravity = data[7] == 1;
+    next.dropped_events = data[8] as u32;
+    loop i in 0..count {
+        let at := 11 + i * 12;
+        let id := data[at] as u32;
+        let kind := data[at + 1] as u32;
+        let position := Vec3 { x: data[at + 3], y: data[at + 4], z: data[at + 5] };
+        let half := Vec3 { x: data[at + 6], y: data[at + 7], z: data[at + 8] };
+        if id == 0
+            || id >= next
+            .next_id
+            || index_of(next.borrow(), id)
+            .is_some()
+            || kind < 1
+            || kind > 7
+            || !valid_position(position.borrow())
+            || !valid_half(half.borrow())
+            || data[at + 9] < -500
+            || data[at + 9] > 250
+            || (data[at + 10] as u32) > 3
+            || (data[at + 11] as u32) > 4 {
+            return false;
+        }
+        next
+            .entities
+            .push(
+            Entity {
+                id: id,
+                kind: kind,
+                asset: data[at + 2] as u32,
+                position: position,
+                half: half,
+                vertical: data[at + 9],
+                frame: data[at + 10] as u32,
+                direction: data[at + 11] as u32,
+            },
+        );
+    }
+    loop i in 0..events {
+        let at := 11 + count * 12 + i * 3;
+        let kind := data[at] as u32;
+        if kind < 1 || kind > 6 { return false; }
+        next
+            .events
+            .push(
+            GameEvent { kind: kind, entity: data[at + 1] as u32, value: data[at + 2] as u32 },
+        );
+    }
+    replace(w, next);
+    true
+}
+
+// Unsigned word transport for typed Web session adapters. Each word carries
+// the same 32 bits as the portable signed snapshot.
+pub fn save_words(w: borrow World) -> List<u32> {
+    let signed := save(w);
+    var words: List<u32> = [];
+    loop n in signed { words.push(n as u32); }
+    words
+}
+
+pub fn restore_words(w: share World, words: borrow List<u32>) -> bool {
+    if words.len() > 3467 { return false; }
+    var signed: List<i32> = [];
+    loop n in words { signed.push(n as i32); }
+    restore(w.share(), signed.borrow())
+}
+
+fn point(x: i32, y: i32, z: i32) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+
+fn fixture(kind: u32, x: i32, y: i32, z: i32) -> Spawn {
+    Spawn { kind: kind, asset: kind, position: point(x, y, z), half: point(200, 200, 200) }
+}
+
+fn idle() -> Action { Action { x: 0, z: 0, interact: false, jump: false, place: false } }
+
+fn same_words(a: borrow List<u32>, b: borrow List<u32>) -> bool {
+    if a.len() != b.len() { return false; }
+    loop i in 0..a.len() { if a[i] != b[i] { return false; } }
+    true
+}
+
+test fn lifecycle_and_invalid_input() {
+    var w := world(17);
+    let id := spawn(w.share(), fixture(1, 0, 200, 0));
+    assert(id == 1);
+    assert(w.count() == 1);
+    assert(spawn(w.share(), fixture(8, 0, 200, 0)) == 0);
+    assert(entity(w.borrow(), id).is_some());
+    assert(!step(w.share(), Action { x: 2, z: 0, interact: false, jump: false, place: false }));
+    assert(w.tick() == 0);
+    assert(despawn(w.share(), id));
+    assert(!despawn(w.share(), id));
+    assert(entity(w.borrow(), id).is_none());
+    assert(take_events(w.share()).len() == 2);
+    assert(take_events(w.share()).len() == 0);
+}
+
+test fn collision_jump_and_collection() {
+    var w := world(42);
+    let id := spawn(w.share(), fixture(1, 0, 200, 0));
+    spawn(w.share(), fixture(3, 650, 200, 0));
+    loop i in 0..5 {
+        assert(step(w.share(), Action { x: 1, z: 0, interact: false, jump: false, place: false }));
+    }
+    let e := entity(w.borrow(), id) ?? { assert(false); return; };
+    assert(e.position.x == 240);
+    set_gravity(w.share(), true);
+    assert(step(w.share(), Action { x: 0, z: 0, interact: false, jump: true, place: false }));
+    let jumping := entity(w.borrow(), id) ?? { assert(false); return; };
+    assert(jumping.position.y > 200);
+    spawn(w.share(), fixture(4, 240, 200, 0));
+    assert(step(w.share(), Action { x: 0, z: 0, interact: true, jump: false, place: false }));
+    assert(w.score() == 1);
+}
+
+test fn replay_and_transactional_restore() {
+    var w := world(4294967295u32);
+    spawn(w.share(), fixture(1, 0, 200, 0));
+    spawn(w.share(), fixture(2, 5000, 200, 0));
+    loop i in 0..20 { step(w.share(), idle()); }
+    let saved := save_words(w.borrow());
+    loop i in 0..30 { step(w.share(), idle()); }
+    let expected := save_words(w.borrow());
+    assert(restore_words(w.share(), saved.borrow()));
+    loop i in 0..30 { step(w.share(), idle()); }
+    let actual := save_words(w.borrow());
+    assert(same_words(expected.borrow(), actual.borrow()));
+    var malformed := save_words(w.borrow());
+    malformed[1] = 999;
+    assert(!restore_words(w.share(), malformed.borrow()));
+    let after := save_words(w.borrow());
+    assert(same_words(actual.borrow(), after.borrow()));
+}
+
+test fn projection_and_order() {
+    var w := world(1);
+    let far := spawn(w.share(), fixture(5, 0, 200, 1000));
+    let near_id := spawn(w.share(), fixture(5, 0, 200, 4000));
+    let iso := camera_iso(800, 600, 40);
+    let items := draw_list(w.borrow(), camera_iso(800, 600, 40));
+    assert(items.len() == 2);
+    assert(items[0].id == far);
+    assert(items[1].id == near_id);
+    let p := project_iso(iso.borrow(), point(1000, 0, 0).borrow()) ?? { assert(false); return; };
+    assert(p.x == 440);
+    assert(p.y == 320);
+    let cam := camera_perspective(
+        point(0, 0, 0),
+        point(1000, 0, 0),
+        point(0, 1000, 0),
+        point(0, 0, 1000),
+        800,
+        600,
+        400,
+    );
+    let q := project_perspective(cam.borrow(), point(1000, 0, 4000).borrow()) ?? {
+        assert(false);
+        return;
+    };
+    assert(q.x == 500);
+    assert(project_perspective(cam.borrow(), point(0, 0, -1).borrow()).is_none());
+}
+
+test fn scene_clears_entities_without_reusing_ids() {
+    var w := world(1);
+    let old := spawn(w.share(), fixture(1, 0, 200, 0));
+    begin_scene(w.share(), 2);
+    assert(w.scene() == 2);
+    assert(w.count() == 0);
+    assert(spawn(w.share(), fixture(1, 0, 200, 0)) > old);
+}
+
+pub type FrameInfo {
+    pub stage: u32,
+    pub tick: u32,
+    pub score: u32,
+    pub target: u32,
+    pub remaining: u32,
+    pub carried: u32,
+    pub effect: u32,
+    pub zoom: u32,
+    pub player: u32,
+}
+
+// Follow a point in the ground plane using the same virtual viewport as the
+// sprite renderer. The caller supplies the desired height in center.y.
+pub fn camera_follow_iso(center: Vec3, width: u32, height: u32, scale: u32) -> Camera {
+    Camera {
+        position: center,
+        right: Vec3 { x: 1000, y: 0, z: 0 },
+        up: Vec3 { x: 0, y: 1000, z: 0 },
+        forward: Vec3 { x: 0, y: 0, z: 1000 },
+        width: width,
+        height: height,
+        scale: scale,
+        mode: 0,
+    }
+}
+
+// Version 1 frame packet. Signed coordinates and screen positions are carried
+// as their two's-complement u32 words. See README for the field order.
+pub fn frame_words(w: borrow World, c: Camera, info: FrameInfo) -> List<u32> {
+    var out: List<u32> = [];
+    out.push(1);
+    out.push(info.stage);
+    out.push(info.tick);
+    out.push(info.score);
+    out.push(info.target);
+    out.push(info.remaining);
+    out.push(info.carried);
+    out.push(info.effect);
+    out.push(info.zoom);
+    out.push(c.position.x as u32);
+    out.push(c.position.y as u32);
+    out.push(c.position.z as u32);
+    if let Some(player) := entity(w, info.player) {
+        out.push(player.position.x as u32);
+        out.push(player.position.y as u32);
+        out.push(player.position.z as u32);
+    } else {
+        out.push(0);
+        out.push(0);
+        out.push(0);
+    }
+    let items := draw_list(w, c);
+    out.push(items.len());
+    loop item in items {
+        out.push(item.asset);
+        out.push(item.position.x as u32);
+        out.push(item.position.y as u32);
+        out.push(item.position.z as u32);
+        out.push(item.half.x as u32);
+        out.push(item.half.y as u32);
+        out.push(item.half.z as u32);
+        out.push(item.frame);
+        out.push(item.screen_x as u32);
+        out.push(item.screen_y as u32);
+    }
+    out
+}
+
+// Bits describe actions independent of browser key names.
+pub fn action_from_bits(bits: u32) -> Action {
+    let x := (if bits & 2 != 0 { 1 } else { 0 }) - (if bits & 1 != 0 { 1 } else { 0 });
+    let z := (if bits & 8 != 0 { 1 } else { 0 }) - (if bits & 4 != 0 { 1 } else { 0 });
+    Action { x: x, z: z, interact: bits & 16 != 0, jump: bits & 32 != 0, place: bits & 64 != 0 }
+}
+
+test fn frame_packet_has_signed_coordinates_and_order() {
+    var w := world(5);
+    let player := spawn(w.share(), fixture(1, -1000, 200, 0));
+    let packet := frame_words(
+        w.borrow(),
+        camera_iso(960, 600, 40),
+        FrameInfo {
+            stage: 1,
+            tick: 10,
+            score: 3,
+            target: 5,
+            remaining: 90,
+            carried: 2,
+            effect: 4,
+            zoom: 100,
+            player: player,
+        },
+    );
+    assert(packet.len() == 26);
+    assert(packet[0] == 1);
+    assert(packet[1] == 1);
+    assert(packet[4] == 5);
+    assert(packet[11] == 0);
+    assert((packet[12] as i32) == -1000);
+    assert(packet[15] == 1);
+    assert(packet[16] == 1);
+    assert((packet[17] as i32) == -1000);
+}
+
+test fn invalid_camera_and_snapshot_are_rejected() {
+    let camera := camera_perspective(
+        point(0, 0, 0),
+        point(2147483647, 0, 0),
+        point(0, 1000, 0),
+        point(0, 0, 1000),
+        800,
+        600,
+        400,
+    );
+    assert(project_perspective(camera.borrow(), point(0, 0, 1000).borrow()).is_none());
+    var w := world(0);
+    let before := save_words(w.borrow());
+    assert(!restore_words(w.share(), [1, 2, 3].borrow()));
+    let after := save_words(w.borrow());
+    assert(same_words(before.borrow(), after.borrow()));
+}
