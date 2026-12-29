@@ -104,8 +104,11 @@ without exposing wire IDs to business handlers.
 
 The adapter serves one connection at a time, polling with a 10 ms timer after
 a would-block result. It requires listener handle 1 in a fresh host session.
-The envelope copy is capped at 16 KiB, including JSON expansion of byte arrays.
-Oversize envelopes receive 413 and malformed envelopes receive 400. Responses
+The native request envelope must fit 65,536 serialized bytes, including JSON
+expansion of byte arrays. Exceeding that limit closes the connection on the
+native read path, so the guest cannot send a response. Once delivered, the
+adapter caps the envelope copy at 16 KiB and responds with 413 for larger
+envelopes and 400 for malformed envelopes. Responses
 are subject to the host's 64 KiB command limit. A failed host operation is
 surfaced to the application for shutdown or recovery. The native host controls
 socket timeouts, authorization and connection closure. The adapter does not
@@ -123,8 +126,11 @@ library does not request storage or network grants.
 Import `http_sql` and `http_sql::Value`. Construct a `List<Value>` with
 `Value::Null`, `Value::Bool`, `Value::Int` or `Value::Text` values. Call
 `http_sql::query(token, statement_id, params.borrow())`. Tokens must be
-positive multiples of four and unique while outstanding. A false return means
-no command was sent. Call `http_sql::poll()` before `http_host::poll()`.
+positive multiples of four and unique while outstanding. The range
+1,000,000,004–1,200,000,003 is reserved for stream tickets and rejected for SQL.
+A false return means no command was sent. Call `http_stream::poll()`, then
+`http_sql::poll()`, then `http_host::poll()` on each turn. Both adapters
+also recognize broker denials as failures.
 Match `Completion::Changed(token, count)`, `Completion::Rows(token, json)`,
 `Completion::Error(token, status)`, or `Completion::Unrelated`. The last
 case leaves the event for the HTTP adapter. Rows contain the native
@@ -161,10 +167,15 @@ on each host turn. A non-idle stream event belongs to the stream adapter.
 `begin(handle, Binary)` and `begin(handle, Sse)` start a chunked response.
 After `Started(handle)`, call `http_host::resume()` once to accept another
 connection. Send `chunk(handle, bytes.borrow())` and wait for `Wrote(handle)`
-before sending another chunk. Call `finish(handle)` and wait for
+before sending another chunk. Alternatively, `chunk_step(handle, step,
+bytes.borrow())` accepts a step from 0 through 3 and returns
+`WroteStep(handle, step)`. Tags are local correlation data. Call `finish(handle)` and wait for
 `Finished(handle)`, or call `cancel(handle)` to close early. A failed
 operation reports `Failed(handle, status)`. A false return means the
 arguments were rejected locally and no command was sent.
+If begin fails with status 4 because the stream quota is full, the request
+remains open. Respond with a bounded error and let response completion rearm
+acceptance.
 
 Each chunk must contain 1–16,384 bytes. The host allows eight concurrent
 streams, 256 chunks and 1 MiB per stream, with a ten-second connection lifetime

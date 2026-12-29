@@ -21,7 +21,19 @@ Visit `http://127.0.0.1:18083/`. Stop the process with Ctrl-C for manual use. Th
 
 The Memobits guest owns routing, validation, task transitions, HTML and CSS, SQL requests, and streaming coordination. The policy defines parameterized SQLite statements and a random session token. The browser script handles EventSource, form transport and safe DOM rendering using textContent. There is no remote service or deployment step.
 
-Each stream sends full snapshots of up to 50 tasks at approximately 500 ms intervals and finishes after 1.8 seconds. EventSource reconnects automatically using the browser's retry behavior. This is a bounded snapshot feed, so intermediate revisions may be skipped. The native host does not expose Last-Event-ID. Stream, chunk, connection, and host turn limits still apply. Disconnected streams may leave scheduled timer events that are ignored or fail harmlessly when the stream has been released.
+Each stream sends four full snapshots of up to 50 tasks, scheduling each
+subsequent snapshot 500 ms after the previous write is acknowledged. A failed
+operation stops the sequence. EventSource reconnects automatically using the
+browser's retry behavior. This bounded snapshot feed may skip intermediate
+revisions. The native host does not expose Last-Event-ID. A disconnect during
+the delay can leave one timer and one subsequent SQL request before the failed
+write releases the stream. Eight streams may be open at once. A ninth receives
+500 while its request remains available for a response.
+
+The native request envelope is limited to 65,536 serialized bytes. Exceeding
+that limit closes the connection before the guest receives it. Delivered
+envelopes over the adapter's 16 KiB copy limit receive 413. The application's
+form body policy separately limits bodies to 2 KiB.
 
 The listener binds to numeric loopback only. Mutations require a token obtained from the same-origin session endpoint. The policy and database must remain private. This demonstration has no user authentication, per-user authorization, TLS, or production deployment hardening. Any local client that can reach the listener can obtain the token and modify tasks. The guest uses a fixed set of three seeded tasks and advances them through Todo, Doing and Done.
 

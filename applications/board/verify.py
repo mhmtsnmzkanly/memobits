@@ -85,6 +85,17 @@ def main():
             assert call("POST", "/advance", {"id": 9, "csrf": token})[0] == 400
             assert call("POST", "/shutdown", {"csrf": "0" * 64})[0] == 400
             assert call("GET", "/")[0] == 200
+            streams = []
+            try:
+                for _ in range(8):
+                    streams.append(stream())
+                assert call("GET", "/events")[0] == 500
+                assert call("GET", "/session")[0] == 200
+                for _, res in streams:
+                    assert res.read().count(b"data: ") == 4
+            finally:
+                for conn, _ in streams:
+                    conn.close()
             c1, r1 = stream()
             c2, r2 = stream()
             try:

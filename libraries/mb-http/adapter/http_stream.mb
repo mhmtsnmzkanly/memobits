@@ -2,7 +2,7 @@
 use wire;
 
 pub type Kind [Binary, Sse]
-pub type Event [Idle, Started(i32), Wrote(i32), Finished(i32), Cancelled(i32), Failed(i32, i32)]
+pub type Event [Idle, Started(i32), StartRejected(i32, i32), StartFailed(i32, i32), Wrote(i32), WroteStep(i32, i32), Finished(i32), Cancelled(i32), CancelFailed(i32, i32), Failed(i32, i32)]
 
 fn ticket(handle: i32, phase: i32) -> i32 {
     if handle <= 0 || handle > 25000000 { return 0; }
@@ -21,6 +21,17 @@ pub fn begin(handle: i32, kind: Kind) -> bool {
 // Acknowledge each operation with poll before sending the next one.
 pub fn chunk(handle: i32, body: borrow List<u8>) -> bool {
     let id := ticket(handle, 1);
+    write(handle, id, body)
+}
+
+// Tags correlate acknowledgments with application steps.
+pub fn chunk_step(handle: i32, step: i32, body: borrow List<u8>) -> bool {
+    if handle <= 0 || handle > 25000000 || step < 0 || step > 3 { return false; }
+    let id := 1100000000 + handle * 4 + step;
+    write(handle, id, body)
+}
+
+fn write(handle: i32, id: i32, body: borrow List<u8>) -> bool {
     if id == 0 { return false; }
     if body.len() == 0 || body.len() > 16384 { return false; }
     wire::binary_begin(1227, id, handle, 0, 0, 0, 0);
@@ -48,10 +59,24 @@ pub fn cancel(handle: i32) -> bool {
 
 pub fn poll() -> Event {
     let id := wire::id();
-    if wire::kind() != 2 || id <= 1000000000 || id > 1100000003 { return Idle; }
+    if (wire::kind() != 2 && wire::kind() != 3) || id < 1000000004 || id > 1200000003 { return Idle; }
+    if id >= 1100000004 {
+        let tagged := id - 1100000000;
+        let handle := tagged / 4;
+        if wire::kind() == 3 || wire::status() != 0 { return Failed(handle, wire::status()); }
+        return WroteStep(handle, tagged % 4);
+    }
     let ticket_id := id - 1000000000;
     let handle := ticket_id / 4;
-    if wire::status() != 0 { return Failed(handle, wire::status()); }
+    let phase := ticket_id % 4;
+    if phase == 0 && (wire::kind() == 3 || wire::status() == 4) {
+        return StartRejected(handle, wire::status());
+    }
+    if phase == 0 && wire::status() != 0 { return StartFailed(handle, wire::status()); }
+    if phase == 3 && (wire::kind() == 3 || wire::status() != 0) {
+        return CancelFailed(handle, wire::status());
+    }
+    if wire::kind() == 3 || wire::status() != 0 { return Failed(handle, wire::status()); }
     if ticket_id % 4 == 0 { return Started(handle); }
     if ticket_id % 4 == 1 { return Wrote(handle); }
     if ticket_id % 4 == 2 { return Finished(handle); }

@@ -51,7 +51,12 @@ fn request(handle: i32, req: borrow Request) {
         http_host::respond(handle, http::css(Status::Ok200, views::css().borrow()).borrow(), context.request_id); return;
     }
     let args: List<Value> = [];
-    if route == 3 { http_stream::begin(handle, http_stream::Kind::Sse); return; }
+    if route == 3 {
+        if !http_stream::begin(handle, http_stream::Kind::Sse) {
+            response(handle, Status::Internal500, `{"error":"stream unavailable"}`);
+        }
+        return;
+    }
     if route == 4 { query(handle, 2, 4, args.borrow()); return; }
     if route == -404 { response(handle, Status::NotFound404, `{"error":"not found"}`); return; }
     if route == -405 { response(handle, Status::Method405, `{"error":"method not allowed"}`); return; }
@@ -74,17 +79,21 @@ fn request(handle: i32, req: borrow Request) {
     let params: List<Value> = [Value::Int(id), Value::Text(token)];
     query(handle, 3, 5, params.borrow());
 }
-fn snapshot(handle: i32) {
+fn snapshot(handle: i32, step: i32) {
     let args: List<Value> = [];
-    if !http_sql::query(handle * 32 + 16, 3, args.borrow()) { http_stream::cancel(handle); }
+    var action := 4;
+    if step == 1 { action = 6; }
+    if step == 2 { action = 7; }
+    if step == 3 { action = 0; }
+    if !http_sql::query(handle * 32 + action * 4, 3, args.borrow()) { http_stream::cancel(handle); }
 }
-fn frame(handle: i32, rows: borrow string) {
+fn frame(handle: i32, step: i32, rows: borrow string) {
     var data := "data: ";
     data.push_str(rows);
     data.push_str("\n\n");
     var bytes: List<u8> = [];
     loop i in 0..data.len() { bytes.push(data.byte_at(i) ?? 0u8); }
-    if !http_stream::chunk(handle, bytes.borrow()) { http_stream::cancel(handle); }
+    if !http_stream::chunk_step(handle, step, bytes.borrow()) { http_stream::cancel(handle); }
 }
 
 fn main() -> i32 {
@@ -94,38 +103,38 @@ fn main() -> i32 {
     }
     if wire::kind() == 50 {
         let timer := wire::id();
-        if timer == 1900000 { http_host::stop(); return 0; }
-        if timer > 4000000 && timer < 5000000 {
-            snapshot(timer - 4000000); return 0;
-        }
-        if timer > 5000000 && timer < 6000000 {
-            snapshot(timer - 5000000); return 0;
-        }
-        if timer > 3000000 && timer < 4000000 {
-            http_stream::finish(timer - 3000000); return 0;
-        }
-        if timer > 2000000 && timer < 3000000 {
-            snapshot(timer - 2000000); return 0;
+        if timer >= 1000000004 && timer <= 1100000003 {
+            let tagged := timer - 1000000000;
+            snapshot(tagged / 4, tagged % 4);
+            return 0;
         }
     }
     match http_stream::poll() {
         http_stream::Event::Started(handle) => {
             http_host::resume();
-            system::timer(2000000 + handle, 500, 0);
-            system::timer(4000000 + handle, 1000, 0);
-            system::timer(5000000 + handle, 1500, 0);
-            system::timer(3000000 + handle, 1800, 0);
-            snapshot(handle);
+            snapshot(handle, 0);
             return 0;
         }
         http_stream::Event::Wrote(_) => { return 0; }
+        http_stream::Event::WroteStep(handle, step) => {
+            if step < 3 { system::timer(1000000000 + handle * 4 + step + 1, 500, 0); }
+            else { http_stream::finish(handle); }
+            return 0;
+        }
         http_stream::Event::Finished(_) => { return 0; }
         http_stream::Event::Cancelled(_) => { return 0; }
+        http_stream::Event::CancelFailed(_, _) => { return 0; }
+        http_stream::Event::StartRejected(handle, _) => {
+            response(handle, Status::Internal500, `{"error":"stream unavailable"}`);
+            return 0;
+        }
+        http_stream::Event::StartFailed(handle, _) => {
+            http_stream::cancel(handle);
+            http_host::resume();
+            return 0;
+        }
         http_stream::Event::Failed(handle, _) => {
-            if wire::id() % 4 == 0 {
-                http_stream::cancel(handle);
-                http_host::resume();
-            }
+            http_stream::cancel(handle);
             return 0;
         }
         http_stream::Event::Idle => {}
@@ -134,7 +143,8 @@ fn main() -> i32 {
         Completion::Error(token, _) => {
             if token < 32 { return fatal(); }
             let handle := token / 32;
-            if (token % 32) / 4 == 4 { http_stream::cancel(handle); }
+            let action := (token % 32) / 4;
+            if action == 4 || action == 6 || action == 7 || action == 0 { http_stream::cancel(handle); }
             else { response(handle, Status::Internal500, `{"error":"storage failure"}`); }
             return 0;
         }
@@ -150,12 +160,15 @@ fn main() -> i32 {
         Completion::Rows(token, rows) => {
             let handle := token / 32;
             let action := (token % 32) / 4;
-            if action == 4 { frame(handle, rows.borrow()); }
+            if action == 4 { frame(handle, 0, rows.borrow()); }
+            else if action == 6 { frame(handle, 1, rows.borrow()); }
+            else if action == 7 { frame(handle, 2, rows.borrow()); }
+            else if action == 0 { frame(handle, 3, rows.borrow()); }
             else if action == 2 { response(handle, Status::Ok200, rows.borrow()); }
             else if action == 5 {
                 if rows.find(`"rows":[[1]]`).is_some() {
                     response(handle, Status::Ok200, `{"closed":true}`);
-                    system::timer(1900000, 100, 0);
+                    http_host::stop();
                 } else { response(handle, Status::Bad400, `{"error":"invalid token"}`); }
             } else { response(handle, Status::Internal500, `{"error":"unexpected result"}`); }
             return 0;

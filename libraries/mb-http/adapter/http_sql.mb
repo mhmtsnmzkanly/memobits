@@ -31,9 +31,10 @@ pub fn quote(s: borrow string) -> string {
 }
 
 // Tokens must be positive multiples of four and unique while outstanding.
+// The stream adapter reserves 1000000004..1200000003 for its tickets.
 // Returns false without sending when the token, statement or parameter count is invalid.
 pub fn query(token: i32, statement: i32, params: borrow List<Value>) -> bool {
-    if token <= 0 || token % 4 != 0 || statement <= 0 || params.len() > 128 { return false; }
+    if token <= 0 || token % 4 != 0 || (token >= 1000000004 && token <= 1200000003) || statement <= 0 || params.len() > 128 { return false; }
     var data := "[";
     loop i in 0..params.len() {
         if i > 0 { data.push_str(","); }
@@ -50,12 +51,13 @@ pub fn query(token: i32, statement: i32, params: borrow List<Value>) -> bool {
     true
 }
 
-// Call before http_host::poll. Unrelated leaves the wire event untouched.
+// Call after http_stream::poll and before http_host::poll.
+// Unrelated leaves the wire event untouched.
 pub fn poll() -> Completion {
     let token := wire::id();
-    if wire::kind() != 2 || token <= 0 || token % 4 != 0 { return Unrelated; }
+    if (wire::kind() != 2 && wire::kind() != 3) || token <= 0 || token % 4 != 0 || (token >= 1000000004 && token <= 1200000003) { return Unrelated; }
     let status := wire::status();
-    if status != 0 { return Error(token, status); }
+    if wire::kind() == 3 || status != 0 { return Error(token, status); }
     if wire::len() == 0 { return Changed(token, wire::x()); }
     let size := wire::len();
     if size < 0 || size > 16384 || wire::is_binary() { return Error(token, 4); }
