@@ -1,0 +1,88 @@
+// Run with Node and Playwright available on NODE_PATH. Screenshots are optional.
+import {createRequire} from 'node:module';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const require=createRequire(import.meta.url);
+const {chromium}=require('playwright');
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const files=new Map([
+  ['/render.mjs',[path.join(root,'web/render.mjs'),'text/javascript']],
+  ...['atlas.png','palette.png','models.json'].map(n=>['/assets/'+n,[path.join(root,'art/assets',n),n.endsWith('.png')?'image/png':'application/json']])
+]);
+const server=createServer(async(req,res)=>{
+  if(req.url==='/') {res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Renderer verification</title><canvas></canvas>');return;}
+  const f=files.get(req.url);
+  if(!f) {res.writeHead(404).end();return;}
+  try {res.setHeader('Content-Type',f[1]);res.end(await readFile(f[0]));}
+  catch {res.writeHead(500).end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+let browser;
+try {
+  browser=await chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:960,height:600}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port);
+  for(const renderer of ['iso','gl']) {
+    const result=await page.evaluate(async renderer=>{
+      const {createRenderer}=await import('/render.mjs');
+      const old=document.querySelector('canvas'), canvas=document.createElement('canvas');
+      old.replaceWith(canvas);
+      const r=await createRenderer(canvas,{renderer});
+      const objects=[
+        [11,-2000,-200,0,1000,200,1000],[14,0,-200,0,1000,200,1000],
+        [10,-3000,1000,-2500,1000,1200,1000],[3,2500,1200,-2000,850,1400,850],
+        [5,-2200,700,1800,900,900,650],[1,0,650,0,300,650,300],
+        [4,1500,300,1000,250,300,250],[2,0,650,-1800,300,650,300]
+      ];
+      const w=new Uint32Array(16+objects.length*10);
+      w[0]=1; w[8]=100; w[15]=objects.length;
+      objects.forEach(([id,x,y,z,hx,hy,hz],j)=>{
+        const i=16+10*j;
+        w.set([id,x,y,z,hx,hy,hz,1,480+(x-z)*.04,300+(x+z)*.02-y*.04],i);
+      });
+      r.draw(w,0); r.draw(w,1);
+      const sample=new OffscreenCanvas(96,60), sc=sample.getContext('2d');
+      sc.drawImage(canvas,0,0,96,60);
+      const pixels=sc.getImageData(0,0,96,60).data, colors=new Set();
+      for(let i=0;i<pixels.length;i+=4) colors.add(pixels[i]+','+pixels[i+1]+','+pixels[i+2]);
+      const glError=renderer==='gl' ? canvas.getContext('webgl2').getError() : 0;
+      window.rendererUnderTest=r; window.frameUnderTest=w;
+      const stats=r.stats();
+      let denied=false;
+      try {r.draw(new Uint32Array([1]));} catch {denied=true;}
+      return {stats,denied,colors:colors.size,glError};
+    },renderer);
+    assert.equal(result.stats.draws,2); assert.ok(result.denied);
+    assert.ok(result.colors>20,'Scene must contain varied rendered colors');
+    assert.equal(result.glError,0,'WebGL must report no errors');
+    assert.ok(result.stats.handles>0);
+    if(renderer==='gl') assert.ok(result.stats.batches>0);
+    if(process.env.RENDER_SCREENSHOTS) await page.screenshot({path:path.join(process.env.RENDER_SCREENSHOTS,renderer+'.png')});
+    const end=await page.evaluate(async renderer=>{
+      const r=window.rendererUnderTest;
+      let lost=false;
+      if(renderer==='gl') {
+        const gl=document.querySelector('canvas').getContext('webgl2');
+        const ext=gl.getExtension('WEBGL_lose_context');
+        if(ext) {
+          const event=new Promise(resolve=>document.querySelector('canvas').addEventListener('webglcontextlost',resolve,{once:true}));
+          ext.loseContext(); await event;
+          try {r.draw(window.frameUnderTest);} catch {lost=true;}
+        }
+      }
+      r.close(); r.close();
+      let closed=false;
+      try {r.draw(window.frameUnderTest);} catch {closed=true;}
+      return {stats:r.stats(),closed,lost};
+    },renderer);
+    assert.equal(end.stats.handles,0); assert.ok(end.closed);
+    if(renderer==='gl') assert.ok(end.lost);
+    console.log(renderer,JSON.stringify(result.stats),JSON.stringify(end));
+  }
+  assert.deepEqual(errors,[]);
+} finally {await browser?.close(); await new Promise(r=>server.close(r));}
