@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "colony",
+  "title": "Cedarstead Colony",
+  "description": "Guide a growing woodland settlement while crews haul timber and stone along routes around the rocks.",
+  "objective": "Build twelve cottages. Four and eight cottages unlock the next rings of land automatically. Crews deliver supplies to the central depot.",
+  "action": "Move the surveyor with the direction keys. B builds a cottage on clear grass for 4 timber and 3 stone. The supply counter shows combined depot stock.",
+  "seed": 43,
+  "renderer": "iso",
+  "controls": ["place", "zoom"],
+  "grants": ["draw.iso", "input", "storage", "sound"]
+}

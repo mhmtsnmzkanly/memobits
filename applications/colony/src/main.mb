@@ -1,0 +1,612 @@
+use game;
+use game::Vec3;
+
+// A 32 by 32 survey map. Terrain 0 is grass, 1 timber, 2 stone,
+// 3 impassable rock. Buildings 1 and 2 are depot and cottage.
+const SIDE: u32 = 32;
+const CELLS: u32 = 1024;
+const NONE: u32 = 65535;
+const CREWS: u32 = 72;
+const LIMIT: u32 = 14400;
+
+pub type State {
+    pub seed: u32,
+    pub stage: u32,
+    pub tick: u32,
+    pub cursor: u32,
+    pub homes: u32,
+    pub wood: u32,
+    pub stone: u32,
+    pub zoom: u32,
+    pub previous: u32,
+    pub effect: u32,
+    pub rejected: u32,
+    terrain: List<u32>,
+    buildings: List<u32>,
+    positions: List<u32>,
+    cargo: List<u32>,
+    delays: List<u32>,
+    wood_map: List<u32>,
+    stone_map: List<u32>,
+    depot_map: List<u32>,
+}
+
+fn crews(seed: u32) -> u32 {
+    let tier := seed / 1073741824;
+    if tier == 1 { 12 } else if tier == 2 { 36 } else { CREWS }
+}
+
+fn hash(seed: u32, cell: u32) -> u32 {
+    let seed := seed % 1073741824;
+    let a := (cell ^ seed).wrapping_mul(2654435761);
+    (a ^ (a / 65536)).wrapping_mul(2246822519)
+}
+
+fn radius(homes: u32) -> i32 {
+    if homes >= 8 { 10 } else if homes >= 4 { 7 } else { 4 }
+}
+
+fn open(cell: u32, homes: u32) -> bool {
+    let x := (cell % SIDE) as i32 - 16;
+    let z := (cell / SIDE) as i32 - 16;
+    let r := radius(homes);
+    x >= -r && x <= r && z >= -r && z <= r
+}
+
+fn passable(t: borrow List<u32>, b: borrow List<u32>, c: u32, homes: u32) -> bool {
+    open(c, homes) && t[c] != 3 && b[c] != 2
+}
+
+// Multi-source breadth-first distance field. The depot is traversable.
+fn field(t: borrow List<u32>, b: borrow List<u32>, homes: u32, goal: u32) -> List<u32> {
+    var d: List<u32> = [];
+    var q: List<u32> = [];
+    loop c in 0..CELLS {
+        d.push(NONE);
+        let match_goal := if goal == 0 { b[c] == 1 } else { t[c] == goal };
+        if match_goal && passable(t, b, c, homes) {
+            d[c] = 0;
+            q.push(c);
+        }
+    }
+    var head := 0u32;
+    loop if head < q.len() {
+        let c := q[head];
+        head += 1;
+        loop k in 0u32..4 {
+            if (k == 0 && c % SIDE == 0)
+                || (k == 1 && c % SIDE == SIDE - 1)
+                || (k == 2 && c < SIDE)
+                || (k == 3 && c >= CELLS - SIDE) {
+                continue;
+            }
+            let n := match k { 0 => c - 1, 1 => c + 1, 2 => c - SIDE, _ => c + SIDE };
+            if d[n] == NONE && passable(t, b, n, homes) {
+                d[n] = d[c] + 1;
+                q.push(n);
+            }
+        }
+    }
+    d
+}
+
+fn refresh(s: share State) {
+    replace(s.wood_map, field(s.terrain.borrow(), s.buildings.borrow(), s.homes, 1));
+    replace(s.stone_map, field(s.terrain.borrow(), s.buildings.borrow(), s.homes, 2));
+    replace(s.depot_map, field(s.terrain.borrow(), s.buildings.borrow(), s.homes, 0));
+}
+
+pub fn start(seed: u32) -> State {
+    var t: List<u32> = [];
+    var b: List<u32> = [];
+    loop c in 0..CELLS {
+        let n := hash(seed, c) % 100;
+        var kind := if n < 17 { 1u32 } else if n < 31 { 2u32 } else if n < 41 { 3u32 } else {
+            0u32
+        };
+        // Keep the central building area accessible and guarantee nearby resources.
+        let x := (c % SIDE) as i32 - 16;
+        let z := (c / SIDE) as i32 - 16;
+        if x >= -2 && x <= 2 && z >= -2 && z <= 2 { kind = 0; }
+        if x == -2 && z == 0 { kind = 1; }
+        if x == 2 && z == 0 { kind = 2; }
+        t.push(kind);
+        b.push(if x == 0 && z == 0 { 1 } else { 0 });
+    }
+    var p: List<u32> = [];
+    var cargo: List<u32> = [];
+    var delays: List<u32> = [];
+    loop i in 0..CREWS {
+        p.push(528);
+        cargo.push(0);
+        delays.push(i % 12);
+    }
+    var s := State {
+        seed: seed,
+        stage: 0,
+        tick: 0,
+        cursor: 529,
+        homes: 0,
+        wood: 12,
+        stone: 9,
+        zoom: 100,
+        previous: 0,
+        effect: 0,
+        rejected: 0,
+        terrain: t,
+        buildings: b,
+        positions: p,
+        cargo: cargo,
+        delays: delays,
+        wood_map: [],
+        stone_map: [],
+        depot_map: [],
+    };
+    refresh(s.share());
+    s
+}
+
+fn move_crew(s: share State, i: u32) {
+    let c := s.positions[i];
+    let cargo := s.cargo[i];
+    let desired := if i % 2 == 0 { 1u32 } else { 2u32 };
+    let d := if cargo != 0 { s.depot_map[c] } else if desired == 1 { s.wood_map[c] } else {
+        s.stone_map[c]
+    };
+    if d == 0 {
+        if cargo == 0 {
+            s.cargo[i] = desired;
+        } else {
+            if cargo == 1 && s.wood < 10000 { s.wood += 1; }
+            if cargo == 2 && s.stone < 10000 { s.stone += 1; }
+            s.cargo[i] = 0;
+        }
+        s.delays[i] = 12;
+        return;
+    }
+    if d == NONE { return; }
+    // Rotate neighbor preference per crew to spread traffic on equal paths.
+    loop step in 0u32..4 {
+        let k := (step + i) % 4;
+        if (k == 0 && c % SIDE == 0)
+            || (k == 1 && c % SIDE == SIDE - 1)
+            || (k == 2 && c < SIDE)
+            || (k == 3 && c >= CELLS - SIDE) {
+            continue;
+        }
+        let n := match k { 0 => c - 1, 1 => c + 1, 2 => c - SIDE, _ => c + SIDE };
+        let next := if cargo != 0 { s.depot_map[n] } else if desired == 1 { s.wood_map[n] } else {
+            s.stone_map[n]
+        };
+        if next < d { s.positions[i] = n; break; }
+    }
+}
+
+fn build(s: share State) {
+    let c := s.cursor;
+    if s.terrain[c] != 0 || s.buildings[c] != 0 || s.wood < 4 || s.stone < 3 { return; }
+    // Do not build on a crew or cut off any currently reachable resource cell.
+    loop i in 0..crews(s.seed) { if s.positions[i] == c { return; } }
+    s.buildings[c] = 2;
+    let trial := field(s.terrain.borrow(), s.buildings.borrow(), s.homes, 0);
+    loop i in 0..crews(s.seed) {
+        if trial[s.positions[i]] == NONE {
+            s.buildings[c] = 0;
+            return;
+        }
+    }
+    s.wood -= 4;
+    s.stone -= 3;
+    s.homes += 1;
+    s.effect = 2;
+    refresh(s);
+    if s.homes == 12 { s.stage = 2; s.effect = 3; }
+}
+
+pub fn update(bits: u32, frames: u32, s: share State) -> u32 {
+    if frames == 0 || frames > 4 { return 0; }
+    let bits := bits & 2047;
+    s.effect = 0;
+    if bits & 128 != 0 {
+        let seed := s.seed;
+        var fresh := start(seed);
+        fresh.stage = 1;
+        fresh.previous = bits;
+        replace(s, fresh);
+        return 0;
+    }
+    let edge := bits & (s.previous ^ 4294967295u32);
+    s.previous = bits;
+    if edge & 512 != 0 && s.zoom < 140 { s.zoom += 20; }
+    if edge & 1024 != 0 && s.zoom > 80 { s.zoom -= 20; }
+    if s.stage == 0 && edge & 256 != 0 { s.stage = 1; }
+    if s.stage != 1 { return 0; }
+    loop frame in 0..frames {
+        // Surveyor moves once per eight ticks, immediately on a new direction.
+        if s.tick % 8 == 0 || (frame == 0 && edge & 15 != 0) {
+            let c := s.cursor;
+            var n := c;
+            if bits & 1 != 0 && c % SIDE > 0 {
+                n = c - 1;
+            } else if bits & 2 != 0 && c % SIDE < SIDE - 1 {
+                n = c + 1;
+            } else if bits & 4 != 0 && c >= SIDE {
+                n = c - SIDE;
+            } else if bits & 8 != 0 && c < CELLS - SIDE {
+                n = c + SIDE;
+            }
+            if open(n, s.homes) && s.terrain[n] != 3 && s.buildings[n] == 0 { s.cursor = n; }
+        }
+        if frame == 0 && edge & 64 != 0 { build(s); }
+        loop i in 0..crews(s.seed) {
+            if s.delays[i] > 0 {
+                s.delays[i] -= 1;
+            } else if (s.tick + i) % 6 == 0 {
+                move_crew(s, i);
+            }
+        }
+        s.tick += 1;
+        if s.tick >= LIMIT && s.stage == 1 { s.stage = 3; s.effect = 4; }
+        if s.stage != 1 { break; }
+    }
+    s.effect
+}
+
+fn point(x: i32, y: i32, z: i32) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+fn wx(c: u32) -> i32 { ((c % SIDE) as i32 - 16) * 2000 }
+fn wz(c: u32) -> i32 { ((c / SIDE) as i32 - 16) * 2000 }
+
+// Append a projected sprite. The caller visits cells in painter order.
+fn sprite(
+    out: share List<u32>,
+    asset: u32,
+    x: i32,
+    y: i32,
+    z: i32,
+    hx: i32,
+    hy: i32,
+    hz: i32,
+    anim: u32,
+    cx: i32,
+    cz: i32,
+    scale: i32,
+) {
+    // Reserve the final slot for the surveyor.
+    if out.len() >= 16 + 255 * 10 && asset != 1 { return; }
+    let sx := 480 + ((x - cx) - (z - cz)) * scale / 1000;
+    let sy := 300 + ((x - cx) + (z - cz)) * scale / 2000 - y * scale / 1000;
+    let margin := (hx + hy + hz) * scale / 1000 + 2;
+    if sx < -margin || sx > 960 + margin || sy < -margin || sy > 600 + margin { return; }
+    out.push(asset);
+    out.push(x as u32);
+    out.push(y as u32);
+    out.push(z as u32);
+    out.push(hx as u32);
+    out.push(hy as u32);
+    out.push(hz as u32);
+    out.push(anim);
+    out.push(sx as u32);
+    out.push(sy as u32);
+}
+
+pub fn frame(s: borrow State) -> List<u32> {
+    let cx := wx(s.cursor);
+    let cz := wz(s.cursor);
+    let scale := (40 * s.zoom / 100) as i32;
+    var out: List<u32> = [
+        1,
+        s.stage,
+        s.tick,
+        s.homes,
+        12,
+        LIMIT - s.tick,
+        s.wood + s.stone,
+        s.effect,
+        s.zoom,
+        cx as u32,
+        0,
+        cz as u32,
+        cx as u32,
+        500,
+        cz as u32,
+        0,
+    ];
+    // Eight cells in each direction suffice at the lowest zoom. Draw ground
+    // first, then objects back to front. No world-sized renderer allocation.
+    let px := (s.cursor % SIDE) as i32;
+    let pz := (s.cursor / SIDE) as i32;
+    loop pass in 0..2 {
+        loop diagonal in 0..63 {
+            loop x in 0..SIDE {
+                let z := (diagonal as i32) - (x as i32);
+                let dx := (x as i32) - px;
+                let dz := z - pz;
+                if z < 0 || z >= 32 || dx < -8 || dx > 8 || dz < -8 || dz > 8 { continue; }
+                let c := (z as u32) * SIDE + x;
+                let xx := wx(c);
+                let zz := wz(c);
+                if pass == 0 {
+                    let tile: u32 = if !open(c, s.homes) { 16 } else { 11 };
+                    sprite(out.share(), tile, xx, -100, zz, 1000, 100, 1000, 0, cx, cz, scale);
+                    if c == s.cursor {
+                        sprite(out.share(), 14, xx, -20, zz, 900, 20, 900, 0, cx, cz, scale);
+                    }
+                } else {
+                    let terrain := s.terrain[c];
+                    let building := s.buildings[c];
+                    if building == 1 {
+                        sprite(out.share(), 5, xx, 900, zz, 900, 900, 900, 0, cx, cz, scale);
+                    } else if building == 2 {
+                        sprite(out.share(), 10, xx, 1000, zz, 900, 1000, 900, 0, cx, cz, scale);
+                    } else if terrain == 1 {
+                        sprite(out.share(), 3, xx, 1100, zz, 850, 1100, 850, 0, cx, cz, scale);
+                    } else if terrain == 2 {
+                        sprite(out.share(), 13, xx, 450, zz, 650, 450, 650, 0, cx, cz, scale);
+                    } else if terrain == 3 {
+                        sprite(out.share(), 13, xx, 800, zz, 950, 800, 950, 0, cx, cz, scale);
+                    } else if hash(s.seed, c) % 9 == 0 && c != s.cursor {
+                        sprite(out.share(), 12, xx, 220, zz, 460, 220, 460, 0, cx, cz, scale);
+                    }
+                    // A small deterministic offset separates crews sharing a cell.
+                    loop i in 0..crews(s.seed) {
+                        if s.positions[i] == c {
+                            let ox := ((i % 3) as i32 - 1) * 330;
+                            let oz := (((i / 3) % 3) as i32 - 1) * 330;
+                            // Show at most nine distinct crews per cell.
+                            if i < 9 || i >= 9 && s.positions[i - 9] != c {
+                                sprite(
+                                    out.share(),
+                                    2,
+                                    xx + ox,
+                                    300,
+                                    zz + oz,
+                                    150,
+                                    300,
+                                    150,
+                                    (s.tick / 8 + i) % 4,
+                                    cx,
+                                    cz,
+                                    scale,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sprite(out.share(), 1, cx, 500, cz, 260, 500, 260, (s.tick / 8) % 4, cx, cz, scale);
+    out[15] = (out.len() - 16) / 10;
+    out
+}
+
+pub fn save(s: borrow State) -> List<u32> {
+    var out: List<u32> = [
+        1128548940,
+        1,
+        s.seed,
+        s.stage,
+        s.tick,
+        s.cursor,
+        s.homes,
+        s.wood,
+        s.stone,
+        s.zoom,
+        s.previous,
+        s.effect,
+    ];
+    loop n in s.buildings { out.push(n); }
+    loop n in s.positions { out.push(n); }
+    loop n in s.cargo { out.push(n); }
+    loop n in s.delays { out.push(n); }
+    out
+}
+
+fn rejected() -> State {
+    var s := start(0);
+    s.rejected = 1;
+    s
+}
+
+pub fn load(words: List<u32>) -> State {
+    if words.len() != 12 + CELLS + CREWS * 3 || words[0] != 1128548940 || words[1] != 1 {
+        return rejected();
+    }
+    if words[3] > 3
+        || words[4] > LIMIT
+        || words[5] >= CELLS
+        || words[6] > 12
+        || words[7] > 10000
+        || words[8] > 10000
+        || words[10] > 2047
+        || words[11] > 4
+        || (words[9] != 80 && words[9] != 100 && words[9] != 120 && words[9] != 140) {
+        return rejected();
+    }
+    if (words[3] == 0 && (words[4] != 0 || words[6] != 0))
+        || (words[3] == 1 && (words[4] >= LIMIT || words[6] >= 12))
+        || (words[3] == 2 && words[6] != 12)
+        || (words[3] == 3 && words[4] != LIMIT) {
+        return rejected();
+    }
+    var s := start(words[2]);
+    var count := 0u32;
+    loop c in 0..CELLS {
+        let b := words[12 + c];
+        if b > 2 || (b == 1 && c != 528) || (b == 2 && (s.terrain[c] != 0 || !open(c, words[6]))) {
+            return rejected();
+        }
+        if b == 2 { count += 1; }
+        if c == 528 && b != 1 { return rejected(); }
+        s.buildings[c] = b;
+    }
+    if count != words[6]
+        || !open(words[5], count)
+        || s
+        .terrain[words[5]] == 3
+        || s
+        .buildings[words[5]] == 1 {
+        return rejected();
+    }
+    s.homes = count;
+    refresh(s.share());
+    loop i in 0..CREWS {
+        let p := words[12 + CELLS + i];
+        let cargo := words[12 + CELLS + CREWS + i];
+        let delay := words[12 + CELLS + CREWS * 2 + i];
+        if p >= CELLS || s.depot_map[p] == NONE || cargo > 2 || delay > 12 { return rejected(); }
+        s.positions[i] = p;
+        s.cargo[i] = cargo;
+        s.delays[i] = delay;
+    }
+    s.stage = words[3];
+    s.tick = words[4];
+    s.cursor = words[5];
+    s.wood = words[7];
+    s.stone = words[8];
+    s.zoom = words[9];
+    s.previous = words[10];
+    s.effect = words[11];
+    s
+}
+
+pub fn load_ok(s: borrow State) -> u32 { if s.rejected == 0 { 1 } else { 0 } }
+
+pub fn digest(s: borrow State) -> u32 {
+    let words := save(s);
+    var h := 2166136261u32;
+    loop n in words { h = (h ^ n).wrapping_mul(16777619); }
+    h
+}
+
+pub fn dispose(s: State) -> u32 { 0 }
+
+// The replay pilot selects the first reachable vacant grass cell by breadth
+// first search. It emits the same directional and build inputs as a player.
+fn direction_to_site(s: borrow State, skipped: borrow List<u32>) -> u32 {
+    var seen: List<u32> = [];
+    var queue: List<u32> = [];
+    loop c in 0..CELLS { seen.push(0); }
+    queue.push(s.cursor);
+    seen[s.cursor] = 2048;
+    var head := 0u32;
+    loop if head < queue.len() {
+        let c := queue[head];
+        head += 1;
+        if s.terrain[c] == 0 && s.buildings[c] == 0 && skipped[c] == 0 {
+            var occupied := false;
+            loop i in 0..crews(s.seed) { if s.positions[i] == c { occupied = true; break; } }
+            if !occupied { return if c == s.cursor { 64 } else { seen[c] }; }
+        }
+        loop k in 0u32..4 {
+            if (k == 0 && c % SIDE == 0)
+                || (k == 1 && c % SIDE == SIDE - 1)
+                || (k == 2 && c < SIDE)
+                || (k == 3 && c >= CELLS - SIDE) {
+                continue;
+            }
+            let n := match k { 0 => c - 1, 1 => c + 1, 2 => c - SIDE, _ => c + SIDE };
+            if seen[n] == 0 && open(n, s.homes) && s.terrain[n] != 3 && s.buildings[n] == 0 {
+                seen[n] = if c == s.cursor { 1u32 << k } else { seen[c] };
+                queue.push(n);
+            }
+        }
+    }
+    0
+}
+
+fn replay(s: share State) {
+    update(256, 1, s);
+    var skipped: List<u32> = [];
+    loop c in 0..CELLS { skipped.push(0); }
+    loop turn in 0..3000 {
+        if s.stage != 1 { break; }
+        let input := if s.wood >= 4 && s.stone >= 3 {
+            direction_to_site(s.borrow(), skipped.borrow())
+        } else { 0u32 };
+        let before := s.homes;
+        update(input, 1, s);
+        if input == 64 && s.homes == before { skipped[s.cursor] = 1; }
+        // Release the build button and let held directions advance at the
+        // surveyor's eight-tick cadence.
+        loop j in 0..2 { update(0, 4, s); }
+    }
+}
+
+test fn routes_avoid_rocks_and_replay_wins() {
+    var s := start(43);
+    replay(s.share());
+    assert(s.stage == 2);
+    assert(s.homes == 12);
+    let snapshot := save(s.borrow());
+    let restored := load(snapshot);
+    assert(load_ok(restored.borrow()) == 1);
+    assert(digest(s.borrow()) == digest(restored.borrow()));
+    var again := start(43);
+    replay(again.share());
+    assert(digest(s.borrow()) == digest(again.borrow()));
+}
+
+test fn blocked_build_and_invalid_restore() {
+    var s := start(43);
+    update(256, 1, s.share());
+    s.cursor = 528;
+    update(64, 1, s.share());
+    assert(s.homes == 0);
+    update(2, 0, s.share());
+    assert(s.tick == 2);
+    var words := save(s.borrow());
+    words[0] = 0;
+    let invalid := load(words);
+    assert(load_ok(invalid.borrow()) == 0);
+    let empty := load([]);
+    assert(load_ok(empty.borrow()) == 0);
+    update(128, 1, s.share());
+    assert(s.stage == 1);
+    assert(s.tick == 0);
+}
+
+test fn loss_and_expansion_boundaries() {
+    assert(!open(528 + 6, 0));
+    assert(open(528 + 6, 4));
+    assert(!open(528 + 9, 4));
+    assert(open(528 + 9, 8));
+    var s := start(43);
+    update(256, 1, s.share());
+    s.tick = LIMIT - 1;
+    update(0, 1, s.share());
+    assert(s.stage == 3);
+    update(128, 1, s.share());
+    assert(s.stage == 1);
+}
+
+fn main() -> i32 {
+    var s := start(43);
+    replay(s.share());
+    if s.stage == 2 && s.homes == 12 { 42 } else { 0 }
+}
+
+test fn distance_field_routes_around_rock() {
+    var s := start(43);
+    // Force a wall between a cell and the depot, leaving a detour.
+    s.terrain[529] = 3;
+    let d := field(s.terrain.borrow(), s.buildings.borrow(), 0, 0);
+    assert(d[529] == NONE);
+    assert(d[530] > 2);
+    assert(d[528] == 0);
+}
+
+test fn viewport_and_population_are_bounded() {
+    var s := start(43);
+    s.zoom = 80;
+    loop c in 0..CELLS step 31 {
+        if open(c, 8) && s.terrain[c] != 3 {
+            s.cursor = c;
+            let packet := frame(s.borrow());
+            assert(packet[15] <= 256);
+        }
+    }
+    assert(crews(1073741867) == 12);
+    assert(crews(2147483691) == 36);
+    assert(crews(43) == 72);
+}
