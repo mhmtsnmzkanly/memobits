@@ -1,6 +1,6 @@
 // Trusted shell. Simulation and saved-state validation belong to the guest.
 import {openWorkerSession} from './worker-session.mjs';
-import {createRenderer} from './render.mjs';
+import {createRenderer, validateFrame} from './render.mjs';
 const $ = id => document.getElementById(id);
 const notice = message => { $('notice').textContent = message; };
 const allowed = new Set(['draw.iso','draw.gl','input','storage','sound']);
@@ -8,6 +8,7 @@ const supported = new Set(['jump','place','interact','zoom']);
 let config, wasm, session, renderer, words, pendingDraw = false;
 let paused = false, busy = false, closed = false, failed = false;
 let last = 0, accumulator = 0, nextStats = 0, edge = 0, lastSent = 0;
+const lifetime = new AbortController();
 let audio, raf, soundEnabled = false, latency = 0, transferred = 0;
 let operations = [], keys = new Map(), pointers = new Map();
 const directions = new Map([['ArrowLeft',1],['KeyA',1],['ArrowRight',2],['KeyD',2],
@@ -46,9 +47,13 @@ function refreshControls() {
   $('scene-label').textContent = failed ? 'Scene unavailable' : paused ? 'Paused' :
     ['Ready to explore','In play','Completed','Run ended'][stage] || 'Loading';
 }
+function closeAudio() {
+  soundEnabled = false;
+  if (audio && audio.state !== 'closed') void audio.close().catch(() => {});
+}
 function showError(error) {
-  if (closed) return;
-  failed = true; inputClear(); session?.terminate(); renderer?.close();
+  if (closed || failed) return;
+  failed = true; lifetime.abort(); closeAudio(); inputClear(); session?.terminate(); renderer?.close();
   $('scene-status').hidden = false;
   $('scene-status').textContent = 'Scene stopped. Reload to try again.';
   notice(String(error?.message || error)); refreshControls();
@@ -84,9 +89,7 @@ function validate(c) {
   return c;
 }
 function acceptFrame(frame) {
-  if (!(frame instanceof Uint32Array) || frame.length < 16 || frame[0] !== 1 ||
-      frame[1] > 3 || frame[15] > 256 || frame.length !== 16 + frame[15] * 10 ||
-      frame[8] < 80 || frame[8] > 140) throw Error('Invalid game frame');
+  validateFrame(frame);
   transferred += frame.byteLength;
   let changed = !words || words.length !== frame.length;
   if (!changed) for (let i = 0; i < frame.length; i++) if (frame[i] !== words[i]) { changed = true; break; }
@@ -96,7 +99,7 @@ function acceptFrame(frame) {
   $('carried').textContent = String(frame[6]);
   $('zoom-label').textContent = frame[8] + '%';
   Object.assign(document.body.dataset, {stage:frame[1], tick:frame[2], score:frame[3],
-    carried:frame[6], items:frame[15], zoom:frame[8], transferred, latency:Math.round(latency)});
+    carried:frame[6], items:frame[15], zoom:frame[8], transferred, latency});
   refreshControls();
 }
 function soundEffect(id) {
@@ -131,15 +134,18 @@ async function operation(op) {
     const list = JSON.parse(raw);
     if (!Array.isArray(list) || list.length * 4 > 65536 ||
         list.some(n => !Number.isInteger(n) || n < 0 || n > 0xffffffff)) throw Error('Invalid saved game');
-    const candidate = await openWorkerSession(wasm, {dispose:'dispose', maxBytes:65536});
+    const candidate = await openWorkerSession(wasm, {dispose:'dispose', maxBytes:65536, signal:lifetime.signal});
     try {
       await candidate.load('load', Uint32Array.from(list));
       if (await candidate.query('load_ok') !== 1) { notice('Saved game was rejected. Current game kept.'); return; }
       const frame = await candidate.query('frame');
+      validateFrame(frame);
+      lifetime.signal.throwIfAborted();
       acceptFrame(frame);
       const old = session; session = candidate;
       await old.close().catch(() => old.terminate());
-      paused = false; last = 0; accumulator = 0; inputClear(); refreshControls();
+      lifetime.signal.throwIfAborted();
+      paused = false; last = 0; lastSent = 0; accumulator = 0; inputClear(); refreshControls();
       notice('Saved game reopened.');
     } finally { if (session !== candidate) await candidate.close().catch(() => candidate.terminate()); }
   }
@@ -150,7 +156,7 @@ async function pump(now) {
   try {
     if (operations.length) {
       const op = operations.shift();
-      try { await operation(op); } catch (e) { notice('Could not ' + op + ': ' + e.message); }
+      try { await operation(op); } catch (e) { if (!lifetime.signal.aborted) notice('Could not ' + op + ': ' + e.message); }
       last = 0; accumulator = 0;
       return;
     }
@@ -187,7 +193,7 @@ function loop(now) {
     try {
       renderer.draw(words, now / 1000); pendingDraw = false;
       const stats = renderer.stats();
-      Object.assign(document.body.dataset, {draws:stats.draws, handles:stats.handles});
+      Object.assign(document.body.dataset, {draws:stats.draws, calls:stats.calls, handles:stats.handles});
       $('scene-status').hidden = true;
     } catch (error) { showError(error); return; }
   }
@@ -255,6 +261,7 @@ function bindInput() {
     try {
       audio ??= new AudioContext();
       await audio.resume();
+      if (lifetime.signal.aborted) { closeAudio(); return; }
       soundEnabled = true; soundEffect(1);
     } catch { $('sound').checked = false; notice('Sound unavailable in this browser.'); }
   };
@@ -277,18 +284,20 @@ async function boot() {
     $('zoom-in').parentElement.hidden = !control('zoom');
     bindInput(); refreshControls();
     wasm = await (await readFile('state.wasm', 32 * 1024 * 1024)).arrayBuffer();
-    session = await openWorkerSession(wasm, {dispose:'dispose', maxBytes:65536});
+    session = await openWorkerSession(wasm, {dispose:'dispose', maxBytes:65536, signal:lifetime.signal});
+    lifetime.signal.throwIfAborted();
     await session.start('start', config.seed);
     acceptFrame(await session.query('frame'));
     renderer = await createRenderer($('view'), config);
-    if (closed) { renderer.close(); session.terminate(); return; }
+    if (lifetime.signal.aborted) { renderer.close(); session.terminate(); return; }
     $('view').addEventListener('webglcontextlost', () => showError(Error('Graphics context lost. Reload to restore the scene.')));
     raf = requestAnimationFrame(loop);
   } catch (error) { showError(error); }
 }
 window.addEventListener('pagehide', () => {
-  closed = true; cancelAnimationFrame(raf); inputClear();
-  session?.terminate(); renderer?.close(); void audio?.close();
+  closed = true; lifetime.abort(); cancelAnimationFrame(raf); inputClear();
+  session?.terminate(); renderer?.close(); closeAudio();
 });
 window.addEventListener('pageshow', e => { if (e.persisted && closed) location.reload(); });
+$('primary').onclick = () => { if (failed) location.reload(); };
 void boot();

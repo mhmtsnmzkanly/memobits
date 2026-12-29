@@ -4,7 +4,7 @@ set -euo pipefail
 sdk=${1:?Usage: build-browser.sh SDK_DIRECTORY OUTPUT_DIRECTORY}
 out=${2:?Usage: build-browser.sh SDK_DIRECTORY OUTPUT_DIRECTORY}
 mkdir -p "$out"
-for id in game-lab mini-market garden; do
+for id in game-lab mini-market garden colony; do
   mkdir -p "$out/$id"
   "$sdk/mb" build --core --project "applications/$id/project.toml" --output "$out/$id/replay.wasm"
   python3 libraries/mb-game/tools/build.py --bin "$sdk" "applications/$id" "$out/$id/site"

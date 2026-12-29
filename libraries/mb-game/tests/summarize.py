@@ -8,7 +8,7 @@ with open(sys.argv[1], encoding="utf-8") as source:
 print(f"Chromium {report['chromium']} on {report['platform']} {report['arch']}.")
 print(f"{report['graphics']}. Heap readings are approximate.")
 print()
-print("| Project | Mode | Samples | Frame p50 / p95 ms | Turn p50 / p95 ms | Handles | Frame bytes |")
+print("| Project | Mode | Samples | Frame p50 / p95 ms | Turn p50 / p95 ms | Handles | Cumulative frame bytes |")
 print("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
 for case in report["cases"]:
     if "metrics" not in case:

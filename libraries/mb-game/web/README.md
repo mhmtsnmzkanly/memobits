@@ -69,3 +69,14 @@ payload size. These attributes are observations and cannot control the game.
 See [rendering.md](rendering.md) for the frame format, asset limits and
 renderer cleanup contract. The builder copies the bundled art and matching
 Worker SDK alongside the site. The browser fetches only fixed local paths.
+
+The shell validates the complete frame packet before publishing a restored
+candidate. A shared abort signal terminates both active and candidate Workers
+on page exit or fatal failure. A rejected candidate is closed independently.
+The renderer's exported `validateFrame(words)` checks the header, item count,
+zoom, asset IDs and extents. WebGL close unbinds the current program before
+releasing its resources.
+
+Renderer statistics include `draws` (completed packets) and `calls` (Canvas
+fills and sprite draws or WebGL draw commands). These are command counts,
+not GPU completion timings. Frame byte counts are cumulative for the page.

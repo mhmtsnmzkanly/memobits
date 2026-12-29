@@ -22,9 +22,9 @@ async function bitmap(name, limit, width, height) {
   if (b.width !== width || b.height !== height) { b.close(); throw Error('Invalid image dimensions'); }
   return b;
 }
-function packet(w) {
+export function validateFrame(w) {
   if (!(w instanceof Uint32Array) || w.length < 16 || w[0] !== 1 ||
-      w[15] > MAX || w.length !== 16 + w[15]*10 || w[8] < 80 || w[8] > 140)
+      w[1] > 3 || w[15] > MAX || w.length !== 16 + w[15]*10 || w[8] < 80 || w[8] > 140)
     throw Error('Invalid frame packet');
   for (let i = 16; i < w.length; i += 10) {
     if (w[i] < 1 || w[i] > 20 || !w[i+4] || !w[i+5] || !w[i+6] ||
@@ -33,7 +33,7 @@ function packet(w) {
   }
 }
 function iso(ctx, atlas) {
-  let draws = 0, closed = false;
+  let draws = 0, calls = 0, closed = false;
   // Crop each authored sprite to its actual coverage before scaling it to
   // the projected bounds of the instance.
   const scratch = typeof OffscreenCanvas === 'function'
@@ -56,12 +56,12 @@ function iso(ctx, atlas) {
   }
   function diamond(x,y,rx,ry,color) {
     ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x,y-ry);
-    ctx.lineTo(x+rx,y); ctx.lineTo(x,y+ry); ctx.lineTo(x-rx,y); ctx.closePath(); ctx.fill();
+    ctx.lineTo(x+rx,y); ctx.lineTo(x,y+ry); ctx.lineTo(x-rx,y); ctx.closePath(); ctx.fill(); calls++;
   }
   return {
     draw(w, seconds = 0) {
       if (closed) throw Error('Renderer closed');
-      packet(w);
+      validateFrame(w);
       const scale = 40*w[8]/100, cx=(w[9]|0)/1000, cy=(w[10]|0)/1000, cz=(w[11]|0)/1000;
       const sky = ctx.createLinearGradient(0,0,0,H);
       sky.addColorStop(0,'#a9d5cb'); sky.addColorStop(.48,'#dce4bc'); sky.addColorStop(1,'#97bb84');
@@ -91,16 +91,16 @@ function iso(ctx, atlas) {
         const groundY=y+worldY*scale;
         if (![11,14,16,17,7].includes(id)) {
           ctx.fillStyle='rgba(57,75,49,.20)'; ctx.beginPath();
-          ctx.ellipse(x+scale*.12,groundY,Math.max(3,(hx+hz)*scale*.72),Math.max(2,(hx+hz)*scale*.28),0,0,Math.PI*2); ctx.fill();
+          ctx.ellipse(x+scale*.12,groundY,Math.max(3,(hx+hz)*scale*.72),Math.max(2,(hx+hz)*scale*.28),0,0,Math.PI*2); ctx.fill(); calls++;
         }
         const width=(hx+hz)*scale*2, height=(hy+(hx+hz)/2)*scale*2;
         const bob=(id===1 || id===2) ? Math.sin((w[i+7]%4)*Math.PI/2)*scale*.035 : 0;
-        ctx.drawImage(atlas,...crops[id-1],x-width/2,y-height/2-bob,width,height);
+        ctx.drawImage(atlas,...crops[id-1],x-width/2,y-height/2-bob,width,height); calls++;
       }
       draws++;
     },
     close() { if (!closed) {closed=true; atlas.close();} },
-    stats() { return {draws, handles: closed ? 0 : 1, closed, lost:false}; }
+    stats() { return {draws, calls, handles: closed ? 0 : 1, closed, lost:false}; }
   };
 }
 const skyVS = `#version 300 es
@@ -226,7 +226,7 @@ function validateModels(data) {
 function glRenderer(canvas, models, palette, config) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:true});
   if(!gl) throw Error('WebGL 2 is unavailable');
-  let resources=[], draws=0, closed=false, lost=false, batches=0;
+  let resources=[], draws=0, closed=false, lost=false, batches=0, calls=0;
   const track=(obj,del)=>{if(!obj) throw Error('WebGL allocation failed'); resources.push(()=>del.call(gl,obj)); return obj;};
   const buffer=()=>track(gl.createBuffer(),gl.deleteBuffer);
   const vao=()=>track(gl.createVertexArray(),gl.deleteVertexArray);
@@ -308,18 +308,18 @@ function glRenderer(canvas, models, palette, config) {
     draw(w, seconds=0) {
       if(closed) throw Error('Renderer closed');
       if(lost || gl.isContextLost()) {lost=true; throw Error('WebGL context lost; recreate renderer');}
-      packet(w);
+      validateFrame(w);
       const player=[(w[12]|0)/1000,(w[13]|0)/1000,(w[14]|0)/1000];
       const zoom=w[8]/100, eye=[player[0],player[1]+5.6/zoom,player[2]+8/zoom];
       const target=[player[0],player[1]+.3,player[2]-1.0], vp=viewProjection(eye,target);
       gl.viewport(0,0,canvas.width,canvas.height);
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
-      gl.useProgram(s.sky); gl.bindVertexArray(s.empty); gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.useProgram(s.sky); gl.bindVertexArray(s.empty); gl.drawArrays(gl.TRIANGLES,0,3); calls++;
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(s.ground); gl.uniformMatrix4fv(s.gv,false,vp);
       gl.uniform3fv(s.gc,player); gl.uniform3fv(s.ge,eye);
       gl.uniform1i(s.gi,config.ground === 'island' ? 1 : 0);
-      gl.bindVertexArray(s.ga); gl.drawArrays(gl.TRIANGLES,0,6);
+      gl.bindVertexArray(s.ga); gl.drawArrays(gl.TRIANGLES,0,6); calls++;
       for(const g of groups) g.length=0;
       shadows.length=0;
       for(let i=16;i<w.length;i+=10) {
@@ -337,7 +337,7 @@ function glRenderer(canvas, models, palette, config) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false); gl.useProgram(s.shadow); gl.uniformMatrix4fv(s.sv,false,vp);
         gl.bindVertexArray(s.sa); upload(shadows);
-        gl.drawArraysInstanced(gl.TRIANGLES,0,96,shadows.length/8);
+        gl.drawArraysInstanced(gl.TRIANGLES,0,96,shadows.length/8); calls++;
         gl.depthMask(true); gl.disable(gl.BLEND);
       }
       gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
@@ -347,15 +347,15 @@ function glRenderer(canvas, models, palette, config) {
       for(let j=0;j<20;j++) {
         const g=groups[j]; if(!g.length) continue;
         const m=s.meshes[j]; gl.bindVertexArray(m.a); upload(g);
-        gl.drawElementsInstanced(gl.TRIANGLES,m.count,gl.UNSIGNED_SHORT,0,g.length/8); batches++;
+        gl.drawElementsInstanced(gl.TRIANGLES,m.count,gl.UNSIGNED_SHORT,0,g.length/8); calls++; batches++;
       }
       gl.bindVertexArray(null); draws++;
     },
     close() {
       if(closed) return;
-      closed=true; canvas.removeEventListener('webglcontextlost',onLost); release(); palette.close();
+      closed=true; canvas.removeEventListener('webglcontextlost',onLost); gl.useProgram(null); gl.bindVertexArray(null); release(); palette.close();
     },
-    stats() { return {draws,batches,handles:closed?0:resources.length,closed,lost:lost || gl.isContextLost()}; }
+    stats() { return {draws,calls,batches,handles:closed?0:resources.length,closed,lost:lost || gl.isContextLost()}; }
   };
 }
 export async function createRenderer(canvas, config) {

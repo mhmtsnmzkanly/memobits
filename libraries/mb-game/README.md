@@ -105,7 +105,9 @@ dimensions are limited to 16384 and scale to 4096.
 `project_iso` and `project_perspective` accept borrowed camera and position
 values and return an optional `Projection` with pixel coordinates and depth.
 `draw_list(w: borrow World, camera: Camera) -> List<DrawItem>` returns
-conservatively culled items in stable far-to-near order. Each item contains
+conservatively culled items in stable far-to-near order. Perspective culling
+tests the bounding box against the view frustum, including near-plane crossings.
+For centers behind the near plane, projected depth is clamped to 100. Each item contains
 world position, half-extents, asset, animation frame and screen position.
 A renderer maps asset IDs to its own resources and manages their lifetime.
 Animation frames advance every six ticks in a four-frame cycle.
@@ -127,3 +129,29 @@ the complete packet before replacing the world. Malformed data leaves the
 original state unchanged. The equivalent `save` and `restore` functions use
 signed words. The format is versioned and bounded, and is not authenticated.
 The host is responsible for persistence and handling storage errors.
+
+## Browser shell contract
+
+See the [shell and controls](web/README.md) and [renderer contract](web/rendering.md).
+Each application exports the following names in its project manifest. The
+trusted shell invokes them through the state Worker SDK. State arguments are
+supplied by the SDK as shown in the application source.
+
+| Export | Memobits arguments | Result |
+| --- | --- | --- |
+| `start` | seed: u32 | State |
+| `update` | bits: u32, frames: u32, share State | u32 effect |
+| `frame` | borrow State | List<u32> version 1 packet |
+| `save` | borrow State | List<u32> snapshot |
+| `load` | words: List<u32> | State |
+| `load_ok` | borrow State | u32, 1 on acceptance |
+| `digest` | borrow State | u32 |
+| `dispose` | State | u32 |
+
+The shell supplies at most four ticks per update. Bits 1/2/4/8 move,
+16 interacts, 32 jumps and 64 places. Shell bits 128/256 restart and start,
+and 512/1024 zoom. Stage 0 is ready, 1 playing, 2 completed and 3 ended.
+The frame version is checked before presentation. Snapshot versions and
+scene invariants are checked by each application. Browser storage holds one
+explicit save per game id, up to 64 KiB of words. There is no automatic
+snapshot migration. Invalid saves leave the active session intact.

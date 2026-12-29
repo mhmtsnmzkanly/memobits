@@ -75,6 +75,19 @@ try {
     assert.ok(result.stats.handles>0);
     if(renderer==='gl') assert.ok(result.stats.batches>0);
     if(process.env.RENDER_SCREENSHOTS) await page.screenshot({path:path.join(process.env.RENDER_SCREENSHOTS,renderer+'.png')});
+    if(renderer==='gl') {
+      const normal=await page.evaluate(async()=>{
+        const {createRenderer}=await import('/render.mjs');
+        const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl2');
+        window.rendererUnderTest.close();
+        const unbound=gl.getParameter(gl.CURRENT_PROGRAM)===null;
+        const fresh=await createRenderer(canvas,{renderer:'gl'});
+        fresh.draw(window.frameUnderTest);
+        window.rendererUnderTest=fresh;
+        return {unbound, error:gl.getError(), draws:fresh.stats().draws};
+      });
+      assert.deepEqual(normal,{unbound:true,error:0,draws:1});
+    }
     const end=await page.evaluate(async renderer=>{
       const r=window.rendererUnderTest;
       let lost=false;
@@ -96,5 +109,28 @@ try {
     if(renderer==='gl') assert.ok(end.lost);
     console.log(renderer,JSON.stringify(result.stats),JSON.stringify(end));
   }
+  // Each failure must reject without preventing a subsequent valid renderer.
+  for (const [asset, body, status] of [
+    ['atlas.png','missing',404], ['palette.png','not a PNG',200],
+    ['models.json','{"version":1,"models":[]}',200]
+  ]) {
+    await page.route('**/assets/'+asset,route=>route.fulfill({status,body}));
+    const denied=await page.evaluate(async asset=>{
+      const {createRenderer}=await import('/render.mjs');
+      const canvas=document.createElement('canvas');
+      try {const r=await createRenderer(canvas,{renderer:asset==='atlas.png'?'iso':'gl'}); r.close(); return false;}
+      catch {return true;}
+    },asset);
+    assert.ok(denied,'Invalid asset must reject: '+asset);
+    await page.unroute('**/assets/'+asset);
+  }
+  const noGL=await page.evaluate(async()=>{
+    const {createRenderer}=await import('/render.mjs');
+    const canvas=document.createElement('canvas');
+    canvas.getContext=()=>null;
+    try {const r=await createRenderer(canvas,{renderer:'gl'}); r.close(); return false;}
+    catch {return true;}
+  });
+  assert.ok(noGL,'Unavailable WebGL must reject');
   assert.deepEqual(errors,[]);
 } finally {await browser?.close(); await new Promise(r=>server.close(r));}

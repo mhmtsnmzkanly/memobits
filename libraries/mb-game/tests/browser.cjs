@@ -28,6 +28,9 @@ function serve(id, mode) {
       config.seed=42; config.renderer='gl'; config.grants=config.grants.map(x=>x==='draw.iso'?'draw.gl':x);
       return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(config));
     }
+    if (name === '/game.json' && mode === 'bad-config' && !server.fixedConfig) {
+      return res.writeHead(200,{'Content-Type':'application/json'}).end('{"version":0}');
+    }
     if (name === '/game.json' && mode === 'deny') {
       const config = JSON.parse(fs.readFileSync(path.join(site,'game.json')));
       config.grants.push('draw.gl');
@@ -47,13 +50,18 @@ function percentile(values,p) {
 }
 async function measure(page) {
   await page.evaluate(()=>{
-    const m=window.__measurement={frames:[],latencies:[],heap:[],start:performance.now()};
-    let last=0, tick=-1;
+    const m=window.__measurement={frames:[],latencies:[],renderIntervals:[],heap:[],start:performance.now()};
+    let last=0, tick=-1, draws=+document.body.dataset.draws||0, drawTime=performance.now();
     function sample(now) {
       if (last) m.frames.push(now-last);
       last=now;
       const d=document.body.dataset;
-      if (d.tick!==tick) { tick=d.tick; if (+d.latency>0) m.latencies.push(+d.latency); }
+      if (d.tick!==tick) { tick=d.tick; if (d.latency !== undefined) m.latencies.push(+d.latency); }
+      if (+d.draws !== draws) {
+        const elapsed=now-drawTime;
+        if (elapsed>=0) m.renderIntervals.push(elapsed);
+        draws=+d.draws; drawTime=now;
+      }
       if (performance.memory) m.heap.push(performance.memory.usedJSHeapSize);
       m.raf=requestAnimationFrame(sample);
     }
@@ -68,6 +76,7 @@ async function stopMeasure(page) {
   });
   return {elapsedMs:Math.round(m.elapsed),frameSamples:m.frames.length,
     frameMs:{p50:percentile(m.frames,.5),p95:percentile(m.frames,.95)},
+    renderedChangeIntervalMs:{p50:percentile(m.renderIntervals,.5),p95:percentile(m.renderIntervals,.95)},
     turnMs:{p50:percentile(m.latencies,.5),p95:percentile(m.latencies,.95)},
     heapBytesApproximate:{p50:percentile(m.heap,.5),p95:percentile(m.heap,.95)},observed:m.data};
 }
@@ -77,7 +86,7 @@ async function ready(page,url) {
   await page.route('**/boot.mjs',async route=>{
     const response=await route.fetch();
     const body=(await response.text()).replace('function acceptFrame(frame) {',
-      'function acceptFrame(frame) { window.__testPosition = [frame[12]|0, frame[14]|0];');
+      'function acceptFrame(frame) { window.__testPosition = [frame[12]|0, frame[14]|0]; if (window.__testTick > frame[2]) window.__resetSeen = true; window.__testTick = frame[2];');
     await route.fulfill({response,body});
   });
   await page.goto(url);
@@ -108,6 +117,27 @@ async function replay(page,id) {
   assert.deepEqual(browser,{page:42,worker:42});
   results.replay.push({id,sha256:hash(bytes),bytes:bytes.length,...engines,...browser});
 }
+async function pauseAndSettle(page, touch=false) {
+  await page.evaluate(()=>{
+    document.querySelector('#pause').addEventListener('click',()=>{
+      window.__pauseTick=+document.body.dataset.tick;
+    },{once:true,capture:true});
+  });
+  if (touch) await page.locator('#pause').tap();
+  else await page.click('#pause');
+  const tick=+(await settledTick(page));
+  const atPause=await page.evaluate(()=>window.__pauseTick);
+  assert.ok(tick>=atPause && tick-atPause<=4,'At most one dispatched turn may finish after pause');
+  return String(tick);
+}
+async function settledTick(page) {
+  await page.waitForFunction(async()=>{
+    const tick=document.body.dataset.tick;
+    await new Promise(resolve=>setTimeout(resolve,250));
+    return tick===document.body.dataset.tick;
+  });
+  return page.locator('body').getAttribute('data-tick');
+}
 async function common(page) {
   await page.click('#primary');
   await page.waitForFunction(()=>document.body.dataset.stage==='1');
@@ -119,8 +149,7 @@ async function common(page) {
   const metrics=await stopMeasure(page);
   await page.keyboard.up('ArrowRight');
   assert.notDeepEqual(await page.evaluate(()=>window.__testPosition),position,'Keyboard must move the player');
-  await page.click('#pause');
-  const tick=await page.locator('body').getAttribute('data-tick');
+  const tick=await pauseAndSettle(page);
   await page.waitForTimeout(150);
   assert.equal(await page.locator('body').getAttribute('data-tick'),tick);
   await page.click('#save');
@@ -128,6 +157,17 @@ async function common(page) {
   await page.click('#load');
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('reopened'));
   return metrics;
+}
+async function startupRetry(browser) {
+  const {server,url}=await serve('game-lab','bad-config');
+  const page=await browser.newPage();
+  try {
+    await page.goto(url);
+    await page.waitForFunction(()=>document.querySelector('#primary').textContent.includes('Reload'));
+    server.fixedConfig=true;
+    await page.click('#primary');
+    await page.waitForFunction(()=>+document.body.dataset.draws>0);
+  } finally { await page.close(); server.close(); }
 }
 async function labChecks(browser,id,mode) {
   const {server,url}=await serve(id,mode);
@@ -147,15 +187,30 @@ async function labChecks(browser,id,mode) {
     await page.evaluate(()=>{Storage.prototype.setItem=window.__setItem;});
     assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),saved);
     // Structurally valid but invalid guest snapshot must leave active session intact.
-    await page.click('#pause');
-    const tick=await page.locator('body').getAttribute('data-tick');
+    const tick=await pauseAndSettle(page);
     await page.evaluate(k=>localStorage.setItem(k,'[1,2,3]'),key);
     await page.click('#load');
     await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('rejected'));
     assert.equal(await page.locator('body').getAttribute('data-tick'),tick);
+    if (id==='mini-market' || id==='game-lab') {
+      const damaged=JSON.parse(saved);
+      damaged[id==='mini-market'?313:308]=999;
+      await page.evaluate(({k,v})=>localStorage.setItem(k,JSON.stringify(v)),{k:key,v:damaged});
+      await page.evaluate(()=>{document.querySelector('#notice').textContent='';});
+      await page.click('#load');
+      await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('rejected') ||
+        document.querySelector('#notice').textContent.includes('Could not load'));
+      assert.equal(await page.locator('body').getAttribute('data-tick'),tick);
+      assert.equal(await page.locator('#primary').textContent(),'Resume →');
+    }
     await page.click('#primary'); // resume
+    const oldPosition=await page.evaluate(()=>window.__testPosition);
+    await page.keyboard.down('ArrowRight');
+    await page.waitForFunction(p=>window.__testPosition.some((v,i)=>v!==p[i]),oldPosition);
+    await page.keyboard.up('ArrowRight');
+    await page.evaluate(()=>{window.__resetSeen=false;});
     await page.click('#restart');
-    await page.waitForFunction(()=>document.body.dataset.stage==='1' && +document.body.dataset.tick<100);
+    await page.waitForFunction(()=>document.body.dataset.stage==='1' && window.__resetSeen);
     // Real touch input with a held pointer, including release.
     const button=page.locator('[data-bit="2"]');
     await button.scrollIntoViewIfNeeded();
@@ -170,10 +225,16 @@ async function labChecks(browser,id,mode) {
     await page.waitForFunction(()=>document.body.dataset.stage==='2');
     await page.click('#restart');
     await page.waitForFunction(()=>document.body.dataset.stage==='1');
+    const priorWidth=await page.locator('#view').evaluate(el=>el.getBoundingClientRect().width);
     await page.setViewportSize({width:820,height:700});
-    await page.waitForFunction(()=>document.querySelector('#view').getBoundingClientRect().width>0);
+    await page.waitForFunction(w=>Math.abs(document.querySelector('#view').getBoundingClientRect().width-w)>1,priorWidth);
+    await page.evaluate(()=>{
+      const proto=AudioContext.prototype, original=proto.createOscillator;
+      proto.createOscillator=function(...args){window.__audioState=this.state; return original.apply(this,args);};
+    });
     await page.click('#settings');
     await page.locator('#sound').check();
+    await page.waitForFunction(()=>window.__audioState==='running');
     await page.locator('#settings-dialog button').last().click();
     if (mode==='gl') {
       const lost=await page.evaluate(()=>{
@@ -205,8 +266,7 @@ async function mobile(browser,id) {
     const metrics=await stopMeasure(page);
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     assert.notDeepEqual(await page.evaluate(()=>window.__testPosition),position,'Touch must move the player');
-    await page.locator('#pause').tap();
-    const tick=await page.locator('body').getAttribute('data-tick');
+    const tick=await pauseAndSettle(page,true);
     await page.waitForTimeout(150);
     assert.equal(await page.locator('body').getAttribute('data-tick'),tick);
     return {id,mode:'mobile emulation',metrics,checks:['touch movement','pause']};
@@ -216,6 +276,7 @@ async function mobile(browser,id) {
   const browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   results.chromium=browser.version(); results.graphics='SwiftShader requested; software rendering';
   try {
+    await startupRetry(browser);
     for (const id of ids) {
       console.log('Desktop',id);
       const {server,url}=await serve(id,'normal');
@@ -226,6 +287,12 @@ async function mobile(browser,id) {
         const metrics=await common(page);
         results.cases.push({id,mode:'desktop',metrics});
       } finally {await page.close(); server.close();}
+    }
+    {
+      const {server,url}=await serve('colony','normal');
+      const page=await browser.newPage();
+      try {await page.goto(url); await replay(page,'colony');}
+      finally {await page.close(); server.close();}
     }
     for (const id of ids) { console.log('Mobile',id); results.cases.push(await mobile(browser,id)); }
     for (const mode of ['iso','gl']) { console.log('Lab',mode); results.cases.push(await labChecks(browser,'game-lab',mode)); }
