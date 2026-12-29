@@ -793,6 +793,18 @@ maximum to its minimum. The setting applies to `check`, `build`, `run` and `test
 for the selected target. See `examples/topics/core-only` and
 `examples/topics/fixed-list`.
 
+### Unsigned artifact display
+
+For a standalone Core or Component file, `mb run FILE.wasm --display-unsigned`
+and `mb-runtime run FILE.wasm --display-unsigned` print top-level i32 and
+i64 carriers as u32 and u64. A known u32 maximum displays as
+`u32(4294967295)` instead of the default `i32(-1)`. This is an explicit
+interpretation of bits, including if a producer used a signed type. It
+does not recover narrow widths, inspect source files or affect typed
+outcomes, floats, grants or the exit status. It is incompatible with
+`--exit-code`. Source runs already have type information. A flag following
+`--` is guest data. See the [numeric text checks](../../docs/development/numerics.md#m6-numeric-text-and-result-display).
+
 ## Binary package memory limits
 
 An owned string crossing a binary package boundary is copied between

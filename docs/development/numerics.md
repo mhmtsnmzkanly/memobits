@@ -236,3 +236,39 @@ The [integer matrix](../../benchmarks/development/numerics/bigint.py)
 ran the unchanged BigInt module on 12 signed multi-limb cases including
 two zero divisors, internal zero limbs and quotient reconstruction. All
 matched on the M0 paths with one fixed heap page.
+
+## M6. Numeric text and result display
+
+The [scanner](../../crates/memobits-core/portable/src/scan.mb) and
+[conversion](../../crates/memobits-core/portable/src/floating.mb) support
+`portable::parse_f32(text)` and `portable::parse_f64(text)`. Both return
+a value or `DecimalError`. They accept an optional sign, ASCII digits,
+an optional point followed by digits and an optional decimal exponent
+(`e` or `E`, optional sign, digits). They also accept the exact output
+tokens `NaN`, `inf` and `-inf`. Code 1 identifies the first invalid byte
+or missing digit. Code 2 at the end indicates overflow of a numeric literal.
+Underflow rounds to a subnormal or signed zero.
+
+For instance, `1.0000000596046447753906250000000001` rounds up in binary32.
+Parsing into binary64 first would turn it into an exact binary32 midpoint
+and then round down. The parser extracts bits directly on the destination
+grid, with ties to even. It scans the entire input, retaining 768 significant
+digits and a flag for nonzero discarded digits. A binary64 midpoint needs
+no more significant decimal digits. The largest denominator is 10^1091.
+Two 116-word arrays and the 768-byte digit array bound the main workspace
+on the guest stack. No input-dependent heap buffer or unbounded exponent
+loop is needed. This favors accuracy over throughput on long inputs.
+
+Run `python3 -B benchmarks/development/numerics/parse.py`. The
+[exact fraction comparison](../../benchmarks/development/numerics/parse.py)
+passed 228 cases on the M0 paths. The corpus includes midpoint neighbors
+at zero, the normal boundary and overflow, direct binary32 rounding,
+very long significands, signed zeros, and explicit nonfinite tokens.
+The portable tests also reject malformed syntax and exercise round trips.
+
+`parse_u64` and `format_u64` complement the signed radix helpers, including
+values above `i64::MAX`. The [navigation client](../../benchmarks/development/numerics/navigation/src/main.mb)
+shows both float and unsigned parsing. For a raw standalone integer result,
+use [unsigned display](../../crates/memobits-cli/README.md#unsigned-artifact-display)
+when the producer is known to return unsigned bits. The default display
+and representation of typed outcomes remain unchanged.

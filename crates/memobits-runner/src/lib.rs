@@ -140,7 +140,14 @@ pub fn resolve(
         .map(|snapshot| snapshot.imports().to_vec())
         .map_err(LoadError::usage)
 }
+
 pub fn display_run_value(value: memobits_runtime::RunValue) -> String {
+    display_artifact_value(value, false)
+}
+
+/// Render only top-level integer carriers as unsigned when explicitly requested.
+/// The artifact result does not in general identify the source integer type.
+pub fn display_artifact_value(value: memobits_runtime::RunValue, unsigned: bool) -> String {
     use memobits_runtime::RunValue;
     match value {
         RunValue::Aggregate(value) => value.to_string(),
@@ -160,6 +167,8 @@ pub fn display_run_value(value: memobits_runtime::RunValue) -> String {
         }
         RunValue::Unit => "Unit".into(),
         RunValue::String(value) => format!("String({value:?})"),
+        RunValue::I32(value) if unsigned => format!("u32({})", value as u32),
+        RunValue::I64(value) if unsigned => format!("u64({})", value as u64),
         RunValue::I32(value) => format!("i32({value})"),
         RunValue::I64(value) => format!("i64({value})"),
         RunValue::F32(value) => format!("f32({value:?})"),

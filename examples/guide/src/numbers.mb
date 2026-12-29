@@ -736,3 +736,6 @@ test fn float_math_receivers_and_ties() {
 // The same dependency supplies FixedDecimal (signed i64 units, scale 0..18).
 // mb test --project benchmarks/development/numerics/invoice/project.toml
 // That example rounds once after multiplying. rescale_exact refuses lost digits.
+// The navigation sensor_text_round_trip test also shows parse_f32,
+// parse_f64, parse_u64 and format_u64. For a standalone u32 or u64
+// carrier, use mb run FILE.wasm --display-unsigned if its type is known.

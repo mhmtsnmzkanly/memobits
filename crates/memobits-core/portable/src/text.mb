@@ -146,10 +146,19 @@ pub fn parse_i64(text: borrow string, radix: u32) -> i64 ! DecimalError {
 }
 
 pub fn format_i64(value: i64, radix: u32) -> string ! DecimalError {
+    let magnitude := if value < 0 { 0u64.wrapping_sub(value as u64) } else { value as u64 };
+    format_digits(magnitude, radix, value < 0)
+}
+
+pub fn format_u64(value: u64, radix: u32) -> string ! DecimalError {
+    format_digits(value, radix, false)
+}
+
+fn format_digits(magnitude: u64, radix: u32, negative: bool) -> string ! DecimalError {
     if radix < 2 || radix > 36 { return Err(DecimalError { code: 3, offset: 0 }); }
     var data: array<u8, 65> = [0; 65];
     var pos := 65u32;
-    var n := if value < 0 { 0u64.wrapping_sub(value as u64) } else { value as u64 };
+    var n := magnitude;
     loop {
         let digit := (n % (radix as u64)) as u8;
         pos -= 1;
@@ -157,7 +166,7 @@ pub fn format_i64(value: i64, radix: u32) -> string ! DecimalError {
         n = n / (radix as u64);
         if n == 0 { break; }
     }
-    if value < 0 { pos -= 1; data[pos] = 45; }
+    if negative { pos -= 1; data[pos] = 45; }
     let Some(view) := data.view_str(pos, 65) else {
         return Err(DecimalError { code: 1, offset: pos });
     };

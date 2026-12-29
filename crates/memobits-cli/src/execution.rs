@@ -67,6 +67,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
         let wasm_path = PathBuf::from(&arguments[0]);
         let mut entry = "main".to_owned();
         let mut explicit_entry = false;
+        let mut display_unsigned = false;
         let mut selected = None;
         let mut fuel = FuelArgs::default();
         let mut grants = Grants::default();
@@ -80,6 +81,10 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
                 super::args::set_flag(&mut exit_code, "--exit-code")?;
                 continue;
             }
+            if arg == "--display-unsigned" {
+                super::args::set_flag(&mut display_unsigned, "--display-unsigned")?;
+                continue;
+            }
             if grants.take(&arg, &mut args)? || fuel.take(&arg, &mut args)? {
                 continue;
             }
@@ -89,7 +94,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
             }
             if arg != "--entry" {
                 return Err(CliError::usage(format!(
-                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --allow-env, --allow-cwd, --allow-read, --allow-write, --, --exit-code, --fuel, and --no-fuel-limit",
+                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --allow-env, --allow-cwd, --allow-read, --allow-write, --, --exit-code, --display-unsigned, --fuel, and --no-fuel-limit",
                     arg.to_string_lossy()
                 )));
             }
@@ -98,6 +103,11 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
                 .to_string_lossy()
                 .into_owned();
             explicit_entry = true;
+        }
+        if display_unsigned && exit_code {
+            return Err(CliError::usage(
+                "--display-unsigned conflicts with --exit-code",
+            ));
         }
         let run_options = fuel.options()?;
         let project = selected
@@ -112,7 +122,10 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
         if exit_code {
             return CommandOutcome::guest(value);
         }
-        let output = format!("Result: {}\n", display_run_value(value, None));
+        let output = format!(
+            "Result: {}\n",
+            memobits_runner::display_artifact_value(value, display_unsigned)
+        );
         return Ok(CommandOutcome::success(output));
     }
 

@@ -1,0 +1,188 @@
+use text::{DecimalError, format_u64};
+
+// The first len entries are numeric digits, with no leading zeros.
+// exponent is the power of ten of the first digit. A zero retains its
+// sign but has no significant digits. Ignore the buffer on failure.
+pub type ScannedFloat {
+    pub negative: bool,
+    pub len: u32,
+    pub exponent: i32,
+    pub sticky: bool,
+}
+
+pub fn scan_float(text: borrow string, digits: share array<u8, 768>) -> ScannedFloat ! DecimalError {
+    let sign := text.byte_at(0) ?? 0u8;
+    let negative := sign == 45;
+    var i := if negative || sign == 43 { 1u32 } else { 0u32 };
+    var len := 0u32;
+    var exponent := 0i64;
+    var sticky := false;
+    var fractional := false;
+    var need_digit := true;
+    loop if i < text.len() {
+        let b := text.byte_at(i) ?? 0u8;
+        if b == 46 && !fractional && !need_digit {
+            fractional = true;
+            need_digit = true;
+            i++;
+            continue;
+        }
+        if b < 48 || b > 57 { break; }
+        need_digit = false;
+        let digit := b - 48u8;
+        if len == 0 && fractional { exponent -= 1; }
+        if len > 0 && !fractional { exponent += 1; }
+        if len > 0 || digit != 0 {
+            if len < 768 {
+                digits[len] = digit;
+                len++;
+            } else if digit != 0 {
+                sticky = true;
+            }
+        }
+        i++;
+    }
+    if need_digit { return Err(DecimalError { code: 1, offset: i }); }
+    if i < text.len() {
+        let marker := text.byte_at(i) ?? 0u8;
+        if marker != 69 && marker != 101 { return Err(DecimalError { code: 1, offset: i }); }
+        i++;
+        let prefix := text.byte_at(i) ?? 0u8;
+        if prefix == 43 || prefix == 45 { i++; }
+        if i == text.len() { return Err(DecimalError { code: 1, offset: i }); }
+        var power := 0i64;
+        loop if i < text.len() {
+            let b := text.byte_at(i) ?? 0u8;
+            if b < 48 || b > 57 { return Err(DecimalError { code: 1, offset: i }); }
+            // A u32 byte count cannot cancel a magnitude this large.
+            // Still validate every remaining exponent byte.
+            if power < 10000000000i64 {
+                power = power * 10 + ((b - 48u8) as i64);
+            }
+            i++;
+        }
+        if prefix == 45 { exponent -= power; } else { exponent += power; }
+    }
+    if len == 0 { exponent = 0; }
+    if exponent > 10000 { exponent = 10000; }
+    if exponent < -10000 { exponent = -10000; }
+    Ok(ScannedFloat { negative, len, exponent: exponent as i32, sticky })
+}
+
+// Match parse_i64's radix, error codes and byte offsets. Only '+' is
+// accepted as a sign, so even "-0" is invalid.
+pub fn parse_u64(text: borrow string, radix: u32) -> u64 ! DecimalError {
+    if radix < 2 || radix > 36 { return Err(DecimalError { code: 3, offset: 0 }); }
+    let start := if (text.byte_at(0) ?? 0u8) == 43 { 1u32 } else { 0u32 };
+    if start == text.len() { return Err(DecimalError { code: 1, offset: start }); }
+    var n := 0u64;
+    loop i in start..text.len() {
+        let b := (text.byte_at(i) ?? 0u8) as u32;
+        let digit := if b >= 48 && b <= 57 { b - 48 } else if b >= 65 && b <= 90 {
+            b - 55
+        } else if b >= 97 && b <= 122 { b - 87 } else { 36u32 };
+        if digit >= radix { return Err(DecimalError { code: 1, offset: i }); }
+        let shifted := try n.checked_mul(radix as u64) else {
+            return Err(DecimalError { code: 2, offset: i });
+        };
+        n = try shifted.checked_add(digit as u64) else {
+            return Err(DecimalError { code: 2, offset: i });
+        };
+    }
+    Ok(n)
+}
+
+test fn scan_significant_digits_and_exponent() {
+    var digits: array<u8, 768> = [0; 768];
+    let a := try scan_float("+0001.230e4", digits.share()) else { assert(false); return; };
+    assert(!a.negative);
+    assert(a.exponent == 4);
+    assert(a.len == 4);
+    assert(digits[0] == 1);
+    assert(digits[1] == 2);
+    assert(digits[2] == 3);
+    assert(digits[3] == 0);
+    assert(!a.sticky);
+    let b := try scan_float("-0.00045E-2", digits.share()) else { assert(false); return; };
+    assert(b.negative);
+    assert(b.exponent == -6);
+    assert(b.len == 2);
+    let zero := try scan_float("-00.00e+90", digits.share()) else { assert(false); return; };
+    assert(zero.negative);
+    assert(zero.len == 0);
+    assert(zero.exponent == 0);
+}
+
+test fn scan_rounding_tail_and_exponent_limits() {
+    var digits: array<u8, 768> = [0; 768];
+    var input := "1";
+    loop i in 0..96 { input.push_str("00000000"); }
+    let a := try scan_float(input.borrow(), digits.share()) else { assert(false); return; };
+    assert(a.len == 768);
+    assert(a.exponent == 768);
+    assert(!a.sticky);
+    input.push_str("2e-10001");
+    let b := try scan_float(input.borrow(), digits.share()) else { assert(false); return; };
+    assert(b.sticky);
+    assert(b.exponent == -9232);
+    let c := try scan_float("1e99999999999999999999999", digits.share()) else {
+        assert(false); return;
+    };
+    assert(c.exponent == 10000);
+    let d := try scan_float("1e-99999999999999999999999", digits.share()) else {
+        assert(false); return;
+    };
+    assert(d.exponent == -10000);
+}
+
+fn scan_error(input: borrow string, offset: u32) -> bool {
+    var digits: array<u8, 768> = [0; 768];
+    match scan_float(input, digits.share()) {
+        Err(e) => e.code == 1 && e.offset == offset,
+        Ok(_) => false,
+    }
+}
+
+test fn scan_requires_complete_ascii_input() {
+    assert(scan_error("", 0));
+    assert(scan_error("-", 1));
+    assert(scan_error(".5", 0));
+    assert(scan_error("5.", 2));
+    assert(scan_error("1.e1", 2));
+    assert(scan_error("1e+", 3));
+    assert(scan_error("1e1234567890123456x", 18));
+    assert(scan_error("1.2é", 3));
+    assert(scan_error("NaN", 0));
+    assert(scan_error("1 ", 1));
+}
+
+test fn unsigned_integer_radices_and_boundaries() {
+    let max := try parse_u64("+18446744073709551615", 10) else { assert(false); return; };
+    assert(max == u64::MAX);
+    let hex := try parse_u64("fF", 16) else { assert(false); return; };
+    assert(hex == 255);
+    assert(match parse_u64("18446744073709551616", 10) {
+        Err(e) => e.code == 2 && e.offset == 19, Ok(_) => false,
+    });
+    assert(match parse_u64("-0", 10) {
+        Err(e) => e.code == 1 && e.offset == 0, Ok(_) => false,
+    });
+    assert(match parse_u64("+", 10) {
+        Err(e) => e.code == 1 && e.offset == 1, Ok(_) => false,
+    });
+    assert(match parse_u64("2", 2) {
+        Err(e) => e.code == 1 && e.offset == 0, Ok(_) => false,
+    });
+    assert(match parse_u64("0", 37) {
+        Err(e) => e.code == 3 && e.offset == 0, Ok(_) => false,
+    });
+}
+
+test fn unsigned_text_round_trip() {
+    loop base in 2u32..37 {
+        let text := try format_u64(u64::MAX, base) else { assert(false); return; };
+        let n := try parse_u64(text.borrow(), base) else { assert(false); return; };
+        assert(n == u64::MAX);
+    }
+    assert(format_u64(0, 37).is_err());
+}

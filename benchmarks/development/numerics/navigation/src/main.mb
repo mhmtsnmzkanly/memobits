@@ -19,3 +19,12 @@ test fn navigation_round_trip() {
     assert(verify_leg(-6.0, -8.0) == 10.0);
     assert(main() == 42);
 }
+
+test fn sensor_text_round_trip() {
+    let dx := try portable::parse_f64("+6.00e0") else { assert(false); return; };
+    let dy := try portable::parse_f32("-8") else { assert(false); return; };
+    assert(verify_leg(dx, dy as f64) == 10.0);
+    let id := try portable::parse_u64("FFFFFFFFFFFFFFFF", 16) else { assert(false); return; };
+    let output := try portable::format_u64(id, 10) else { assert(false); return; };
+    assert(portable::equal(output.borrow(), "18446744073709551615"));
+}

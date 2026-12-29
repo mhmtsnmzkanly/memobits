@@ -137,6 +137,7 @@ Options:
   FILTER           Run only tests whose qualified name (module::name) contains FILTER
   --output PATH    Write the Wasm artifact at PATH
   --entry NAME     Select an export in a Wasm artifact (default: main)
+  --display-unsigned  run FILE.wasm only: show scalar i32/i64 bits as u32/u64 (conflicts with --exit-code)
   --exit-code      run or platform: use the guest status and omit the result line
   --fuel N         Run with at most N fuel units (positive integer; default 10000000000)
   --no-fuel-limit  Run without an execution fuel limit

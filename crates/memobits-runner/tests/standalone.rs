@@ -850,3 +850,52 @@ fn runtime_detects_components_without_executing_on_an_incompatible_engine() {
         assert!(error.contains("mb build --core"));
     }
 }
+
+#[test]
+fn standalone_unsigned_display_preserves_guest_arguments_and_defaults() {
+    let dir = std::env::temp_dir().join(format!("mb-unsigned-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("bits.wasm");
+    let mut header = library("bits");
+    header.kind = Kind::Application;
+    header.entry = Some("main::main".into());
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mb-runtime"))
+            .arg("run")
+            .arg(&file)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let flag = "--display-unsigned";
+    for args in [[flag, flag], [flag, "--exit-code"], ["--exit-code", flag]] {
+        let rejected = run(&args);
+        assert!(!rejected.status.success() && rejected.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(flag));
+    }
+    for (ty, value, signed, unsigned) in [
+        ("i32", "-1", "i32(-1)", "u32(4294967295)"),
+        ("i64", "-1", "i64(-1)", "u64(18446744073709551615)"),
+        ("f64", "1.5", "f64(1.5)", "f64(1.5)"),
+    ] {
+        let wasm = wat::parse_str(format!(
+            r#"(module (func (export "main") (result {ty}) {ty}.const {value}))"#
+        ))
+        .unwrap();
+        fs::write(&file, header.append(&wasm).unwrap()).unwrap();
+        let default = run(&["--", flag]);
+        assert!(default.status.success(), "{default:?}");
+        assert_eq!(default.stdout, format!("Result: {signed}\n").as_bytes());
+        for engine in [
+            "wasmi",
+            #[cfg(feature = "wasmtime")]
+            "wasmtime",
+        ] {
+            let explicit = run(&["--engine", engine, flag]);
+            assert!(explicit.status.success(), "{explicit:?}");
+            assert_eq!(explicit.stdout, format!("Result: {unsigned}\n").as_bytes());
+        }
+    }
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

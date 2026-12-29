@@ -323,3 +323,37 @@ fn library_starter_checks_tests_and_builds_its_declared_export() {
     }
     assert!(f.0.join("answer.wasm").is_file());
 }
+
+#[test]
+fn unsigned_display_is_an_artifact_only_preference() {
+    let f = Fixture::new("unsigned-display");
+    let flag = "--display-unsigned";
+    usage_error(&f, &["run", flag], "source run accepts only");
+    for flags in [[flag, flag], [flag, "--exit-code"], ["--exit-code", flag]] {
+        usage_error(&f, &["run", "missing.wasm", flags[0], flags[1]], flag);
+    }
+    f.write(
+        "project.toml",
+        "[package]\nname='unsigned-display'\n[host.cli]\nentry='main::main'\n",
+    );
+    for (ty, value, signed, unsigned) in [
+        ("u32", "4294967295", "i32(-1)", "u32(4294967295)"),
+        (
+            "u64",
+            "18446744073709551615",
+            "i64(-1)",
+            "u64(18446744073709551615)",
+        ),
+        ("f64", "1.5", "f64(1.5)", "f64(1.5)"),
+    ] {
+        f.write("src/main.mb", format!("fn main() -> {ty} {{ {value} }}"));
+        let build = f.run(&["build", "--core", "--output", "bits.wasm"]);
+        assert!(build.status.success(), "{build:?}");
+        let default = f.run(&["run", "bits.wasm", "--", flag]);
+        assert!(default.status.success(), "{default:?}");
+        assert_eq!(default.stdout, format!("Result: {signed}\n").as_bytes());
+        let explicit = f.run(&["run", "bits.wasm", flag, "--engine", "wasmi"]);
+        assert!(explicit.status.success(), "{explicit:?}");
+        assert_eq!(explicit.stdout, format!("Result: {unsigned}\n").as_bytes());
+    }
+}

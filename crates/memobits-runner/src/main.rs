@@ -1,9 +1,9 @@
 //! Runtime-only distribution. This binary has no compiler or project dependency.
-use memobits_runner::{display_run_value, Engine, Launch};
+use memobits_runner::{display_artifact_value, Engine, Launch};
 use memobits_runtime::RunOptions;
 use std::{env, path::PathBuf, process::ExitCode};
 
-const HELP: &str = "Usage: mb-runtime platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]\n       mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]\n       mb-runtime --version [--json]";
+const HELP: &str = "Usage: mb-runtime platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]\n       mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code | --display-unsigned] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]\n       mb-runtime --version [--json]\n  --display-unsigned  Show scalar i32/i64 result bits as u32/u64.";
 fn execute() -> Result<u8, String> {
     let mut args = env::args_os().skip(1);
     let command = args.next();
@@ -44,6 +44,7 @@ fn execute() -> Result<u8, String> {
     let mut entry = None;
     let mut launch = Launch::default();
     let mut exit_code = false;
+    let mut display_unsigned = false;
     let mut fuel = None;
     while let Some(arg) = args.next() {
         if launch.take(&arg, &mut args).map_err(|e| e.to_string())? {
@@ -57,6 +58,10 @@ fn execute() -> Result<u8, String> {
         };
         match arg.to_str() {
             Some("--exit-code") if !exit_code => exit_code = true,
+            Some("--display-unsigned") if !display_unsigned => display_unsigned = true,
+            Some("--display-unsigned") => {
+                return Err("--display-unsigned may only be specified once".into())
+            }
             Some("--entry") if entry.is_none() => entry = Some(next()?),
             Some("--fuel") if fuel.is_none() => {
                 fuel = Some(Some(
@@ -66,6 +71,9 @@ fn execute() -> Result<u8, String> {
             Some("--no-fuel-limit") if fuel.is_none() => fuel = Some(None),
             _ => return Err(HELP.into()),
         }
+    }
+    if display_unsigned && exit_code {
+        return Err("--display-unsigned conflicts with --exit-code".into());
     }
     let options = RunOptions {
         fuel: fuel.unwrap_or(Some(memobits_runtime::DEFAULT_FUEL)),
@@ -77,7 +85,10 @@ fn execute() -> Result<u8, String> {
     if exit_code {
         return memobits_runner::guest_status(value).map_err(|e| e.to_string());
     }
-    println!("Result: {}", display_run_value(value));
+    println!(
+        "Result: {}",
+        display_artifact_value(value, display_unsigned)
+    );
     Ok(0)
 }
 

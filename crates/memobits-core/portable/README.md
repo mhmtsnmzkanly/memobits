@@ -76,6 +76,11 @@ indices, or zero for errors unrelated to the input text. Use
 `try_join(parts, separator, limit)` for a byte budget. It drops a partial
 result and returns None on a limit or allocation failure.
 
+`parse_u64` accepts an optional plus sign and rejects a minus sign, including
+on zero. `format_u64` covers the full unsigned range. Both share the radix
+and error conventions above. Use [parse_f32 and parse_f64](../../../docs/development/numerics.md#m6-numeric-text-and-result-display)
+for runtime decimal input with optional exponents.
+
 The [pointer projection](../../../benchmarks/development/projection/README.md)
 selects decoded keys with `JsonReader.key_index` and uses `skip_value` to
 validate ignored members across chunks. The reader retains the same depth

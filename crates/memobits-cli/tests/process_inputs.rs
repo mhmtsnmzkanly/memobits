@@ -266,3 +266,45 @@ fn cwd_is_opt_in_and_does_not_grant_other_environment_names() {
     .status
     .success());
 }
+
+#[test]
+fn unsigned_artifact_display_does_not_consume_or_grant_guest_arguments() {
+    let f = project(
+        "required",
+        r#"if (args::get(0) ?? "").starts_with("--display-unsigned") && args::count()==1 {-1} else {0}"#,
+    );
+    let flag = "--display-unsigned";
+    for component in [false, true] {
+        if component && !cfg!(feature = "wasmtime") {
+            continue;
+        }
+        let file = if component {
+            "numbers.component.wasm"
+        } else {
+            "numbers.wasm"
+        };
+        let mut build = vec!["build", "--output", file];
+        if !component {
+            build.push("--core");
+        }
+        assert!(run(&f, &build).status.success());
+        let denied = run(&f, &["run", file, flag, "--", flag]);
+        assert!(!denied.status.success());
+        let output = run(
+            &f,
+            &[
+                "run",
+                file,
+                flag,
+                "--allow",
+                "all",
+                "--allow-env",
+                "MB_DEMO",
+                "--",
+                flag,
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"Result: u32(4294967295)\n");
+    }
+}

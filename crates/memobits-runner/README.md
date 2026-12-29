@@ -11,6 +11,10 @@ The [standalone runner](src/main.rs) uses the same `Launch::run` path.
 The interpreter is always available. The default `wasmtime` feature adds
 `Engine::Wasmtime`. Neither engine needs the compiler to load a program.
 
+Use `mb-runtime run FILE.wasm --display-unsigned` for known unsigned i32
+or i64 carriers. The [CLI display rules](../memobits-cli/README.md#unsigned-artifact-display)
+apply to both tools. Use the default display for signed results.
+
 ## Register a callback
 
 The [batch report](../../examples/topics/optional-console/src/main.mb)
