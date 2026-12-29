@@ -1,0 +1,279 @@
+{
+  "os": "Linux-6.8.0-163-generic-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+  "python": "3.12.3",
+  "cpu_count": 4,
+  "cpu_affinity_count": 4,
+  "clock_ticks_per_second": 100,
+  "compiler_sha256": "0aa57ce31395bf9150c05d615164e0f58698b1f64d692dbd22f22c6828d5795a",
+  "runtime_sha256": "09b0f64308426222fc365baf0adc37d870625198ac69b7e9323da471c79ad75d",
+  "runtime_version": "mb-runtime 0.1.0 (x86_64-unknown-linux-gnu, default, revision 1650e46def969f45bb4120a7b135626be29da998)\nEngines: wasmi, wasmtime\nFormats: artifact 2, package 12, provider 1",
+  "model": "closed loop; 12 sequential requests per client; new HTTP connection per request; nearest-rank percentiles",
+  "results": [
+    {
+      "service": "catalog",
+      "engine": "wasmi",
+      "path": "/",
+      "guest_sha256": "4acb968de7320880a3dfdd1587d50263d87781d3d5fc535d62cebf769903e6ad",
+      "guest_bytes": 136236,
+      "response_sha256": "86e9d6c73130fed6f41b8c96d8c18cf3d33a102e040119541160f20af40d953f",
+      "rows": [
+        {
+          "clients": 1,
+          "requests": 12,
+          "seconds": 0.13522696297150105,
+          "requests_per_second": 88.73969906821755,
+          "p50_ms": 11.270585004240274,
+          "p95_ms": 11.341828969307244,
+          "server_cpu_seconds": 0.01,
+          "server_peak_rss_kib": 11912,
+          "response_bytes": 2611
+        },
+        {
+          "clients": 4,
+          "requests": 48,
+          "seconds": 0.05966340994928032,
+          "requests_per_second": 804.5131855655694,
+          "p50_ms": 4.124852013774216,
+          "p95_ms": 11.535928002558649,
+          "server_cpu_seconds": 0.05,
+          "server_peak_rss_kib": 11912,
+          "response_bytes": 2611
+        },
+        {
+          "clients": 12,
+          "requests": 144,
+          "seconds": 0.1635031090117991,
+          "requests_per_second": 880.7171977971889,
+          "p50_ms": 12.319243047386408,
+          "p95_ms": 16.31524204276502,
+          "server_cpu_seconds": 0.15,
+          "server_peak_rss_kib": 11912,
+          "response_bytes": 2611
+        }
+      ],
+      "graceful_shutdown": true
+    },
+    {
+      "service": "catalog",
+      "engine": "wasmtime",
+      "path": "/",
+      "guest_sha256": "4acb968de7320880a3dfdd1587d50263d87781d3d5fc535d62cebf769903e6ad",
+      "guest_bytes": 136236,
+      "response_sha256": "86e9d6c73130fed6f41b8c96d8c18cf3d33a102e040119541160f20af40d953f",
+      "rows": [
+        {
+          "clients": 1,
+          "requests": 12,
+          "seconds": 0.12939623603597283,
+          "requests_per_second": 92.73840080374468,
+          "p50_ms": 10.710992035456002,
+          "p95_ms": 11.223774985410273,
+          "server_cpu_seconds": 0.0,
+          "server_peak_rss_kib": 26664,
+          "response_bytes": 2611
+        },
+        {
+          "clients": 4,
+          "requests": 48,
+          "seconds": 0.02705117198638618,
+          "requests_per_second": 1774.4148025880936,
+          "p50_ms": 1.287682040128857,
+          "p95_ms": 11.195903003681451,
+          "server_cpu_seconds": 0.03,
+          "server_peak_rss_kib": 26664,
+          "response_bytes": 2611
+        },
+        {
+          "clients": 12,
+          "requests": 144,
+          "seconds": 0.05677414999809116,
+          "requests_per_second": 2536.365581956604,
+          "p50_ms": 3.6221289774402976,
+          "p95_ms": 11.920246004592627,
+          "server_cpu_seconds": 0.04,
+          "server_peak_rss_kib": 26664,
+          "response_bytes": 2611
+        }
+      ],
+      "graceful_shutdown": true
+    },
+    {
+      "service": "stock-service",
+      "engine": "wasmi",
+      "path": "/products",
+      "guest_sha256": "3ea152a5a7a116ec747e506164706622b15d7ac7a49b1b4ab1aa10ea759db858",
+      "guest_bytes": 114939,
+      "response_sha256": "93a75a98ad27af24c0fc91fa762f142cf86396644376814b9583780e015a0641",
+      "rows": [
+        {
+          "clients": 1,
+          "requests": 12,
+          "seconds": 0.13121667801169679,
+          "requests_per_second": 91.45178937490178,
+          "p50_ms": 10.909789998549968,
+          "p95_ms": 11.147400015033782,
+          "server_cpu_seconds": 0.01,
+          "server_peak_rss_kib": 11920,
+          "response_bytes": 112
+        },
+        {
+          "clients": 4,
+          "requests": 48,
+          "seconds": 0.03944228100590408,
+          "requests_per_second": 1216.9681564008665,
+          "p50_ms": 2.4565280182287097,
+          "p95_ms": 11.098198010586202,
+          "server_cpu_seconds": 0.03,
+          "server_peak_rss_kib": 11920,
+          "response_bytes": 112
+        },
+        {
+          "clients": 12,
+          "requests": 144,
+          "seconds": 0.09900933899916708,
+          "requests_per_second": 1454.4082553789335,
+          "p50_ms": 7.221856038086116,
+          "p95_ms": 13.013118994422257,
+          "server_cpu_seconds": 0.09,
+          "server_peak_rss_kib": 11920,
+          "response_bytes": 112
+        }
+      ],
+      "graceful_shutdown": true
+    },
+    {
+      "service": "stock-service",
+      "engine": "wasmtime",
+      "path": "/products",
+      "guest_sha256": "3ea152a5a7a116ec747e506164706622b15d7ac7a49b1b4ab1aa10ea759db858",
+      "guest_bytes": 114939,
+      "response_sha256": "93a75a98ad27af24c0fc91fa762f142cf86396644376814b9583780e015a0641",
+      "rows": [
+        {
+          "clients": 1,
+          "requests": 12,
+          "seconds": 0.1253134630387649,
+          "requests_per_second": 95.75986257987203,
+          "p50_ms": 10.428506997413933,
+          "p95_ms": 10.522925993427634,
+          "server_cpu_seconds": 0.01,
+          "server_peak_rss_kib": 21976,
+          "response_bytes": 112
+        },
+        {
+          "clients": 4,
+          "requests": 48,
+          "seconds": 0.016843804041855037,
+          "requests_per_second": 2849.7125637845925,
+          "p50_ms": 0.5581890000030398,
+          "p95_ms": 9.878434997517616,
+          "server_cpu_seconds": 0.0,
+          "server_peak_rss_kib": 21976,
+          "response_bytes": 112
+        },
+        {
+          "clients": 12,
+          "requests": 144,
+          "seconds": 0.03010597499087453,
+          "requests_per_second": 4783.103687678213,
+          "p50_ms": 1.6168160364031792,
+          "p95_ms": 10.117356956470758,
+          "server_cpu_seconds": 0.03,
+          "server_peak_rss_kib": 21976,
+          "response_bytes": 112
+        }
+      ],
+      "graceful_shutdown": true
+    },
+    {
+      "service": "board",
+      "engine": "wasmi",
+      "path": "/",
+      "guest_sha256": "224eadb6d35349a319e89e9b09f7dd12a9732288127d99b80176f937890fc490",
+      "guest_bytes": 102451,
+      "response_sha256": "328121450a065c052e26a4383775158f3040d216d4b42178941a822f0b74fb59",
+      "rows": [
+        {
+          "clients": 1,
+          "requests": 12,
+          "seconds": 0.12851760000921786,
+          "requests_per_second": 93.37242524867649,
+          "p50_ms": 10.658965038601309,
+          "p95_ms": 10.879712994210422,
+          "server_cpu_seconds": 0.0,
+          "server_peak_rss_kib": 11668,
+          "response_bytes": 2668
+        },
+        {
+          "clients": 4,
+          "requests": 48,
+          "seconds": 0.036270745971705765,
+          "requests_per_second": 1323.3805568113773,
+          "p50_ms": 2.211413986515254,
+          "p95_ms": 10.460908990353346,
+          "server_cpu_seconds": 0.03,
+          "server_peak_rss_kib": 11668,
+          "response_bytes": 2668
+        },
+        {
+          "clients": 12,
+          "requests": 144,
+          "seconds": 0.08593533298699185,
+          "requests_per_second": 1675.6786178020334,
+          "p50_ms": 6.223233009222895,
+          "p95_ms": 11.467658972833306,
+          "server_cpu_seconds": 0.07,
+          "server_peak_rss_kib": 11668,
+          "response_bytes": 2668
+        }
+      ],
+      "graceful_shutdown": true
+    },
+    {
+      "service": "board",
+      "engine": "wasmtime",
+      "path": "/",
+      "guest_sha256": "224eadb6d35349a319e89e9b09f7dd12a9732288127d99b80176f937890fc490",
+      "guest_bytes": 102451,
+      "response_sha256": "328121450a065c052e26a4383775158f3040d216d4b42178941a822f0b74fb59",
+      "rows": [
+        {
+          "clients": 1,
+          "requests": 12,
+          "seconds": 0.12379984301514924,
+          "requests_per_second": 96.9306560310547,
+          "p50_ms": 10.316484957002103,
+          "p95_ms": 10.452062007971108,
+          "server_cpu_seconds": 0.01,
+          "server_peak_rss_kib": 23088,
+          "response_bytes": 2668
+        },
+        {
+          "clients": 4,
+          "requests": 48,
+          "seconds": 0.027825640980154276,
+          "requests_per_second": 1725.0276474937064,
+          "p50_ms": 0.6326290313154459,
+          "p95_ms": 10.679203027393669,
+          "server_cpu_seconds": 0.0,
+          "server_peak_rss_kib": 23088,
+          "response_bytes": 2668
+        },
+        {
+          "clients": 12,
+          "requests": 144,
+          "seconds": 0.03191120899282396,
+          "requests_per_second": 4512.520977578193,
+          "p50_ms": 1.749738003127277,
+          "p95_ms": 9.88791196141392,
+          "server_cpu_seconds": 0.03,
+          "server_peak_rss_kib": 23088,
+          "response_bytes": 2668
+        }
+      ],
+      "graceful_shutdown": true
+    }
+  ]
+}
