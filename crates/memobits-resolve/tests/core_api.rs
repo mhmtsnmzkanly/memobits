@@ -36,23 +36,56 @@ fn signatures(parsed: ParseResult) -> Vec<String> {
 fn rust_core_preserves_collection_and_byte_signatures() {
     let id = SourceId(0);
     let mut expected = Vec::new();
-    // The frozen clients predate scoped IntMap access (b4342e45).
-    // Include its two public signatures in the expected extension while
-    // continuing to compare every other signature and layout in full.
-    let collections =
-        include_str!("../../memobits-cli/tests/fixtures/legacy-core/collections/src/api.mb");
-    let extension = "pub type IntMap<V> { entries: List<MapEntry<V>> } extend {";
-    assert_eq!(collections.matches(extension).count(), 1);
-    let collections = collections.replacen(
-        extension,
-        &format!(
-            "{extension}
-    pub fn read<R>(borrow self, key: u32, reader: borrow fn(borrow V) -> R) -> R? {{ None }}
-    pub fn update<R>(share self, key: u32, writer: borrow fn(share V) -> R) -> R? {{ None }}
-"
+    // Add only the post-fixture signatures, preserving every frozen layout.
+    let mut collections =
+        include_str!("../../memobits-cli/tests/fixtures/legacy-core/collections/src/api.mb")
+            .to_owned();
+    let reserve = "pub fn try_reserve(";
+    assert_eq!(collections.matches(reserve).count(), 9);
+    collections = collections.replace(reserve, "pub fn clear(share self) {} pub fn try_reserve(");
+    let mut extend = |target: &str, methods: &str| {
+        assert_eq!(collections.matches(target).count(), 1);
+        collections = collections.replacen(target, &format!("{target}\n{methods}\n"), 1);
+    };
+    for (target, query, value) in [
+        (
+            "pub type IntSet { items: List<u32> } extend {",
+            "value: u32",
+            "u32",
         ),
-        1,
-    );
+        ("pub extend Set<i32> {", "value: i32", "i32"),
+        ("pub extend Set<string> {", "value: borrow string", "string"),
+        (
+            "pub type KeySet<T> where T: KeyIdentity { items: List<T> } extend {",
+            "key: borrow T",
+            "T",
+        ),
+        (
+            "pub type EqSet<T> where T: KeyEquality { items: List<T> } extend {",
+            "key: borrow T",
+            "T",
+        ),
+    ] {
+        extend(
+            target,
+            &format!("pub fn take(share self, {query}) -> {value}? {{ None }}"),
+        );
+    }
+    for (target, key, value, extra) in [
+        (
+            "pub type IntMap<V> { entries: List<MapEntry<V>> } extend {",
+            "u32",
+            "V",
+            "pub fn contains(borrow self, key: u32) -> bool { false }",
+        ),
+        ("pub extend Map<string, i32> {", "borrow string", "i32", ""),
+        ("pub extend Map<i32, i32> {", "i32", "i32", ""),
+    ] {
+        extend(target, &format!("{extra}
+    pub fn take(share self, key: {key}) -> {value}? {{ None }}
+    pub fn read<R>(borrow self, key: {key}, reader: borrow fn(borrow {value}) -> R) -> R? {{ None }}
+    pub fn update<R>(share self, key: {key}, writer: borrow fn(share {value}) -> R) -> R? {{ None }}"));
+    }
     // The frozen ByteView predates find, slice and is_empty.
     let byte_io = include_str!("../../memobits-cli/tests/fixtures/legacy-core/byte_io/src/api.mb");
     let extension = "pub type ByteView<const N: u32> { start: u32, end: u32 } extend {";

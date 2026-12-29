@@ -63,3 +63,102 @@ fn checked_access_does_not_disable_static_array_bounds() {
         "out of bounds for length 3",
     );
 }
+
+#[test]
+fn core_collection_clear_requires_exclusive_access() {
+    let f = app_fixture("collection-clear-access", "queue");
+    f.rejects(
+        "fn main() -> i32 { let queue: Queue<string> = Queue::new(); queue.clear(); 42 }",
+        "BE005",
+        "cannot create Share access to an immutable owner",
+    );
+}
+
+#[test]
+fn map_refusal_preserves_owners_and_clear_reuses_storage() {
+    for (policy, fixed) in [
+        ("allocator='fixed'\nfixed_heap_pages=1", true),
+        ("allocator='growable'", false),
+    ] {
+        let f = app_fixture("map-reuse", "owners");
+        f.write(
+            "project.toml",
+            format!(
+            "[package]\nname='owners'\n[host.cli]\nentry='app::main'\nstack_size=16384\n{policy}\n"
+        ),
+        );
+        // Keep most of one page live. Growing a full map requires a second
+        // allocation, while replacing an entry and reusing a slot do not.
+        let source = r#"
+fn main() -> i32 {
+    let pressure: List<u32> = List::with_capacity(13500);
+    var map: IntMap<string> = IntMap::with_capacity(256);
+    let cap := map.capacity();
+    loop i in 0..cap { map.put(i, "old"); }
+    let refused := map.try_put(cap, "retry".concat(" me"));
+    assert(refused.is_some() == FIXED);
+    if FIXED {
+        assert(map.len() == cap);
+        assert(!map.contains(cap));
+        assert(map.capacity() == cap);
+    } else {
+        assert(map.len() == cap + 1);
+        assert(map.contains(cap));
+    }
+    assert(map.try_put(0, "changed".concat("!")).is_none());
+    assert((map.take(0) ?? "").starts_with("changed!"));
+    let owner := refused ?? (map.take(cap) ?? "");
+    assert(owner.starts_with("retry me"));
+    let retained := map.capacity();
+    map.clear();
+    assert(map.len() == 0);
+    assert(map.capacity() == retained);
+    assert(map.try_put(42, owner).is_none());
+    assert((map.take(42) ?? "").starts_with("retry me"));
+    assert(pressure.capacity() >= 13500);
+    42
+}
+"#
+        .replace("FIXED", if fixed { "true" } else { "false" });
+        assert_eq!(f.result(&source), "Result: i32(42)");
+    }
+}
+
+#[test]
+fn take_requires_exclusive_access_and_returns_the_first_equal_owner() {
+    let f = app_fixture("take-access", "owners");
+    f.rejects(
+        "fn main() -> i32 { let map: IntMap<string> = IntMap::new(); map.take(0); 42 }",
+        "BE005",
+        "cannot create Share access to an immutable owner",
+    );
+    assert_eq!(
+        f.result(
+            r#"
+type Ticket { id: u32, name: string }
+extend Ticket of KeyEquality {
+    type Other = Self;
+    fn key_eq(borrow self, other: borrow Ticket) -> bool { self.id == other.id }
+}
+fn main() -> i32 {
+    var tickets: EqSet<Ticket> = EqSet::new();
+    let query := Ticket { id: 1, name: "query" };
+    assert(tickets.insert(Ticket { id: 1, name: "first".concat(" owner") }));
+    let (added, refused) := tickets.try_insert(Ticket { id: 1, name: "duplicate" });
+    assert(!added);
+    assert(refused.is_none());
+    let first := tickets.take(query.borrow());
+    assert(tickets.take(query.borrow()).is_none());
+    assert(tickets.insert(Ticket { id: 2, name: "next".concat(" owner") }));
+    tickets.clear();
+    assert(tickets.len() == 0);
+    match first {
+        Some(ticket) => { assert(ticket.name.starts_with("first owner")); 42 },
+        None => 0,
+    }
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
+}

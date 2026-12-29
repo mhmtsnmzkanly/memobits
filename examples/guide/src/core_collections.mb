@@ -1,4 +1,17 @@
 // Core supplies collections without imports or a manifest dependency.
+test fn collection_clear_preserves_capacity() {
+    var queue: Queue<string> = Queue::new();
+    queue.enqueue("first".concat(" item"));
+    let capacity := queue.capacity();
+    assert(queue.len() != 0);
+    queue.clear();
+    assert(queue.len() == 0);
+    assert(queue.capacity() == capacity);
+    assert(queue.dequeue().is_none());
+    queue.enqueue("next");
+    assert(queue.capacity() == capacity);
+}
+
 test fn core_collections_are_available_without_imports() {
     var queue: Queue<i32> = Queue::new();
     queue.enqueue(10);
@@ -13,6 +26,8 @@ test fn core_collections_are_available_without_imports() {
     var set := IntSet::new();
     assert(set.insert(42));
     assert(set.contains(42));
+    assert((set.take(42) ?? 0) == 42);
+    assert(set.take(42).is_none());
 
     var map: IntMap<i32> = IntMap::new();
     map.put(7, 99);
@@ -31,6 +46,23 @@ test fn string_key_map_uses_exact_utf8_equality_and_replaces_values() {
     assert(map.get_or("é".borrow(), -1) == -1);
     assert(map.remove("é".borrow()));
     assert(map.len() == 0);
+}
+
+test fn take_transfers_the_stored_member_or_value() {
+    var set: Set<string> = Set::new();
+    assert(set.insert("owned".concat(" key")));
+    let removed := set.take("owned key".borrow()) ?? "";
+    assert(removed.starts_with("owned key"));
+    assert(set.take("owned key".borrow()).is_none());
+    assert(set.len() == 0);
+
+    var counts: Map<string, i32> = Map::new();
+    counts.put("count", 42);
+    assert((counts.take("count".borrow()) ?? 0) == 42);
+    assert(counts.take("count".borrow()).is_none());
+    var signed: Map<i32, i32> = Map::new_i32();
+    signed.put(-3, 9);
+    assert((signed.take(-3) ?? 0) == 9);
 }
 
 test fn string_set_reports_duplicates_and_uses_exact_utf8_equality() {
@@ -86,6 +118,7 @@ test fn signed_integer_keys_dispatch_alongside_string_keys() {
     assert(integer_set.len() == 2);
     assert(integer_set.contains(-1));
     assert(!integer_set.contains(0));
+    assert((integer_set.take(1) ?? 0) == 1);
     assert(integer_set.remove(-1));
     assert(!integer_set.remove(-1));
 }
@@ -194,6 +227,12 @@ test fn core_packet_keys_need_no_imports() {
     var seen: KeySet<PacketId> = KeySet::new();
     assert(seen.insert(PacketId { id: id as u32 }));
     assert(!seen.insert(PacketId { id: 42 }));
+    let query := PacketId { id: 42 };
+    match seen.take(query.borrow()) {
+        Some(packet) => assert(packet.id == 42),
+        None => assert(false),
+    }
+    assert(seen.take(query.borrow()).is_none());
     assert(cursor.remaining() == 0);
 }
 
@@ -249,6 +288,9 @@ test fn integer_map_scoped_owned_access() {
     assert(!labels.try_reserve(4294967295));
     assert((labels.read(7, fn(value) => value.len()) ?? 0) == 6);
     labels.shrink();
+    let label := labels.take(7) ?? "";
+    assert(label.starts_with("label!"));
+    assert(labels.len() == 0);
 }
 
 test fn integer_map_update_refusal_preserves_value() {
@@ -337,4 +379,42 @@ test fn nested_manifest_ownership() {
     let batch := CargoBatch { manifests: [m] };
     assert(batch.manifests[0].rows[0].units == 42);
     assert(batch.manifests[0].rows[0].label.starts_with("Dock B"));
+}
+
+test fn integer_map_take_transfers_nested_owners() {
+    var map: IntMap<Manifest> = IntMap::new();
+    let row := CargoRow { label: "Bay".concat(" A"), units: 42 };
+    map.put(1, Manifest { rows: [row] });
+    map.put(2, Manifest { rows: [] });
+    assert(map.contains(1));
+    let first := map.take(1);
+    assert(!map.contains(1));
+    assert(map.take(1).is_none());
+    assert(map.contains(2));
+    map.clear();
+    assert(map.len() == 0);
+    match first {
+        Some(manifest) => {
+            assert(manifest.rows[0].label.starts_with("Bay A"));
+            assert(manifest.rows[0].units == 42);
+        }
+        None => assert(false),
+    }
+}
+
+test fn map_insertion_replacement_and_scoped_updates() {
+    var counts: Map<string, i32> = Map::new();
+    let before := counts.len();
+    assert(counts.try_put("count", 1).is_none());
+    assert(counts.len() == before + 1);
+    let inserted := counts.len();
+    assert(counts.try_put("count", 41).is_none());
+    assert(counts.len() == inserted);
+    assert(counts.update("absent".borrow(), checked_map_increment).is_none());
+    assert(counts.update("count".borrow(), checked_map_increment) ?? false);
+    assert((counts.read("count".borrow(), fn(n) => n.copy()) ?? 0) == 42);
+    var signed: Map<i32, i32> = Map::new_i32();
+    signed.put(-1, 41);
+    assert(signed.update(-1, checked_map_increment) ?? false);
+    assert((signed.read(-1, fn(n) => n.copy()) ?? 0) == 42);
 }

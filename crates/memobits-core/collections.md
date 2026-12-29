@@ -196,11 +196,42 @@ the rest in order. Inserting it again appends it. Reserve, growth and
 shrink preserve the order. See the [Core checks](../../examples/guide/src/core_collections.mb)
 and [ticket example](../../examples/guide/src/collections.mb).
 
+## Choosing a lookup or removal
+
+Use `contains` for membership on any set or map. Use `remove` to drop
+a member or entry and return whether the search succeeded. To transfer
+ownership instead, use `take`. A miss returns `None` and leaves the
+collection unchanged. A hit preserves the order of all remaining entries.
+
+| Receiver | Query | Payload returned by `take` |
+| --- | --- | --- |
+| `IntSet`, `Set<i32>` | Integer by value | Stored integer |
+| `Set<string>`, `KeySet<T>`, `EqSet<T>` | Borrowed member | Original stored member |
+| `IntMap<V>`, `Map<i32, i32>` | Integer by value | Stored value |
+| `Map<string, i32>` | Borrowed string | Stored integer, with the key released |
+| `KeyMap<K, V>`, `EqMap<K, V>` | Borrowed key | Original stored key and value as a pair |
+
+All maps also accept `read` and `update` with the same query and a scoped
+callback. Use `read(key, fn(n) => n.copy())` on integer values when a
+`get_or` fallback might also be a stored value. Use `update` to change
+only an existing entry.
+
+Existing `try_put` callers can distinguish insertion from replacement
+without a second search. Save `len()` before the call. A returned
+`Some` signals refusal. On `None`, a larger length means insertion and
+an unchanged length means replacement. For sets that consume a duplicate,
+check `contains` first if you need to retain that incoming owner.
+See the [executable checks](../../examples/guide/src/core_collections.mb).
+
 ## Storage and failure
 
 Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
 `shrink`. To handle allocation refusal, start with `new()` and check
 `try_reserve(n)`. The backing Lists are private.
+
+All collections support `clear()`. Clearing releases the
+stored values and retains the backing capacity. Use `shrink()` afterward
+when the allocation is no longer needed.
 
 When a List already has allocated space for another element, the append
 helper reuses its data pointer and updates only the length in the descriptor.
@@ -238,6 +269,10 @@ rolled back on failure.
 
 The [portable source package](portable/README.md) adds a bounded ring FIFO,
 a priority heap, u32 hash buckets, checked pair access and a task agenda.
+The ring's `clear()` releases live owners in FIFO order and retains its
+slot count. Clearing takes linear time in the number of live entries.
+Enqueue and dequeue remain constant time. Only explicit reservation can
+increase the bound.
 The [fixed-heap probe](../../benchmarks/portable-collections/README.md)
 uses them through a source dependency. Existing embedded types retain their
 layouts, ordering and growth policies.

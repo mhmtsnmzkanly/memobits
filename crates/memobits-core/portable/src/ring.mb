@@ -5,6 +5,11 @@ pub type RingQueue<T> { slots: List<T?>, head: u32, count: u32 } extend {
     pub fn len(borrow self) -> u32 { self.count }
     pub fn capacity(borrow self) -> u32 { self.slots.len() }
 
+    pub fn clear(share self) {
+        loop if self.count != 0 { self.dequeue(); }
+        self.head = 0;
+    }
+
     pub fn try_reserve(share self, additional: u32) -> bool {
         if additional > 4294967295u32 - self.count { return false; }
         let required := self.count + additional;
@@ -71,6 +76,16 @@ test fn bounded_fifo_wrap_and_refusal() {
     }
     assert(q.len() == 1);
     assert(q.capacity() == 2);
+    assert(q.try_enqueue("wrap".concat("ped")).is_none());
+    assert(q.dequeue().is_some());
+    assert(q.try_enqueue("tail".concat("!")).is_none());
+    q.clear();
+    assert(q.capacity() == 2);
+    assert(q.len() == 0);
+    assert(q.dequeue().is_none());
+    q.clear();
+    assert(q.try_enqueue("reused").is_none());
+    assert((q.dequeue() ?? "").starts_with("reused"));
 }
 
 test fn wrapped_growth_is_atomic_and_keeps_order() {

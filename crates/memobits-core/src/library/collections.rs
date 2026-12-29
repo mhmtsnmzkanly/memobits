@@ -185,6 +185,13 @@ impl Collection {
         }
         let mut methods = vec![
             method(
+                "clear",
+                Share,
+                vec![],
+                None,
+                vec![Eval(self.list().call("clear", []))],
+            ),
+            method(
                 "try_reserve",
                 Share,
                 vec![owned("additional", "u32")],
@@ -284,15 +291,13 @@ impl Collection {
             ]);
             return methods;
         }
-        if !(self.map && self.key == Unsigned) {
-            methods.push(method(
-                "contains",
-                Borrow,
-                vec![self.query()],
-                ty("bool"),
-                self.search(vec![ret(Bool(true))], Bool(false)),
-            ));
-        }
+        methods.push(method(
+            "contains",
+            Borrow,
+            vec![self.query()],
+            ty("bool"),
+            self.search(vec![ret(Bool(true))], Bool(false)),
+        ));
         methods.push(method(
             "remove",
             Share,
@@ -306,15 +311,28 @@ impl Collection {
                 Bool(false),
             ),
         ));
+        let removed = self.list().call("remove", [Var("i")]);
+        // Move a value out of the temporary entry before binding it.
+        let (taken, result) = if self.map && !self.custom() {
+            (removed.field("value"), ty(self.mapped()))
+        } else {
+            (removed, self.slot())
+        };
+        methods.push(method(
+            "take",
+            Share,
+            vec![self.query()],
+            optional(result),
+            self.search(vec![ret(some(taken))], none()),
+        ));
         if self.map {
             methods.extend([self.put(false), self.put(true)]);
             if self.custom() {
-                methods.extend(self.custom_map());
-            } else if self.key == Unsigned {
-                methods.extend(self.map_access());
-            } else {
+                methods.push(self.retry_entry());
+            } else if self.key != Unsigned {
                 methods.push(self.get_or());
             }
+            methods.extend(self.map_access());
         } else {
             methods.extend(self.insert());
         }
@@ -480,35 +498,21 @@ impl Collection {
             body,
         )
     }
-    fn custom_map(self) -> Vec<Method> {
-        let mut methods = vec![
-            method(
-                "take",
-                Share,
-                vec![self.query()],
-                optional(self.slot()),
-                self.search(
-                    vec![ret(some(self.list().call("remove", [Var("i")])))],
-                    none(),
+    fn retry_entry(self) -> Method {
+        method(
+            "try_insert_entry",
+            Share,
+            vec![("pending", Own, optional(self.slot()))],
+            optional(self.slot()),
+            vec![
+                bind("pair", Var("pending").checked()),
+                guard(
+                    this().call("contains", [Var("pair").field("0").borrow()]),
+                    some(Var("pair")),
                 ),
-            ),
-            method(
-                "try_insert_entry",
-                Share,
-                vec![("pending", Own, optional(self.slot()))],
-                optional(self.slot()),
-                vec![
-                    bind("pair", Var("pending").checked()),
-                    guard(
-                        this().call("contains", [Var("pair").field("0").borrow()]),
-                        some(Var("pair")),
-                    ),
-                    Result(self.list().call("try_push", [Var("pair")])),
-                ],
-            ),
-        ];
-        methods.extend(self.map_access());
-        methods
+                Result(self.list().call("try_push", [Var("pair")])),
+            ],
+        )
     }
 
     fn map_access(self) -> Vec<Method> {
@@ -517,7 +521,7 @@ impl Collection {
             ("read", Borrow, "reader", "borrow"),
             ("update", Share, "writer", "share"),
         ] {
-            let f = Ty::Callback(vec![(access, ty("V"))], Box::new(ty("R")));
+            let f = Ty::Callback(vec![(access, ty(self.mapped()))], Box::new(ty("R")));
             let call = Var(callback).invoke([self.value_at().call(loan, [])]);
             methods.push(Method {
                 generics: vec![Generic::Type("R")],
