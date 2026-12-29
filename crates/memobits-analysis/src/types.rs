@@ -2373,8 +2373,11 @@ impl Checker {
                 .get(index)
                 .map_or(Ty::Error, |field| field.ty.clone());
             let addr = element as *const TupleBinding as usize;
+            // Node addresses identify syntax only within this check. Names enter
+            // persisted IR and must be stable across independent parses.
+            let slot = self.facts.as_ref().map_or(0, |facts| facts.locals.len());
             if let Some(nested) = &element.nested {
-                let local_name = format!("__tuple_pattern_{addr}");
+                let local_name = format!("__tuple_pattern_{slot}");
                 self.register_local(
                     &local_name,
                     &ty,
@@ -2387,7 +2390,7 @@ impl Checker {
                 continue;
             }
             if element.binding == "_" {
-                let local_name = format!("__tuple_discard_{addr}");
+                let local_name = format!("__tuple_discard_{slot}");
                 self.register_local(
                     &local_name,
                     &ty,

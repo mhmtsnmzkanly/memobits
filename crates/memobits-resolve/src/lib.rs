@@ -280,15 +280,19 @@ pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     Some((module.into(), name.into()))
 }
 
+fn package_namespace(module: &str, alias: &str, packages: &PackageCompilation) -> String {
+    match packages.namespace_for_module.get(module) {
+        Some(parent) if !parent.is_empty() => format!("{parent}::{alias}"),
+        _ => alias.to_owned(),
+    }
+}
+
 /// Dependency aliases expose selected names, never private module paths.
 fn unselected_package_path(module: &str, path: &[String], packages: &PackageCompilation) -> bool {
     let [alias, name, ..] = path else {
         return false;
     };
-    let namespace = match packages.namespace_for_module.get(module) {
-        Some(parent) if !parent.is_empty() => format!("{parent}::{alias}"),
-        _ => alias.clone(),
-    };
+    let namespace = package_namespace(module, alias, packages);
     packages.package_namespaces.contains(&namespace)
         && !packages
             .exports
@@ -1214,6 +1218,29 @@ fn resolve_with_packages(
                 path
             }
         };
+        // A package namespace import does not load its export modules.
+        // Keep only actual package paths on the normal visibility-checking
+        // path. Other deferred names contribute symbol uses without loading
+        // unknown modules or changing type-analysis diagnostics.
+        qualified.retain_mut(|(path, site, _)| {
+            if !site.deferred {
+                return true;
+            }
+            if site.shadowed {
+                return false;
+            }
+            if let (false, Some(p), Some((alias, _))) =
+                (site.expanded, packages, path.split_once("::"))
+            {
+                if p.package_namespaces
+                    .contains(&package_namespace(&module, alias, p))
+                {
+                    return true;
+                }
+            }
+            direct_uses.push((*site, std::mem::take(path)));
+            false
+        });
         for (site, name) in direct_uses {
             // An associated function is a local symbol named Type::name.
             let target = if let Some(path) = type_imports.get(&name) {

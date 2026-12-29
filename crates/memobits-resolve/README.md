@@ -21,7 +21,9 @@ and target `SymbolId` for resolved top-level uses. Import aliases and public
 re-exports lead to the defining symbol. Local bindings shadow a global only
 after their initializer. Uses inside cast operands, target types and tuple
 elements also reach this index, including calls after an early return. This
-dependency walk does not enqueue imports or emit new resolver diagnostics.
+dependency walk leaves ordinary unknown names to type analysis. Package
+paths still request their selected export modules and undergo the same
+visibility checks as calls outside casts and tuples.
 Type analysis selects receiver methods and operators.
 See the [resolver tests](tests/roots.rs).
 

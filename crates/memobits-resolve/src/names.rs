@@ -25,6 +25,8 @@ pub(crate) struct UseSite {
     pub shadowed: bool,
     /// The import or prelude has already been qualified in its package.
     pub expanded: bool,
+    /// A cast or tuple defers ordinary name errors to type analysis.
+    pub deferred: bool,
 }
 
 type Qualified = (String, UseSite, Requires);
@@ -539,6 +541,7 @@ impl Checker<'_> {
             span,
             shadowed: false,
             expanded: false,
+            deferred: false,
         }
     }
 
@@ -1009,8 +1012,8 @@ impl Checker<'_> {
     }
 
     /// Type analysis owns diagnostics for cast operands and tuple elements.
-    /// Visit them for dependencies, including unreachable code, without
-    /// requesting new modules or changing the diagnostics of a cold check.
+    /// Keep qualified requests until the loader distinguishes package
+    /// exports from ordinary dependency references, even in unreachable code.
     fn expression_references(&mut self, visit: impl FnOnce(&mut Self)) {
         let diagnostics = self.diagnostics.len();
         let unresolved = self.unresolved.len();
@@ -1020,10 +1023,8 @@ impl Checker<'_> {
         self.variant_scopes.pop();
         self.diagnostics.truncate(diagnostics);
         self.unresolved.truncate(unresolved);
-        for (path, site, _) in self.qualified.drain(qualified..) {
-            if !site.shadowed {
-                self.references.push((site, path));
-            }
+        for (_, site, _) in &mut self.qualified[qualified..] {
+            site.deferred = true;
         }
     }
 
