@@ -439,52 +439,39 @@ pub(super) fn encode_frames_traced(
     {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
-    let adapter_count = u32::from(entry.is_some()) + library_adapters.len() as u32;
-    let has_list_push = reachable.iter().any(|id| {
-        program.functions[*id as usize]
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .any(|inst| {
-                matches!(
-                    inst.kind,
-                    InstructionKind::ListPush { .. } | InstructionKind::ListInsert { .. }
-                )
-            })
-    });
-    let has_string_append = reachable.iter().any(|id| {
-        program.functions[*id as usize]
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .any(|inst| matches!(inst.kind, InstructionKind::AppendString { .. }))
-    });
-    let has_list_reserve = reachable.iter().any(|id| {
-        program.functions[*id as usize]
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .any(|inst| {
-                matches!(
-                    inst.kind,
-                    InstructionKind::ListReserve { .. } | InstructionKind::ListTryReserve { .. }
-                )
-            })
-    });
-    let has_list_shrink = reachable.iter().any(|id| {
-        program.functions[*id as usize]
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .any(|inst| matches!(inst.kind, InstructionKind::ListShrink { .. }))
-    });
-    let has_interpolation = reachable.iter().any(|id| {
-        program.functions[*id as usize]
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .any(|inst| matches!(inst.kind, InstructionKind::InitInterpolatedString { .. }))
-    });
+    let mut has_list_push = false;
+    let mut has_string_append = false;
+    let mut has_list_reserve = false;
+    let mut has_list_shrink = false;
+    let mut needs = interpolation::Needs::default();
+    let mut has_interpolation = false;
+    let mut has_copy = false;
+    for id in &reachable {
+        let function = &program.functions[*id as usize];
+        for inst in function.blocks.iter().flat_map(|block| &block.instructions) {
+            match &inst.kind {
+                InstructionKind::ListPush { .. } | InstructionKind::ListInsert { .. } => {
+                    has_list_push = true
+                }
+                InstructionKind::AppendString { .. } => has_string_append = true,
+                InstructionKind::ListReserve { .. } | InstructionKind::ListTryReserve { .. } => {
+                    has_list_reserve = true
+                }
+                InstructionKind::ListShrink { .. } => has_list_shrink = true,
+                InstructionKind::InitConcatString { .. }
+                | InstructionKind::StringSlice { .. }
+                | InstructionKind::ValidateUtf8 {
+                    construct_string: true,
+                    ..
+                } => has_copy = true,
+                InstructionKind::InitInterpolatedString { parts, .. } => {
+                    has_interpolation = true;
+                    needs.include(function, parts)?;
+                }
+                _ => {}
+            }
+        }
+    }
     let use_heap = component_owned_values
         || package_owned_values
         || has_string_input
@@ -493,61 +480,39 @@ pub(super) fn encode_frames_traced(
         || has_list_shrink
         || has_string_append
         || has_interpolation
-        || reachable.iter().any(|id| {
-            program.functions[*id as usize]
-                .blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .any(|inst| matches!(inst.kind, InstructionKind::StringSlice { .. }))
-        })
+        || has_copy
         || reachable.iter().any(|id| {
             let facts = &heap_strings[*id as usize];
             !facts.locals.is_empty() || facts.returns_heap_ok
         });
-    let heap_copy_index = use_heap.then(|| {
-        // The helper's function index follows all selected functions and
-        // adapters. Its type index follows deduplicated signatures instead.
-        let first_type = signatures.len() as u32 + adapter_count;
-        types.ty().function([ValType::I32; 5], [ValType::I32]); // String copy
-        types.ty().function([ValType::I32], []); // block release
-        types.ty().function([ValType::I32], [ValType::I32]); // block reservation
-        for offset in 0..3 {
-            functions.function(first_type + offset);
-        }
-        if has_list_push {
-            types.ty().function([ValType::I32; 2], [ValType::I32]);
-            functions.function(first_type + 3);
-        }
-        if has_string_append {
-            types.ty().function([ValType::I32; 2], [ValType::I32]);
-            functions.function(first_type + 3 + u32::from(has_list_push));
-        }
-        if has_list_reserve {
-            types.ty().function([ValType::I32; 3], [ValType::I32]);
-            functions
-                .function(first_type + 3 + u32::from(has_list_push) + u32::from(has_string_append));
-        }
-        if has_list_shrink {
-            types.ty().function([ValType::I32; 2], [ValType::I32]);
-            functions.function(
-                first_type
-                    + 3
-                    + u32::from(has_list_push)
-                    + u32::from(has_string_append)
-                    + u32::from(has_list_reserve),
+    let heap_helpers = use_heap.then(|| {
+        let mut declare = |arity: usize, returns_value: bool| {
+            let index = import_count + functions.len();
+            functions.function(types.len());
+            types.ty().function(
+                std::iter::repeat_n(ValType::I32, arity),
+                returns_value.then_some(ValType::I32),
             );
+            index
+        };
+        string_heap::Helpers {
+            release: declare(1, false),
+            reserve: declare(1, true),
+            copy: has_copy.then(|| declare(5, true)),
+            list_push: has_list_push.then(|| declare(2, true)),
+            string_append: has_string_append.then(|| declare(2, true)),
+            list_reserve: has_list_reserve.then(|| declare(3, true)),
+            list_shrink: has_list_shrink.then(|| declare(2, true)),
         }
-        adapter_base + adapter_count
     });
     if package_owned_values {
-        let heap = heap_copy_index.expect("package String signatures require the guest allocator");
+        let heap = heap_helpers.expect("package String signatures require the guest allocator");
         export_section.export(PACKAGE_MEMORY_EXPORT, ExportKind::Memory, 0);
-        export_section.export(PACKAGE_RELEASE_EXPORT, ExportKind::Func, heap + 1);
-        export_section.export(PACKAGE_RESERVE_EXPORT, ExportKind::Func, heap + 2);
+        export_section.export(PACKAGE_RELEASE_EXPORT, ExportKind::Func, heap.release);
+        export_section.export(PACKAGE_RESERVE_EXPORT, ExportKind::Func, heap.reserve);
     }
     if component_owned_values {
-        let heap =
-            heap_copy_index.expect("component String signatures require the guest allocator");
+        let heap = heap_helpers.expect("component String signatures require the guest allocator");
         for name in [
             "__memobits_component_release",
             "__memobits_component_reserve",
@@ -558,8 +523,16 @@ pub(super) fn encode_frames_traced(
                 ));
             }
         }
-        export_section.export("__memobits_component_release", ExportKind::Func, heap + 1);
-        export_section.export("__memobits_component_reserve", ExportKind::Func, heap + 2);
+        export_section.export(
+            "__memobits_component_release",
+            ExportKind::Func,
+            heap.release,
+        );
+        export_section.export(
+            "__memobits_component_reserve",
+            ExportKind::Func,
+            heap.reserve,
+        );
     }
     let utf8 = reachable
         .iter()
@@ -578,40 +551,11 @@ pub(super) fn encode_frames_traced(
                 })
         })
         .then(|| {
-            let prior = adapter_count
-                + if use_heap {
-                    3 + u32::from(has_list_push)
-                        + u32::from(has_string_append)
-                        + u32::from(has_list_reserve)
-                        + u32::from(has_list_shrink)
-                } else {
-                    0
-                };
+            let index = import_count + functions.len();
+            functions.function(types.len());
             types.ty().function([ValType::I32; 3], [ValType::I64]);
-            functions.function(signatures.len() as u32 + prior);
-            (adapter_base + prior, program)
+            (index, program)
         });
-    let has_float = reachable.iter().any(|id| {
-        let function = &program.functions[*id as usize];
-        function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .any(|inst| match &inst.kind {
-                InstructionKind::InitInterpolatedString { parts, .. } => parts.iter().any(|part| {
-                    matches!(
-                        part,
-                        memobits_ir::InterpolationPart::Value(operand)
-                        | memobits_ir::InterpolationPart::FormattedValue(operand, _)
-                            if matches!(
-                                value_type(function, operand),
-                                Ok(Type::Primitive(Primitive::F32 | Primitive::F64))
-                            )
-                    )
-                }),
-                _ => false,
-            })
-    });
     // Size-class table of the guest allocator (bitmap and class heads), zeroed
     // by fresh memory.
     let heap_table = if use_heap {
@@ -621,7 +565,7 @@ pub(super) fn encode_frames_traced(
     } else {
         0
     };
-    let float_scratch = if has_float {
+    let float_scratch = if needs.float {
         Some(
             static_layout
                 .reserve(float_format::SCRATCH_BYTES)
@@ -630,17 +574,10 @@ pub(super) fn encode_frames_traced(
     } else {
         None
     };
-    let fmt = has_interpolation.then(|| {
-        let prior = adapter_count
-            + if use_heap {
-                3 + u32::from(has_list_push)
-                    + u32::from(has_string_append)
-                    + u32::from(has_list_reserve)
-                    + u32::from(has_list_shrink)
-            } else {
-                0
-            }
-            + u32::from(utf8.is_some());
+    let mut fmt = interpolation::Helpers::default();
+    if needs.integer {
+        fmt.integer = Some(import_count + functions.len());
+        let first_type = types.len();
         types.ty().function(
             [ValType::I64, ValType::I32, ValType::I32, ValType::I32],
             [ValType::I32],
@@ -657,24 +594,29 @@ pub(super) fn encode_frames_traced(
             ],
             [ValType::I32],
         ); // int_write
+        functions.function(first_type);
+        functions.function(first_type + 1);
+    }
+    if needs.character {
+        fmt.character = Some(import_count + functions.len());
+        functions.function(types.len());
         types
             .ty()
             .function([ValType::I32, ValType::I32], [ValType::I32]); // char_write
+    }
+    if needs.fill {
+        fmt.fill = Some(import_count + functions.len());
+        functions.function(types.len());
         types.ty().function([ValType::I32; 3], []); // fill_write
-        for offset in 0..interpolation::HELPER_COUNT {
-            functions.function(signatures.len() as u32 + prior + offset);
+    }
+    if needs.float {
+        fmt.float = Some(import_count + functions.len());
+        for (params, results) in float_format::signatures() {
+            functions.function(types.len());
+            types.ty().function(params, results);
         }
-        if has_float {
-            for (offset, (params, results)) in float_format::signatures().into_iter().enumerate() {
-                types.ty().function(params, results);
-                functions.function(
-                    signatures.len() as u32 + prior + interpolation::HELPER_COUNT + offset as u32,
-                );
-            }
-        }
-        adapter_base + prior
-    });
-    let has_frames = heap_copy_index.is_some()
+    }
+    let has_frames = heap_helpers.is_some()
         || reachable.iter().any(|id| {
             host_import(&program.functions[*id as usize]).is_none() && sizes[*id as usize] != 0
         });
@@ -697,7 +639,7 @@ pub(super) fn encode_frames_traced(
         functions.function(*type_index);
     }
     // Give cyclic and shared owners one release and one move-clear function.
-    let cleanup_ids = if heap_copy_index.is_some() {
+    let cleanup_ids = if heap_helpers.is_some() {
         recursive::cleanup_types(&program.types, &structs)
     } else {
         Vec::new()
@@ -888,11 +830,7 @@ pub(super) fn encode_frames_traced(
                 has_frames,
             ),
             (
-                heap_copy_index,
-                has_string_append,
-                has_list_push,
-                has_list_reserve,
-                has_list_shrink,
+                heap_helpers,
                 utf8.map(|(index, _)| index),
                 fmt,
                 // Float helpers and thunks can shift cleanup calls without
@@ -910,7 +848,7 @@ pub(super) fn encode_frames_traced(
     // Training always reserves the trap slot, even for trap-free bodies.
     // This fixes the first counter index before trap sites are discovered.
     let mut counters = Vec::with_capacity(counter_count as usize);
-    let counter_base = traps.global + 1 + if heap_copy_index.is_some() { 2 } else { 0 };
+    let counter_base = traps.global + 1 + if heap_helpers.is_some() { 2 } else { 0 };
     for id in &reachable {
         if host_import(&program.functions[*id as usize]).is_some() {
             continue;
@@ -968,19 +906,7 @@ pub(super) fn encode_frames_traced(
             stack_size,
             &strings.offsets,
             &heap_strings[*id as usize].locals,
-            heap_copy_index,
-            heap_copy_index
-                .filter(|_| has_string_append)
-                .map(|copy| copy + 3 + u32::from(has_list_push)),
-            heap_copy_index
-                .filter(|_| has_list_reserve)
-                .map(|copy| copy + 3 + u32::from(has_list_push) + u32::from(has_string_append)),
-            heap_copy_index.filter(|_| has_list_shrink).map(|copy| {
-                copy + 3
-                    + u32::from(has_list_push)
-                    + u32::from(has_string_append)
-                    + u32::from(has_list_reserve)
-            }),
+            heap_helpers,
             utf8,
             fmt,
             &mut traps,
@@ -1017,49 +943,54 @@ pub(super) fn encode_frames_traced(
         wrapper.instruction(&WasmInstruction::End);
         code.function(&wrapper);
     }
-    if let Some(copy) = heap_copy_index {
-        code.function(&string_heap::copy_ranges(copy + 2));
+    if let Some(heap) = heap_helpers {
         code.function(&string_heap::releaser(heap_table));
         code.function(&string_heap::reserve(
             heap_table,
             fixed_heap_pages.is_some(),
         ));
+        if heap.copy.is_some() {
+            code.function(&string_heap::copy_ranges(heap.reserve));
+        }
         let list_heap = list_descriptor::Heap {
-            reserve: copy + 2,
-            release: copy + 1,
+            reserve: heap.reserve,
+            release: heap.release,
             header_bytes: string_heap::HEADER_BYTES,
             max_memory_bytes: (memory::MAX_PAGES * memory::PAGE_BYTES) as i64,
             load_capacity: string_heap::load_capacity,
         };
-        if has_list_push {
+        if heap.list_push.is_some() {
             code.function(&list_descriptor::append(list_heap));
         }
-        if has_string_append {
-            code.function(&string_heap::append(copy + 2, copy + 1));
+        if heap.string_append.is_some() {
+            code.function(&string_heap::append(heap.reserve, heap.release));
         }
-        if has_list_reserve {
+        if heap.list_reserve.is_some() {
             code.function(&list_descriptor::reserve_with_tail_growth(
                 list_heap,
                 string_heap::extend_list_tail,
             ));
         }
-        if has_list_shrink {
+        if heap.list_shrink.is_some() {
             code.function(&list_descriptor::shrink(list_heap));
         }
     }
     if utf8.is_some() {
         code.function(&utf8::validator());
     }
-    if fmt.is_some() {
+    if fmt.integer.is_some() {
         code.function(&interpolation::int_len());
         code.function(&interpolation::int_write());
+    }
+    if fmt.character.is_some() {
         code.function(&interpolation::char_write());
+    }
+    if fmt.fill.is_some() {
         code.function(&interpolation::fill_write());
-        if let Some(scratch) = float_scratch {
-            let first = fmt.ok_or("missing formatting helpers")? + interpolation::HELPER_COUNT;
-            for function in float_format::functions(first, scratch) {
-                code.function(&function);
-            }
+    }
+    if let (Some(first), Some(scratch)) = (fmt.float, float_scratch) {
+        for function in float_format::functions(first, scratch) {
+            code.function(&function);
         }
     }
     for (target, captures) in &value_captures {
@@ -1115,16 +1046,12 @@ pub(super) fn encode_frames_traced(
                 &structs,
                 *id,
                 release,
-                heap_copy_index,
+                heap_helpers,
             )?);
         }
     }
     if !cleanup_ids.is_empty() {
-        code.function(&recursive::drain(
-            &program.types,
-            &structs,
-            heap_copy_index,
-        )?);
+        code.function(&recursive::drain(&program.types, &structs, heap_helpers)?);
     }
     for host_wrapper in host_wrappers {
         match host_wrapper {
@@ -1134,8 +1061,9 @@ pub(super) fn encode_frames_traced(
                 let result = u32::from(arity != 0);
                 let length = result + 1;
                 let block = result + 2;
-                let reserve =
-                    heap_copy_index.ok_or("host text input requires the guest allocator")? + 2;
+                let reserve = heap_helpers
+                    .ok_or("host text input requires the guest allocator")?
+                    .reserve;
                 let mut wrapper = WasmFunction::new([(2, ValType::I32)]);
                 let tag_arg = memory_arg(Primitive::U8);
                 let push_key = |wrapper: &mut wasm_encoder::Function| {
@@ -1230,10 +1158,10 @@ pub(super) fn encode_frames_traced(
                 string_descriptor::load_length(&mut wrapper);
                 wrapper.instruction(&WasmInstruction::Call(raw_import));
                 if owned_param {
-                    if let Some(heap_copy) = heap_copy_index {
+                    if let Some(heap) = heap_helpers {
                         wrapper.instruction(&WasmInstruction::LocalGet(0));
                         string_descriptor::load_allocation(&mut wrapper);
-                        wrapper.instruction(&WasmInstruction::Call(heap_copy + 1));
+                        wrapper.instruction(&WasmInstruction::Call(heap.release));
                     }
                 }
                 wrapper.instruction(&WasmInstruction::End);
@@ -1243,7 +1171,7 @@ pub(super) fn encode_frames_traced(
     }
     // Check sites may exist without any frame (pure arithmetic), so the trap
     // record needs a global of its own then.
-    let has_traps = training || heap_copy_index.is_some() || !traps.spans.is_empty();
+    let has_traps = training || heap_helpers.is_some() || !traps.spans.is_empty();
     if has_traps {
         export_section.export(TRAP_EXPORT, ExportKind::Global, traps.global);
     }
@@ -1259,7 +1187,7 @@ pub(super) fn encode_frames_traced(
     let import_memory = component_abi
         && (file_output || console_text_output || has_string_input || console_buffer_io);
     let static_pages = static_layout.pages();
-    let memory_pages = if heap_copy_index.is_some() {
+    let memory_pages = if heap_helpers.is_some() {
         if let Some(heap_pages) = fixed_heap_pages {
             if heap_pages == 0 {
                 return Err("fixed heap capacity must reserve at least one 64 KiB page when the program allocates".into());
@@ -1329,7 +1257,7 @@ pub(super) fn encode_frames_traced(
         mutable: true,
         shared: false,
     };
-    if heap_copy_index.is_some() {
+    if heap_helpers.is_some() {
         // Concat always has a String frame cell and an allocation trap site.
         debug_assert!(has_frames && has_traps);
         let heap_start = if fixed_heap_pages.is_some() {
@@ -1354,7 +1282,7 @@ pub(super) fn encode_frames_traced(
             &ConstExpr::i64_const(0),
         );
     }
-    if heap_copy_index.is_some() {
+    if heap_helpers.is_some() {
         // One worklist head per deferred container and element type.
         for _ in 0..recursive::head_count() {
             globals.global(heap_global, &ConstExpr::i32_const(0));

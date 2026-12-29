@@ -22,10 +22,7 @@ pub(super) fn compile(
         strings,
         heap_locals,
         type_definitions,
-        heap_copy_index,
-        string_append_index,
-        list_reserve_index,
-        list_shrink_index,
+        heap_helpers,
         utf8,
         fmt,
         traps,
@@ -36,10 +33,7 @@ pub(super) fn compile(
     let search_scratch = *search_scratch;
     let cleanup_base = *cleanup_base;
     let frame = *frame;
-    let heap_copy_index = *heap_copy_index;
-    let string_append_index = *string_append_index;
-    let list_reserve_index = *list_reserve_index;
-    let list_shrink_index = *list_shrink_index;
+    let heap_helpers = *heap_helpers;
     let utf8 = *utf8;
     let fmt = *fmt;
     match &instruction.kind {
@@ -54,7 +48,7 @@ pub(super) fn compile(
                 layout,
                 frame,
                 strings,
-                heap_copy_index,
+                heap_helpers,
                 fmt,
                 traps,
                 *target,
@@ -126,7 +120,9 @@ pub(super) fn compile(
                 cell.offset,
             );
             body.instruction(&WasmInstruction::Call(
-                heap_copy_index.ok_or("missing String allocation helper")?,
+                heap_helpers
+                    .and_then(|heap| heap.copy)
+                    .ok_or("missing String copy helper")?,
             ));
             body.instruction(&WasmInstruction::I32Eqz);
             trap_if(
@@ -139,7 +135,9 @@ pub(super) fn compile(
             emit_operand(body, function, param_count, owner, layout, frame)?;
             emit_operand(body, function, param_count, suffix, layout, frame)?;
             body.instruction(&WasmInstruction::Call(
-                string_append_index.ok_or("missing String append helper")?,
+                heap_helpers
+                    .and_then(|heap| heap.string_append)
+                    .ok_or("missing String append helper")?,
             ));
             if let Some(success) = output {
                 body.instructions().local_set(success);
@@ -196,7 +194,11 @@ pub(super) fn compile(
                         body.instructions().i32_const(0).i32_const(0);
                         emit_address(body, frame, destination);
                         body.instructions()
-                            .call(heap_copy_index.ok_or("missing String allocation helper")?)
+                            .call(
+                                heap_helpers
+                                    .and_then(|heap| heap.copy)
+                                    .ok_or("missing String copy helper")?,
+                            )
                             .i32_eqz();
                         trap_if(
                             body,
@@ -768,7 +770,9 @@ pub(super) fn compile(
             body.instruction(&WasmInstruction::I32Const(0));
             emit_address(body, frame, payload);
             body.instruction(&WasmInstruction::Call(
-                heap_copy_index.ok_or("missing String allocation helper")?,
+                heap_helpers
+                    .and_then(|heap| heap.copy)
+                    .ok_or("missing String copy helper")?,
             ));
             body.instruction(&WasmInstruction::I32Eqz);
             trap_if(

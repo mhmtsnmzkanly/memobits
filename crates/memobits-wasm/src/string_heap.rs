@@ -212,6 +212,18 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
     body
 }
 
+/// Function indices assigned when the module declares its heap helpers.
+#[derive(Clone, Copy, Hash)]
+pub(crate) struct Helpers {
+    pub release: u32,
+    pub reserve: u32,
+    pub copy: Option<u32>,
+    pub list_push: Option<u32>,
+    pub string_append: Option<u32>,
+    pub list_reserve: Option<u32>,
+    pub list_shrink: Option<u32>,
+}
+
 /// Allocate and copy two already validated UTF-8 ranges.
 pub(super) fn copy_ranges(reserve: u32) -> Function {
     const LEFT: u32 = 0;

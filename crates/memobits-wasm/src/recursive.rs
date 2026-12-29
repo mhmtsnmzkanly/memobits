@@ -250,7 +250,7 @@ pub(super) fn body(
     structs: &[StructLayout],
     id: u32,
     release: bool,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
 ) -> Result<WasmFunction, String> {
     let ty = match &types[id as usize].kind {
         TypeDefKind::Struct { .. } => Type::Struct(memobits_ir::TypeId(id)),
@@ -269,7 +269,7 @@ pub(super) fn body(
         0,
         1,
         0,
-        heap_copy_index,
+        heap_helpers,
         release,
     );
     WORK.with(|work| work.set(false));
@@ -284,9 +284,11 @@ pub(super) fn body(
 pub(super) fn drain(
     types: &[TypeDef],
     structs: &[StructLayout],
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
 ) -> Result<WasmFunction, String> {
-    let releaser = heap_copy_index.ok_or("missing heap helpers for deferred release")? + 1;
+    let releaser = heap_helpers
+        .ok_or("missing heap helpers for deferred release")?
+        .release;
     // Local 0 is the popped descriptor; nested element walks use the rest.
     // The first pass discovers the kinds (and so the depth); the second emits
     // with the final local count.
@@ -325,7 +327,7 @@ pub(super) fn drain(
                         0,
                         2,
                         0,
-                        heap_copy_index,
+                        heap_helpers,
                         true,
                     )?;
                     function.instruction(&WasmInstruction::LocalGet(0));
@@ -350,7 +352,7 @@ pub(super) fn drain(
                         0,
                         2,
                         0,
-                        heap_copy_index,
+                        heap_helpers,
                     )?;
                     function.instruction(&WasmInstruction::LocalGet(0));
                     list_descriptor::load_allocation(&mut function);

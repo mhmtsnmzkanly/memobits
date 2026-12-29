@@ -22,10 +22,7 @@ pub(super) fn compile(
         strings,
         heap_locals,
         type_definitions,
-        heap_copy_index,
-        string_append_index,
-        list_reserve_index,
-        list_shrink_index,
+        heap_helpers,
         utf8,
         fmt,
         traps,
@@ -36,10 +33,7 @@ pub(super) fn compile(
     let search_scratch = *search_scratch;
     let cleanup_base = *cleanup_base;
     let frame = *frame;
-    let heap_copy_index = *heap_copy_index;
-    let string_append_index = *string_append_index;
-    let list_reserve_index = *list_reserve_index;
-    let list_shrink_index = *list_shrink_index;
+    let heap_helpers = *heap_helpers;
     let utf8 = *utf8;
     let fmt = *fmt;
     match &instruction.kind {
@@ -74,7 +68,7 @@ pub(super) fn compile(
                     cell,
                     frame,
                     cleanup_base,
-                    heap_copy_index,
+                    heap_helpers,
                 )?;
             } else if heap_locals.contains(&local) {
                 let cell = array_cell_of(layout, Slot::Local(local.0))?;
@@ -86,7 +80,7 @@ pub(super) fn compile(
                     frame.ok_or("aggregate local requires a frame")?,
                     cell.offset,
                     cleanup_base,
-                    heap_copy_index,
+                    heap_helpers,
                     true,
                 )?;
             }
@@ -114,14 +108,14 @@ pub(super) fn compile(
                     frame.ok_or("aggregate local requires a frame")?,
                     cell.offset,
                     cleanup_base,
-                    heap_copy_index,
+                    heap_helpers,
                     true,
                 )?;
             }
         }
         InstructionKind::EndStringLocal { local } => {
             if heap_locals.contains(local) {
-                release_string_local(body, *local, layout, frame, heap_copy_index)?;
+                release_string_local(body, *local, layout, frame, heap_helpers)?;
             }
         }
         InstructionKind::Capture(operand) => {
@@ -156,7 +150,7 @@ pub(super) fn compile(
                 cell,
                 frame,
                 cleanup_base,
-                heap_copy_index,
+                heap_helpers,
             )?;
         }
         InstructionKind::Copy { source } => {

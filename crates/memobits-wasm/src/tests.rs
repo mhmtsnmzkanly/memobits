@@ -448,6 +448,161 @@ mod activation_tests {
     }
 
     #[test]
+    fn heap_copy_is_selected_only_for_owned_range_copies() {
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        for (source, copies, expected) in [
+            (
+                r#"use alloc::List;
+                fn main() -> i32 {
+                    var items: List<i32> = [];
+                    items.push(42);
+                    items.len() as i32
+                }"#,
+                false,
+                1,
+            ),
+            (
+                r#"fn main() -> i32 {
+                    let word := "a".concat("b");
+                    word.len() as i32
+                }"#,
+                true,
+                2,
+            ),
+            (
+                r#"fn main() -> i32 {
+                    let word := "abc";
+                    match word.slice(1, 1) { Some(part) => part.len() as i32, None => 1 }
+                }"#,
+                true,
+                0,
+            ),
+        ] {
+            let output =
+                compile_traced(&lower(source), &exports, &CompileOptions::default()).unwrap();
+            // Only the range copier takes five i32s in these modules.
+            let mut has_copy = false;
+            for payload in wasmparser::Parser::new(0).parse_all(&output.bytes) {
+                if let wasmparser::Payload::TypeSection(types) = payload.unwrap() {
+                    has_copy = types
+                        .into_iter_err_on_gc_types()
+                        .any(|ty| ty.unwrap().params() == [wasmparser::ValType::I32; 5]);
+                }
+            }
+            assert_eq!(has_copy, copies);
+            let (mut store, instance) = instance(&output.bytes);
+            let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+            assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn interpolation_selects_only_required_helpers() {
+        let source = r#"fn main() -> i32 {
+            let flag := true;
+            let letter := 'a';
+            let whole := 7 as i32;
+            let point := 7 as f64;
+            let text := "{flag}{letter}{flag:>6}{whole:04}{point:.2}{whole:>5}";
+            text.len() as i32
+        }"#;
+        let original = lower(source);
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        let mut cache = BodyCache::default();
+        let mut base = None;
+        // Keep all signatures stable, including the synthesized formatter.
+        for (part, extra, length) in [
+            (0, 0, 4),
+            (1, 1, 1),
+            (2, 1, 6),
+            (3, 2, 4),
+            (4, float_format::FUNCTION_COUNT, 4),
+            (5, 3, 5),
+        ] {
+            let mut program = original.clone();
+            let mut changed = false;
+            for function in &mut program.functions {
+                for inst in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+                    if let InstructionKind::InitInterpolatedString { parts, .. } = &mut inst.kind {
+                        assert_eq!(parts.len(), 6);
+                        parts.swap(0, part);
+                        parts.truncate(1);
+                        changed = true;
+                    }
+                }
+            }
+            assert!(changed);
+            let options = CompileOptions::default();
+            let cold = compile_traced(&program, &exports, &options).unwrap();
+            let cached = compile_core_cached(
+                &program,
+                Output::Library(&exports),
+                &options,
+                ExportAbi::Bare,
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cached, cold);
+            let count = wasmparser::Parser::new(0)
+                .parse_all(&cold.bytes)
+                .find_map(|payload| match payload.unwrap() {
+                    wasmparser::Payload::CodeSectionStart { count, .. } => Some(count),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(count, *base.get_or_insert(count) + extra);
+            let (mut store, instance) = instance(&cold.bytes);
+            let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+            assert_eq!(main.call(&mut store, ()).unwrap(), length);
+        }
+    }
+
+    #[test]
+    fn cached_character_writer_tracks_sibling_integer_helpers() {
+        let original = lower(
+            r#"fn letters() -> i32 {
+                let c := 'é'; let text := "{c}"; text.len() as i32
+            }
+            fn main() -> i32 {
+                let n := 7; let flag := true; let text := "{flag}{n}";
+                letters() + text.len() as i32
+            }"#,
+        );
+        let exports = BTreeMap::from([("main".into(), FunctionId(1))]);
+        let options = CompileOptions::default();
+        let mut cache = BodyCache::default();
+        for (part, expected) in [(0, 6), (1, 3), (0, 6)] {
+            let mut program = original.clone();
+            for inst in program
+                .functions
+                .iter_mut()
+                .flat_map(|f| &mut f.blocks)
+                .flat_map(|b| &mut b.instructions)
+            {
+                if let InstructionKind::InitInterpolatedString { parts, .. } = &mut inst.kind {
+                    if parts.len() == 2 {
+                        parts.swap(0, part);
+                        parts.truncate(1);
+                    }
+                }
+            }
+            let cold = compile_traced(&program, &exports, &options).unwrap();
+            let cached = compile_core_cached(
+                &program,
+                Output::Library(&exports),
+                &options,
+                ExportAbi::Bare,
+                Some(&mut cache),
+            )
+            .unwrap();
+            assert_eq!(cold, cached);
+            let (mut store, instance) = instance(&cached.bytes);
+            let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+            assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn cached_owner_cleanup_tracks_float_formatter_indices() {
         let source = r#"use alloc::List;
             type Node { children: List<Node> }

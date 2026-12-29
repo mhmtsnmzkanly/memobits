@@ -22,10 +22,7 @@ pub(super) fn compile(
         strings,
         heap_locals,
         type_definitions,
-        heap_copy_index,
-        string_append_index,
-        list_reserve_index,
-        list_shrink_index,
+        heap_helpers,
         utf8,
         fmt,
         traps,
@@ -36,10 +33,7 @@ pub(super) fn compile(
     let search_scratch = *search_scratch;
     let cleanup_base = *cleanup_base;
     let frame = *frame;
-    let heap_copy_index = *heap_copy_index;
-    let string_append_index = *string_append_index;
-    let list_reserve_index = *list_reserve_index;
-    let list_shrink_index = *list_shrink_index;
+    let heap_helpers = *heap_helpers;
     let utf8 = *utf8;
     let fmt = *fmt;
     match &instruction.kind {

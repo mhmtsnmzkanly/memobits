@@ -16,8 +16,65 @@ use memobits_ir::{
 use std::collections::BTreeMap;
 use wasm_encoder::{BlockType, Function as WasmFunction, Instruction as I, MemArg, ValType};
 
-/// `int_len`, `int_write`, `char_write` and `fill_write`, in this order.
-pub(super) const HELPER_COUNT: u32 = 4;
+#[derive(Default, Clone, Copy, Hash)]
+pub(crate) struct Helpers {
+    pub integer: Option<u32>,
+    pub character: Option<u32>,
+    pub fill: Option<u32>,
+    pub float: Option<u32>,
+}
+
+#[derive(Default)]
+pub(super) struct Needs {
+    pub integer: bool,
+    pub character: bool,
+    pub fill: bool,
+    pub float: bool,
+}
+
+fn internal_padding(kind: Kind, format: InterpolationFormat) -> bool {
+    format.fill == b'0'
+        && format.alignment == InterpolationAlignment::Right
+        && matches!(kind, Kind::Integer { .. } | Kind::Float { .. })
+}
+
+fn external_padding(kind: Kind, format: InterpolationFormat) -> bool {
+    // Precision-only and radix-only specifications default to width one.
+    let minimum = match kind {
+        Kind::Text => 0,
+        Kind::Bool => 4,
+        Kind::Char | Kind::Integer { .. } | Kind::Float { .. } => 1,
+    };
+    format.width > minimum && !internal_padding(kind, format)
+}
+
+impl Needs {
+    pub(super) fn include(
+        &mut self,
+        function: &Function,
+        parts: &[InterpolationPart],
+    ) -> Result<(), String> {
+        for part in parts {
+            let operand = match part {
+                InterpolationPart::Text(_) => continue,
+                InterpolationPart::Value(value) | InterpolationPart::FormattedValue(value, _) => {
+                    value
+                }
+            };
+            let kind = kind_of(&value_type(function, operand)?)?;
+            match kind {
+                Kind::Integer { .. } => self.integer = true,
+                Kind::Float { .. } => self.float = true,
+                Kind::Char => self.character = true,
+                Kind::Text | Kind::Bool => {}
+            }
+            if let InterpolationPart::FormattedValue(_, format) = part {
+                self.fill |= external_padding(kind, *format);
+            }
+        }
+        Ok(())
+    }
+}
 
 const ASCII_ZERO: i32 = 48;
 const ASCII_MINUS: i32 = 45;
@@ -433,8 +490,8 @@ fn emit_value_length(
     operand: &Operand,
     layout: &FrameLayout,
     frame: Option<FrameState>,
-    int_len: u32,
-    float_text: u32,
+    int_len: Option<u32>,
+    float_text: Option<u32>,
     radix: u32,
     prefix: i32,
     precision: i32,
@@ -474,13 +531,13 @@ fn emit_value_length(
             )?;
             body.instruction(&I::I32Const(radix as i32));
             body.instruction(&I::I32Const(prefix));
-            body.instruction(&I::Call(int_len));
+            body.instruction(&I::Call(int_len.ok_or("missing int_len helper")?));
             body.instruction(&I::I64ExtendI32U);
         }
         Kind::Float { wide } => {
             push_float(body, function, param_count, operand, layout, frame, wide)?;
             body.instruction(&I::I32Const(precision));
-            body.instruction(&I::Call(float_text));
+            body.instruction(&I::Call(float_text.ok_or("missing float_text helper")?));
             body.instruction(&I::I64ExtendI32U);
         }
     }
@@ -561,15 +618,13 @@ fn emit_value_write(
     frame: Option<FrameState>,
     cursor: u32,
     raw_length: u32,
-    int_write: u32,
-    char_write: u32,
-    float_write: u32,
+    int_write: Option<u32>,
+    char_write: Option<u32>,
+    float_write: Option<u32>,
     format: InterpolationFormat,
 ) -> Result<(), String> {
     let kind = kind_of(&value_type(function, operand)?)?;
-    let sign_aware_zero = format.fill == b'0'
-        && format.alignment == InterpolationAlignment::Right
-        && matches!(kind, Kind::Integer { .. } | Kind::Float { .. });
+    let sign_aware_zero = internal_padding(kind, format);
     match kind {
         Kind::Text => {
             body.instruction(&I::LocalGet(cursor));
@@ -600,7 +655,7 @@ fn emit_value_write(
         Kind::Char => {
             body.instruction(&I::LocalGet(cursor));
             emit_operand(body, function, param_count, operand, layout, frame)?;
-            body.instruction(&I::Call(char_write));
+            body.instruction(&I::Call(char_write.ok_or("missing char_write helper")?));
             body.instruction(&I::Drop);
         }
         Kind::Integer { signed, wide } => {
@@ -623,7 +678,7 @@ fn emit_value_write(
             } else {
                 body.instruction(&I::I32Const(0));
             }
-            body.instruction(&I::Call(int_write));
+            body.instruction(&I::Call(int_write.ok_or("missing int_write helper")?));
             body.instruction(&I::Drop);
         }
         Kind::Float { wide } => {
@@ -635,7 +690,7 @@ fn emit_value_write(
             } else {
                 body.instruction(&I::I32Const(0));
             }
-            body.instruction(&I::Call(float_write));
+            body.instruction(&I::Call(float_write.ok_or("missing float_write helper")?));
             body.instruction(&I::Drop);
         }
     }
@@ -693,21 +748,23 @@ pub(super) fn emit(
     layout: &FrameLayout,
     frame: Option<FrameState>,
     strings: &BTreeMap<&[u8], u32>,
-    heap_copy_index: Option<u32>,
-    helpers: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
+    helpers: Helpers,
     traps: &mut Traps,
     target: LocalId,
     parts: &[InterpolationPart],
 ) -> Result<(), String> {
-    let reserve = heap_copy_index.ok_or("missing String allocation helper")? + 2;
-    let int_len = helpers.ok_or("missing formatting helpers")?;
-    let int_write = int_len + 1;
-    let char_write = int_len + 2;
-    let fill_write = int_len + 3;
-    // `float_text` and `float_write` are the last two of the float helpers
-    // that follow the three above (present only when a float is reachable).
-    let float_text = int_len + HELPER_COUNT + super::float_format::FUNCTION_COUNT - 2;
-    let float_write = float_text + 1;
+    let reserve = heap_helpers
+        .ok_or("missing String allocation helper")?
+        .reserve;
+    let int_len = helpers.integer;
+    let int_write = int_len.map(|base| base + 1);
+    let char_write = helpers.character;
+    let fill_write = helpers.fill;
+    let float_text = helpers
+        .float
+        .map(|base| base + super::float_format::FUNCTION_COUNT - 2);
+    let float_write = float_text.map(|index| index + 1);
     let frame_state = frame.ok_or("interpolation local requires a frame")?;
     let cell = array_cell_of(layout, Slot::Local(target.0))?;
 
@@ -854,7 +911,7 @@ pub(super) fn emit(
                 Kind::Char => {
                     body.instruction(&I::LocalGet(cursor));
                     emit_operand(body, function, param_count, operand, layout, frame)?;
-                    body.instruction(&I::Call(char_write));
+                    body.instruction(&I::Call(char_write.ok_or("missing char_write helper")?));
                     advance(body);
                 }
                 Kind::Integer { signed, wide } => {
@@ -873,7 +930,7 @@ pub(super) fn emit(
                     body.instruction(&I::I32Const(0));
                     body.instruction(&I::I32Const(0));
                     body.instruction(&I::I32Const(0));
-                    body.instruction(&I::Call(int_write));
+                    body.instruction(&I::Call(int_write.ok_or("missing int_write helper")?));
                     advance(body);
                 }
                 Kind::Float { wide } => {
@@ -881,15 +938,13 @@ pub(super) fn emit(
                     push_float(body, function, param_count, operand, layout, frame, wide)?;
                     body.instruction(&I::I32Const(-1));
                     body.instruction(&I::I32Const(0));
-                    body.instruction(&I::Call(float_write));
+                    body.instruction(&I::Call(float_write.ok_or("missing float_write helper")?));
                     advance(body);
                 }
             },
             InterpolationPart::FormattedValue(operand, format) => {
                 let formatted_kind = kind_of(&value_type(function, operand)?)?;
-                let zero_pad_inside = format.fill == b'0'
-                    && format.alignment == InterpolationAlignment::Right
-                    && matches!(formatted_kind, Kind::Integer { .. } | Kind::Float { .. });
+                let needs_fill = external_padding(formatted_kind, *format);
                 emit_value_length(
                     body,
                     function,
@@ -904,11 +959,11 @@ pub(super) fn emit(
                     float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalSet(scratch64));
-                if !zero_pad_inside {
+                if needs_fill {
                     body.instruction(&I::LocalGet(cursor));
                     body.instruction(&I::I32Const(i32::from(format.fill)));
                     emit_padding_count(body, *format, scratch64, true);
-                    body.instruction(&I::Call(fill_write));
+                    body.instruction(&I::Call(fill_write.ok_or("missing fill_write helper")?));
                     emit_padding_count(body, *format, scratch64, true);
                     advance(body);
                 }
@@ -926,11 +981,11 @@ pub(super) fn emit(
                     float_write,
                     *format,
                 )?;
-                if !zero_pad_inside {
+                if needs_fill {
                     body.instruction(&I::LocalGet(cursor));
                     body.instruction(&I::I32Const(i32::from(format.fill)));
                     emit_padding_count(body, *format, scratch64, false);
-                    body.instruction(&I::Call(fill_write));
+                    body.instruction(&I::Call(fill_write.ok_or("missing fill_write helper")?));
                     emit_padding_count(body, *format, scratch64, false);
                     advance(body);
                 }

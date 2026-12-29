@@ -22,10 +22,7 @@ pub(super) fn compile(
         strings,
         heap_locals,
         type_definitions,
-        heap_copy_index,
-        string_append_index,
-        list_reserve_index,
-        list_shrink_index,
+        heap_helpers,
         utf8,
         fmt,
         traps,
@@ -36,10 +33,7 @@ pub(super) fn compile(
     let search_scratch = *search_scratch;
     let cleanup_base = *cleanup_base;
     let frame = *frame;
-    let heap_copy_index = *heap_copy_index;
-    let string_append_index = *string_append_index;
-    let list_reserve_index = *list_reserve_index;
-    let list_shrink_index = *list_shrink_index;
+    let heap_helpers = *heap_helpers;
     let utf8 = *utf8;
     let fmt = *fmt;
     match &instruction.kind {
@@ -600,7 +594,7 @@ pub(super) fn compile(
                         cell.offset + layout.structs[id.0 as usize].offsets[*field as usize];
                     let frame = frame.ok_or("struct local requires a frame")?;
                     if heap_locals.contains(target) {
-                        release_string_at(body, frame, offset, heap_copy_index)?;
+                        release_string_at(body, frame, offset, heap_helpers)?;
                     }
                     emit_array_copy(
                         body,
@@ -633,9 +627,9 @@ pub(super) fn compile(
                     emit_operand(body, function, param_count, &target_operand, layout, frame)?;
                     body.instruction(&WasmInstruction::I32Const(offset as i32));
                     body.instruction(&WasmInstruction::I32Add);
-                    if let Some(copy) = heap_copy_index {
+                    if let Some(heap) = heap_helpers {
                         string_descriptor::load_allocation(body);
-                        body.instruction(&WasmInstruction::Call(copy + 1));
+                        body.instruction(&WasmInstruction::Call(heap.release));
                     }
                     emit_operand(body, function, param_count, &target_operand, layout, frame)?;
                     body.instruction(&WasmInstruction::I32Const(offset as i32));
@@ -731,7 +725,7 @@ pub(super) fn compile(
             if let Type::Reference { inner, .. } = value_type(function, reference)? {
                 if is_aggregate(&inner) {
                     let owns_heap = type_has_string_storage(type_definitions, &inner);
-                    if owns_heap && heap_copy_index.is_some() {
+                    if owns_heap && heap_helpers.is_some() {
                         // Overwriting a shared place ends every old owner at
                         // that address, including elements and boxed contents.
                         // The RHS has already been evaluated into separate storage.
@@ -746,7 +740,7 @@ pub(super) fn compile(
                             0,
                             cleanup_base,
                             0,
-                            heap_copy_index,
+                            heap_helpers,
                             true,
                         )?;
                     }
@@ -817,7 +811,7 @@ pub(super) fn compile(
                             cell,
                             frame,
                             cleanup_base,
-                            heap_copy_index,
+                            heap_helpers,
                         )?;
                     } else {
                         emit_local_string_storage_cleanup(
@@ -828,7 +822,7 @@ pub(super) fn compile(
                             frame.ok_or("aggregate local requires a frame")?,
                             cell.offset,
                             cleanup_base,
-                            heap_copy_index,
+                            heap_helpers,
                             true,
                         )?;
                     }

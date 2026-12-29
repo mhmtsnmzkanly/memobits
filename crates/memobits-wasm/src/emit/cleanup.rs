@@ -6,14 +6,14 @@ pub(crate) fn release_string_local(
     local: LocalId,
     layout: &FrameLayout,
     frame: Option<FrameState>,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
 ) -> Result<(), String> {
     let cell = array_cell_of(layout, Slot::Local(local.0))?;
     release_string_at(
         body,
         frame.ok_or("String local requires a frame")?,
         cell.offset,
-        heap_copy_index,
+        heap_helpers,
     )
 }
 
@@ -21,9 +21,9 @@ pub(crate) fn release_string_at(
     body: &mut WasmFunction,
     frame: FrameState,
     offset: u32,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
 ) -> Result<(), String> {
-    let releaser = heap_copy_index.ok_or("missing String release helper")? + 1;
+    let releaser = heap_helpers.ok_or("missing String release helper")?.release;
     emit_address(body, frame, offset);
     string_descriptor::load_allocation(body);
     body.instruction(&WasmInstruction::Call(releaser));
@@ -39,7 +39,7 @@ pub(crate) fn release_list_cell(
     cell: ArrayCell,
     frame: Option<FrameState>,
     cleanup_base: u32,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
 ) -> Result<(), String> {
     emit_local_string_storage_cleanup(
         body,
@@ -49,7 +49,7 @@ pub(crate) fn release_list_cell(
         frame.ok_or("List requires a frame")?,
         cell.offset,
         cleanup_base,
-        heap_copy_index,
+        heap_helpers,
         true,
     )
 }
@@ -109,12 +109,12 @@ pub(crate) fn emit_list_elements_cleanup(
     offset: u32,
     scratch_base: u32,
     array_depth: usize,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
 ) -> Result<(), String> {
     // A module without the allocator cannot contain live List blocks.
     // In that case no release helpers are installed to break recursive
     // element walks, including an otherwise empty List's clear operation.
-    if heap_copy_index.is_none() || !type_has_string_storage(types, element) {
+    if heap_helpers.is_none() || !type_has_string_storage(types, element) {
         return Ok(());
     }
     let (stride, _) = aggregate_layout(structs, element)?;
@@ -145,7 +145,7 @@ pub(crate) fn emit_list_elements_cleanup(
         0,
         scratch_base,
         array_depth + 1,
-        heap_copy_index,
+        heap_helpers,
         true,
     )?;
     body.instruction(&WasmInstruction::LocalGet(index_local));
@@ -168,7 +168,7 @@ pub(crate) fn emit_string_storage_cleanup(
     offset: u32,
     scratch_base: u32,
     array_depth: usize,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
     release: bool,
 ) -> Result<(), String> {
     if let Some(index) = recursive::function_index(ty, release) {
@@ -188,7 +188,7 @@ pub(crate) fn emit_string_storage_cleanup(
         offset,
         scratch_base,
         array_depth,
-        heap_copy_index,
+        heap_helpers,
         release,
     )
 }
@@ -203,7 +203,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
     offset: u32,
     scratch_base: u32,
     array_depth: usize,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
     release: bool,
 ) -> Result<(), String> {
     if !type_has_string_storage(types, ty) {
@@ -232,7 +232,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
             body.instruction(&WasmInstruction::End);
         }
         Type::Box(element) => {
-            if let Some(releaser) = heap_copy_index.filter(|_| release) {
+            if let Some(heap) = heap_helpers.filter(|_| release) {
                 // Release the content, then the block; an empty (moved-out)
                 // box owns nothing.
                 let block = scratch_base + 2 + (array_depth as u32) * 2;
@@ -254,7 +254,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
                         0,
                         scratch_base,
                         array_depth + 1,
-                        heap_copy_index,
+                        heap_helpers,
                         true,
                     )?;
                     emit_relative_address(body, base_local, offset);
@@ -262,7 +262,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
                 } else {
                     body.instruction(&WasmInstruction::LocalGet(block));
                 }
-                body.instruction(&WasmInstruction::Call(releaser + 1));
+                body.instruction(&WasmInstruction::Call(heap.release));
                 body.instruction(&WasmInstruction::End);
             } else {
                 // A moved-from cell must look empty to a later visit.
@@ -296,12 +296,12 @@ pub(crate) fn emit_inline_string_storage_cleanup(
                     offset,
                     scratch_base,
                     array_depth,
-                    heap_copy_index,
+                    heap_helpers,
                 )?;
-                if let Some(releaser) = heap_copy_index {
+                if let Some(heap) = heap_helpers {
                     emit_relative_address(body, base_local, offset);
                     list_descriptor::load_allocation(body);
-                    body.instruction(&WasmInstruction::Call(releaser + 1));
+                    body.instruction(&WasmInstruction::Call(heap.release));
                 }
             }
             if !release {
@@ -313,10 +313,10 @@ pub(crate) fn emit_inline_string_storage_cleanup(
         }
         Type::String => {
             if release {
-                if let Some(releaser) = heap_copy_index {
+                if let Some(heap) = heap_helpers {
                     emit_relative_address(body, base_local, offset);
                     string_descriptor::load_allocation(body);
-                    body.instruction(&WasmInstruction::Call(releaser + 1));
+                    body.instruction(&WasmInstruction::Call(heap.release));
                 }
             }
             emit_relative_address(body, base_local, offset);
@@ -353,7 +353,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
                 0,
                 scratch_base,
                 array_depth + 1,
-                heap_copy_index,
+                heap_helpers,
                 release,
             )?;
             body.instruction(&WasmInstruction::LocalGet(index_local));
@@ -386,7 +386,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
                         .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
                     scratch_base,
                     array_depth,
-                    heap_copy_index,
+                    heap_helpers,
                     release,
                 )?;
             }
@@ -436,7 +436,7 @@ pub(crate) fn emit_inline_string_storage_cleanup(
                             .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
                         scratch_base,
                         array_depth,
-                        heap_copy_index,
+                        heap_helpers,
                         release,
                     )?;
                 }
@@ -456,7 +456,7 @@ pub(crate) fn emit_local_string_storage_cleanup(
     frame: FrameState,
     cell_offset: u32,
     cleanup_base: u32,
-    heap_copy_index: Option<u32>,
+    heap_helpers: Option<crate::string_heap::Helpers>,
     release: bool,
 ) -> Result<(), String> {
     emit_address(body, frame, cell_offset);
@@ -470,7 +470,7 @@ pub(crate) fn emit_local_string_storage_cleanup(
         0,
         cleanup_base,
         0,
-        heap_copy_index,
+        heap_helpers,
         release,
     )
 }
