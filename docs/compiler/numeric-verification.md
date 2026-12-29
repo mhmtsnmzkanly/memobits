@@ -44,3 +44,5 @@ for the diagnostic walk of each function body.
 cargo test --locked -p memobits-cli --test review_language
 cargo test --locked -p memobits-analysis nested_division_evaluates_each_node_once
 ```
+
+See [numeric accuracy and portability](../development/numerics.md) for the independent MPFR reference and Chromium matrix.
