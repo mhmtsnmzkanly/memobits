@@ -1,3 +1,4 @@
+use http::Policy;
 use http;
 use http::Status;
 use http::Method;
@@ -50,7 +51,8 @@ fn issue(handle: i32, action: i32, statement: i32, args: borrow List<Value>) {
 }
 
 fn dispatch(handle: i32, request: borrow Request) {
-    let status := http::middleware(request, 2048);
+    let policies: List<Policy> = [Policy::RequestId, Policy::BodyLimit(2048), Policy::KnownMethod];
+    let status := http::decision_status(http::run_policies(request, policies.borrow()));
     if http::code(status) == 413 {
         response(handle, status, `{"error":"body too large"}`); return;
     }
@@ -61,12 +63,19 @@ fn dispatch(handle: i32, request: borrow Request) {
     let route := http::dispatch(table.borrow(), request);
     if route == -404 { response(handle, Status::NotFound404, `{"error":"not found"}`); return; }
     if route == -405 { response(handle, Status::Method405, `{"error":"method not allowed"}`); return; }
+    if route == 3 || route == 4 || route == 6 {
+        let json_policy: List<Policy> = [Policy::ContentType("application/json")];
+        if http::decision_status(http::run_policies(request, json_policy.borrow())) != Status::Ok200 {
+            if route == 6 { response(handle, Status::Bad400, `{"error":"confirmation required"}`); }
+            else { response(handle, Status::Bad400, `{"error":"invalid parameters or JSON body"}`); }
+            return;
+        }
+    }
     if route == 6 {
         let body := try http::body_text(request) else {
             response(handle, Status::Bad400, `{"error":"confirmation required"}`); return;
         };
-        if !model::equal(request.content_type.borrow(), "application/json") ||
-           !model::equal(body.borrow(), `{"confirm":"shutdown"}`) {
+        if !model::equal(body.borrow(), `{"confirm":"shutdown"}`) {
             response(handle, Status::Bad400, `{"error":"confirmation required"}`); return;
         }
         response(handle, Status::Ok200, `{"closed":true}`);
@@ -100,9 +109,6 @@ fn dispatch(handle: i32, request: borrow Request) {
         return;
     }
     if route == 3 || route == 4 {
-        if !model::equal(request.content_type.borrow(), "application/json") {
-            response(handle, Status::Bad400, invalid.borrow()); return;
-        }
         let body := try http::body_text(request) else { response(handle, Status::Bad400, invalid.borrow()); return; };
         let m := try model::movement(body.borrow(), route == 3) else {
             response(handle, Status::Bad400, invalid.borrow()); return;

@@ -227,6 +227,67 @@ pub fn middleware(request: borrow Request, limit: u32) -> Status {
     Ok200
 }
 
+// Policies run in order and stop at the first rejection.
+pub type Policy = enum [BodyLimit(u32), KnownMethod, ContentType(string), MediaType(string), Validate(bool), RequestId];
+pub type Context { pub request_id: i32 }
+pub type Decision = enum [Continue(Context), Reject(Status)];
+
+// The native response adapter accepts positive 32-bit request IDs.
+fn response_id(s: borrow string) -> i32 {
+    if s.len() == 0 || s.len() > 10 { return 0; }
+    var n := 0i32;
+    loop i in 0..s.len() {
+        let b := s.byte_at(i) ?? 0u8;
+        if b < 48u8 || b > 57u8 { return 0; }
+        let digit := (b - 48u8) as i32;
+        if n > 214748364 || (n == 214748364 && digit > 7) { return 0; }
+        n = n * 10 + digit;
+    }
+    n
+}
+
+pub fn run_policies(request: borrow Request, policies: borrow List<Policy>) -> Decision {
+    var id := 0i32;
+    loop i in 0..policies.len() {
+        match policies[i] {
+            BodyLimit(limit) => { if request.body.len() > limit { return Reject(TooLarge413); } },
+            KnownMethod => { if request.method == Other { return Reject(Bad400); } },
+            ContentType(value) => { if !equal(request.content_type.borrow(), value.borrow()) { return Reject(Bad400); } },
+            MediaType(value) => {
+                let end := request.content_type.find(";") ?? request.content_type.len();
+                let media := request.content_type.slice(0, end) ?? "";
+                if !equal(media.borrow(), value.borrow()) { return Reject(Bad400); }
+            },
+            Validate(valid) => { if !valid { return Reject(Bad400); } },
+            RequestId => { id = response_id(request.request_id.borrow()); }
+        }
+    }
+    Continue(Context { request_id: id })
+}
+
+pub fn decision_status(decision: Decision) -> Status {
+    match decision { Continue(_) => Ok200, Reject(status) => status }
+}
+
+test fn ordered_policies_and_context() {
+    let req := try parse(`{"body":[1],"method":"POST","path":"/","contentType":"application/json","requestId":"42"}`) else { assert(false); return; };
+    let policies: List<Policy> = [RequestId, BodyLimit(1), KnownMethod, ContentType("application/json"), Validate(true)];
+    assert(match run_policies(req.borrow(), policies.borrow()) { Continue(ctx) => ctx.request_id == 42, Reject(_) => false });
+    let rejected: List<Policy> = [BodyLimit(0), Validate(false)];
+    assert(decision_status(run_policies(req.borrow(), rejected.borrow())) == TooLarge413);
+    let invalid: List<Policy> = [ContentType("text/plain")];
+    assert(decision_status(run_policies(req.borrow(), invalid.borrow())) == Bad400);
+    let validation: List<Policy> = [Validate(false)];
+    assert(decision_status(run_policies(req.borrow(), validation.borrow())) == Bad400);
+    let media: List<Policy> = [MediaType("application/json")];
+    let params := try parse(`{"body":[],"method":"POST","path":"/","contentType":"application/json;charset=utf-8","requestId":"2147483647"}`) else { assert(false); return; };
+    assert(decision_status(run_policies(params.borrow(), media.borrow())) == Ok200);
+    assert(response_id(params.request_id.borrow()) == 2147483647);
+    let suffix := try parse(`{"body":[],"method":"POST","path":"/","contentType":"application/jsonXYZ","requestId":"2147483648"}`) else { assert(false); return; };
+    assert(decision_status(run_policies(suffix.borrow(), media.borrow())) == Bad400);
+    assert(response_id(suffix.request_id.borrow()) == 0);
+}
+
 test fn parse_envelope_and_query() {
     let request := try parse(`{"body":[0,255,65],"contentType":"application/json","method":"POST","path":"/items/42?q=blue","requestId":"7"}`) else { assert(false); return; };
     assert(request.method == Post);

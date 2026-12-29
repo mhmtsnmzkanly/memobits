@@ -1,3 +1,5 @@
+use http::Policy;
+use http::Decision;
 use http;
 use http::{Status, Request, Route, Method};
 use http_host::Event;
@@ -22,12 +24,15 @@ fn query(handle: i32, operation: i32, statement: i32, params: borrow List<Value>
 }
 
 fn request(handle: i32, req: borrow Request) {
-    let middleware := http::middleware(req, 4096);
-    match middleware {
-        Status::Ok200 => {},
-        Status::TooLarge413 => { respond(handle, Status::TooLarge413, "Request too large"); return; },
-        _ => { respond(handle, Status::Bad400, "Invalid request"); return; }
-    }
+    let policies: List<Policy> = [Policy::RequestId, Policy::BodyLimit(4096), Policy::KnownMethod];
+    let context := match http::run_policies(req, policies.borrow()) {
+        Decision::Continue(ctx) => ctx,
+        Decision::Reject(status) => {
+            if http::code(status) == 413 { respond(handle, status, "Request too large"); }
+            else { respond(handle, Status::Bad400, "Invalid request"); }
+            return;
+        }
+    };
     let routes: List<Route> = [
         http::route(Method::Get, "/", 1),
         http::route(Method::Get, "/theme.css", 2),
@@ -39,11 +44,12 @@ fn request(handle: i32, req: borrow Request) {
     if route == -404 { respond(handle, Status::NotFound404, "Page not found"); return; }
     if route == -405 { respond(handle, Status::Method405, "Method not allowed"); return; }
     if route == 2 {
-        http_host::respond(handle, http::css(Status::Ok200, theme::css().borrow()).borrow(), 0);
+        http_host::respond(handle, http::css(Status::Ok200, theme::css().borrow()).borrow(), context.request_id);
         return;
     }
     if route == 5 {
-        if !req.content_type.starts_with("application/x-www-form-urlencoded") {
+        let form_policy: List<Policy> = [Policy::MediaType("application/x-www-form-urlencoded")];
+        if http::decision_status(http::run_policies(req, form_policy.borrow())) != Status::Ok200 {
             respond(handle, Status::Bad400, "Expected a form"); return;
         }
         let body := try http::body_text(req) else { respond(handle, Status::Bad400, "Invalid body"); return; };
@@ -74,7 +80,8 @@ fn request(handle: i32, req: borrow Request) {
         query(handle, 2, 4, params.borrow());
         return;
     }
-    if !req.content_type.starts_with("application/x-www-form-urlencoded") {
+    let form_policy: List<Policy> = [Policy::MediaType("application/x-www-form-urlencoded")];
+    if http::decision_status(http::run_policies(req, form_policy.borrow())) != Status::Ok200 {
         respond(handle, Status::Bad400, "Expected a form"); return;
     }
     let body := try http::body_text(req) else { respond(handle, Status::Bad400, "Invalid body"); return; };
@@ -82,8 +89,10 @@ fn request(handle: i32, req: borrow Request) {
     let category := try http::form_value(body.borrow(), "category") else { respond(handle, Status::Bad400, "Missing category"); return; };
     let date := try http::form_value(body.borrow(), "date") else { respond(handle, Status::Bad400, "Missing date"); return; };
     let description := try http::form_value(body.borrow(), "description") else { respond(handle, Status::Bad400, "Missing description"); return; };
-    if title.len() == 0 || title.len() > 100 || !catalog::category(category.borrow()) ||
-        !catalog::date_valid(date.borrow()) || description.len() == 0 || description.len() > 1000 {
+    let fields: List<Policy> = [Policy::Validate(title.len() > 0 && title.len() <= 100),
+        Policy::Validate(catalog::category(category.borrow())), Policy::Validate(catalog::date_valid(date.borrow())),
+        Policy::Validate(description.len() > 0 && description.len() <= 1000)];
+    if http::decision_status(http::run_policies(req, fields.borrow())) != Status::Ok200 {
         respond(handle, Status::Bad400, "Invalid event fields"); return;
     }
     let csrf := try http::form_value(body.borrow(), "csrf") else { respond(handle, Status::Bad400, "Missing CSRF token"); return; };

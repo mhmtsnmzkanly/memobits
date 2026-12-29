@@ -1,3 +1,5 @@
+use http::Policy;
+use http::Decision;
 use http;
 use http::{Status, Request, Method, Route};
 use http_host;
@@ -26,9 +28,13 @@ fn query(handle: i32, action: i32, statement: i32, args: borrow List<Value>) {
     }
 }
 fn request(handle: i32, req: borrow Request) {
-    if http::code(http::middleware(req, 2048)) != 200 {
-        response(handle, Status::Bad400, `{"error":"invalid request"}`); return;
-    }
+    let policies: List<Policy> = [Policy::RequestId, Policy::BodyLimit(2048), Policy::KnownMethod];
+    let context := match http::run_policies(req, policies.borrow()) {
+        Decision::Continue(ctx) => ctx,
+        Decision::Reject(_) => {
+            response(handle, Status::Bad400, `{"error":"invalid request"}`); return;
+        }
+    };
     let routes: List<Route> = [
         http::route(Method::Get, "/", 1),
         http::route(Method::Get, "/theme.css", 2),
@@ -39,17 +45,18 @@ fn request(handle: i32, req: borrow Request) {
     ];
     let route := http::dispatch(routes.borrow(), req);
     if route == 1 {
-        http_host::respond(handle, http::html(Status::Ok200, views::page().borrow()).borrow(), 0); return;
+        http_host::respond(handle, http::html(Status::Ok200, views::page().borrow()).borrow(), context.request_id); return;
     }
     if route == 2 {
-        http_host::respond(handle, http::css(Status::Ok200, views::css().borrow()).borrow(), 0); return;
+        http_host::respond(handle, http::css(Status::Ok200, views::css().borrow()).borrow(), context.request_id); return;
     }
     let args: List<Value> = [];
     if route == 3 { http_stream::begin(handle, http_stream::Kind::Sse); return; }
     if route == 4 { query(handle, 2, 4, args.borrow()); return; }
     if route == -404 { response(handle, Status::NotFound404, `{"error":"not found"}`); return; }
     if route == -405 { response(handle, Status::Method405, `{"error":"method not allowed"}`); return; }
-    if !req.content_type.starts_with("application/x-www-form-urlencoded") {
+    let form_policy: List<Policy> = [Policy::MediaType("application/x-www-form-urlencoded")];
+    if http::decision_status(http::run_policies(req, form_policy.borrow())) != Status::Ok200 {
         response(handle, Status::Bad400, `{"error":"expected form"}`); return;
     }
     let body := try http::body_text(req) else { response(handle, Status::Bad400, `{"error":"invalid body"}`); return; };

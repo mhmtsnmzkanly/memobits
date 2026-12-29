@@ -53,8 +53,31 @@ not percent-decoded. `http::query_value` returns a raw value and
 UTF-8 and malformed escapes. These functions choose the first matching key.
 Validate application-specific fields before changing persistent state.
 
-Run `http::middleware(request, limit)` before dispatch. It returns
-`Ok200`, `Bad400` or `TooLarge413`. Construct responses with
+Run a list of typed policies before dispatch. Policies run in order and
+stop at the first rejection. For example, with `use http::Policy;` and
+`use http::Decision;` in scope, construct
+`[Policy::RequestId, Policy::BodyLimit(4096), Policy::KnownMethod]`
+as a `List<Policy>` and pass it by borrow to
+`http::run_policies(request, policies.borrow())`. Match
+`Decision::Continue(context)` or `Decision::Reject(status)`.
+The context contains a numeric `request_id`. Positive decimal IDs through
+2147483647 can be passed to `http_host::respond` to emit the response
+header. Missing, invalid, zero and out-of-range IDs produce zero, which
+suppresses the header. Without `RequestId`, the context ID is zero.
+
+`Policy::ContentType(value)` compares the entire content type.
+`Policy::MediaType(value)` compares the part before the first semicolon
+exactly, allowing parameters. `Policy::Validate(valid)` rejects false
+application checks with 400. Body limits reject with 413, and unknown
+methods reject with 400. Run application validation before any state
+mutation. `http::decision_status` extracts the status when context is
+unneeded. Catalog, stock-service and board use these policies before
+explicit route dispatch.
+
+Existing callers can continue using `http::middleware(request, limit)`,
+which checks the body limit and known method. To migrate, construct the
+corresponding policy list and use `decision_status` or match the decision
+to retain the context. Construct responses with
 `http::text`, `http::html`, `http::json` or `http::css`, each taking a
 status and borrowed body. `http::code` maps statuses to numeric codes.
 `http::escape_html` escapes text and quoted attribute values. It does not
