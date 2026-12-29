@@ -1,0 +1,348 @@
+use game;
+use game::{World, Vec3, Spawn, FrameInfo};
+
+pub type State {
+    pub world: World,
+    pub player: u32,
+    pub stage: u32,
+    pub remaining: u32,
+    pub zoom: u32,
+    pub effect: u32,
+    pub rejected: u32,
+}
+
+fn point(x: i32, y: i32, z: i32) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+
+fn add(
+    w: share World,
+    kind: u32,
+    asset: u32,
+    x: i32,
+    y: i32,
+    z: i32,
+    a: i32,
+    b: i32,
+    c: i32,
+) -> u32 {
+    game::spawn(
+        w,
+        Spawn { kind: kind, asset: asset, position: point(x, y, z), half: point(a, b, c) },
+    )
+}
+
+pub fn start(seed: u32) -> State {
+    var w := game::world(seed);
+    // A tiled meadow floats in a ring of shallows.
+    loop ix in 0..3 {
+        loop iz in 0..3 {
+            add(
+                w.share(),
+                5,
+                11,
+                (ix as i32 - 1) * 8000,
+                -150,
+                (iz as i32 - 1) * 6000,
+                4000,
+                150,
+                3000,
+            );
+        }
+    }
+    // Sand banks frame the meadow and the bridge marks the landing.
+    loop i in 0..3 {
+        let z := (i as i32 - 1) * 6000;
+        add(w.share(), 5, 16, -11500, 65, z, 500, 35, 3000);
+        add(w.share(), 5, 16, 11500, 65, z, 500, 35, 3000);
+    }
+    add(w.share(), 5, 18, -12400, 120, 0, 1000, 100, 600);
+    add(w.share(), 3, 10, -10400, 1300, -3900, 1300, 1300, 1200);
+    loop i in 0..7 {
+        add(w.share(), 5, 14, (i as i32 - 3) * 3200, 12, 0, 1500, 12, 850);
+    }
+    // Orchard rows leave the central path clear.
+    loop i in 0..6 {
+        let x := (i as i32 - 2) * 3100;
+        add(w.share(), 3, 3, x, 1550, -5200, 850, 1550, 850);
+        add(w.share(), 3, 3, x, 1450, 4200, 850, 1450, 850);
+        add(w.share(), 5, 12, x + 1150, 330, -2700, 520, 330, 520);
+        add(w.share(), 5, 12, x - 900, 260, 2600, 420, 260, 420);
+    }
+    add(w.share(), 7, 7, 0, 400, -1600, 1000, 400, 700);
+    add(w.share(), 5, 19, -10400, 800, -1200, 240, 800, 240);
+    add(w.share(), 5, 19, 10400, 800, -1200, 240, 800, 240);
+    add(w.share(), 5, 20, 10100, 1700, -4600, 1400, 1700, 1400);
+    add(w.share(), 5, 9, -10400, 400, 2300, 1000, 400, 1000);
+    let player := add(w.share(), 1, 1, -11200, 350, 0, 300, 350, 300);
+    add(w.share(), 4, 4, -8000, 450, 0, 340, 450, 340);
+    add(w.share(), 4, 4, -4000, 450, 1800, 340, 450, 340);
+    add(w.share(), 4, 4, 0, 2000, -1600, 340, 450, 340);
+    add(w.share(), 4, 4, 4000, 450, 1600, 340, 450, 340);
+    add(w.share(), 4, 4, 8000, 450, 0, 340, 450, 340);
+    add(w.share(), 6, 6, 10600, 700, 0, 450, 700, 450);
+    game::set_gravity(w.share(), true);
+    game::take_events(w.share());
+    State { world: w, player: player, stage: 0, remaining: 7200, zoom: 100, effect: 0, rejected: 0 }
+}
+
+pub fn update(buttons: u32, frames: u32, state: share State) -> u32 {
+    if frames < 1 || frames > 4 || buttons > 2047 { return 0; }
+    if buttons & 128 != 0 {
+        let fresh := start(42);
+        replace(state, fresh);
+        state.stage = 1;
+        return 0;
+    }
+    if state.stage == 0 && buttons & 256 != 0 { state.stage = 1; }
+    if state.stage != 1 { return 0; }
+    if buttons & 512 != 0 && state.zoom < 140 { state.zoom += 10; }
+    if buttons & 1024 != 0 && state.zoom > 80 { state.zoom -= 10; }
+    state.effect = 0;
+    loop i in 0..frames {
+        let mut_bits := if i == 0 { buttons } else { buttons & 15 };
+        let hero := game::entity(state.world.borrow(), state.player) ?? { return 0; };
+        let xbits := if hero
+            .position
+            .x <= -11200 { mut_bits & 2046 } else if hero
+            .position
+            .x >= 11200 { mut_bits & 2045 } else { mut_bits };
+        let safe_bits := if hero
+            .position
+            .z <= -8200 { xbits & 2043 } else if hero
+            .position
+            .z >= 8200 { xbits & 2039 } else { xbits };
+        game::step(state.world.share(), game::action_from_bits(safe_bits));
+        let events := game::take_events(state.world.share());
+        loop e in events {
+            if e.kind == 4 { state.effect = 1; }
+            if e.kind == 6 { state.effect = 2; }
+            if e.kind == 5 && e.value == 6 && state.world.score() == 5 {
+                state.stage = 2;
+                state.effect = 3;
+            }
+        }
+        if state.stage == 2 { break; }
+        if state.remaining > 0 { state.remaining -= 1; }
+        if state.remaining == 0 {
+            state.stage = 3;
+            state.effect = 4;
+            break;
+        }
+    }
+    state.effect
+}
+
+pub fn frame(state: borrow State) -> List<u32> {
+    let p := game::entity(state.world.borrow(), state.player);
+    let cam := if let Some(hero) := p {
+        point(
+            hero.position.x,
+            hero.position.y + (560000 / (state.zoom as i32)),
+            hero.position.z + (800000 / (state.zoom as i32)),
+        )
+    } else { point(0, 5600, 8000) };
+    let camera := game::camera_perspective(
+        cam,
+        point(1000, 0, 0),
+        point(0, 819, -573),
+        point(0, -573, -819),
+        960,
+        600,
+        520,
+    );
+    game::frame_words(
+        state.world.borrow(),
+        camera,
+        FrameInfo {
+            stage: state.stage,
+            tick: state.world.tick(),
+            score: state.world.score(),
+            target: 5,
+            remaining: state.remaining,
+            carried: 0,
+            effect: state.effect,
+            zoom: state.zoom,
+            player: state.player,
+        },
+    )
+}
+
+pub fn save(state: borrow State) -> List<u32> {
+    var out: List<u32> = [
+        1195461966,
+        1,
+        state.player,
+        state.stage,
+        state.remaining,
+        state.zoom,
+        state.effect,
+    ];
+    let world := game::save_words(state.world.borrow());
+    loop n in world { out.push(n); }
+    out
+}
+
+pub fn load(words: List<u32>) -> State {
+    var fresh := start(42);
+    fresh.rejected = 1;
+    if words
+        .len() < 18
+        || words[0] != 1195461966
+        || words[1] != 1
+        || words[3] > 3
+        || words[4] > 7200
+        || words[5] < 80
+        || words[5] > 140
+        || words[5] % 10 != 0
+        || words[6] > 4 {
+        return fresh;
+    }
+    var tail: List<u32> = [];
+    loop i in 7..words.len() { tail.push(words[i]); }
+    if tail.len() < 11 || tail[9] > 256 { return start_rejected(); }
+    let count := tail[9];
+    if tail.len() < 11 + count * 12 { return start_rejected(); }
+    loop i in 0..count {
+        let asset := tail[13 + i * 12];
+        if asset < 1 || asset > 20 { return start_rejected(); }
+    }
+    if !game::restore_words(fresh.world.share(), tail.borrow()) { return start_rejected(); }
+    let hero := game::entity(fresh.world.borrow(), words[2]);
+    if let Some(h) := hero {
+        if h.kind != 1 || fresh.world.score() > 5 { return start_rejected(); }
+    } else { return start_rejected(); }
+    if (words[3] == 2 && fresh.world.score() != 5)
+        || (words[3] == 3 && words[4] != 0)
+        || (words[3] == 1 && words[4] == 0) {
+        return start_rejected();
+    }
+    fresh.player = words[2];
+    fresh.stage = words[3];
+    fresh.remaining = words[4];
+    fresh.zoom = words[5];
+    fresh.effect = words[6];
+    fresh.rejected = 0;
+    fresh
+}
+
+fn start_rejected() -> State {
+    var s := start(42);
+    s.rejected = 1;
+    s
+}
+
+pub fn load_ok(state: borrow State) -> u32 { if state.rejected == 0 { 1 } else { 0 } }
+
+pub fn digest(state: borrow State) -> u32 {
+    let words := save(state);
+    var h := 2166136261u64;
+    loop n in words { h = ((h ^ (n as u64)) * 16777619u64) % 4294967296u64; }
+    h as u32
+}
+
+pub fn dispose(state: State) {}
+
+// Walk a reproducible route through the orchard, jumping onto the terrace.
+fn waypoint(s: share State, x: i32, z: i32, leap: bool) -> bool {
+    var jumped := false;
+    loop i in 0..180 {
+        if s.stage == 2 { return true; }
+        let p := game::entity(s.world.borrow(), s.player) ?? { return false; };
+        let dx := x - p.position.x;
+        let dz := z - p.position.z;
+        if dx.abs() <= 100 && dz.abs() <= 100 {
+            update(16, 1, s.share());
+            return true;
+        }
+        let xb := if dx > 100 { 2 } else if dx < -100 { 1 } else { 0 };
+        let zb := if dz > 100 { 8 } else if dz < -100 { 4 } else { 0 };
+        let jump := leap && !jumped && p.position.x >= -2200;
+        if jump { jumped = true; }
+        update((xb | zb | 16 | (if jump { 32 } else { 0 })) as u32, 1, s.share());
+    }
+    false
+}
+
+fn win(s: share State) -> bool {
+    update(256, 1, s.share());
+    if !waypoint(s.share(), -8000, 0, false) { return false; }
+    if !waypoint(s.share(), -4000, 1800, false) { return false; }
+    if !waypoint(s.share(), -3000, -1600, false) { return false; }
+    if !waypoint(s.share(), 0, -1600, true) { return false; }
+    if !waypoint(s.share(), 4000, 1600, false) { return false; }
+    if !waypoint(s.share(), 8000, 0, false) { return false; }
+    if !waypoint(s.share(), 10600, 0, false) { return false; }
+    s.stage == 2 && s.world.score() == 5
+}
+
+fn main() -> i32 {
+    var s := start(42);
+    if win(s.share()) { 42 } else { 0 }
+}
+
+test fn orchard_harvest() {
+    var a := start(42);
+    assert(win(a.share()));
+    assert(a.world.score() == 5);
+    var b := start(42);
+    assert(win(b.share()));
+    assert(digest(a.borrow()) == digest(b.borrow()));
+    update(128, 1, b.share());
+    assert(b.stage == 1);
+    assert(b.world.score() == 0);
+}
+
+test fn timeout_and_restore() {
+    var s := start(42);
+    update(256, 1, s.share());
+    s.remaining = 1;
+    let before := save(s.borrow());
+    update(0, 1, s.share());
+    assert(s.stage == 3);
+    var restored := load(before);
+    assert(load_ok(restored.borrow()) == 1);
+    update(0, 1, restored.share());
+    assert(digest(s.borrow()) == digest(restored.borrow()));
+    let bad := load([1, 2, 3]);
+    assert(load_ok(bad.borrow()) == 0);
+    let tick := s.world.tick();
+    update(9999, 1, s.share());
+    assert(s.world.tick() == tick);
+}
+
+test fn orchard_jump() {
+    var s := start(42);
+    update(256, 1, s.share());
+    update(32, 1, s.share());
+    let hero := game::entity(s.world.borrow(), s.player) ?? { assert(false); return; };
+    assert(hero.position.y > 350);
+}
+
+test fn route_diagnostic() {
+    var s := start(42);
+    update(256, 1, s.share());
+    assert(waypoint(s.share(), -8000, 0, false));
+    assert(s.world.score() == 1);
+    assert(waypoint(s.share(), -4000, 1800, false));
+    assert(s.world.score() == 2);
+    assert(waypoint(s.share(), -3000, -1600, false));
+    assert(waypoint(s.share(), 0, -1600, true));
+    assert(s.world.score() == 3);
+    assert(waypoint(s.share(), 4000, 1600, false));
+    assert(s.world.score() == 4);
+    assert(waypoint(s.share(), 8000, 0, false));
+    assert(s.world.score() == 5);
+    assert(waypoint(s.share(), 10600, 0, false));
+    assert(s.stage == 2);
+}
+
+test fn terrace_requires_jump() {
+    var s := start(42);
+    update(256, 1, s.share());
+    assert(waypoint(s.share(), -8000, 0, false));
+    assert(waypoint(s.share(), -4000, 1800, false));
+    assert(waypoint(s.share(), -3000, -1600, false));
+    assert(!waypoint(s.share(), 0, -1600, false));
+    assert(s.world.score() == 2);
+    let hero := game::entity(s.world.borrow(), s.player) ?? { assert(false); return; };
+    assert(hero.position.x < -1000);
+}

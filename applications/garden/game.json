@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "garden",
+  "title": "Sunpear Orchard",
+  "description": "A quiet island orchard of golden fruit and winding garden paths.",
+  "objective": "Gather five sunpears, then ring the banner at the eastern landing.",
+  "action": "Gather fruit or finish at the banner",
+  "seed": 42,
+  "renderer": "gl",
+  "grants": [
+    "draw.gl",
+    "input",
+    "storage",
+    "sound"
+  ],
+  "controls": [
+    "jump",
+    "interact",
+    "zoom"
+  ],
+  "ground": "island"
+}
