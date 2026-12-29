@@ -1,0 +1,111 @@
+use portable::quoted_string;
+fn unsigned_i32(s: borrow string, start: u32) -> (i32, u32)? {
+    var i := start;
+    var n := 0i32;
+    loop if i < s.len() {
+        let b := (s.byte_at(i) ?? 0u8) as i32;
+        if b < 48 || b > 57 { break; }
+        if i > start && n == 0 { return None; }
+        if n > 214748364 || (n == 214748364 && b > 55) { return None; }
+        n = n * 10 + b - 48;
+        i += 1;
+    }
+    if i == start { return None; }
+    Some((n, i))
+}
+
+pub type Entry { pub id: i32, pub title: string, pub category: string, pub date: string, pub description: string }
+
+pub fn equal(a: borrow string, b: borrow string) -> bool {
+    a.len() == b.len() && a.starts_with(b)
+}
+
+pub fn category(s: borrow string) -> bool {
+    equal(s, "Market") || equal(s, "Music") || equal(s, "Workshop")
+}
+
+pub fn date_valid(s: borrow string) -> bool {
+    if s.len() != 10 { return false; }
+    loop i in 0u32..10 {
+        let b := s.byte_at(i) ?? 0u8;
+        if i == 4 || i == 7 { if b != 45u8 { return false; } }
+        else if b < 48u8 || b > 57u8 { return false; }
+    }
+    let month := (s.byte_at(5) ?? 0u8) as i32 * 10 + (s.byte_at(6) ?? 0u8) as i32 - 528;
+    let day := (s.byte_at(8) ?? 0u8) as i32 * 10 + (s.byte_at(9) ?? 0u8) as i32 - 528;
+    if month < 1 || month > 12 || day < 1 { return false; }
+    var max_day := 31;
+    if month == 4 || month == 6 || month == 9 || month == 11 { max_day = 30; }
+    if month == 2 {
+        let year := try unsigned_i32(s, 0) else { return false; };
+        max_day = 28;
+        if year.0 % 4 == 0 && (year.0 % 100 != 0 || year.0 % 400 == 0) { max_day = 29; }
+    }
+    day <= max_day
+}
+
+fn whitespace(s: borrow string, start: u32) -> u32 {
+    var i := start;
+    loop if i < s.len() {
+        let b := s.byte_at(i) ?? 0u8;
+        if b != 32u8 && b != 10u8 && b != 13u8 && b != 9u8 { break; }
+        i += 1;
+    }
+    i
+}
+
+pub fn entries(json: borrow string) -> List<Entry>? {
+    let pos := try json.find("rows") else { return None; };
+    let bracket := try json.slice(pos + 4, json.len()) else { return None; };
+    let offset := try bracket.find("[") else { return None; };
+    var i := whitespace(json, pos + 4 + offset + 1);
+    var out: List<Entry> = [];
+    if (json.byte_at(i) ?? 0u8) == 93u8 { return Some(out); }
+    loop {
+        if (json.byte_at(i) ?? 0u8) != 91u8 { return None; }
+        i = whitespace(json, i + 1);
+        let id := try unsigned_i32(json, i) else { return None; };
+        i = id.1;
+        var fields: List<string> = [];
+        loop j in 0..4 {
+            i = whitespace(json, i);
+            if (json.byte_at(i) ?? 0u8) != 44u8 { return None; }
+            i = whitespace(json, i + 1);
+            let field := try quoted_string(json, i) else { return None; };
+            let (value, end) := field;
+            fields.push(value);
+            i = end;
+        }
+        i = whitespace(json, i);
+        if (json.byte_at(i) ?? 0u8) != 93u8 { return None; }
+        var title := "", category := "", date := "", description := "";
+        title.push_str(fields[0].borrow());
+        category.push_str(fields[1].borrow());
+        date.push_str(fields[2].borrow());
+        description.push_str(fields[3].borrow());
+        out.push(Entry { id: id.0, title, category, date, description });
+        i = whitespace(json, i + 1);
+        let b := json.byte_at(i) ?? 0u8;
+        if b == 93u8 { return Some(out); }
+        if b != 44u8 || out.len() >= 51 { return None; }
+        i = whitespace(json, i + 1);
+    }
+    None
+}
+
+pub fn valid_id(s: borrow string) -> i32? {
+    let n := try unsigned_i32(s, 0) else { return None; };
+    if n.0 <= 0 || n.1 != s.len() { return None; }
+    Some(n.0)
+}
+
+test fn validation_and_decoding() {
+    assert(category("Music"));
+    assert(!category("Music<script>"));
+    assert(date_valid("2028-02-29"));
+    assert(!date_valid("2027-02-29"));
+    assert(!date_valid("2027-13-01"));
+    assert(valid_id("1x").is_none());
+    assert(entries(`{"columns":[],"rows":[]}`).is_some());
+    assert(entries(`{"columns":[],"rows":[[1,"Title","Music","2027-01-01","Text"]]}`).is_some());
+}

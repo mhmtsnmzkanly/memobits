@@ -1,0 +1,104 @@
+use http;
+use catalog::Entry;
+
+fn add(out: share string, s: borrow string) { out.push_str(s); }
+fn escaped(out: share string, s: borrow string) {
+    let value := http::escape_html(s);
+    out.push_str(value.borrow());
+}
+
+fn start(title: borrow string) -> string {
+    var out := `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>`;
+    escaped(out.share(), title);
+    add(out.share(), ` · Fieldnotes</title><link rel="stylesheet" href="/theme.css"></head><body><header><nav><a class="brand" href="/">Field<span>notes</span></a><span class="navtag">Community events / Catalog</span></nav></header>`);
+    out
+}
+
+fn end(out: share string) {
+    add(out, `</main><footer>Fieldnotes · A community event catalog &nbsp; / &nbsp; Local edition</footer></body></html>`);
+}
+
+fn option(out: share string, name: borrow string, selected: borrow string) {
+    add(out, `<option value="`);
+    escaped(out, name);
+    add(out, "\"");
+    if name.len() == selected.len() && name.starts_with(selected) { add(out, " selected"); }
+    add(out, ">");
+    if name.len() == 0 { add(out, "All categories"); } else { escaped(out, name); }
+    add(out, "</option>");
+}
+
+pub fn list(items: borrow List<Entry>, q: borrow string, category: borrow string) -> string {
+    var out := start("Event catalog");
+    add(out.share(), `<section class="hero"><div class="hero-inner"><div class="eyebrow">The community guide</div><h1>What's on nearby</h1><p>Explore markets, music and creative workshops. Keep the local calendar up to date with an edit.</p></div></section><main><form class="filters" action="/" method="get"><div class="field search"><label for="q">Search events</label><input id="q" name="q" placeholder="Try garden or books" value="`);
+    escaped(out.share(), q);
+    add(out.share(), `"></div><div class="field"><label for="category">Category</label><select id="category" name="category">`);
+    option(out.share(), "", category);
+    option(out.share(), "Market", category);
+    option(out.share(), "Music", category);
+    option(out.share(), "Workshop", category);
+    add(out.share(), `</select></div><button type="submit">Find events</button></form><div class="sectionhead"><h2>Event calendar</h2>`);
+    let total := items.len() - 1;
+    let count := "<span class=\"muted\">{total} events shown · up to 10</span>";
+    add(out.share(), count.borrow());
+    add(out.share(), `</div><div class="grid">`);
+    loop i in 1..items.len() {
+        let item := items[i].borrow();
+        add(out.share(), `<article class="card"><div class="art `);
+        escaped(out.share(), item.category.borrow());
+        add(out.share(), `" aria-hidden="true"></div><div class="cardbody"><span class="pill">`);
+        escaped(out.share(), item.category.borrow());
+        add(out.share(), `</span><h3>`);
+        escaped(out.share(), item.title.borrow());
+        add(out.share(), `</h3><span class="label">`);
+        escaped(out.share(), item.date.borrow());
+        add(out.share(), "</span><p>");
+        escaped(out.share(), item.description.borrow());
+        let link := "</p><a href=\"/events/{item.id}\">View event →</a></div></article>";
+        add(out.share(), link.borrow());
+    }
+    if items.len() == 1 { add(out.share(), "<p>No events match these filters. <a href=\"/\">Clear filters</a></p>"); }
+    add(out.share(), "</div>");
+    end(out.share());
+    out
+}
+
+pub fn detail(item: borrow Entry, csrf: borrow string) -> string {
+    var out := start(item.title.borrow());
+    add(out.share(), `<main><a class="back" href="/">← Event calendar</a><section class="panel"><div class="eyebrow">Event details</div><h2>`);
+    escaped(out.share(), item.title.borrow());
+    add(out.share(), `</h2><p class="muted">`);
+    escaped(out.share(), item.category.borrow());
+    add(out.share(), " · ");
+    escaped(out.share(), item.date.borrow());
+    add(out.share(), "</p><p>");
+    escaped(out.share(), item.description.borrow());
+    let action := "</p><form method=\"post\" action=\"/events/{item.id}\"><div class=\"field\"><label for=\"title\">Event title</label><input id=\"title\" name=\"title\" required maxlength=\"100\" value=\"";
+    add(out.share(), action.borrow());
+    escaped(out.share(), item.title.borrow());
+    add(out.share(), `"></div><div class="field"><label for="category">Category</label><select id="category" name="category">`);
+    option(out.share(), "Market", item.category.borrow());
+    option(out.share(), "Music", item.category.borrow());
+    option(out.share(), "Workshop", item.category.borrow());
+    add(out.share(), `</select></div><div class="field"><label for="date">Date</label><input type="date" id="date" name="date" required value="`);
+    escaped(out.share(), item.date.borrow());
+    add(out.share(), `"></div><div class="field"><label for="description">Description</label><textarea id="description" name="description" required maxlength="1000">`);
+    escaped(out.share(), item.description.borrow());
+    add(out.share(), `</textarea><input type="hidden" name="csrf" value="`);
+    escaped(out.share(), csrf);
+    add(out.share(), `">`);
+    add(out.share(), `</div><button type="submit">Save changes</button></form></section>`);
+    end(out.share());
+    out
+}
+
+pub fn message(title: borrow string, text: borrow string) -> string {
+    var out := start(title);
+    add(out.share(), `<main><section class="panel"><h2>`);
+    escaped(out.share(), title);
+    add(out.share(), "</h2><p>");
+    escaped(out.share(), text);
+    add(out.share(), `</p><a class="back" href="/">← Event calendar</a></section>`);
+    end(out.share());
+    out
+}
