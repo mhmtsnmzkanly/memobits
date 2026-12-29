@@ -40,6 +40,8 @@ port in `y`, allowing route port zero in tests. There are at most 32 live handle
 | 1221 | listener | 0 | Accept HTTP connection; x=request |
 | 1223 | request | 0 | Poll JSON request `{body:[bytes],method,path}` |
 | 1222 | request | HTTP status | Respond with payload and close request |
+| 1224 | request | 0 | Poll extended JSON request `{body:[bytes],contentType,method,path,requestId}` |
+| 1225 | request | HTTP status | Respond and close, with c=content kind, d=numeric request ID |
 | 1230 | route | 0 | Listen WebSocket; x=listener |
 | 1231 | listener | 0 | Accept/handshake WebSocket; x=socket |
 | 1232 | socket | 0 | Receive frame: kind31 message or kind32 close, x=handle |
@@ -51,6 +53,21 @@ Route operation strings are `tcp-connect`, `tcp-listen`, `udp-bind`, `udp-send`,
 HTTP requests are limited to 32 headers and 64 KiB total; content-length framing
 is supported; transfer-encoding and duplicate content-length are rejected. This
 small server handles one response per connection, without pipelining or TLS.
+
+Extended request headers are limited to `Content-Type` and `X-Request-Id`,
+matched case-insensitively. Each is at most 256 UTF-8 bytes. Duplicates are
+rejected and absent values become empty strings. The JSON envelope must fit
+65,536 bytes. A fatal extended read closes its request. Extended requests expire
+ten seconds after acceptance and are released on host polling or the next read.
+Legacy 1223 and 1222 retain their original formats.
+
+For 1225 the full arguments are `[id,request,status,kind,requestId,0]`.
+Kinds 1–6 select UTF-8 plain text, HTML, JSON, CSS, binary octets, and UTF-8
+event-stream respectively. The response payload is raw bytes. Text kinds require
+valid UTF-8. A positive numeric request ID is returned as `X-Request-Id`.
+Invalid status, kind, ID or payload leaves the request available for a corrected
+response. No guest-defined response headers are accepted. Event-stream is a
+bounded complete response, with no incremental streaming or keep-alive.
 
 Browser opcodes 101/102/103 also open/send/close a native WebSocket client. They
 require `websocket`, an exact `sockets` endpoint and matching HTTP `origins` entry.
