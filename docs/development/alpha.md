@@ -199,3 +199,58 @@ text after an aborted update, successful retry and rollback. Each drill
 closed five sessions. All servers used loopback. Coverage excludes schema
 changes, concurrent writes from multiple tabs, quota exhaustion, eviction,
 hardware loss and Service Worker cache migration.
+
+## A4. Independent authoring rehearsal
+
+Two fresh Astra Low agents worked separately as developer proxies. Each
+received the [same assignment](../../benchmarks/development/alpha/authoring.md),
+an extracted installation, published language and tool documentation and a
+copy of the runnable guide. Neither had a working checkout for the trial.
+One used default and one light. Both finished all six tasks twice, each
+with eight passing Memobits tests. Each ran the UI and recovery checks twice
+in separate real Chromium contexts. No unexpected product failure blocked
+a task. These automated trials do not measure human onboarding.
+
+| Task | Observed outcome and smallest negative case | Default / light first attempt, seconds | Repeat, seconds |
+| --- | --- | ---: | ---: |
+| Numeric report | Both triples passed. Source and fresh standalone Core returned 42. | 6.73 / 7.6 | 0.02 / 0.03 |
+| Borrow repair | Read a borrowed List length after pushing to its owner. BE005 identified the loan, push and later use. Reading before the push returned 1 and retained both elements. | 0.02 / 0.02 to rejection | 0.02 / 0.03 |
+| Input validation | Four valid two-digit strings passed. Seven malformed strings including UTF-8 input returned absence. | 0.03 / 7.6 | 0.02 / 0.03 |
+| UI change | Edited only the title and first save label. All three editors and buttons remained present. Policy bytes were unchanged. | 9.79 / 8.0 | 0.83 / 1.0 |
+| Pending operation | Polling an owner after cancellation produced BE001. A fresh task accepted ticket 1 and returned 42. | 7.69 / 7.1 to rejection | 0.03 / 0.03 |
+| Failed edit | 4,097 ASCII bytes exceeded the 4,096-byte limit. Save became available again. The earlier value survived reload and the next valid edit persisted. | 0.98 / 1.1 | 0.98 / 1.1 |
+
+These are approximate shell-clock observations with different command
+groupings. The default input-validation observation excludes drafting.
+The successful borrow repairs took about 4.76 / 5.9 seconds including
+the initial refusal, pending tasks 11.51 / 10.3 seconds. The early light
+logging wrapper masked some return codes. The original diagnostics and
+outputs were preserved. Do not use these figures for productivity
+comparisons. The failed edit checks validation before storage. A3 covers
+an actual aborted browser transaction.
+
+A separate replay copied all ten projects and four negative projects to
+clean directories. Both profiles passed their eight tests. Both returned
+exit 1 with BE005 and BE001 from the invalid projects, including the
+previously masked checks. A smaller task followed just by `task.cancel()`
+and `task.poll(None)` also produced BE001. The two valid UI source changes
+and policy bytes were compared directly with the installed templates.
+
+### Running a human trial
+
+Give each participant a separate copy of the assignment and checker,
+a writable workspace and an extracted tool pair. Supply the published
+[language reference](../language/quick-reference.md),
+[known limits](../language/known-limits.md), [guide](../../examples/guide/README.md)
+including its source, [built-ins](../language/builtins-and-stdlib.md),
+[CLI manual](../../crates/memobits-cli/README.md) and Web starter
+instructions. The current tool ZIP contains no Markdown manual. Provide
+the published documents separately. Keep solutions and other participants'
+results out of the trial materials.
+
+Capture the process exit code before writing a timestamp or passing output
+to a formatter. For an expected rejection verify the exit status, diagnostic
+and location. Check the edited notebook against its installed starter and
+compare policy bytes. State whether the participants were people or
+automated proxies. Record preparation and queue time separately from
+commands. Use the same timing boundaries when comparing two attempts.
