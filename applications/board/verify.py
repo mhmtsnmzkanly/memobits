@@ -138,6 +138,33 @@ def main():
                 c4.close()
             assert call("POST", "/shutdown", {"csrf": token})[0] == 200
             assert process.wait(timeout=10) == 0
+            # A failing snapshot must close the stream without stopping HTTP.
+            broken = json.loads(config.read_text())
+            broken["storage"]["statements"]["3"]["sql"] = "SELECT missing FROM no_such_table"
+            config.write_text(json.dumps(broken))
+            process = subprocess.Popen([str(Path(a.runtime).resolve()), "platform", str(a.wasm.resolve()),
+                                        "--policy", str(config)], stdout=log, stderr=subprocess.STDOUT)
+            for _ in range(200):
+                if process.poll() is not None:
+                    raise RuntimeError("failure-test server exited")
+                try:
+                    c5, r5 = stream()
+                    break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                raise TimeoutError("failure-test listener did not start")
+            try:
+                try:
+                    data = r5.read()
+                except http.client.IncompleteRead as exc:
+                    data = exc.partial
+                assert b"data: " not in data
+            finally:
+                c5.close()
+            assert call("GET", "/session")[0] == 200
+            assert call("POST", "/shutdown", {"csrf": token})[0] == 200
+            assert process.wait(timeout=10) == 0
         except Exception:
             log.flush()
             print((root / "server.log").read_text())
