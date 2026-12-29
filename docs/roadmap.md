@@ -21,6 +21,8 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+See [Core Wasm assignment and search measurements](development/guest-performance.md) for paired RGB Studio and Gelgit V2 results.
+
 The [signature edit measurements](development/signature-edits.md) cover
 shifted syntax, reuse of structural and ownership checks, and edit and
 undo latency with both tool orders. The [earlier incremental and upgrade checks](development/verified-upgrades.md)

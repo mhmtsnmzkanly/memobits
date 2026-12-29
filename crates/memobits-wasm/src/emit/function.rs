@@ -216,7 +216,7 @@ pub(crate) fn compile_function(
             count,
         ));
     }
-    let uses = optimize_dispatch.then(|| use_counts(function));
+    let uses = use_counts(function);
     for (block_id, block) in function.blocks.iter().enumerate() {
         if table {
             body.instruction(&WasmInstruction::End);
@@ -228,8 +228,15 @@ pub(crate) fn compile_function(
         }
         let mut instructions = block.instructions.iter().peekable();
         while let Some(instruction) = instructions.next() {
-            let destination = uses.as_ref().and_then(|counts| {
-                binding_destination(instruction, instructions.peek()?, function, &layout, counts)
+            let destination = instructions.peek().and_then(|next| {
+                binding_destination(
+                    instruction,
+                    next,
+                    function,
+                    &layout,
+                    &uses,
+                    optimize_dispatch,
+                )
             });
             if destination.is_some() {
                 instructions.next();
@@ -307,39 +314,57 @@ fn use_counts(function: &Function) -> Vec<u8> {
     counts
 }
 
-// A resumed task extracts its enum payload into fresh bindings. Emit a
-// primitive read directly into the binding. Keep the original load, tag
-// checks, consuming extraction cleanup and all address-taken locals.
+// Write a single-use scalar directly to the following assignment's Wasm
+// local. Frame-backed assignments must still perform their memory store.
 fn binding_destination(
     read: &Instruction,
     next: &Instruction,
     function: &Function,
     layout: &FrameLayout,
     counts: &[u8],
+    optimize_dispatch: bool,
 ) -> Option<LocalId> {
-    if !matches!(
-        read.kind,
-        InstructionKind::VariantExtract { .. }
-            | InstructionKind::Extract { .. }
-            | InstructionKind::ListLen { .. }
-            | InstructionKind::StringLen { .. }
-            | InstructionKind::ListCapacity { .. }
-    ) {
-        return None;
-    }
     let InstructionKind::Assign {
         target,
         value,
-        initialize: true,
+        initialize,
     } = next.kind
     else {
         return None;
     };
     let id = read.output?;
-    (value.source == Source::Value(id)
-        && counts[id.0 as usize] == 1
-        && matches!(function.locals[target.0 as usize].ty, Type::Primitive(_))
-        && !layout.slots.contains_key(&target.0)
-        && !layout.arrays.contains_key(&Slot::Local(target.0)))
-    .then_some(target)
+    if value.source != Source::Value(id)
+        || counts[id.0 as usize] != 1
+        || !matches!(function.locals[target.0 as usize].ty, Type::Primitive(_))
+        || layout.slots.contains_key(&target.0)
+        || layout.arrays.contains_key(&Slot::Local(target.0))
+    {
+        return None;
+    }
+    match &read.kind {
+        InstructionKind::Constant(
+            Constant::Integer(_) | Constant::Float(_) | Constant::Bool(_),
+        )
+        | InstructionKind::Unary { .. }
+        | InstructionKind::Cast { .. } => Some(target),
+        // Wide overflow checks and power loops can read the inputs after
+        // writing the output. Keep distinct locals for those updates.
+        InstructionKind::Binary { op, left, right }
+            if !numerics::is_checked(*op)
+                && left.source != Source::Local(target)
+                && right.source != Source::Local(target) =>
+        {
+            Some(target)
+        }
+        InstructionKind::VariantExtract { .. }
+        | InstructionKind::Extract { .. }
+        | InstructionKind::ListLen { .. }
+        | InstructionKind::StringLen { .. }
+        | InstructionKind::ListCapacity { .. }
+            if optimize_dispatch && initialize =>
+        {
+            Some(target)
+        }
+        _ => None,
+    }
 }

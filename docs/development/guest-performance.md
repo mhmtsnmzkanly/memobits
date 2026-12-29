@@ -1,0 +1,76 @@
+# Scalar assignments and collection searches in Core Wasm
+
+The release reference is the compiler at `56d01400` (executable stamped
+`7134e76a`). Both Linux x86-64 compilers used the same CLI defaults and
+unchanged application sources. The [measurements](../../benchmarks/development/guest-pairs/linux.json)
+include both executable hashes, individual samples and all nine artifact hashes.
+This comparison covers two local fixtures outside the tracked repository.
+
+A scalar expression followed immediately by an assignment used to write a
+temporary, read it and then set the binding. For example, `let y := x + 2;`
+can write its result directly. The backend counts all uses, including
+terminator operands. It retains frame stores, checks and multi-use values.
+A binary update that reads its own destination keeps its temporary because
+overflow checks and power loops may still read the original operands.
+This adds an operand scan to baseline generation. The planner, optimization
+defaults and public interfaces are unchanged.
+
+For primitive List searches, `items.index_of(key)` and `items.contains(key)`
+now read length and data address once into existing scratch locals.
+The loop cannot call user code or change the descriptor. An empty list
+reads the address field but never reads payload memory. Fixed array
+lengths remain immediate. The [backend tests](../../crates/memobits-wasm/tests/backend.rs)
+and [search regression](../../crates/memobits-wasm/tests/list_search.rs)
+inspect Wasm operations and exercise runtime behavior. These changes do
+not alter allocator policy, element layout or refusal semantics.
+
+## Measurements
+
+Run with the two absolute release CLI paths, both optional application
+trees under `.local-design`, their existing vendored adapters and Playwright
+Chromium. The script copies both trees to a temporary directory. It uses
+the fixture versions of `tools/bench.cjs` and `tools/compare.cjs`.
+
+```sh
+python3 -B benchmarks/development/guest-pairs/run.py "$before/mb" "$after/mb"
+```
+
+Chromium 161.0.8219.4 generated 4096-square frames with four fresh processes
+per side and pattern in alternating order. The medians include a renderer
+RSS delta sampled every 10 ms. This estimate can miss peaks. Times in this
+run varied substantially. The repeatable result is smaller guest code.
+The eight stripped RGB libraries totalled 224,199 → 220,919 bytes.
+
+| Pattern | Generation ms | Worker ms | Guest pages, both | Renderer delta MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential | 281 → 147 | 661.5 → 389 | 1,073 | 150.5 → 145 |
+| Mirror tiles | 148 → 203 | 403.5 → 429.5 | 1,073 | 149.5 → 141 |
+| Random grid | 302 → 209 | 347.5 → 287.5 | 1,052 | 151.5 → 148 |
+| Photo grid | 360 → 224 | 481 → 282.5 | 2,092 | 225 → 224.5 |
+| Truchet | 1,230.5 → 1,109.5 | 1,370 → 1,184.5 | 2,050 | 222 → 222 |
+| Quadtree | 498.5 → 298 | 591 → 366 | 1,038 | 286.5 → 284.5 |
+| AllRGB photo | 1,236 → 1,115 | 1,532.5 → 1,247.5 | 2,069 | 219.5 → 222 |
+
+Gelgit V2 shrank from 136,327 to 135,649 bytes at 17 observed pages.
+For each starting order 38,436 steps and 768 batch boundaries matched
+across 24 seeds. Each timed sample averaged ten simulation runs of 100
+ticks after four warmups. Over 20 alternating rounds individual ticks
+cost 3.70 → 3.545 ms per 100 in the first comparison and 3.49 → 3.56 ms
+in the second. Groups of ten measured 0.40 → 0.37 ms and groups of 100
+measured 0.08 → 0.07 ms across the two processes. These mixed results
+do not establish a general simulation speedup.
+
+Median uncached build wall time (two warmups, 16 samples, alternating
+order, including launch) increased from 43.32 to 44.48 ms for Gelgit
+and from 16.45 to 17.26 ms for RGB art. The pairs do not isolate the cost
+of the extra scan. A cold compiler and a guest running in a browser have
+separate costs.
+
+## Implementation limits
+
+A generic vector rewrite must preserve lane order, the first failing
+operation, partial tails and the target's feature set. Wasmi 2.0.0
+declares SIMD as a separate feature. The [runtime](../../crates/memobits-runtime/Cargo.toml)
+uses its defaults. Keep portable scalar output until a separately tested
+target policy exists. No speculative allocator elision or automatic
+inlining was enabled. These can change fixed-memory or stack failures.

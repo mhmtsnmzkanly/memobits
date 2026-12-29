@@ -1229,3 +1229,51 @@ fn dispatch_boundaries_preserve_forward_edges_and_nonzero_entry() {
         assert_eq!(main.call(&mut store, ()).unwrap(), 42);
     }
 }
+
+#[test]
+fn scalar_assignments_skip_single_use_temporaries_by_default() {
+    let program = lower("fn main() -> i32 { let x := 40; let y := x + 2; y }");
+    let function = &program.functions[0];
+    let mut forwarded = Vec::new();
+    for pair in function.blocks[0].instructions.windows(2) {
+        let (Some(id), InstructionKind::Assign { value, .. }) = (pair[0].output, &pair[1].kind)
+        else {
+            continue;
+        };
+        if value.source == Source::Value(id) {
+            forwarded.push(function.locals.len() as u32 + id.0);
+        }
+    }
+    assert_eq!(forwarded.len(), 2);
+    let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+    for op in first_body(&wasm).get_operators_reader().unwrap() {
+        match op.unwrap() {
+            wasmparser::Operator::LocalSet { local_index }
+            | wasmparser::Operator::LocalTee { local_index } => {
+                assert!(!forwarded.contains(&local_index));
+            }
+            _ => {}
+        }
+    }
+    let (_, mut store, instance) = instantiate(&wasm);
+    let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+    assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+}
+
+#[test]
+fn scalar_updates_preserve_wide_overflow_inputs() {
+    for (start, overflow) in [(41_i64, false), (i64::MAX, true)] {
+        let program = lower(&format!(
+            "fn main() -> i64 {{ var x: i64 = {start}; x += 1; x }}"
+        ));
+        let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+        let (_, mut store, instance) = instantiate(&wasm);
+        let main = instance.get_typed_func::<(), i64>(&store, "main").unwrap();
+        let result = main.call(&mut store, ());
+        if overflow {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap(), 42);
+        }
+    }
+}

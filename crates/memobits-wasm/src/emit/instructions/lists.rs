@@ -634,6 +634,18 @@ pub(super) fn compile(
             } else {
                 None
             };
+            // A primitive search cannot call out or mutate the list. Snapshot
+            // its descriptor once, using the two existing i32 scratch locals.
+            let list_len = power_count;
+            let list_data = cleanup_base;
+            if length.is_none() {
+                emit_operand(body, function, param_count, source, layout, frame)?;
+                body.instructions().local_tee(list_data);
+                list_descriptor::load_length(body);
+                body.instructions().local_set(list_len).local_get(list_data);
+                list_descriptor::load_address(body);
+                body.instructions().local_set(list_data);
+            }
             // Use the result local as the index. The loop returns a Bool or
             // an Option tag (0 for Some, 1 for None).
             body.instructions()
@@ -645,8 +657,7 @@ pub(super) fn compile(
             if let Some(length) = length {
                 body.instructions().i32_const(length as i32);
             } else {
-                emit_operand(body, function, param_count, source, layout, frame)?;
-                list_descriptor::load_length(body);
+                body.instructions().local_get(list_len);
             }
             body.instructions()
                 .i32_ge_u()
@@ -656,9 +667,10 @@ pub(super) fn compile(
                 .end();
 
             // Only indices below the initialized length reach a payload load.
-            emit_operand(body, function, param_count, source, layout, frame)?;
             if length.is_none() {
-                list_descriptor::load_address(body);
+                body.instructions().local_get(list_data);
+            } else {
+                emit_operand(body, function, param_count, source, layout, frame)?;
             }
             body.instructions().local_get(output);
             scale_index(body, width);
