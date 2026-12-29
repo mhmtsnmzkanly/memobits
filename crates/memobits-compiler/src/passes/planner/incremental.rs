@@ -284,6 +284,10 @@ impl<'a> Planning<'a> {
 
     pub(super) fn inspect(&mut self, rule: Rule, p: &Program, units: usize) -> Estimate {
         self.current.clear();
+        // Caller fingerprints do not include transitive callee bodies.
+        if rule == Prune {
+            return Rule::pruning(p, self.counts, units);
+        }
         if rule == InlineOperation || (self.cache.is_none() && self.counts.is_none()) {
             return rule.estimate(p, units);
         }
@@ -310,7 +314,7 @@ impl<'a> Planning<'a> {
 
     pub(super) fn apply(&mut self, rule: Rule, p: &mut Program) {
         // Pruning can also compact unreachable blocks in non-witness functions.
-        if self.current.is_empty() || rule == Prune {
+        if self.current.is_empty() {
             self.slots.fill(None);
             rule.transform()(p);
             return;

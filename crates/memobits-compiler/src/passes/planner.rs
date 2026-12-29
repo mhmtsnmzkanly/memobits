@@ -43,10 +43,24 @@ impl Rule {
         self.measure(&p.functions, Some(p), units)
     }
 
+    fn pruning(p: &Program, counts: Option<&[u64]>, units: usize) -> Estimate {
+        let (sites, ops, calls) = scalar::pruning_counts(p, counts);
+        let mut estimate = Prune.cost(sites, 0, 0, units);
+        estimate.ops = ops;
+        if calls > 0 {
+            // Allow for argument setup and the potential loss of a callee body.
+            estimate.bytes += 12 * calls as isize;
+            estimate.work = estimate.work.min(12);
+        }
+        estimate
+    }
+
     fn measure(self, functions: &[Function], whole: Option<&Program>, units: usize) -> Estimate {
         let (sites, secondary) = match self {
             Fold => (scalar::folds(functions), 0),
-            Prune => (scalar::pruning_functions(functions), 0),
+            Prune => {
+                return Self::pruning(whole.expect("pruning requires all functions"), None, units)
+            }
             ReuseScalar => (repeated::count(functions), 0),
             HoistInvariant => (loops::count(functions), 0),
             Collections => (collections::count(functions), 0),
@@ -575,6 +589,90 @@ mod tests {
     }
 
     #[test]
+    fn prune_dead_numeric_calls_even_in_a_cold_large_revision() {
+        let p = lower(
+            "fn main()->i32 { if false { let x := helper(1.0); x as i32 } else { 42 } }
+            fn helper(x:f64)->f64 { let (a,b) := pair(x); a + b }
+            fn pair(x:f64)->(f64,f64) { let values := [x,x]; (values[0], values[1]) }",
+        );
+        let counts = vec![0; p.functions.len()];
+        let estimate = Rule::pruning(&p, Some(&counts), 4096);
+        assert!(estimate.profitable());
+        assert_eq!(estimate.ops, 0);
+        let (result, rules) = run_planned(&p, usize::MAX, Some(&counts), None).unwrap();
+        assert!(rules.contains(&Prune));
+        assert_eq!(calls_in_main(&result.program), 0);
+        let compile = |program| {
+            emit(
+                program,
+                crate::Output::Application(FunctionId(0)),
+                &Default::default(),
+                false,
+                &[],
+            )
+            .unwrap()
+        };
+        assert!(compile(&result.program).bytes.len() < compile(&p).bytes.len());
+    }
+
+    fn calls_in_main(p: &Program) -> usize {
+        p.functions
+            .iter()
+            .find(|f| f.path.name == "main")
+            .unwrap()
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .filter(|inst| matches!(inst.kind, InstructionKind::Call { .. }))
+            .count()
+    }
+
+    #[test]
+    fn prune_rechecks_transitive_dependencies_after_edits() {
+        let mut cache = OptimizationCache::default();
+        for (body, remaining) in [
+            ("1", 0),
+            ("let xs: List<i32> = [1,2]; xs.len() as i32", 1),
+            ("let text := \"static\"; text.len() as i32", 1),
+            ("2", 0),
+        ] {
+            let p = lower(&format!(
+                "fn main()->i32 {{ if true {{ 42 }} else {{ helper() }} }}
+                fn helper()->i32 {{ leaf() }} fn leaf()->i32 {{ {body} }}"
+            ));
+            let (warm, _) = run_planned(&p, usize::MAX, None, Some(&mut cache)).unwrap();
+            assert_eq!(warm.program, optimize(&p).unwrap().program);
+            assert_eq!(calls_in_main(&warm.program), remaining);
+            cache = OptimizationCache::decode(&cache.encode()).unwrap();
+        }
+    }
+
+    #[test]
+    fn prune_keeps_reachable_calls_and_dynamic_traps() {
+        let p = lower(
+            "fn main()->i32 { if true { choose(false) } else { trap(0) } }
+            fn choose(flag:bool)->i32 { if flag { 42 } else { trap(0) } }
+            fn trap(n:i32)->i32 { 42 / n }",
+        );
+        let (result, rules) = run_planned(&p, 1, None, None).unwrap();
+        assert_eq!(rules, [Prune]);
+        assert_eq!(calls_in_main(&result.program), 1);
+        // Pruning can renumber SSA values, but the dynamic branch and
+        // its trapping call must survive.
+        let chooser = &result.program.functions[1];
+        assert!(chooser.blocks.iter().any(|b| matches!(
+            b.terminator.kind,
+            memobits_ir::TerminatorKind::Branch { .. }
+        )));
+        assert!(chooser
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .any(|op| matches!(op.kind, InstructionKind::Call { .. })));
+        assert_eq!(result.program.functions[2], p.functions[2]);
+    }
+
+    #[test]
     fn decline_missing_proofs_and_reject_bad_ownership() {
         let division = lower("fn main() -> i32 { let n := 0; 42 / n }");
         assert!(!plan(&division, 5).unwrap().contains(&Fold));
@@ -584,9 +682,6 @@ mod tests {
             r#"fn main() -> i32 { let s := "a".concat("b"); let moved := s; s.len() as i32 }"#,
         );
         assert!(optimize(&invalid).is_err());
-        let calls =
-            lower("fn main()->i32 { if true { 42 } else { helper() } } fn helper()->i32 { 1 }");
-        assert!(!plan(&calls, usize::MAX).unwrap().contains(&Prune));
         assert!(plan(&lower("fn main() -> i32 { 42 }"), 5)
             .unwrap()
             .is_empty());

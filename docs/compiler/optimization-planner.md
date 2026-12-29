@@ -53,9 +53,18 @@ for export checks and actual Core emission. Replay is test instrumentation.
 The production path emits the final checked revision once. It checks every
 function identity, signature and the entire type table after each rewrite.
 Empty selections borrow the original program and leave the ownership
-check to the emitter. Automatic pruning skips host imports and functions
-containing calls. Even a call on an unreachable path can affect the
-configured fixed-heap requirements. The cache separates the automatic flag
+check to the emitter. Automatic pruning follows direct calls through the whole
+program. The caller must have primitive locals and SSA values. Its callees
+may also use inline arrays, records with primitive fields (including tuples)
+and references to those types. Host imports, indirect calls, heap owners,
+static strings or bytes and unsupported types disqualify the function and
+all transitive callers. Even an unreachable call can affect import selection
+or fixed-heap diagnostics. The planner propagates these exclusions along
+reverse call edges on each inspection and again before rewriting. A cached
+caller alone cannot establish the safety of an edited dependency.
+Reachable calls and traps stay in place, even with unused results.
+
+The cache separates the automatic flag
 and compiler build identity from manual selections, and stores semantic
 evidence before rewrites and Wasm bodies after rewrites.
 
@@ -79,7 +88,7 @@ and [dependency measurements](../../benchmarks/optimizer/dependencies.md).
 | Rule | Required evidence | Decline example |
 | --- | --- | --- |
 | Fold | Same integer kind, literal inputs and a defined checked result | Division by zero or overflow |
-| Prune | Scalar control flow with a proven condition or unused discardable literal | A call with unknown effects |
+| Prune | Scalar control flow with a proven condition or unused discardable literal | A transitive host import |
 | ReuseScalar | [Same total operation](optimizer-scalar.md) on two unchanged parameters | Checked division |
 | HoistInvariant | Same input proof in a bounded cycle search | Mutable parameter |
 | Collections | Adjacent length or capacity queries on the same List | Intervening update |
@@ -107,6 +116,7 @@ slot nor changes the input to the next rule.
 | --- | ---: | ---: | ---: |
 | Fold | 2 | 0 | 0 |
 | Prune, once per eligible function | 1 | 2 | 0 |
+| Prune, additional credit per unreachable direct call | 0 | 12 | 0 |
 | ReuseScalar | 2 | 3 | 0 |
 | HoistInvariant | 32 | 0 | 2 |
 | Collections or String byte length | 1 | 2 | 0 |
@@ -118,7 +128,10 @@ slot nor changes the input to the next rule.
 
 Compilation work is one point per started group of 128 IR units. Recount
 after pruning. Cap this charge at 12 for loop hoisting, inlining and a
-buffer pass containing a scan. This keeps unrelated code from outweighing
+buffer pass containing a scan. Apply the same cap when pruning removes
+a direct call. The twelve-byte estimate allows for argument setup, the
+call and a potentially unreferenced callee. A profile weights branch work
+only. The unreachable call earns no execution savings. This keeps unrelated code from outweighing
 the assumed repeated work of a short loop or scan. The separate 250,000
 unit admission gate still applies.
 

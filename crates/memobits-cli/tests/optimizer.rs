@@ -279,3 +279,49 @@ fn cost_decline_keeps_the_original_code_and_explains_the_tradeoff() {
     assert_eq!(auto, plain);
     assert!(build(&["--return-copies"]).0.len() < plain.len());
 }
+
+#[test]
+fn transitive_host_call_in_constant_branch_keeps_import_and_startup_policy() {
+    let f = Fixture::new("pruning-import");
+    f.write(
+        "project.toml",
+        include_str!("../../../examples/topics/host-capability/project.toml"),
+    );
+    for (leaf, imported) in [("7", false), ("io::write_i32(7); 7", true), ("8", false)] {
+        f.write(
+            "src/main.mb",
+            format!(
+                "use host::cli::io;
+             fn main()->i32 {{ if false {{ helper() }} else {{ 42 }} }}
+             fn helper()->i32 {{ leaf() }}
+             fn leaf()->i32 {{ {leaf} }}"
+            ),
+        );
+        let args = [
+            "build",
+            "--core",
+            "--cache-dir",
+            "cache",
+            "--optimize",
+            "--output",
+            "a.wasm",
+        ];
+        let result = f.run(&args);
+        assert!(result.status.success(), "{result:?}");
+        let bytes = std::fs::read(f.0.join("a.wasm")).unwrap();
+        let imports = wasmparser::Parser::new(0)
+            .parse_all(&bytes)
+            .any(|s| matches!(s.unwrap(), wasmparser::Payload::ImportSection(_)));
+        assert_eq!(imports, imported);
+        let denied = f.run(&["run", "a.wasm"]);
+        assert!(!denied.status.success() && denied.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains("console"),
+            "{denied:?}"
+        );
+        assert_eq!(
+            f.run(&["run", "a.wasm", "--allow", "console"]).stdout,
+            b"Result: i32(42)\n"
+        );
+    }
+}

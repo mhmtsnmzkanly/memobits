@@ -178,19 +178,63 @@ pub(super) fn fold_constants(function: &mut memobits_ir::Function) {
 /// Prune constant branches in scalar functions, then compact definitions.
 /// Requires verified IR. Select this pass through [super::emit].
 pub fn dead_code(program: &mut Program) {
-    prune_where(program, scalar);
+    prune_where(program, |_, f| scalar(f));
 }
 
-// A discarded call can remove reachable imports, heap requirements or
-// static data. Keep every call-bearing function intact in automatic mode.
-fn automatic(f: &Function) -> bool {
-    scalar(f)
-        && !memobits_ir::is_host_import(f)
-        && !f
-            .blocks
-            .iter()
-            .flat_map(|b| &b.instructions)
-            .any(|i| matches!(i.kind, Inst::Call { .. }))
+// Emission follows direct calls even in dead blocks. Losing a dependency
+// can remove an import, static data or a fixed-heap capacity diagnostic.
+// Permit numeric helpers with inline arrays and flat records (including
+// tuples), but propagate every unknown dependency back through callers.
+fn removable_dependencies(program: &Program) -> Vec<bool> {
+    let flat: Vec<_> = program
+        .types
+        .iter()
+        .map(|def| {
+            matches!(&def.kind, memobits_ir::TypeDefKind::Struct { fields }
+            if fields.iter().all(|field| matches!(field.ty, Type::Primitive(_))))
+        })
+        .collect();
+    let plain = |ty: &Type| {
+        let mut ty = ty;
+        while let Type::Reference { inner, .. } | Type::Array { element: inner, .. } = ty {
+            ty = inner;
+        }
+        match ty {
+            Type::Primitive(_) => true,
+            Type::Struct(id) => flat[id.0 as usize],
+            _ => false,
+        }
+    };
+    let mut callers = vec![Vec::new(); program.functions.len()];
+    let mut safe = vec![true; callers.len()];
+    let mut pending = Vec::new();
+    for (i, f) in program.functions.iter().enumerate() {
+        let mut ok = !memobits_ir::is_host_import(f)
+            && plain(&f.signature.result)
+            && f.signature.parameters.iter().all(|p| plain(&p.ty))
+            && f.values.iter().all(plain)
+            && f.locals.iter().all(|l| plain(&l.ty));
+        for inst in f.blocks.iter().flat_map(|b| &b.instructions) {
+            if let Inst::Call { callee, .. } = &inst.kind {
+                match callee.source {
+                    Source::Function(id) => callers[id.0 as usize].push(i),
+                    _ => ok = false,
+                }
+            }
+        }
+        if !ok {
+            safe[i] = false;
+            pending.push(i);
+        }
+    }
+    while let Some(i) = pending.pop() {
+        for &caller in &callers[i] {
+            if std::mem::replace(&mut safe[caller], false) {
+                pending.push(caller);
+            }
+        }
+    }
+    safe
 }
 
 pub(super) fn folds(program: &[memobits_ir::Function]) -> usize {
@@ -204,57 +248,89 @@ pub(super) fn returns(program: &[memobits_ir::Function]) -> usize {
     program.iter().filter(|f| return_copy(f).is_some()).count()
 }
 
-// Each eligible function proves at least one branch or dead definition.
-pub(super) fn pruning_functions(program: &[memobits_ir::Function]) -> usize {
-    program
-        .iter()
-        .filter(|f| automatic(f) && pruning_candidate(f, &scan(f, false)))
-        .count()
+// A profile weights branch work only. A dead call saves code even in
+// a cold function, and never saves dynamic work on an untaken path.
+pub(super) fn pruning_counts(program: &Program, counts: Option<&[u64]>) -> (usize, usize, usize) {
+    let safe = removable_dependencies(program);
+    let (mut sites, mut ops, mut calls) = (0, 0, 0);
+    for (i, f) in program.functions.iter().enumerate() {
+        if !safe[i] || !scalar(f) {
+            continue;
+        }
+        let facts = scan(f, false);
+        if !pruning_candidate(f, &facts) {
+            continue;
+        }
+        sites += 1;
+        ops += counts.map_or(1, |c| c[i].min(64) as usize);
+        let live = reachable(f, &facts.known);
+        calls += f
+            .blocks
+            .iter()
+            .zip(live)
+            .filter(|(_, live)| !live)
+            .flat_map(|(b, _)| &b.instructions)
+            .filter(|inst| matches!(inst.kind, Inst::Call { .. }))
+            .count();
+    }
+    (sites, ops, calls)
 }
 
 pub(super) fn prune_automatically(program: &mut Program) {
-    prune_where(program, automatic)
+    let safe = removable_dependencies(program);
+    prune_where(program, |i, f| safe[i] && scalar(f))
 }
 
-fn prune_where(program: &mut Program, eligible: fn(&Function) -> bool) {
-    for f in &mut program.functions {
-        if !eligible(f) {
-            continue;
-        }
-        let known = scan(f, false).known;
-        for block in &mut f.blocks {
-            let term = &mut block.terminator.kind;
-            if let Term::Branch {
-                condition,
-                then_edge,
-                else_edge,
-            } = term
-            {
-                if let Some(Literal::Bool(taken)) = literal(&known, *condition) {
-                    *term = Term::Goto(if taken { then_edge } else { else_edge }.clone());
-                }
-            }
-        }
-        prune(f);
-    }
+fn chosen<'a>(term: &'a Term, known: &[Option<Literal>]) -> Option<&'a memobits_ir::Edge> {
+    let Term::Branch {
+        condition,
+        then_edge,
+        else_edge,
+    } = term
+    else {
+        return None;
+    };
+    let Literal::Bool(taken) = literal(known, *condition)? else {
+        return None;
+    };
+    Some(if taken { then_edge } else { else_edge })
 }
 
-fn prune(f: &mut Function) {
+fn reachable(f: &Function, known: &[Option<Literal>]) -> Vec<bool> {
     let mut live = vec![false; f.blocks.len()];
     let mut work = vec![f.entry];
     while let Some(id) = work.pop() {
         let i = id.0 as usize;
         if !std::mem::replace(&mut live[i], true) {
-            work.extend(
-                f.blocks[i]
-                    .terminator
-                    .kind
-                    .edges()
-                    .into_iter()
-                    .map(|e| e.target),
-            );
+            let term = &f.blocks[i].terminator.kind;
+            if let Some(edge) = chosen(term, known) {
+                work.push(edge.target);
+            } else {
+                work.extend(term.edges().into_iter().map(|e| e.target));
+            }
         }
     }
+    live
+}
+
+fn prune_where(program: &mut Program, eligible: impl Fn(usize, &Function) -> bool) {
+    for (i, f) in program.functions.iter_mut().enumerate() {
+        if !eligible(i, f) {
+            continue;
+        }
+        let known = scan(f, false).known;
+        let live = reachable(f, &known);
+        for block in &mut f.blocks {
+            let term = &mut block.terminator.kind;
+            if let Some(edge) = chosen(term, &known) {
+                *term = Term::Goto(edge.clone());
+            }
+        }
+        prune(f, &live);
+    }
+}
+
+fn prune(f: &mut Function, live: &[bool]) {
     let mut blocks = vec![BlockId(0); live.len()];
     let mut used = vec![false; f.values.len()];
     let mut mark = |o: &Operand| {
