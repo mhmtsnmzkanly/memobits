@@ -125,6 +125,33 @@ For mixed owners, run the [V2 checks](../development/owners.md) with
 compare each Core artifact in both native engines and in Chromium.
 The script also checks the source and the separate Component artifact.
 
+## Web SDK discovery
+
+The [CLI resolver](../../crates/memobits-cli/src/web_project/sdk.rs)
+checks the build script's package path against the executable directory.
+Keep both Cargo output layouts covered in unit tests. Verify
+[checkout and copied binaries](../../crates/memobits-cli/tests/web_build.rs)
+and the [Web editor fixture](../../crates/memobits-cli/tests/lsp.rs)
+on real toolchains before changing the resolver.
+
+On Linux with Bash, Python 3.8+ and rustup toolchains `1.99.0` and
+`1.101.0` installed, use the native target without a `build.target`,
+`CARGO_BUILD_TARGET` or separate `build.build-dir` override.
+Run the following command from the repository root.
+
+```sh
+bash docs/compiler/tools/web-sdk-matrix.sh
+```
+
+The [matrix](tools/web-sdk-matrix.sh) builds both feature profiles
+sequentially in fresh custom targets. It compares Notebook Wasm from the
+CLI and Python builders. For each toolchain it also copies the light CLI
+inside Cargo's intermediate directory, verifies that the copy needs an
+installed SDK and removes the intermediate files before checking the
+original executable again. Full CI uses the runner's stable
+toolchain. The pinned matrix runs separately. Check extracted tools with
+the [package tests](../../.github/CI.md#release-bundles).
+
 ## Local and CI checks
 
 Run from the repository root, adapting only executable paths to the OS.

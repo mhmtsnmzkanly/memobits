@@ -33,6 +33,20 @@ used by the CLI. Keep the SDK and compiler from the same distribution.
 
 ## Source checkout
 
+The CLI prefers `share/memobits/web/platform` beside the executable, even
+if that installation is incomplete. Without it, the CLI trusts only the
+canonical profile directory inferred from the build script's output path.
+It recognizes both the joined and split package and fingerprint layouts.
+It does not search the current project or its parents. A custom target
+directory works when Cargo keeps its intermediate files and binary under
+the same profile directory. Keep that directory trusted. This check
+identifies a location and cannot verify who placed an executable there.
+
+Use the matching installed SDK when copying the executable, configuring
+a separate Cargo build directory or using an unrecognized layout. Check
+the `Web SDK` line of `mb doctor`. The command can exit successfully when
+the SDK is missing. See the [discovery checks](../../../../docs/compiler/verification.md#web-sdk-discovery).
+
 From the repository root, with `target/debug/mb` built, run
 
 ```sh

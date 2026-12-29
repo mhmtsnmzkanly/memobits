@@ -1,7 +1,61 @@
 //! CLI checks that do not require Python, Node, an SDK installation or a browser.
 mod common;
 use common::Fixture;
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+fn checkout_cli_finds_the_web_sdk_outside_the_workspace() {
+    let f = Fixture::new("web-checkout");
+    let report = f.run(&["doctor"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(
+        String::from_utf8_lossy(&report.stdout).contains("Web SDK: found at "),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn relocated_cli_requires_its_own_web_sdk_even_in_a_build_directory() {
+    let f = Fixture::new("web-relocated");
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../memobits-runner/web/platform");
+    for file in ["src/main.mb", "policy.json"] {
+        f.write(file, fs::read(sdk.join("example").join(file)).unwrap());
+    }
+    let bin = f.0.join("target/debug/build");
+    fs::create_dir_all(&bin).unwrap();
+    let compiler = bin.join(format!("mb{EXE_SUFFIX}"));
+    fs::copy(env!("CARGO_BIN_EXE_mb"), &compiler).unwrap();
+    let check = || {
+        Command::new(&compiler)
+            .current_dir(&f.0)
+            .arg("check")
+            .output()
+            .unwrap()
+    };
+    let missing = check();
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("Web SDK unavailable"),
+        "{missing:?}"
+    );
+
+    let installed = bin.join("share/memobits/web/platform");
+    fs::create_dir_all(&installed).unwrap();
+    for entry in fs::read_dir(&sdk).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() == "imports.toml"
+            || entry.path().extension().is_some_and(|ext| ext == "mb")
+        {
+            fs::copy(entry.path(), installed.join(entry.file_name())).unwrap();
+        }
+    }
+    let ready = check();
+    assert!(ready.status.success(), "{ready:?}");
+    assert!(!f.0.join("project.toml").exists());
+}
 
 #[test]
 fn web_descriptor_projects_validated_core_applications_only() {
@@ -108,7 +162,8 @@ fn web_unit_tests_are_import_free_and_initialization_preserves_existing_files() 
 #[test]
 fn web_directory_selects_pure_tests_without_granting_browser_calls() {
     let f = Fixture::new("web-coverage");
-    assert!(f.run(&["init", "--web", "desk"]).status.success());
+    let init = f.run(&["init", "--web", "desk"]);
+    assert!(init.status.success(), "{init:?}");
     for cmd in ["check", "test", "coverage"] {
         let out = f.run(&[cmd, "--project", "desk"]);
         assert!(out.status.success(), "{cmd}: {out:?}");

@@ -8,6 +8,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+mod sdk;
+
 fn sdk_root() -> Result<PathBuf, Error> {
     let exe = std::env::current_exe().map_err(|source| Error::Io {
         path: "mb".into(),
@@ -25,10 +27,9 @@ fn sdk_root() -> Result<PathBuf, Error> {
     if installed.is_dir() {
         return Ok(installed);
     }
-    // A copied binary must never execute a script from its build machine.
-    // Allow the checkout layout only for binaries in that checkout's target.
-    let dev = Path::new(env!("OUT_DIR")).ancestors().nth(3);
-    if dev.and_then(|p| p.canonicalize().ok()).as_ref() == Some(&bin) {
+    // Do not search the current project or a copied binary's ancestors for scripts.
+    // Only trust the original Cargo build profile for the checkout fallback.
+    if sdk::is_build_bin(&bin, Path::new(env!("OUT_DIR"))) {
         return Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../memobits-runner/web/platform"));
     }
     Err(Error::Invalid(

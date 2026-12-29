@@ -54,7 +54,10 @@ example `mb check --project hello/project.toml` or
 pass the directory, as in `mb check --project notebook`.
 
 The [Web starter](../memobits-runner/web/platform/build.md) requires the
-matching SDK. Preview the new site with `mb serve ../site` on loopback.
+matching SDK. Keep `share/memobits/web` beside a copied `mb`. Only the
+original [checkout build](../memobits-runner/web/platform/build.md#source-checkout)
+can fall back to the repository SDK. Check the Web SDK line of `mb doctor`.
+Preview the new site with `mb serve ../site` on loopback.
 Use a fresh destination outside the project. `mb web-descriptor FILE.wasm`
 checks a published Core application and prints its browser descriptor.
 The corresponding JSON locator must still be available.

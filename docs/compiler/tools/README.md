@@ -5,6 +5,7 @@ Helper scripts used while developing the compiler. They are not part of the
 
 | Script | Purpose |
 | --- | --- |
+| [web-sdk-matrix.sh](web-sdk-matrix.sh) | Run the [Web SDK discovery checks](../verification.md#web-sdk-discovery) on Cargo 1.99.0 and 1.101.0 with both CLI profiles. |
 | [v3-matrix.sh](v3-matrix.sh) | Verify seven [portable workloads](../../development/v4-v12.md) across source, Wasmi, Wasmtime, Component and Chromium page and Worker. Set `MBBIN` to choose a default-profile compiler. |
 | [source_load.py](source_load.py) | Measure [source dependency loading](../../development/source-loading.md) with two release CLIs. Requires Linux, Python and GNU time. Checks exact cache hits, Wasm equality and accompanying JSON digests. |
 | [syntax_reuse.py](syntax_reuse.py) | Compare [parse reuse](../../development/syntax-reuse.md) in fresh processes with the cache off, during population, on hits and after a single-file edit. |
