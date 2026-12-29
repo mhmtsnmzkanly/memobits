@@ -36,6 +36,7 @@ enum Resource {
     Listener(TcpListener, i32, Option<String>),
     Udp(UdpSocket),
     Http(TcpStream, Vec<u8>, Option<String>, Instant),
+    Stream(TcpStream, Instant, usize, usize),
     Ws(Box<WebSocket<TcpStream>>),
 }
 pub(super) struct Sockets {
@@ -70,6 +71,25 @@ fn configure(stream: &TcpStream) -> Result<(), i32> {
     stream
         .set_write_timeout(Some(Duration::from_millis(100)))
         .map_err(io_status)
+}
+fn write_frame(stream: &mut TcpStream, bytes: &[u8], started: Instant) -> Result<(), i32> {
+    let deadline =
+        (Instant::now() + Duration::from_millis(100)).min(started + Duration::from_secs(10));
+    let mut remaining = bytes;
+    while !remaining.is_empty() {
+        if Instant::now() >= deadline {
+            return Err(5);
+        }
+        match stream.write(remaining) {
+            Ok(0) => return Err(3),
+            Ok(n) => remaining = &remaining[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(io_status(e)),
+        }
+    }
+    Ok(())
 }
 impl Sockets {
     pub(super) fn new(policy: &Value) -> Self {
@@ -140,6 +160,9 @@ impl Sockets {
             self.resources.remove(&id);
             self.extended_http.remove(&id);
         }
+        self.resources.retain(|_, resource| {
+            !matches!(resource, Resource::Stream(_, started, _, _) if started.elapsed() >= Duration::from_secs(10))
+        });
         let ids: Vec<i32> = self.clients.iter().copied().collect();
         for id in ids {
             let Some(Resource::Ws(socket)) = self.resources.get_mut(&id) else {
@@ -485,6 +508,77 @@ impl Sockets {
                     stream.write_all(header.as_bytes()).map_err(io_status)?;
                     stream.write_all(&data).map_err(io_status)?;
                 }
+                1226 => {
+                    let content_type = match b {
+                        5 => "application/octet-stream",
+                        6 => "text/event-stream; charset=utf-8",
+                        _ => return Err(2),
+                    };
+                    if self
+                        .resources
+                        .values()
+                        .filter(|r| matches!(r, Resource::Stream(..)))
+                        .count()
+                        >= 8
+                    {
+                        return Err(4);
+                    }
+                    if !matches!(self.resources.get(&a), Some(Resource::Http(..))) {
+                        return Err(2);
+                    }
+                    let Some(Resource::Http(mut stream, _, cors, started)) =
+                        self.resources.remove(&a)
+                    else {
+                        unreachable!()
+                    };
+                    self.extended_http.remove(&a);
+                    if started.elapsed() >= Duration::from_secs(10) {
+                        return Err(3);
+                    }
+                    let cors = cors
+                        .map(|origin| {
+                            format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n")
+                        })
+                        .unwrap_or_default();
+                    let header = format!("HTTP/1.1 200 OK\r\n{cors}Content-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    write_frame(&mut stream, header.as_bytes(), started)?;
+                    self.resources
+                        .insert(a, Resource::Stream(stream, started, 0, 0));
+                }
+                1227 | 1228 => {
+                    if op == 1227 && (data.is_empty() || data.len() > 16384) {
+                        return Err(4);
+                    }
+                    if op == 1228 && !data.is_empty() {
+                        return Err(2);
+                    }
+                    let Some(Resource::Stream(_, _, size, chunks)) = self.resources.get(&a) else {
+                        return Err(2);
+                    };
+                    if op == 1227 && (*size + data.len() > 1048576 || *chunks >= 256) {
+                        return Err(4);
+                    }
+                    let Some(Resource::Stream(mut stream, started, size, chunks)) =
+                        self.resources.remove(&a)
+                    else {
+                        unreachable!()
+                    };
+                    if started.elapsed() >= Duration::from_secs(10) {
+                        return Err(3);
+                    }
+                    if op == 1228 {
+                        write_frame(&mut stream, b"0\r\n\r\n", started)?;
+                    } else {
+                        let mut frame = format!("{:x}\r\n", data.len()).into_bytes();
+                        frame.extend_from_slice(&data);
+                        frame.extend_from_slice(b"\r\n");
+                        write_frame(&mut stream, &frame, started)?;
+                        self.resources.insert(
+                            a,
+                            Resource::Stream(stream, started, size + data.len(), chunks + 1),
+                        );
+                    }
+                }
                 101 => {
                     self.grant("websocket")?;
                     let url = reqwest::Url::parse(
@@ -755,6 +849,32 @@ mod tests {
         assert!(response.contains("Access-Control-Allow-Origin: http://127.0.0.1:8080\r\n"));
         assert!(response.ends_with("{}"));
         assert_eq!(extended(&mut s, 1225, request, 200, 1, 0, b"").status, 2);
+        assert_eq!(call(&mut s, 1205, listener.x, 0, &[]).status, 0);
+        assert!(s.resources.is_empty());
+    }
+    #[test]
+    fn streaming_loopback_limits_and_cleanup() {
+        let mut s = Sockets::new(&policy());
+        let listener = call(&mut s, 1220, 1, 0, &[]);
+        let mut client = TcpStream::connect(("127.0.0.1", listener.y as u16)).unwrap();
+        configure(&client).unwrap();
+        client
+            .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let request = until(&mut s, 1221, listener.x, 0).x;
+        assert_eq!(until(&mut s, 1224, request, 0).status, 0);
+        assert_eq!(call(&mut s, 1226, request, 99, &[]).status, 2);
+        assert_eq!(call(&mut s, 1226, request, 6, &[]).status, 0);
+        assert_eq!(call(&mut s, 1227, request, 0, &[]).status, 4);
+        assert_eq!(call(&mut s, 1227, request, 0, &vec![0; 16385]).status, 4);
+        assert_eq!(call(&mut s, 1227, request, 0, b"data: hello\n\n").status, 0);
+        assert_eq!(call(&mut s, 1228, request, 0, &[]).status, 0);
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.contains("Transfer-Encoding: chunked\r\n"));
+        assert!(response.contains("Content-Type: text/event-stream; charset=utf-8\r\n"));
+        assert!(response.ends_with("d\r\ndata: hello\n\n\r\n0\r\n\r\n"));
+        assert_eq!(call(&mut s, 1227, request, 0, b"x").status, 2);
         assert_eq!(call(&mut s, 1205, listener.x, 0, &[]).status, 0);
         assert!(s.resources.is_empty());
     }

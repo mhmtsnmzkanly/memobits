@@ -86,7 +86,7 @@ Oversize envelopes receive 413 and malformed envelopes receive 400. Responses
 are subject to the host's 64 KiB command limit. A failed host operation is
 surfaced to the application for shutdown or recovery. The native host controls
 socket timeouts, authorization and connection closure. The adapter does not
-support TLS, streaming response, chunked requests, pipelining, WebSocket or
+support TLS, chunked requests, pipelining, WebSocket or
 arbitrary response headers. Use a trusted reverse proxy for production TLS
 and authentication. CORS is configured in the host policy and provides no
 authentication.
@@ -130,3 +130,24 @@ remainder 3 modulo 4. Stop the listener with `http_host::stop()` when needed.
 The HTTP library depends on the portable source package at
 `crates/memobits-core/portable` in the repository. Keep that package available
 at the same relative location when relocating the library.
+
+## Bounded response streaming
+
+Import `http_stream`. Call `http_stream::poll()` before `http_host::poll()`
+on each host turn. A non-idle stream event belongs to the stream adapter.
+`begin(handle, Binary)` and `begin(handle, Sse)` start a chunked response.
+After `Started(handle)`, call `http_host::resume()` once to accept another
+connection. Send `chunk(handle, bytes.borrow())` and wait for `Wrote(handle)`
+before sending another chunk. Call `finish(handle)` and wait for
+`Finished(handle)`, or call `cancel(handle)` to close early. A failed
+operation reports `Failed(handle, status)`. A false return means the
+arguments were rejected locally and no command was sent.
+
+Each chunk must contain 1–16,384 bytes. The host allows eight concurrent
+streams, 256 chunks and 1 MiB per stream, with a ten-second connection lifetime
+and a 100 ms write deadline. A failed write may have sent a partial frame.
+Cancel or abandon the handle and never retry that frame. The host releases
+expired streams during polling. SSE data must be formatted by the application.
+EventSource reconnects after a finished burst. Send the current committed
+state on each connection to recover missed changes. Last-Event-ID is not
+exposed. The API has no arbitrary response headers.

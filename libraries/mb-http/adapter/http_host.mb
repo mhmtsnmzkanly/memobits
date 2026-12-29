@@ -10,6 +10,8 @@ use system;
 pub type Event [Idle, Ready(i32, Request), Failed(i32), Closed]
 
 fn accept() { wire::send(1221, 5, 1, 0, 0, 0, 0, ""); }
+// Re-arm acceptance once after a stream has started.
+pub fn resume() { accept(); }
 fn read(handle: i32) { wire::send(1224, handle * 4 + 2, handle, 0, 0, 0, 0, ""); }
 
 pub fn start(route: i32) { wire::send(1220, 1, route, 0, 0, 0, 0, ""); }

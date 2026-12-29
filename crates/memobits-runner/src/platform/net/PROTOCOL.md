@@ -123,3 +123,18 @@ matching tasks before releasing the handle for reuse. Completion publication is
 synchronized with request-ID release. Shutdown aborts all tasks, drops responses,
 and shuts the async runtime down with a 200 ms bound. Queue backpressure waits
 asynchronously and remains cancellable.
+
+## Bounded HTTP response streams
+
+1226 takes [ticket,requestHandle,kind,0,0,0] and starts a chunked 200 response.
+Kind 5 is binary and 6 is UTF-8 event-stream. The configured CORS header is
+preserved. 1227 takes [ticket,handle,0,0,0,0] and a nonempty binary payload.
+1228 takes the same arguments with no payload and writes the terminating chunk.
+Each command acknowledges completion before the guest sends another chunk.
+A maximum of eight streams may be open. Each permits 256 chunks of at most
+16 KiB and 1 MiB total. Lifetime is ten seconds from connection acceptance.
+Each frame has a 100 ms write deadline. A failed partial write closes the
+connection and must never be retried. A guest can close a handle with 1205.
+Expired streams are released during host polling. Validation and quota errors
+before a write leave the stream available for cancellation. No arbitrary
+response headers or origin grants are exposed.

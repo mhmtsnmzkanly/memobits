@@ -1,0 +1,59 @@
+// Bounded native HTTP response streams. Poll this module before http_host::poll.
+use wire;
+
+pub type Kind [Binary, Sse]
+pub type Event [Idle, Started(i32), Wrote(i32), Finished(i32), Cancelled(i32), Failed(i32, i32)]
+
+fn ticket(handle: i32, phase: i32) -> i32 {
+    if handle <= 0 || handle > 25000000 { return 0; }
+    1000000000 + handle * 4 + phase
+}
+
+pub fn begin(handle: i32, kind: Kind) -> bool {
+    let id := ticket(handle, 0);
+    if id == 0 { return false; }
+    var content := 5;
+    match kind { Binary => {}, Sse => { content = 6; } }
+    wire::send(1226, id, handle, content, 0, 0, 0, "");
+    true
+}
+
+// Acknowledge each operation with poll before sending the next one.
+pub fn chunk(handle: i32, body: borrow List<u8>) -> bool {
+    let id := ticket(handle, 1);
+    if id == 0 { return false; }
+    if body.len() == 0 || body.len() > 16384 { return false; }
+    wire::binary_begin(1227, id, handle, 0, 0, 0, 0);
+    loop i in 0..body.len() {
+        let b := body.get(i) ?? 0u8;
+        wire::binary_word(b as i32, 1);
+    }
+    wire::binary_end();
+    true
+}
+
+pub fn finish(handle: i32) -> bool {
+    let id := ticket(handle, 2);
+    if id == 0 { return false; }
+    wire::send(1228, id, handle, 0, 0, 0, 0, "");
+    true
+}
+
+pub fn cancel(handle: i32) -> bool {
+    let id := ticket(handle, 3);
+    if id == 0 { return false; }
+    wire::send(1205, id, handle, 0, 0, 0, 0, "");
+    true
+}
+
+pub fn poll() -> Event {
+    let id := wire::id();
+    if wire::kind() != 2 || id <= 1000000000 || id > 1100000003 { return Idle; }
+    let ticket_id := id - 1000000000;
+    let handle := ticket_id / 4;
+    if wire::status() != 0 { return Failed(handle, wire::status()); }
+    if ticket_id % 4 == 0 { return Started(handle); }
+    if ticket_id % 4 == 1 { return Wrote(handle); }
+    if ticket_id % 4 == 2 { return Finished(handle); }
+    Cancelled(handle)
+}
