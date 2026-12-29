@@ -46,3 +46,14 @@ The shared engine handles movement, collision, interaction and projection.
 The browser renders the bundled original sprites and schedules fixed ticks.
 The market's finite village is bounded by its playable coordinates. Browser
 storage is local to the current origin and can be cleared by the browser.
+
+## Chromium replay
+
+With the built site served on loopback and Playwright available, run
+
+```sh
+node applications/mini-market/tests/browser.cjs http://127.0.0.1:8000
+```
+
+The test drives the harvest route, completes the order, saves, restarts and
+restores the victory state.

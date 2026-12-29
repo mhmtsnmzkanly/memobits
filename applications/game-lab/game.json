@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "game-lab",
+  "title": "Playhouse Test Range",
+  "description": "A compact scene for checking movement, rendering and persistence.",
+  "objective": "Move around the range and interact to finish.",
+  "action": "E finishes the test run.",
+  "seed": 41,
+  "renderer": "iso",
+  "grants": ["draw.iso", "input", "storage", "sound"]
+}

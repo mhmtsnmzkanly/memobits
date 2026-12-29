@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Run from the repository root with a matching SDK and an empty output directory.
+sdk=${1:?Usage: build-browser.sh SDK_DIRECTORY OUTPUT_DIRECTORY}
+out=${2:?Usage: build-browser.sh SDK_DIRECTORY OUTPUT_DIRECTORY}
+mkdir -p "$out"
+for id in game-lab mini-market garden; do
+  mkdir -p "$out/$id"
+  "$sdk/mb" build --core --project "applications/$id/project.toml" --output "$out/$id/replay.wasm"
+  python3 libraries/mb-game/tools/build.py --bin "$sdk" "applications/$id" "$out/$id/site"
+done
+node libraries/mb-game/tests/browser.cjs "$out" "$sdk/mb-runtime" "$out/browser.json"
