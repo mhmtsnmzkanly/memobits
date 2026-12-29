@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-LIVE = "early middle end signature field caller projection fanout recovery closure generic resource shift all exact trivia prefix public defaults multi"
+LIVE = "early middle end signature field caller projection fanout recovery closure generic resource shift all exact trivia prefix public defaults"
 DISK = "end all resource"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
@@ -22,7 +22,8 @@ parser.add_argument("--live", type=Path, help="release edit_matrix executable")
 parser.add_argument("--disk", type=Path, help="release mb executable")
 parser.add_argument("--reference", type=Path, help="second executable, one mode only")
 parser.add_argument("--sizes", nargs="+", type=int, default=[10, 100, 300])
-parser.add_argument("--cases", nargs="+", choices=LIVE.split())
+parser.add_argument("--cases", nargs="+", choices=LIVE.split() + ["multi"],
+                    help="multi is opt-in because it requires candidate relocation counters")
 parser.add_argument("--repeat", type=int, help="measured iterations, defaults to 20 live or 8 disk")
 parser.add_argument("--warmups", type=int, default=3)
 parser.add_argument("--processes", type=int, default=2, help="live process pairs per scenario")

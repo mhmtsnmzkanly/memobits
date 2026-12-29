@@ -77,18 +77,27 @@ impl Moves {
                 if old.text.get(x.start..x.end)? != new.text.get(y.start..y.end)? {
                     // Exclude the changed item's entire range from translation.
                     // Any foreign span pointing into its old body forces a retry.
-                    // Build the index once, only for edits that need lowering.
-                    let index = functions.get_or_insert_with(|| {
-                        let mut by_span = HashMap::new();
-                        for function in &program.functions {
-                            by_span
-                                .entry(function.span)
-                                .and_modify(|slot| *slot = None)
-                                .or_insert(Some(function));
+                    // Avoid building a full index until a second edit needs it.
+                    let function = if moves.replacements.is_empty() {
+                        let mut matches = program.functions.iter().filter(|f| f.span == x);
+                        let first = matches.next()?;
+                        if matches.next().is_some() {
+                            return None;
                         }
-                        by_span
-                    });
-                    let function = index.get(&x).copied().flatten()?;
+                        first
+                    } else {
+                        let index = functions.get_or_insert_with(|| {
+                            let mut by_span = HashMap::new();
+                            for function in &program.functions {
+                                by_span
+                                    .entry(function.span)
+                                    .and_modify(|slot| *slot = None)
+                                    .or_insert(Some(function));
+                            }
+                            by_span
+                        });
+                        index.get(&x).copied().flatten()?
+                    };
                     let Some(rebuilt) = memobits_analysis::relower_shifted_local(a, b, function)
                     else {
                         // A changed header can still leave independent bodies usable.
