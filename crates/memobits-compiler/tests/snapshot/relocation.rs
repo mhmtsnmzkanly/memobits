@@ -471,6 +471,67 @@ fn a_changed_signature_rechecks_callers_and_keeps_only_closed_scalar_bodies() {
 }
 
 #[test]
+fn late_signature_edits_relocate_a_trap_after_an_unchanged_prefix_and_repair() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    let narrow = "fn producer(x:i32)->i32 { x }";
+    let wide = "fn producer(x:i32)->i64 { x as i64 }";
+    let call = "producer(fixed())";
+    let cast = "producer(fixed()) as i32";
+    for (helper, caller, valid, repaired) in [
+        (narrow, call, true, false),
+        (wide, cast, true, false),
+        (narrow, call, true, false),
+        (wide, call, false, false),
+        (wide, cast, true, true),
+        (narrow, call, true, false),
+    ] {
+        let text = format!(
+            "fn fixed()->i32 {{ 2 }} {helper} fn per_item(n:i32)->i32 {{ 84 / n }} \
+             fn main()->i32 {{ per_item({caller}) }}"
+        );
+        let sources = BTreeMap::from([(path.clone(), text.clone())]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert!(warm.resolution() == &cold.resolution);
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(cold.program.is_ok(), valid);
+        assert_eq!(session.reuse.repaired, repaired);
+        let output = || Output::Application(FunctionId(3));
+        for component in [false, true] {
+            let options = memobits_wasm::CompileOptions::default();
+            let expected = cold
+                .program
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|p| emit(p, output(), &options, component));
+            assert_eq!(expected.is_ok(), valid);
+            let actual = session.compile(request(), output(), options, component);
+            assert_eq!(actual, expected.as_ref().map_err(Clone::clone));
+            if let Ok(artifact) = actual {
+                assert!(artifact
+                    .trap_sites
+                    .iter()
+                    .any(|site| text.get(site.start..site.end) == Some("84 / n")));
+            }
+        }
+    }
+}
+
+#[test]
 fn independent_translation_rejects_a_foreign_or_empty_operand_at_a_valid_offset() {
     let project = project();
     let path = project.modules[0].path.clone();

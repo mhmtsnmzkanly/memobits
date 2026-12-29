@@ -101,14 +101,67 @@ fn unique_spans<T>(entries: impl Iterator<Item = (Span, T)>) -> HashMap<Span, Op
     index
 }
 
-fn items_by_span(resolution: &Resolution) -> HashMap<Span, Option<(&str, &Item)>> {
-    unique_spans(resolution.modules.iter().flat_map(|(name, source)| {
-        source
-            .syntax
-            .items
-            .iter()
-            .map(move |item| (item.span, (name.as_str(), item)))
-    }))
+enum ItemIndex<'a> {
+    Ordered {
+        module: &'a str,
+        items: &'a [Item],
+        taken: Vec<bool>,
+    },
+    General(HashMap<Span, Option<(&'a str, &'a Item)>>),
+}
+
+impl<'a> ItemIndex<'a> {
+    fn new(resolution: &'a Resolution) -> Self {
+        // In a single module, strictly increasing starts prove uniqueness
+        // across the entire resolution.
+        let mut modules = resolution.modules.iter();
+        if let (Some((module, source)), None) = (modules.next(), modules.next()) {
+            let items = &source.syntax.items;
+            if items.windows(2).all(|w| w[0].span.start < w[1].span.start) {
+                return Self::Ordered {
+                    module,
+                    items,
+                    taken: vec![false; items.len()],
+                };
+            }
+        }
+        Self::General(unique_spans(resolution.modules.iter().flat_map(
+            |(name, source)| {
+                source
+                    .syntax
+                    .items
+                    .iter()
+                    .map(move |item| (item.span, (name.as_str(), item)))
+            },
+        )))
+    }
+
+    fn take(&mut self, span: Span, hint: usize) -> Option<(&'a str, &'a Item)> {
+        match self {
+            Self::General(index) => index.remove(&span).flatten(),
+            Self::Ordered {
+                module,
+                items,
+                taken,
+            } => {
+                // The function index often survives a signature edit. It is
+                // only a hint: inserts and non-function items can displace it.
+                let index = if items.get(hint).is_some_and(|item| item.span == span) {
+                    hint
+                } else {
+                    items
+                        .binary_search_by_key(&span.start, |item| item.span.start)
+                        .ok()?
+                };
+                let item = &items[index];
+                if item.span != span || taken[index] {
+                    return None;
+                }
+                taken[index] = true;
+                Some((*module, item))
+            }
+        }
+    }
 }
 
 /// Fallback for wider edits. Borrow syntax and IR from one verified revision
@@ -139,8 +192,8 @@ pub fn relower_independent_edits(
     {
         return None;
     }
-    let mut before = items_by_span(previous);
-    let mut after = items_by_span(current);
+    let mut before = ItemIndex::new(previous);
+    let mut after = ItemIndex::new(current);
     // Compare the two syntax trees in declaration order. Walking the hash
     // table instead scatters the reads across both trees on large edits.
     let ordered = program.functions.windows(2).all(|pair| {
@@ -148,16 +201,17 @@ pub fn relower_independent_edits(
         (a.source.0, a.start) < (b.source.0, b.start)
     });
     let unique = (!ordered).then(|| unique_spans(program.functions.iter().map(|f| (f.span, ()))));
-    let mut candidates = HashMap::new();
-    for function in &program.functions {
+    let mut candidates = HashMap::with_capacity(program.functions.len());
+    let mut names = Vec::new();
+    for (index, function) in program.functions.iter().enumerate() {
         let span = function.span;
         if unique.as_ref().is_some_and(|index| index[&span].is_none()) {
             continue;
         }
-        let Some(Some((module, a))) = before.remove(&span) else {
+        let Some((module, a)) = before.take(span, index) else {
             continue;
         };
-        if !eligible(a) || !scalar_function(a, function) {
+        if !eligible_with_names(a, &mut names) || !scalar_function(a, function) {
             continue;
         }
         let name = &function.path.name;
@@ -167,7 +221,7 @@ pub fn relower_independent_edits(
         ) else {
             continue;
         };
-        let Some(Some((new_module, b))) = after.remove(&new_symbol.span) else {
+        let Some((new_module, b)) = after.take(new_symbol.span, index) else {
             continue;
         };
         if module != new_module
@@ -231,6 +285,10 @@ fn scalar(ty: &memobits_syntax::Type) -> bool {
 }
 
 fn eligible(item: &Item) -> bool {
+    eligible_with_names(item, &mut Vec::new())
+}
+
+fn eligible_with_names<'a>(item: &'a Item, names: &mut Vec<&'a str>) -> bool {
     let ItemKind::Function {
         parameters,
         generic_parameters,
@@ -255,8 +313,9 @@ fn eligible(item: &Item) -> bool {
     {
         return false;
     }
-    let mut names = parameters.iter().map(|p| p.name.as_str()).collect();
-    local_block(body, &mut names)
+    names.clear();
+    names.extend(parameters.iter().map(|p| p.name.as_str()));
+    local_block(body, names)
 }
 
 fn local_block<'a>(block: &'a Block, names: &mut Vec<&'a str>) -> bool {
