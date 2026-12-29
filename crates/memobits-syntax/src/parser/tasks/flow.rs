@@ -626,7 +626,7 @@ impl Flow {
         let step = &self.step;
         let receive = |save: String| {
             format!(
-                "let (__taskId,__taskAnswer) := match replace(__taskInput,None) {{
+                "let (__taskId,__taskAnswer) := match __taskReplace(__taskInput,None) {{
             Some(__taskPair) => __taskPair,
             None => {{ {save} return {step}::Waiting(self.__taskTicket); }}
         }};
@@ -729,7 +729,7 @@ impl Flow {
                     var __taskFuel := 64u32;
                     loop if __taskFuel > 0 {{
                         __taskFuel -= 1;
-                        match replace(self.__taskState,{state}::Done) {{
+                        match __taskReplace(self.__taskState,{state}::Done) {{
                             {arms}
                             {state}::Done => {{ return {step}::Closed; }}
                         }}

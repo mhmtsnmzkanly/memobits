@@ -53,6 +53,8 @@ fn invalid_tasks_do_not_escape_ownership_checks() {
         ("async fn bad() -> u32 { side(1u32) + (await 1u32) } fn side<T>(x:T)->u32 { 1u32 } fn main() {}", "SE002"),
         ("async fn bad(side:u32) -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { let side: u32 = 4; side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { swap(0u32, 1u32) + (await 1u32) } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { let swap: u32 = 0; swap(0u32, 1u32) + (await 1u32) } fn swap(a:u32,b:u32)->u32 { a+b } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { unknown() + (await 1u32) } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn side()->u32 { 2u32 } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } use other::{value as side}; fn main() {}", "SE002"),

@@ -22,6 +22,8 @@ pub(in crate::parser) fn resolve_saved_calls(
     }
     // Grouped uses have already been expanded. Any second binding,
     // including an import alias, makes a name unsuitable for inference.
+    // As in call checking, a declared function takes precedence over
+    // an unqualified intrinsic. Intrinsics alone have no entry here.
     let mut names = BTreeMap::new();
     for item in items.iter() {
         let (name, result) = match &item.kind {
@@ -36,8 +38,7 @@ pub(in crate::parser) fn resolve_saved_calls(
             } if generic_parameters.is_empty()
                 && ty.path.len() == 1
                 && ty.arguments.is_empty()
-                && primitive(&ty.path[0])
-                && memobits_core::intrinsics::lookup_unqualified(name).is_none() =>
+                && primitive(&ty.path[0]) =>
             {
                 (name, Some(ty.path[0].clone()))
             }
@@ -117,5 +118,29 @@ fn incremental_edits_resolve_saved_results_like_a_fresh_parse() {
             assert_eq!(rebound.module, expected.module);
             assert_eq!(rebound.diagnostics, expected.diagnostics);
         }
+    }
+}
+
+#[test]
+fn incremental_intrinsic_shadowing_tracks_module_declarations() {
+    let mut cache = ParsedSource::default();
+    let prefix = "async fn job() -> u32 { swap(0u32, 1u32) + (await 1u32) }";
+    for (suffix, valid) in [
+        ("", false),
+        ("fn swap(a:u32,b:u32)->u32 { a+b }", true),
+        ("use helpers::{other as swap};", false),
+        (
+            "fn swap(a:u32,b:u32)->u32 { a+b } use helpers::{other as swap};",
+            false,
+        ),
+        ("fn swap(a:u32,b:u32)->u32 { a+b }", true),
+        ("", false),
+    ] {
+        let source = format!("{prefix} {suffix}");
+        let (parsed, _) = cache.update(SourceId(0), &source);
+        let cold = parse(SourceId(0), &source);
+        assert_eq!(parsed.module, cold.module);
+        assert_eq!(parsed.diagnostics, cold.diagnostics);
+        assert_eq!(parsed.diagnostics.is_empty(), valid);
     }
 }

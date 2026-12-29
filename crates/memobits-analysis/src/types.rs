@@ -9910,6 +9910,11 @@ impl Checker {
                         return Ty::Error;
                     }
                     if let [name] = path.as_slice() {
+                        // Generated polling must still move out the state when
+                        // a source declaration shadows the replace intrinsic.
+                        if name == memobits_syntax::TASK_REPLACE {
+                            return self.explicit_replace(expr.span, arguments, id);
+                        }
                         if let Some(intrinsic) = intrinsics::lookup_unqualified(name) {
                             if self.lookup(name).is_none()
                                 && !self.functions.contains_key(name)

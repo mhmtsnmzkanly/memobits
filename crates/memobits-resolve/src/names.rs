@@ -1136,6 +1136,7 @@ impl Checker<'_> {
                     if (path.as_slice() == ["drop"]
                         || path.as_slice() == ["assert"]
                         || path.as_slice() == ["replace"]
+                        || path.as_slice() == [memobits_syntax::TASK_REPLACE]
                         || path.as_slice() == ["swap"]
                         || path.as_slice() == ["unbox"])
                     && !self.scopes.iter().rev().any(|scope| scope.contains(&path[0])))

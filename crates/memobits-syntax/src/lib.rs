@@ -15,6 +15,8 @@ mod core_library;
 pub use core_library::{core_body, core_module};
 /// Internal callee path prefix preserving type-directed Self() lookup.
 pub const SELF_CONSTRUCTOR: &str = "\0self-constructor";
+/// Only generated task polling can invoke this private replacement operation.
+pub const TASK_REPLACE: &str = "\0__taskReplace";
 /// An unspellable binding for a contextual List construction block.
 pub const LIST_BUILDER: &str = "\0list-builder";
 /// Unspellable field name for a final record update operand. Keeping it in

@@ -20,7 +20,27 @@ fn combine(a: u64, b: u64, c: u64) -> u64 { 10u64 * a + b + c }
 async fn forward() -> u32 { side() + (await 1u32) }
 fn side() -> u32 { 1u32 }
 
+async fn custom_swap() -> u32 { swap(0u32, 1u32) + (await 1u32) }
+async fn custom_replace() -> u32 { replace(3u32, 2u32) + (await 1u32) }
+
+fn swap(a: u32, b: u32) -> u32 { a + b }
+fn replace(a: u32, b: u32) -> u32 { a - b }
+
 fn main() -> i32 ! Error {
+    var swapped := custom_swap();
+    swapped.poll(None);
+    match swapped.poll(Some((1, 41))) {
+        custom_swapStep::Ready(value) => assert(value == 42),
+        _ => assert(false),
+    }
+    swapped.cancel();
+    var replaced := custom_replace();
+    replaced.poll(None);
+    match replaced.poll(Some((1, 41))) {
+        custom_replaceStep::Ready(value) => assert(value == 42),
+        _ => assert(false),
+    }
+    replaced.cancel();
     var job := compound();
     match job.poll(None) {
         compoundStep::Pending(id, key) => { assert(id == 1); assert(key == 2); }

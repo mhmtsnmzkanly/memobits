@@ -876,6 +876,8 @@ test fn save_operands_before_request() {
 
 // Both the compound target and the direct call result are saved before
 // the request. The call runs once and the request sees its update.
+// The module function still wins if its name also denotes an intrinsic.
+// See crates/memobits-cli/tests/fixtures/async_order.mb for swap and replace.
 async fn ordered_compound() -> u32 {
     var n: u32 = 1;
     n += next_key(n.share()) + (await n);

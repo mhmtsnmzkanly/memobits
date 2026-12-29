@@ -237,7 +237,7 @@ fn expand(
         type {task} {{ __taskState: {state} }} extend {{
             fn cancel(self) {{}}
             fn poll(share self, __taskReply: (u32,{reply})?) -> {step} {{
-                match replace(self.__taskState, {state}::Done) {{
+                match __taskReplace(self.__taskState, {state}::Done) {{
                     {arms}
                     {state}::Done => {step}::Closed,
                 }}

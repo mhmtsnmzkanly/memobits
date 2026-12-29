@@ -1072,6 +1072,9 @@ reads and explicit primitive cast results before issuing a later request.
 An earlier unqualified call can also save its result when it names a
 single unshadowed non-generic function declared in the same module with
 an explicit primitive return type. Declaration order is immaterial.
+Ordinary name resolution still applies when the function shares a name
+with an intrinsic, such as `swap`. A local binding with the same name
+prevents this inference.
 The task calls it once, then carries the value in its state. In
 `next_key(n.share()) + (await n)` the call updates `n` before the request
 reads it. A stale reply does not repeat the call. Bind other earlier
