@@ -42,7 +42,10 @@ Category is restricted to Market, Music or Workshop. The calendar displays the
 first 10 matching events in date order, with descriptions previewed to 120
 characters. Open an event for its full description. Edits validate field
 lengths in UTF-8 bytes and validate calendar dates. Missing events return 404,
-unsupported methods 405, invalid fields 400, and oversized bodies 413. SQL
+unsupported methods 405, invalid fields 400, and oversized bodies 413. Event
+IDs must be positive decimal integers without leading zeros, up to 2147483647.
+Out-of-range IDs return 404. A successful shutdown sends the response and
+closes the listener without admitting further requests. SQL
 failures return 500 without exposing database details. The trusted policy
 contains fixed parameterized statements and each statement runs in its own
 transaction. The adapter serves one connection at a time.

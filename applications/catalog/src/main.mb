@@ -8,7 +8,6 @@ use http_host;
 use http_sql;
 use http_sql::Value;
 use wire;
-use system;
 use catalog;
 use views;
 use theme;
@@ -133,7 +132,7 @@ fn main() -> i32 {
                 if items.len() == 0 { respond(handle, Status::Bad400, "Invalid shutdown key"); }
                 else {
                     http_host::respond(handle, http::html(Status::Ok200, views::message("Server stopped", "The local catalog has closed.").borrow()).borrow(), 0);
-                    system::timer(3, 100, 0);
+                    http_host::stop();
                 }
             } else if token % 32 == 4 {
                 if items.len() == 0 { respond(handle, Status::Internal500, "Missing filter metadata"); return 0; }
@@ -150,7 +149,6 @@ fn main() -> i32 {
             respond(token / 32, Status::Internal500, "Storage operation failed");
         }
         Completion::Unrelated => {
-            if wire::kind() == 50 && wire::id() == 3 { http_host::stop(); return 0; }
             match http_host::poll() {
                 Event::Ready(handle, req) => { request(handle, req.borrow()); }
                 Event::Closed => { return 99; }

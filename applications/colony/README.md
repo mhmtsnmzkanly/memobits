@@ -85,4 +85,4 @@ A full keyboard-driven Chromium victory check is also available.
 node applications/colony/tests/victory.cjs http://127.0.0.1:8080
 ```
 
-This additional browser check has not yet been verified.
+The Chromium replay exercises the keyboard controls through a twelve-cottage victory.

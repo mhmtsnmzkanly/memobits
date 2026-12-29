@@ -18,7 +18,7 @@ pub fn digits(s: borrow string, start: u32) -> (i32, u32)? {
         if b < 48 || b > 57 { break; }
         if i > start && first == 48 { return None; }
         if n > 214748364 || (n == 214748364 && b > 55) { return None; }
-        n = n * 10 + b - 48;
+        n = n * 10 + (b - 48);
         i += 1;
     }
     Some((n, i))
@@ -127,6 +127,10 @@ test fn movement_validation() {
     assert(movement(`{"reference":"abc","product":1,"amount":-3}`, false).is_some());
     assert(movement(`{"reference":"abc","product":1,"amount":0}`, false).is_none());
     assert(movement(`{"reference":"abc","product":1,"amount":1,"amount":2}`, false).is_none());
+    assert((number("2147483647") ?? 0) == 2147483647);
+    assert(number("2147483648").is_none());
+    assert(page("product=2147483647").is_some());
+    assert(page("product=2147483648").is_none());
     assert(page("limit=0").is_none());
     assert(page("limit=50&offset=1").is_some());
 }

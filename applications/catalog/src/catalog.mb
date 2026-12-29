@@ -7,7 +7,7 @@ fn unsigned_i32(s: borrow string, start: u32) -> (i32, u32)? {
         if b < 48 || b > 57 { break; }
         if i > start && n == 0 { return None; }
         if n > 214748364 || (n == 214748364 && b > 55) { return None; }
-        n = n * 10 + b - 48;
+        n = n * 10 + (b - 48);
         i += 1;
     }
     if i == start { return None; }
@@ -105,6 +105,8 @@ test fn validation_and_decoding() {
     assert(date_valid("2028-02-29"));
     assert(!date_valid("2027-02-29"));
     assert(!date_valid("2027-13-01"));
+    assert((valid_id("2147483647") ?? 0) == 2147483647);
+    assert(valid_id("2147483648").is_none());
     assert(valid_id("1x").is_none());
     assert(entries(`{"columns":[],"rows":[]}`).is_some());
     assert(entries(`{"columns":[],"rows":[[1,"Title","Music","2027-01-01","Text"]]}`).is_some());

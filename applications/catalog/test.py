@@ -82,6 +82,8 @@ def run(wasm, runtime, work, screenshot, http_only=False):
         assert "0 events" in request("/?q=unfindable")
         request("/?category=invalid", expected=400)
         request("/events/999", expected=404)
+        request("/events/2147483647", expected=404)
+        request("/events/2147483648", expected=404)
         request("/events/nope", expected=404)
         request("/theme.css", method="POST", expected=405)
         request("/events/1", {"title": "", "category": "Music", "date": "2027-02-30", "description": "x"}, expected=400)
@@ -105,6 +107,11 @@ def run(wasm, runtime, work, screenshot, http_only=False):
                            check=True, timeout=120)
         assert "Garden &lt;script&gt;" in request("/events/2")
         request("/shutdown", {"key": key})
+        try:
+            body = request("/events/1")
+            raise AssertionError(f"Request admitted after shutdown: {body[:80]}")
+        except OSError:
+            pass
         assert process.wait(timeout=20) == 0
         process = start()
         assert "Garden &lt;script&gt;" in request("/events/2")

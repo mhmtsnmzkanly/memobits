@@ -89,6 +89,10 @@ def main():
             call("GET", "/missing", expected=404)
             call("PUT", "/products", expected=405)
             call("GET", "/export/999", expected=404)
+            call("GET", "/export/2147483647", expected=404)
+            call("GET", "/export/2147483648", expected=400)
+            move("max-product", 1, product=2147483647, expected=409)
+            move("overflow-product", 1, product=2147483648, expected=400)
             call("POST", "/orders", {"reference": "x" * 3000, "product": 1, "amount": 1}, 413)
             with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
                 sock.sendall(b"GET /products HTTP/1.1\r\nHost: localhost\r\n\r\n")
@@ -116,10 +120,31 @@ def main():
             assert conn.execute("SELECT count(*) FROM movements WHERE reference IN ('too-large','bad-adjust','unknown')").fetchone()[0] == 0
         process, log = start(config)
         try:
+            call("POST", "/shutdown", {"confirm": "shutdown"})
+            try:
+                status, _ = client.request(port, "POST", "/orders",
+                                           {"reference": "after-close", "product": 1, "amount": 1})
+                raise AssertionError(f"Request admitted after shutdown: {status}")
+            except OSError:
+                pass
+            assert process.wait(timeout=10) == 0
+        finally:
+            stop(process, log)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT count(*) FROM movements WHERE reference='after-close'").fetchone()[0] == 0
+        process, log = start(config)
+        try:
             assert struct.unpack(">II", call("GET", "/export/1")) == (1, 96)
             assert len(json.loads(call("GET", "/orders?product=2&limit=1"))["rows"]) == 1
         finally:
             stop(process, log)
+        startup_broken = policy.policy(db, port)
+        startup_broken["storage"]["statements"]["8"]["sql"] = "INSERT INTO missing_table VALUES (1)"
+        startup_file = root / "startup-broken.json"
+        startup_file.write_text(json.dumps(startup_broken))
+        result = subprocess.run([runtime, "platform", wasm, "--policy", str(startup_file), "--exit-code"],
+                                capture_output=True, timeout=20)
+        assert result.returncode == 98, (result.returncode, result.stderr)
         broken = policy.policy(db, port)
         broken["storage"]["statements"]["4"]["sql"] = "SELECT ?1,?2,?3 FROM missing_table"
         broken["storage"]["statements"]["6"]["sql"] = "INSERT INTO missing_table VALUES (?1,?2,?3,?4)"

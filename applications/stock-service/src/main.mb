@@ -10,12 +10,11 @@ use http_host::Event;
 use http_host;
 use http_sql;
 use model;
-use system;
 use wire;
 
 fn fatal() -> i32 {
     wire::send(1404, 0, 0, 0, 0, 0, 0, "");
-    -1
+    98
 }
 
 fn init(statement: i32) -> bool {
@@ -79,7 +78,7 @@ fn dispatch(handle: i32, request: borrow Request) {
             response(handle, Status::Bad400, `{"error":"confirmation required"}`); return;
         }
         response(handle, Status::Ok200, `{"closed":true}`);
-        system::timer(1000000, 100, 0);
+        http_host::stop();
         return;
     }
     let invalid := `{"error":"invalid parameters or JSON body"}`;
@@ -157,17 +156,13 @@ fn binary(handle: i32, rows: borrow string) {
 }
 
 fn main() -> i32 {
-    if wire::kind() == 50 && wire::id() == 1000000 {
-        http_host::stop();
-        return 0;
-    }
     if wire::kind() == 0 {
         if !init(1) { return fatal(); }
         return 0;
     }
     match http_sql::poll() {
         Completion::Error(token, _) => {
-            if token < 32 { return fatal(); }
+            if token <= 32 { return fatal(); }
             failure(token / 32);
             return 0;
         }

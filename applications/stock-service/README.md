@@ -56,7 +56,10 @@ List responses are JSON objects containing `columns` and `rows` in column order.
 The maximum page size is 50 and offset is at most 1,000,000. The application
 accepts at most 2,048 body bytes. Invalid input returns 400, missing routes or
 export products 404, unsupported methods 405, conflicts 409, excess body 413,
-and storage failures 500.
+and storage failures 500. Product IDs are positive decimal integers up to
+2147483647 without leading zeros. Out-of-range IDs return 400. A successful
+shutdown sends the response and closes the listener without admitting further
+requests. Initialization failure exits with status 98.
 
 The ledger is the source of stock. A single guarded INSERT checks the product,
 unique reference and resulting stock inside one SQLite transaction. A rejected
@@ -77,6 +80,7 @@ The integration test starts the actual runtime on a dynamically chosen
 loopback port with a temporary SQLite database. It checks pagination,
 filtering, validation, oversize bodies, cancellation by disconnect, duplicate
 and insufficient-stock rejection, concurrent requests, binary export, restart
-persistence, failed SQL reads and writes, and graceful shutdown. It also prints
+persistence, failed SQL initialization, reads and writes, and graceful shutdown
+with rejection of subsequent requests. It also prints
 a small sequential request timing. The port reservation is released before
 the listener starts, so another process could occasionally claim it.
