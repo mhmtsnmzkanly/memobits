@@ -21,6 +21,11 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [M0–M7 numeric review](development/numerics.md) covers independent
+reference checks, decimal conversion, portable math and application costs.
+The proposed [developer alpha](development/alpha-plan.md) defines a narrow
+installation and recovery trial before the next beta decision.
+
 The [five-phase application review](development/application-readiness.md)
 connects the guest measurements, language fixes, developer tools and
 independent Web app exercise to [potential ABI and Web commitments](development/abi-web-candidates.md).

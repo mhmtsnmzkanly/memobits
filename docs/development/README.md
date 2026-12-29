@@ -7,9 +7,11 @@ The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
 [declaration edits and CLI costs](declaration-reuse.md),
 [V4–V12 measurements and release evidence](v4-v12.md),
 [later edits and upgrade checks](verified-upgrades.md),
-[signature edit measurements](signature-edits.md) and
-[application and release readiness](application-readiness.md)
+[signature edit measurements](signature-edits.md),
+[application and release readiness](application-readiness.md) and
+[numeric accuracy checks](numerics.md)
 track readiness for a first stable release and the current compiler checks.
+The [developer alpha plan](alpha-plan.md) proposes the next trials.
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
 These changes leave the language, public artifact versions, default memory
