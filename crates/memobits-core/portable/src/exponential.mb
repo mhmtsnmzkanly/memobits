@@ -1,0 +1,194 @@
+// The high part has enough trailing zeros for multiplication by any
+// binary64 exponent to be exact. The low part stores the remainder.
+const LN2_HIGH: f64 = 0.6931471803691238;
+const LN2_LOW: f64 = 1.9082149292705877e-10;
+const TWO64: f64 = 18446744073709551616.0;
+
+// Dekker product residual. Callers bound both arguments before splitting.
+fn product_error(a: f64, b: f64, product: f64) -> f64 {
+    let sa := 134217729.0 * a;
+    let sb := 134217729.0 * b;
+    let ah := sa - (sa - a);
+    let bh := sb - (sb - b);
+    let al := a - ah;
+    let bl := b - bh;
+    (((ah * bh - product) + ah * bl) + al * bh) + al * bl
+}
+
+fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
+    let taken := sum - a;
+    (a - (sum - taken)) + (b - taken)
+}
+
+// Positive finite input. At most 17 large steps and 64 small steps,
+// including normalization of the smallest subnormal.
+fn log_parts(x: f64) -> (f64, f64) {
+    var m := x;
+    var k := 0.0;
+    loop if m >= TWO64 { m = m / TWO64; k = k + 64.0; }
+    loop if m < 1.0 / TWO64 { m = m * TWO64; k = k - 64.0; }
+    loop if m >= 1.4142135623730951 { m = m * 0.5; k = k + 1.0; }
+    loop if m < 0.7071067811865476 { m = m * 2.0; k = k - 1.0; }
+
+    // log(m) = 2 atanh(z). Recover division and denominator rounding
+    // errors before evaluating the series, since pow amplifies both.
+    let numerator := m - 1.0;
+    let denominator := m + 1.0;
+    let z := numerator / denominator;
+    let p := z * denominator;
+    let rem := (numerator - p) - product_error(z, denominator, p);
+    let dz := (rem - z * sum_error(m, 1.0, denominator)) / denominator;
+    let square := z * z;
+    let dsquare := product_error(z, z, square) + 2.0 * z * dz;
+
+    // |z| < 0.172. Retain through z^37, with the low part of each
+    // reciprocal and Horner step carried to the next iteration.
+    var s := 0.0;
+    var tail := 0.0;
+    var d := 37.0;
+    loop if d >= 1.0 {
+        let c := 1.0 / d;
+        let dc := ((1.0 - c * d) - product_error(c, d, c * d)) / d;
+        let term := square * s;
+        let dt := product_error(square, s, term) + dsquare * s + square * tail;
+        let next := c + term;
+        tail = ((c - next) + term) + (dc + dt);
+        s = next;
+        d = d - 2.0;
+    }
+    let local := z * s;
+    let extra := product_error(z, s, local) + dz * s + z * tail;
+    let scale := k * LN2_HIGH;
+    let total := scale + 2.0 * local;
+    let correction := sum_error(scale, 2.0 * local, total) + k * LN2_LOW + 2.0 * extra;
+    let high := total + correction;
+    (high, (total - high) + correction)
+}
+
+pub fn log(x: f64) -> f64 {
+    if x == 0.0 { return -1.0 / 0.0; }
+    if x < 0.0 { return (-1.0).sqrt(); }
+    if !x.is_finite() { return x; }
+    let (high, low) := log_parts(x);
+    high + low
+}
+
+// Keep the running value normal until the final multiplication so a
+// subnormal result is rounded only once during scaling.
+fn scale_binary(value: f64, exponent: i32) -> f64 {
+    var n := exponent;
+    var result := value;
+    loop if n >= 64 { result = result * TWO64; n = n - 64; }
+    loop if n <= -128 { result = result / TWO64; n = n + 64; }
+    loop if n > 0 { result = result * 2.0; n--; }
+    var divisor := 1.0;
+    loop if n < 0 { divisor = divisor * 2.0; n++; }
+    result / divisor
+}
+
+fn exp_parts(high: f64, low: f64) -> f64 {
+    if high > 710.0 { return 1.0 / 0.0; }
+    if high < -746.0 { return 0.0; }
+    let k := (high / (LN2_HIGH + LN2_LOW)).nearest();
+    let r := (high - k * LN2_HIGH) + (low - k * LN2_LOW);
+    // |r| <= log(2)/2 up to rounding. Evaluate the Taylor polynomial
+    // from its smallest contribution toward the constant term.
+    var value := 1.0;
+    var d := 15.0;
+    loop if d >= 1.0 {
+        value = 1.0 + (r * value) / d;
+        d = d - 1.0;
+    }
+    scale_binary(value, k as i32)
+}
+
+pub fn exp(x: f64) -> f64 {
+    if x.is_nan() { return x; }
+    exp_parts(x, 0.0)
+}
+
+fn positive_power(base: f64, y: f64) -> f64 {
+    if base == 1.0 || y.abs() < 1e-20 { return 1.0; }
+    // Even the nearest distinct neighbor of 1 exceeds the output range
+    // at this exponent. Bound the operands before compensated products.
+    if y.abs() > 1e19 {
+        if (base > 1.0) == (y > 0.0) { return 1.0 / 0.0; }
+        return 0.0;
+    }
+    let (high, low) := log_parts(base);
+    let product := high * y;
+    let error := product_error(high, y, product) + low * y;
+    exp_parts(product, error)
+}
+
+pub fn pow(x: f64, y: f64) -> f64 {
+    if y == 0.0 || x == 1.0 { return 1.0; }
+    if x.is_nan() || y.is_nan() { return x + y; }
+    if y == 1.0 { return x; }
+    let base := x.abs();
+    if !y.is_finite() {
+        if base == 1.0 { return 1.0; }
+        if (base > 1.0) == (y > 0.0) { return 1.0 / 0.0; }
+        return 0.0;
+    }
+    let integer := y.trunc() == y;
+    let odd := integer && (y * 0.5).trunc() * 2.0 != y;
+    if x == 0.0 || !x.is_finite() {
+        let signed := if odd { x } else { base };
+        if y < 0.0 { return 1.0 / signed; }
+        return signed;
+    }
+    if x < 0.0 && !integer { return (-1.0).sqrt(); }
+    let magnitude := positive_power(base, y);
+    if x < 0.0 && odd { return -magnitude; }
+    magnitude
+}
+
+test fn exponential_range_and_special_values() {
+    let infinity := 1.0 / 0.0;
+    assert(exp(0.0) == 1.0);
+    assert((exp(1.0) - 2.718281828459045).abs() < 1e-15);
+    assert(exp(-745.0) > 0.0);
+    assert(exp(-746.0) == 0.0);
+    assert(exp(709.0).is_finite());
+    assert(exp(710.0) == infinity);
+    assert(exp(-infinity) == 0.0);
+    assert(exp(infinity) == infinity);
+    assert(exp((-1.0).sqrt()).is_nan());
+}
+
+test fn logarithm_range_and_special_values() {
+    let infinity := 1.0 / 0.0;
+    assert(log(1.0) == 0.0);
+    assert(log(2.0) == 0.6931471805599453);
+    assert(log(exp(-745.0)) == -744.4400719213812);
+    assert(log(f64::MAX) == 709.782712893384);
+    assert(log(-0.0) == -infinity);
+    assert(log(-1.0).is_nan());
+    assert(log(infinity) == infinity);
+    assert(log((-1.0).sqrt()).is_nan());
+}
+
+test fn power_precision_and_extremes() {
+    assert(pow(-2.0, 3.0) == -8.0);
+    assert(pow(-2.0, -4.0) == 0.0625);
+    assert(pow(-2.0, 0.5).is_nan());
+    assert(pow(2.0, -1074.0) == exp(-745.0));
+    assert(pow(2.0, -1075.0) == 0.0);
+    assert((pow(1.0000000000000002, 4503599627370496.0) - 2.718281828459045).abs() < 1e-15);
+    assert(pow(0.5, 1e300) == 0.0);
+}
+
+test fn power_signs_and_nonfinite_inputs() {
+    let infinity := 1.0 / 0.0;
+    let nan := (-1.0).sqrt();
+    assert(pow(nan, 0.0) == 1.0);
+    assert(pow(1.0, nan) == 1.0);
+    assert(pow(nan, 1.0).is_nan());
+    assert(pow(-1.0, infinity) == 1.0);
+    assert(pow(-infinity, 3.0) == -infinity);
+    assert(pow(-infinity, 0.5) == infinity);
+    assert(pow(-0.0, -3.0) == -infinity);
+    assert(1.0 / pow(-0.0, 3.0) == -infinity);
+    assert(1.0 / pow(-0.0, 2.0) == infinity);
+}

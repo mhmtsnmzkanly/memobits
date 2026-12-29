@@ -18,7 +18,9 @@ The guide uses `try_push_str` in [text](src/text.mb). For source packages
 outside this standalone project, see [Cargo index](../apps/cargo-index/README.md)
 for binary data, Unicode and error chaining, [Stream report](../apps/stream-report/README.md)
 for incremental JSON, UTC and statistics, and the [Core walkthrough](../../docs/development/core.md)
-for setup, further operations and memory limits.
+for setup, further operations and memory limits. [Navigation](../../benchmarks/development/numerics/navigation/src/main.mb)
+uses eight [portable math functions](../../docs/development/numerics.md#elementary-functions)
+with a single fixed heap page.
 
 For timers, streamed CSV and HTTP plus storage on the same Core binary, see
 [the native and browser event guide](../../crates/memobits-runner/platform/README.md).

@@ -1,0 +1,21 @@
+// Dead reckoning with a sensor whose strength halves every ten metres.
+fn verify_leg(dx: f64, dy: f64) -> f64 {
+    let distance := portable::hypot(dx, dy);
+    let bearing := portable::atan2(dy, dx);
+    assert((portable::cos(bearing) * distance - dx).abs() < 1e-12);
+    assert((portable::sin(bearing) * distance - dy).abs() < 1e-12);
+    if dx != 0.0 { assert((portable::tan(bearing) - dy / dx).abs() < 1e-12); }
+    let rate := portable::log(2.0) / 10.0;
+    let strength := portable::exp(-distance * rate);
+    assert((strength - portable::pow(0.5, distance / 10.0)).abs() < 1e-14);
+    distance
+}
+
+fn main() -> i32 {
+    (verify_leg(6.0, 8.0) + verify_leg(-12.0, 16.0) + verify_leg(0.0, -12.0)) as i32
+}
+
+test fn navigation_round_trip() {
+    assert(verify_leg(-6.0, -8.0) == 10.0);
+    assert(main() == 42);
+}

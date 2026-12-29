@@ -1,0 +1,12 @@
+[package]
+name = "navigation"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+fixed_heap_pages = 1
+
+[dependencies.portable]
+type = "source"
+path = "../../../../crates/memobits-core/portable"
+import = []

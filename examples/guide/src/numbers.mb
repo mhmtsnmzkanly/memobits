@@ -729,3 +729,7 @@ test fn float_math_receivers_and_ties() {
 // examples/apps/stream-report imports it with use portable; and computes
 // a running mean and UTC elapsed time without reading a system clock.
 // The wire parser accepts whole seconds or exactly three fractional digits.
+// With a source dependency named portable, portable::atan2(y, x) gives
+// radians and portable::hypot(x, y) gives length. For a complete client:
+// mb test --project benchmarks/development/numerics/navigation/project.toml
+// These f64 functions are exported by the dependency, not float methods.

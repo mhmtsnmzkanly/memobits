@@ -1,0 +1,171 @@
+// Radians. Keep the low parts separate when subtracting a reduced angle.
+const HALF_PI: f64 = 1.5707963267948966;
+const HALF_PI_LOW: f64 = 6.123233995736766e-17;
+
+// The tangent subtraction formula reduces the unit interval to |t| <= 3/8.
+// Evaluate the alternating series backwards through t^41. The first
+// omitted term is at most (3/8)^43 / 43, less than 1.2e-20.
+fn atan_small(t: f64) -> f64 {
+    if t.abs() < 1e-8 { return t; }
+    let square := t * t;
+    var tail := 1.0 / 41.0;
+    var odd := 39;
+    loop if odd >= 3 {
+        tail = 1.0 / (odd as f64) - square * tail;
+        odd -= 2;
+    }
+    t - t * square * tail
+}
+
+fn atan_unit(ratio: f64) -> f64 {
+    if ratio <= 0.375 { return atan_small(ratio); }
+    if ratio <= 0.6875 {
+        let t := (ratio - 0.5) / (1.0 + 0.5 * ratio);
+        return 0.4636476090008061 + (atan_small(t) + 2.2698777452961687e-17);
+    }
+    let t := (ratio - 1.0) / (ratio + 1.0);
+    0.5 * HALF_PI + (atan_small(t) + 0.5 * HALF_PI_LOW)
+}
+
+// The reciprocal distinguishes the two zeros without inspecting host bits.
+fn negative_sign(value: f64) -> bool {
+    value < 0.0 || (value == 0.0 && 1.0 / value < 0.0)
+}
+
+// Principal angle of (x, y) in [-pi, pi], retaining the sign of y on axes.
+pub fn atan2(y: f64, x: f64) -> f64 {
+    if x.is_nan() || y.is_nan() { return x + y; }
+    let a := x.abs();
+    let b := y.abs();
+    let left := negative_sign(x);
+    var angle := 0.0;
+    if b > a {
+        // Apply the quadrant before rounding near the vertical axis.
+        let offset := atan_unit(a / b);
+        let delta := if left { offset } else { -offset };
+        angle = HALF_PI + (HALF_PI_LOW + delta);
+    } else {
+        if b != 0.0 && a == b {
+            // Also covers pairs of infinities, avoiding infinity / infinity.
+            angle = 0.5 * HALF_PI;
+        } else if b != 0.0 {
+            angle = atan_unit(b / a);
+        }
+        if left {
+            angle = 2.0 * HALF_PI + (2.0 * HALF_PI_LOW - angle);
+        }
+    }
+    if negative_sign(y) { -angle } else { angle }
+}
+
+fn scaled_norm(a: f64, b: f64) -> f64 {
+    (a * a + b * b).sqrt()
+}
+
+// Dekker split for scaled inputs. Recover the bits lost in x * x.
+fn square_error(x: f64, product: f64) -> f64 {
+    let split := 134217729.0 * x;
+    let high := split - (split - x);
+    let low := x - high;
+    return ((high * high - product) + (2.0 * high) * low) + low * low;
+}
+
+// TwoSum residual, independent of the relative magnitudes of the inputs.
+fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
+    let part := sum - a;
+    (a - (sum - part)) + (b - part)
+}
+
+// After scaling by 2^-1024 the overflow midpoint squared is exactly
+// (1 - 2^-54)^2 = (1 - 2^-53) + 2^-108. A tie rounds up to infinity.
+fn norm_overflows(larger: f64, smaller: f64) -> bool {
+    let scale := 5.562684646268003e-309;
+    let a := larger * scale;
+    let b := smaller * scale;
+    if b < 7.450580596923828e-9 { return false; } // 2^-27
+    let aa := a * a;
+    let bb := b * b;
+    let sum := aa + bb;
+    if sum > 1.0 { return true; }
+    if sum < 0.9999999999999998 { return false; }
+    let delta := (sum - 0.9999999999999999) + sum_error(aa, bb, sum);
+    let ea := square_error(a, aa);
+    let eb := square_error(b, bb);
+    let first := delta + ea;
+    let rest := sum_error(delta, ea, first) - 3.0814879110195774e-33;
+    let second := first + eb;
+    let tail := sum_error(first, eb, second);
+    let total := second + rest;
+    if total != 0.0 { return total > 0.0; }
+    tail >= 0.0
+}
+
+// Scale both inputs by an exact power of two before squaring. The largest
+// scaled magnitude lies between 2^-500 and 2^500 for every nonzero pair.
+pub fn hypot(x: f64, y: f64) -> f64 {
+    let a := x.abs();
+    let b := y.abs();
+    if !a.is_finite() && !a.is_nan() { return a; }
+    if !b.is_finite() && !b.is_nan() { return b; }
+    if a.is_nan() || b.is_nan() { return a + b; }
+    let largest := if a > b { a } else { b };
+    let up := 4.149515568880993e180; // 2^600
+    let down := 2.409919865102884e-181; // 2^-600
+    if largest > 3.273390607896142e150 {
+        let norm := scaled_norm(a * down, b * down) * up;
+        if largest >= 8.98846567431158e307 {
+            let smaller := if a > b { b } else { a };
+            if norm_overflows(largest, smaller) { return 1.0 / 0.0; }
+            if !norm.is_finite() { return 1.7976931348623157e308; }
+        }
+        return norm;
+    }
+    if largest < 3.054936363499605e-151 {
+        return scaled_norm(a * up, b * up) * down;
+    }
+    scaled_norm(a, b)
+}
+
+test fn atan2_axes_and_quadrants() {
+    let pi := 2.0 * HALF_PI;
+    assert(1.0 / atan2(-0.0, 0.0) < 0.0);
+    assert(1.0 / atan2(0.0, 0.0) > 0.0);
+    assert(atan2(0.0, -0.0) == pi);
+    assert(atan2(-0.0, -0.0) == -pi);
+    assert(atan2(1.0, 0.0) == HALF_PI);
+    assert(atan2(-1.0, -0.0) == -HALF_PI);
+    assert((atan2(1.0, 3.0) - 0.3217505543966422).abs() < 2e-16);
+    assert((atan2(1.0, -2.0) - 2.677945044588987).abs() < 1e-15);
+    assert((atan2(-4.0, -3.0) + 2.214297435588181).abs() < 1e-15);
+    assert((atan2(-3.0, 4.0) + 0.6435011087932844).abs() < 4e-16);
+}
+
+test fn atan2_extremes() {
+    let inf := 1.0 / 0.0;
+    let nan := 0.0 / 0.0;
+    assert(atan2(inf, inf) == 0.5 * HALF_PI);
+    assert(atan2(-inf, -inf) == -1.5 * HALF_PI);
+    assert(atan2(inf, -1.0) == HALF_PI);
+    assert(1.0 / atan2(-1.0, inf) < 0.0);
+    assert(atan2(1.0, -inf) == 2.0 * HALF_PI);
+    assert(atan2(nan, 0.0).is_nan());
+    assert(atan2(0.0, nan).is_nan());
+    assert(atan2(5e-324, 1.0) == 5e-324);
+    assert(atan2(5e-324, 5e-324) == 0.5 * HALF_PI);
+}
+
+test fn hypot_range_and_special_values() {
+    let inf := 1.0 / 0.0;
+    let nan := 0.0 / 0.0;
+    assert(hypot(-3.0, 4.0) == 5.0);
+    assert(1.0 / hypot(-0.0, -0.0) == inf);
+    assert(hypot(5e-324, 5e-324) == 5e-324);
+    assert(hypot(1e308, 1e308).is_finite());
+    assert(hypot(1.5e308, 1.5e308) == inf);
+    let largest := 1.7976931348623157e308;
+    assert(hypot(largest, 2.0090786384742512e300) == inf);
+    assert(hypot(largest, 1.6742321987285427e300) == largest);
+    assert(hypot(-inf, nan) == inf);
+    assert(hypot(nan, inf) == inf);
+    assert(hypot(1.0, nan).is_nan());
+}

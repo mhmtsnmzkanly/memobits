@@ -97,3 +97,61 @@ assertions and 1,076 floating comparisons per mode. Independent review also
 identified an overload returning a primitive integer. A nominal `Div` or
 `Rem` implementation can accept a zero argument. The checker now leaves
 that decision to the implementation. A regression covers both operations.
+
+## Elementary functions
+
+M3 adds eight `f64` functions to the [portable package](../../crates/memobits-core/portable/README.md).
+The [navigation client](../../benchmarks/development/numerics/navigation/src/main.mb)
+checks bearings, travel distances and signal attenuation. Use the dependency
+alias, for example `portable::atan2(dy, dx)`. No JS math, host imports, heap
+allocation or language extensions are needed by these functions.
+
+- [sin, cos, tan](../../crates/memobits-core/portable/src/trigonometry.mb)
+  use radians. Nonfinite input gives NaN. Sine and tangent preserve signed
+  zero. A rounded approximation to π/2 generally has a finite tangent.
+  Small and medium arguments use a split π/2. Starting at 262144 radians,
+  [Payne–Hanek reduction](https://maths-people.anu.edu.au/~brent/pd/mca-cup-0.5.7.pdf#page=117)
+  uses 24-bit words and at most 42 normalization steps. This avoids a loop
+  that ceases to make progress when the input spacing exceeds a full turn.
+- [atan2 and hypot](../../crates/memobits-core/portable/src/geometry.mb)
+  take two arguments. `atan2(y, x)` returns the principal angle in
+  [−π, π], distinguishing signed zeros on the axes. A NaN input gives NaN.
+  `hypot(x, y)` scales before squaring and checks the overflow midpoint
+  with compensated products. Infinity dominates NaN for this function.
+- [exp, log and pow](../../crates/memobits-core/portable/src/exponential.mb)
+  use the natural base for exponential and logarithm. Log of either zero
+  is negative infinity, and log of a negative value is NaN. Power accepts
+  real exponents. A finite negative base with finite nonintegral exponent
+  gives NaN. Zero exponent and base +1 each return 1 even with a NaN
+  counterpart. Odd integer exponents preserve the negative sign of zero.
+  Power carries a low part of the logarithm through exponent multiplication.
+
+```sh
+target/release/mb test --project benchmarks/development/numerics/navigation/project.toml
+python3 -B benchmarks/development/numerics/trig_constants.py
+python3 -B benchmarks/development/numerics/elementary.py
+python3 -B benchmarks/development/numerics/elementary.py --memory growable
+python3 -B benchmarks/development/numerics/sweep.py
+```
+
+The [matrix](../../benchmarks/development/numerics/elementary.py) compared
+1,546 cases under both memory policies. A separate [scalar sweep](../../benchmarks/development/numerics/sweep.py)
+called optimized Wasm exports directly in Node 20.20.2 on 58,890 inputs
+including the smaller corpus. It removes decimal formatting from the
+comparison. The table lists maximum observed steps from the MPFR result.
+
+| Function | Cross-engine matrix | Direct V8 sweep |
+| --- | ---: | ---: |
+| sin | 1 | 2 |
+| cos | 1 | 2 |
+| tan | 2 | 3 |
+| atan2 | 1 | 2 |
+| hypot | 1 | 1 |
+| exp | 1 | 1 |
+| log | 0 | 0 |
+| pow | 1 | 1 |
+
+These are sample maxima. There is no claim of correct rounding everywhere.
+Both checks require matching signed zeros and nonfinite classes. The
+[constant generator](../../benchmarks/development/numerics/trig_constants.py)
+recomputes the table and split at two decimal precisions and checks the source.

@@ -269,6 +269,11 @@ same-width value. Use `is_finite()` to exclude infinities and NaNs or
 `is_nan()` to test for NaN. Rounding to an integer-valued float leaves
 conversion to an integer type explicit.
 
+The [portable source package](../../crates/memobits-core/portable/README.md)
+provides binary64 `sin`, `cos`, `tan`, `atan2(y, x)`, `hypot`, `exp`, `log`
+and `pow`. Pass radians to the trigonometric functions. See the
+[edge cases and measured errors](../development/numerics.md#elementary-functions).
+
 ### Primitive types and literals
 
 - **Signed integers**: `i8`, `i16`, `i32`, `i64`.
