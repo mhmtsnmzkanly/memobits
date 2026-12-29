@@ -125,3 +125,28 @@ fn test_artifacts_use_explicit_locations() {
         .status
         .success());
 }
+
+#[test]
+fn clean_preflights_wit_before_removing_debug_locations() {
+    let f = fixture();
+    success(&f, &["build", "--split-debug"]);
+    let side = f.0.join("target/cli/probe.component.wasm.debug");
+    let original = fs::read(&side).unwrap();
+    f.write("target/cli/probe.component.wit", "user edit");
+    assert!(!f.run(&["clean"]).status.success());
+    assert_eq!(fs::read(side).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn plain_build_ignores_unrelated_debug_symlink() {
+    let f = fixture();
+    let link = f.0.join("a.wasm.debug");
+    std::os::unix::fs::symlink("a.wasm.debug", &link).unwrap();
+    success(&f, &["build", "--core", "--output", "a.wasm"]);
+    assert!(!f
+        .run(&["build", "--core", "--output", "a.wasm", "--split-debug"])
+        .status
+        .success());
+    assert!(link.is_symlink());
+}

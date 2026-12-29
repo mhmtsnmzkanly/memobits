@@ -115,6 +115,16 @@ pub(super) fn clean(project: &Project) -> CliResult<CommandOutcome> {
             continue;
         }
         super::publication::verify(&path, &wasm, &header)?;
+        // Validate all generated companions before deleting the only copy
+        // of the source locations for this artifact.
+        let remove_wit = component && super::publication::generated_wit(&path, &wasm)?;
+        let external = if header.dependencies.iter().any(|d| d.external) {
+            let deps = super::artifacts::load_external_dependencies(&path)?;
+            super::publication::verify_linked(&header, &deps, true)?;
+            Some(deps.len())
+        } else {
+            None
+        };
         let debug = super::artifacts::debug_path(&path);
         if memobits_runner::debug_file::read(&debug)
             .and_then(|data| memobits_runner::debug_file::verify(&wasm, &data))
@@ -122,15 +132,13 @@ pub(super) fn clean(project: &Project) -> CliResult<CommandOutcome> {
         {
             fs::remove_file(&debug).map_err(|e| CliError::file(debug.display(), e))?;
         }
-        if component && super::publication::generated_wit(&path, &wasm)? {
+        if remove_wit {
             let wit = path.with_extension("wit");
             fs::remove_file(&wit).map_err(|e| CliError::file(wit.display(), e))?;
         }
         let sidecar = super::artifacts::dependency_directory(&path);
-        if header.dependencies.iter().any(|d| d.external) {
-            let deps = super::artifacts::load_external_dependencies(&path)?;
-            super::publication::verify_linked(&header, &deps, true)?;
-            for index in 0..deps.len() {
+        if let Some(length) = external {
+            for index in 0..length {
                 let file = sidecar.join(format!("dependency-{index:04}.wasm"));
                 fs::remove_file(&file).map_err(|e| CliError::file(file.display(), e))?;
             }

@@ -243,9 +243,7 @@ pub(super) fn pruning_counts(program: &Program, counts: Option<&[u64]>) -> (usiz
         let branch = |b: &memobits_ir::Block| chosen(&b.terminator.kind, &facts.known).is_some();
         let weight = counts.map_or(1, |c| c[i].min(64) as usize);
         let definitions = dead.count();
-        if !f.blocks.iter().any(branch) {
-            sites += definitions;
-            ops += definitions * weight;
+        if definitions == 0 && !f.blocks.iter().any(branch) {
             continue;
         }
         let live = reachable(f, &facts.known);

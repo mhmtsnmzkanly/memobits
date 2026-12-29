@@ -108,12 +108,11 @@ pub(super) fn debug_path(path: &Path) -> PathBuf {
 
 fn previous_debug(path: &Path, required: bool) -> CliResult<Option<Vec<u8>>> {
     let debug = debug_path(path);
-    if !debug
-        .try_exists()
-        .map_err(|e| CliError::file(debug.display(), e))?
-        && !debug.is_symlink()
-    {
-        return Ok(None);
+    match fs::symlink_metadata(&debug) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || !required => return Ok(None),
+        Err(e) => return Err(CliError::file(debug.display(), e)),
+        Ok(meta) if !meta.is_file() && !required => return Ok(None),
+        Ok(_) => {}
     }
     let checked = || -> CliResult<Vec<u8>> {
         if !path.is_file() || path.is_symlink() {
