@@ -14,35 +14,35 @@ Each client sends 12 sequential requests over new connections. Client groups run
 
 Linux: Linux-6.8.0-163-generic-x86_64-with-glibc2.39. CPU: AMD Ryzen 9 9950X 16-Core Processor. Available CPU affinity: 4. Python: 3.12.3.
 
-Runtime: mb-runtime 0.1.0 (x86_64-unknown-linux-gnu, default, revision 1650e46def969f45bb4120a7b135626be29da998).
+The packaged runtime was built at `97c63bca` on Linux x86-64 with both engines enabled. Service sources correspond to `1788078b`.
 
 Full hashes, elapsed times, response sizes, CPU and RSS are in [services.json](services.json).
 
 | Service | Engine | Clients | Requests/s | p50 ms | p95 ms | Server CPU s | Peak KiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| catalog | wasmi | 1 | 88.7 | 11.27 | 11.34 | 0.01 | 11912 |
-| catalog | wasmi | 4 | 804.5 | 4.12 | 11.54 | 0.05 | 11912 |
-| catalog | wasmi | 12 | 880.7 | 12.32 | 16.32 | 0.15 | 11912 |
-| catalog | wasmtime | 1 | 92.7 | 10.71 | 11.22 | 0.00 | 26664 |
-| catalog | wasmtime | 4 | 1774.4 | 1.29 | 11.20 | 0.03 | 26664 |
-| catalog | wasmtime | 12 | 2536.4 | 3.62 | 11.92 | 0.04 | 26664 |
-| stock-service | wasmi | 1 | 91.5 | 10.91 | 11.15 | 0.01 | 11920 |
-| stock-service | wasmi | 4 | 1217.0 | 2.46 | 11.10 | 0.03 | 11920 |
-| stock-service | wasmi | 12 | 1454.4 | 7.22 | 13.01 | 0.09 | 11920 |
-| stock-service | wasmtime | 1 | 95.8 | 10.43 | 10.52 | 0.01 | 21976 |
-| stock-service | wasmtime | 4 | 2849.7 | 0.56 | 9.88 | 0.00 | 21976 |
-| stock-service | wasmtime | 12 | 4783.1 | 1.62 | 10.12 | 0.03 | 21976 |
-| board | wasmi | 1 | 93.4 | 10.66 | 10.88 | 0.00 | 11668 |
-| board | wasmi | 4 | 1323.4 | 2.21 | 10.46 | 0.03 | 11668 |
-| board | wasmi | 12 | 1675.7 | 6.22 | 11.47 | 0.07 | 11668 |
-| board | wasmtime | 1 | 96.9 | 10.32 | 10.45 | 0.01 | 23088 |
-| board | wasmtime | 4 | 1725.0 | 0.63 | 10.68 | 0.00 | 23088 |
-| board | wasmtime | 12 | 4512.5 | 1.75 | 9.89 | 0.03 | 23088 |
+| catalog | wasmi | 1 | 87.5 | 11.26 | 12.83 | 0.01 | 12004 |
+| catalog | wasmi | 4 | 748.3 | 4.35 | 14.04 | 0.05 | 12004 |
+| catalog | wasmi | 12 | 903.1 | 12.34 | 14.92 | 0.15 | 12004 |
+| catalog | wasmtime | 1 | 94.1 | 10.57 | 10.81 | 0.02 | 34148 |
+| catalog | wasmtime | 4 | 1934.0 | 1.18 | 10.06 | 0.01 | 34148 |
+| catalog | wasmtime | 12 | 2443.6 | 3.97 | 11.68 | 0.05 | 34148 |
+| stock-service | wasmi | 1 | 91.0 | 10.85 | 13.22 | 0.01 | 11968 |
+| stock-service | wasmi | 4 | 1172.0 | 2.49 | 10.86 | 0.02 | 11968 |
+| stock-service | wasmi | 12 | 1345.8 | 8.03 | 12.05 | 0.10 | 11968 |
+| stock-service | wasmtime | 1 | 96.8 | 10.30 | 10.55 | 0.00 | 23800 |
+| stock-service | wasmtime | 4 | 2726.9 | 0.58 | 10.07 | 0.01 | 23800 |
+| stock-service | wasmtime | 12 | 4329.8 | 1.91 | 10.17 | 0.02 | 23800 |
+| board | wasmi | 1 | 94.3 | 10.59 | 10.73 | 0.00 | 12032 |
+| board | wasmi | 4 | 1345.8 | 2.04 | 10.52 | 0.03 | 12032 |
+| board | wasmi | 12 | 1686.1 | 6.31 | 11.63 | 0.07 | 12032 |
+| board | wasmtime | 1 | 96.8 | 10.29 | 10.45 | 0.00 | 25332 |
+| board | wasmtime | 4 | 1271.3 | 0.63 | 10.47 | 0.01 | 25332 |
+| board | wasmtime | 12 | 4235.6 | 1.97 | 10.03 | 0.01 | 25332 |
 
 Guest sizes and response sizes
 
 | Service | Guest bytes | Response bytes |
 | --- | ---: | ---: |
-| catalog | 136236 | 2611 |
-| stock-service | 114939 | 112 |
-| board | 102451 | 2668 |
+| catalog | 153660 | 2611 |
+| stock-service | 125715 | 112 |
+| board | 116989 | 2668 |

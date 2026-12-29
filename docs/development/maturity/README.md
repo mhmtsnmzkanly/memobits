@@ -61,3 +61,25 @@ SQLite databases and automated Chromium. Hardware GPU behavior, physical
 touch devices, public network operation and human usability trials require
 separate evidence. Browser permissions, persistence and rendering support
 depend on the host. A trusted state library must be chosen by the host.
+
+### Transfer and service observations
+
+With the `97c63bca` Linux package, the [record benchmark](../../../benchmarks/maturity/transport.mjs)
+sent the [same fixture](../../../benchmarks/maturity/transport.json) through
+each adapter on Chromium 161.0.8219.4. At 16,384 rows, a Worker whole-list
+query returned 65,540 payload bytes. Both 16-word projections returned 64
+bytes. Worker median / p95 elapsed times were 0.3 / 0.4 ms for the whole
+query, 0.1 / 0.2 ms for queryInto and 0.2 / 0.3 ms for fillInto. Opening a
+fresh Worker and restoring a snapshot moved 131,080 bytes in both directions
+combined and took 8.2 / 10.7 ms. Use the small projection for display and
+reserve full state transfer for save or recovery. These counts exclude
+browser internals, compilation, message envelopes and guest code bytes.
+The short timing samples include scheduling variance.
+
+The [service samples](../../../benchmarks/maturity/services.json) include
+three applications, two engines and three client counts. Each pair served
+identical response bytes from the same guest artifact. With 12 loopback
+clients and 144 reads per group, p95 latency ranged from 10.03 to 14.92 ms.
+The 10 ms idle retry, new connections, and request serialization affect
+these figures. They do not predict throughput for long-lived remote clients,
+mutations or streaming traffic.
