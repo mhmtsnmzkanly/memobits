@@ -1,0 +1,123 @@
+use importer;
+use portable::{JsonEvent, JsonReader};
+use portable;
+use importer::Importer;
+
+// JSON is an array of objects with exactly one integer id and quantity.
+pub type JsonInput {
+    reader: JsonReader,
+    phase: u32,
+    key: u32,
+    id: i64,
+    quantity: i64,
+    failed: bool,
+} extend {
+    fn accept(share self, event: JsonEvent, parser: share Importer) -> bool {
+        if self.phase == 0 && event == JsonEvent::ArrayStart { self.phase = 1; return true; }
+        if self.phase == 1 {
+            if event == JsonEvent::ArrayEnd { self.phase = 4; return true; }
+            if event == JsonEvent::ObjectStart {
+                self.id = -1;
+                self.quantity = -1;
+                self.phase = 2;
+                return true;
+            }
+        }
+        if self.phase == 2 {
+            if event == JsonEvent::ObjectEnd {
+                if !parser.record(self.id, self.quantity) { return false; }
+                self.phase = 1;
+                return true;
+            }
+            if event != JsonEvent::Key { return false; }
+            if self.reader.equals("id") && self.id == -1 {
+                self.key = 1;
+            } else if self.reader.equals("quantity") && self.quantity == -1 {
+                self.key = 2;
+            } else {
+                return false;
+            }
+            self.phase = 3;
+            return true;
+        }
+        if self.phase == 3 && event == JsonEvent::Number {
+            let value := try self.reader.integer() else { return false; };
+            if value < 0 || value > 999999 { return false; }
+            if self.key == 1 { self.id = value; } else { self.quantity = value; }
+            self.phase = 2;
+            return true;
+        }
+        false
+    }
+    pub fn feed(share self, chunk: borrow List<u8>, parser: share Importer) {
+        loop i in 0..chunk.len() { parser.observe(chunk[i]); }
+        if self.failed { return; }
+        var cursor := 0u32;
+        loop {
+            match self.reader.read_bytes(chunk, cursor.share()) {
+                Err(_) => { self.failed = true; return; }
+                Ok(event) => {
+                    if event == JsonEvent::NeedInput { return; }
+                    if !self.accept(event, parser) { self.failed = true; return; }
+                }
+            }
+        }
+    }
+    pub fn finish(share self) -> bool {
+        if self.failed || self.phase != 4 { return false; }
+        match self.reader.finish() {
+            Ok(event) => event == JsonEvent::Done,
+            Err(_) => false,
+        }
+    }
+}
+
+pub fn create() -> JsonInput {
+    JsonInput {
+        reader: portable::json_reader(2, 16),
+        phase: 0,
+        key: 0,
+        id: -1,
+        quantity: -1,
+        failed: false,
+    }
+}
+
+test fn json_chunks_and_rejections() {
+    let text := `[{"id":12,"quantity":3},{"quantity":9,"id":7}]`;
+    loop width in 1u32..17 {
+        var json := create();
+        var parser := importer::create();
+        var pos := 0u32;
+        loop if pos < text.len() {
+            var chunk: List<u8> = [];
+            loop if pos < text.len() && chunk.len() < width {
+                chunk.push(text.byte_at(pos) ?? 0u8);
+                pos += 1;
+            }
+            json.feed(chunk.borrow(), parser.share());
+        }
+        assert(json.finish());
+        assert(parser.rows == 2);
+        assert(parser.total == 12);
+    }
+}
+
+test fn invalid_json_never_finishes() {
+    let bad: List<string> = [
+        `[{"id":1}]`,
+        `[{"id":1,"id":2,"quantity":3}]`,
+        `[{"id":0,"quantity":2}]`,
+        `[{"id":1,"quantity":2}]x`,
+        `[{"id":1,"quantity":2}`,
+        `[{"id":1,"quantity":1.5}]`,
+    ];
+    loop input in bad {
+        var json := create();
+        var parser := importer::create();
+        var chunk: List<u8> = [];
+        loop i in 0..input.len() { chunk.push(input.byte_at(i) ?? 0u8); }
+        json.feed(chunk.borrow(), parser.share());
+        assert(!json.finish());
+    }
+}

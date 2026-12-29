@@ -1,0 +1,13 @@
+[package]
+name = "import-stream"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+allocator = "growable"
+permissions.required = ["console"]
+
+[dependencies.portable]
+type = "source"
+path = "../../crates/memobits-core/portable"
+import = []

@@ -1,0 +1,50 @@
+use importer;
+use json_input;
+use host::cli::io::{read_into, write_owned as write_str};
+
+fn main() -> i32 {
+    var parser := importer::create();
+    var buffer: array<u8, 4096> = [0; 4096];
+    var json := json_input::create();
+    var mode := 0u32;
+    var next := 10000u32;
+    loop {
+        let count := read_into(buffer.share());
+        if count == 0 { break; }
+        var start := 0u32;
+        if mode == 0 {
+            mode = if buffer[0] == 0 { 3 } else if buffer[0] == 91 { 2 } else { 1 };
+            if mode == 3 { start = 1; }
+        }
+        if mode == 3 {
+            loop i in start..count { parser.observe(buffer[i]); }
+        } else if mode == 2 {
+            var chunk: List<u8> = [];
+            if !chunk.try_reserve(count) { return 2; }
+            loop i in 0..count { chunk.push(buffer[i]); }
+            json.feed(chunk.borrow(), parser.share());
+        } else {
+            loop i in 0..count { parser.feed(buffer[i]); }
+        }
+        if parser.rows >= next {
+            let rows := parser.rows;
+            write_str("progress rows={rows}\n");
+            next = (rows / 10000 + 1) * 10000;
+        }
+    }
+    if mode == 2 {
+        if !json.finish() {
+            write_str("invalid JSON input\n");
+            return 1;
+        }
+    } else { parser.finish(); }
+    let rows := parser.rows;
+    let errors := parser.errors;
+    let total := parser.total;
+    let bytes := parser.bytes;
+    let fingerprint := parser.fingerprint;
+    write_str(
+        "rows={rows} errors={errors} quantity={total} bytes={bytes} fingerprint={fingerprint}\n",
+    );
+    if errors == 0 { 0 } else { 1 }
+}
