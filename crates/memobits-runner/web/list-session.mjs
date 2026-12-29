@@ -5,6 +5,7 @@ const scalars = new Set(["u32", "i32", "f32", "f64"]);
 const headerSize = 8, descriptorSize = 12, maxPayload = 256 * 1024 * 1024;
 // Internal Worker adapter entry point. Returns owned copies only.
 export const workerFill = Symbol("workerFill");
+export const workerQuery = Symbol("workerQuery");
 
 function accepts(type, value) {
     if (!Number.isFinite(value)) return false;
@@ -372,7 +373,7 @@ function bind(w, types, maxBytes, root) {
         let next = owner + root.size;
         let live = false;
 
-        function call(kind, name, args, view) {
+        function call(kind, name, args, view, workerCopy = false) {
             ready();
             const load = kind === "load", init = kind === "start" || load;
             if (live === init) throw Error("Invalid state session lifecycle");
@@ -424,7 +425,7 @@ function bind(w, types, maxBytes, root) {
                     live = true;
                     return;
                 }
-                if (Type) return takeList(readResult(Type, false), view);
+                if (Type) return takeList(readResult(Type, false), workerCopy ? undefined : view);
                 return result === "u32" ? value >>> 0 : value;
             });
         }
@@ -508,6 +509,11 @@ function bind(w, types, maxBytes, root) {
             queryInto: (dest, name, ...args) => queryInto(dest, name, args, call),
             fillInto,
             [workerFill]: workerProjection,
+            [workerQuery]: (kind, name, ...args) => {
+                const Type = arrays.get(kind);
+                if (!Type) throw TypeError("Incompatible query destination");
+                return call("query", name, args, {Type}, true);
+            },
             stats() {
                 ready();
                 return {pages:memory.buffer.byteLength / 65536, calls, bytesRead, bytesWritten, projectionAllocations};

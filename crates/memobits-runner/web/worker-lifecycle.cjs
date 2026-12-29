@@ -137,6 +137,18 @@ async function main() {
             await rejects(tooSmall.queryInto(small, "preview", 8), /too small/);
             check(small.every(x => x === 99), "partial write");
             await tooSmall.close();
+            const badQuery = await open();
+            await badQuery.start("start", 2);
+            const scalarDest = new Uint32Array(2).fill(99);
+            await rejects(badQuery.queryInto(scalarDest, "peek", 2), /signature|argument/i);
+            check(scalarDest.every(x => x === 99), "invalid query wrote destination");
+            await rejects(badQuery.stats(), /closed/);
+            const badQueryType = await open();
+            await badQueryType.start("start", 2);
+            const floatDest = new Float64Array(2).fill(99);
+            await rejects(badQueryType.queryInto(floatDest, "preview", 2), /signature|argument/i);
+            check(floatDest.every(x => x === 99), "wrong query type wrote destination");
+            await rejects(badQueryType.stats(), /closed/);
             const badFill = await open();
             await badFill.start("start", 32);
             const wrongType = new Float64Array(16).fill(99);
