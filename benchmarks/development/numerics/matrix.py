@@ -47,12 +47,16 @@ def program(expressions, functions=""):
     return functions + '\nfn main() -> string {\n' + body + '    "' + fields + '"\n}\n'
 
 
-def matrix(probes, browser=True, policy="fixed", modes=("plain", "optimized")):
+def matrix(probes, browser=True, policy="fixed", modes=("plain", "optimized"), modules=None):
     """Each probe is (unique name, source). Return outputs plus a digest ledger."""
     outputs, records, files = {}, [], []
     with tempfile.TemporaryDirectory(prefix="mb-numeric-") as directory:
         work = Path(directory)
         (work / "src").mkdir()
+        for module, text in (modules or {}).items():
+            if not module.isidentifier() or module == "main":
+                raise ValueError(module)
+            (work / "src" / (module + ".mb")).write_text(text, encoding="utf-8")
         for name, source in probes:
             if name in outputs:
                 raise ValueError(name)

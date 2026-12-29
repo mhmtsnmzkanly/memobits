@@ -733,3 +733,6 @@ test fn float_math_receivers_and_ties() {
 // radians and portable::hypot(x, y) gives length. For a complete client:
 // mb test --project benchmarks/development/numerics/navigation/project.toml
 // These f64 functions are exported by the dependency, not float methods.
+// The same dependency supplies FixedDecimal (signed i64 units, scale 0..18).
+// mb test --project benchmarks/development/numerics/invoice/project.toml
+// That example rounds once after multiplying. rescale_exact refuses lost digits.

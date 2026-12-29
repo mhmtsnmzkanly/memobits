@@ -10,7 +10,7 @@ Core operations use guest memory and do not require a host service. The
 | Iteration and search | Loop traversal, collection membership, array index search and byte search | Byte search returns an offset relative to the view. |
 | Text | Strings, text operations and Unicode handling | Use byte views for binary data; arbitrary bytes need not be UTF-8. |
 | Bytes | Checked views and relative subviews, byte search, endian cursor reads and writes | Fixed-size arrays; failed transfers preserve position and data. See [byte I/O](../../crates/memobits-core/byte-io.md). |
-| Numbers and math | Fixed-width numeric types, integer bit operations and checked arithmetic | Conversions and overflow follow the [language rules](rules.md). |
+| Numbers and math | Checked arithmetic, integer bit operations and [portable math and fixed decimals](../development/numerics.md) | Conversions and overflow follow the [language rules](rules.md). |
 | Errors | Option and result values, matching and propagation | Callers handle absent values and errors explicitly. |
 | Data processing | Composable functions, collections and byte operations | No general serialization format is supplied by byte I/O. |
 
@@ -26,7 +26,8 @@ by concrete programs and measured against their ownership and allocation costs.
 ## Shared source algorithms
 
 The [portable package](../../crates/memobits-core/portable/README.md) ships
-28 functions and a decimal error type. Applications select the package
+algorithms, numeric types, parsers and data structures listed in its
+[export manifest](../../crates/memobits-core/portable/project.toml). Applications select the package
 explicitly. Its algorithms use ordinary checked Memobits code. This keeps
 the ownership and specialization rules shared with applications.
 

@@ -191,3 +191,48 @@ matched all 52 sampled outputs across the M0 paths. They include input
 permutations, separate groups and a cancelling dot. Sharing the residual
 helpers reduced the optimized scalar library in the M3 sweep from 21,581
 to 21,143 bytes with the same observed accuracy.
+
+## M5. Fixed decimals and large integers
+
+An [invoice](../../benchmarks/development/numerics/invoice/src/main.mb)
+can now multiply `8.405` by 5 exactly and round the resulting `42.025`
+once to `42.02`. Use `portable::parse_fixed(text)` or
+`portable::fixed_decimal(units, scale)`. Import `use portable;` for
+methods and `use portable::FixedDecimal;` when naming the type.
+
+[FixedDecimal](../../crates/memobits-core/portable/src/fixed.mb) stores
+signed `i64` units and a scale of 0 through 18. Read these with `units()`
+and `scale()`. Missing or invalid ASCII digits give DecimalError code 1,
+coefficient overflow 2 and excess fractional digits 3. The offset marks
+the byte or end of input. The grammar allows an optional sign followed by
+digits and an optional point followed by digits. No whitespace or exponent
+is accepted. `to_text()` preserves scale, normalizes negative zero and
+returns None on allocation refusal.
+
+`checked_add` and `checked_sub` require equal scales. `checked_mul` uses
+the sum of the scales. Overflow or excess scale returns None even if a
+later division could bring the value into range. `rescale_exact` refuses
+lost digits. `rescale` rounds once to nearest, ties to even. Neither
+operation silently wraps. General decimal division, arbitrary precision
+and a new primitive type remain outside this package.
+
+The [ledger](../../examples/apps/ledger/src/ledger.mb) already stores signed
+minor units. The [order book](../../examples/apps/order-book/src/main.mb)
+uses the full unsigned tick range, so it keeps its unsigned formatting.
+The [BigInt example](../../examples/apps/bigint/src/bigint.mb) supports
+larger signed arithmetic and division toward zero. Its List allocation
+and front insertion costs preclude promising bounded or fallible storage
+for arbitrary inputs. It remains an application example.
+
+```sh
+target/release/mb test --project benchmarks/development/numerics/invoice/project.toml
+python3 -B benchmarks/development/numerics/decimal_matrix.py
+python3 -B benchmarks/development/numerics/bigint.py
+```
+
+The [decimal matrix](../../benchmarks/development/numerics/decimal_matrix.py)
+compared 135 rescalings and 21 operations to [Python Decimal](https://docs.python.org/3/library/decimal.html).
+The [integer matrix](../../benchmarks/development/numerics/bigint.py)
+ran the unchanged BigInt module on 12 signed multi-limb cases including
+two zero divisors, internal zero limbs and quotient reconstruction. All
+matched on the M0 paths with one fixed heap page.

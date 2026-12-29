@@ -18,6 +18,7 @@ revision. It uses the Core `string.try_push_str` operation.
 | Scoped table traversal and bulk moves | [Table, KeyedSet, HashMap and HashSet](#hash-policies) |
 | Vectors, matrices, geometry, running statistics, UTC and durations | [Math and time](../../../docs/development/math-time.md) |
 | Radians, distance, exponential, natural logarithm and power | [Elementary functions](../../../docs/development/numerics.md#elementary-functions) |
+| Checked fixed-scale decimals | [FixedDecimal and byte offsets](../../../docs/development/numerics.md#m5-fixed-decimals-and-large-integers) |
 | Full case conversions and folding | [Separate Unicode package](../unicode/README.md) |
 
 From the repository root, run

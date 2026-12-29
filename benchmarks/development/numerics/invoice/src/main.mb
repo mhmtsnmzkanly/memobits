@@ -1,0 +1,23 @@
+use portable;
+
+// Round each line once, after multiplying the price by the quantity.
+fn line(price: borrow string, quantity: i64) -> string? {
+    let value := try portable::parse_fixed(price) else { return None; };
+    let units := portable::fixed_decimal(quantity, 0)?;
+    let product := value.checked_mul(units.borrow())?;
+    let amount := product.rescale(2)?;
+    amount.to_text()
+}
+
+fn main() -> i32 {
+    let total := try line("8.405", 5) else { return 1; };
+    if portable::equal(total.borrow(), "42.02") { 42 } else { 2 }
+}
+
+test fn invoice_rounds_after_multiplication() {
+    assert(main() == 42);
+    let credit := try line("-8.405", 3) else { assert(false); return; };
+    assert(portable::equal(credit.borrow(), "-25.22"));
+    assert(line("1.00", i64::MAX).is_none());
+    assert(line("0.5x", 1).is_none());
+}
