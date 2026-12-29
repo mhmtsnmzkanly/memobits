@@ -88,10 +88,10 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
     let first = candidate("package-a");
     let second = candidate("package-b");
     let run = |c: &mut Checker, candidate: &ExtensionCandidate| {
-        c.specialize_inherent_candidate(candidate, &receiver)
-            .unwrap()
-            .methods[&method.name]
-            .4
+        let specialized = c
+            .specialize_inherent_candidate(candidate, &receiver)
+            .unwrap();
+        c.request_receiver_method(&specialized, method, specialized.methods[&method.name].4)
     };
     let id = run(&mut c, &first);
     assert_eq!(id, run(&mut c, &first));

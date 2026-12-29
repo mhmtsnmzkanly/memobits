@@ -1399,48 +1399,60 @@ impl Checker {
                 .map(|ty| type_checker.type_path(ty))
                 .unwrap_or(UNIT);
             let base_id = candidate.methods.get(&method.name).map(|entry| entry.4)?;
-            let evidence_key: Vec<_> = type_evidence
-                .iter()
-                .map(|e| (&e.parameter, &e.candidate.identity))
-                .collect();
-            let identity = format!(
-                "{:?}:{}:{receiver:?}:{evidence_key:?}",
-                candidate.identity, method.name
-            );
-            let id = if let Some(registry) = &self.specialization_registry {
-                let mut registry = registry.borrow_mut();
-                if let Some(id) = registry.method_by_key.get(&identity) {
-                    *id
-                } else {
-                    let id = FunctionId(registry.next_id);
-                    registry.next_id += 1;
-                    registry.method_by_key.insert(identity.clone(), id);
-                    registry.method_requests.push(GenericMethodSpecialization {
-                        identity: candidate.identity.clone(),
-                        module: candidate.module.clone(),
-                        extension_span: candidate.span,
-                        method: method.clone(),
-                        target: receiver.clone(),
-                        substitution: substitution.clone(),
-                        const_substitution: const_substitution.clone(),
-                        evidence: type_evidence.clone(),
-                        id,
-                        key: identity,
-                    });
-                    id
-                }
-            } else {
-                base_id
-            };
             specialized.methods.insert(
                 method.name.clone(),
-                (method.receiver, parameters, result, method.span, id),
+                (method.receiver, parameters, result, method.span, base_id),
             );
         }
         for error in type_checker.diagnostics {
             self.diagnostics.push(error);
         }
         Some(specialized)
+    }
+
+    // Matching checks the signatures, but only a unique, visible call needs
+    // a body. Methods with their own parameters use generic_method_call.
+    fn request_receiver_method(
+        &self,
+        candidate: &ExtensionCandidate,
+        method: &memobits_syntax::InterfaceMethod,
+        base_id: FunctionId,
+    ) -> FunctionId {
+        let receiver = &candidate.target;
+        let evidence_key: Vec<_> = candidate
+            .evidence
+            .iter()
+            .map(|e| (&e.parameter, &e.candidate.identity))
+            .collect();
+        let identity = format!(
+            "{:?}:{}:{receiver:?}:{evidence_key:?}",
+            candidate.identity, method.name
+        );
+        if let Some(registry) = &self.specialization_registry {
+            let mut registry = registry.borrow_mut();
+            if let Some(id) = registry.method_by_key.get(&identity) {
+                *id
+            } else {
+                let id = FunctionId(registry.next_id);
+                registry.next_id += 1;
+                registry.method_by_key.insert(identity.clone(), id);
+                registry.method_requests.push(GenericMethodSpecialization {
+                    identity: candidate.identity.clone(),
+                    module: candidate.module.clone(),
+                    extension_span: candidate.span,
+                    method: method.clone(),
+                    target: receiver.clone(),
+                    substitution: candidate.substitution.clone(),
+                    const_substitution: candidate.const_substitution.clone(),
+                    evidence: candidate.evidence.clone(),
+                    id,
+                    key: identity,
+                });
+                id
+            }
+        } else {
+            base_id
+        }
     }
 
     fn contains_reference(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
@@ -5894,11 +5906,10 @@ impl Checker {
         let candidate = &applicable[0];
         let (receiver_access, mut parameters, mut result, _, mut function) =
             candidate.methods.get(name).cloned().unwrap();
-        let own_generics = candidate
+        let declaration = candidate
             .generic_methods
             .iter()
-            .find(|method| method.name == *name && !method.generic_parameters.is_empty())
-            .cloned();
+            .find(|method| method.name == name);
         if boxed && receiver_access == Access::Owned {
             // A by-value method consumes the box and moves its
             // value into the call.
@@ -5937,7 +5948,7 @@ impl Checker {
                 return Ty::Error;
             }
         }
-        if let Some(method) = &own_generics {
+        if let Some(method) = declaration.filter(|method| !method.generic_parameters.is_empty()) {
             let candidate = candidate.clone();
             let Some((inferred, inferred_result, inferred_function)) = self.generic_method_call(
                 expr,
@@ -5960,6 +5971,9 @@ impl Checker {
                     "explicit generic arguments require a generic method",
                 );
                 return Ty::Error;
+            }
+            if let Some(method) = declaration.filter(|_| !candidate.generic_parameters.is_empty()) {
+                function = self.request_receiver_method(candidate, method, function);
             }
             if parameters.len() != arguments.len() {
                 self.error(
