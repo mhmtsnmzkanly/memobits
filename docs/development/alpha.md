@@ -71,7 +71,9 @@ smaller leak. Other cases cover the missing console grant, addition
 overflow, division by zero, signed zeros, the binary32 and binary64 power
 display corrections and both unsigned integer widths. The changed files
 were the cancellation and power programs' Core and Component files and
-their JSON locators. Their WIT and checked behavior were unchanged.
+their JSON locators. Cancellation Core fell from 26,290 to 26,180 bytes
+(9 → 8 bodies) and powers from 5,575 to 4,589 bytes (19 → 14 bodies).
+Both retained 18 fixed pages. WIT and checked behavior were unchanged.
 No source or data migration was needed.
 
 The [numeric driver](../../benchmarks/development/numerics/verify.sh) ran
@@ -124,21 +126,31 @@ increase of 5.2% also disappeared on both repeats.
 
 ### Inside a source run
 
-Two independent instrumented builds per comparison used the reference and
-`dd51892d` source snapshots with separate Cargo targets. The candidate
+Three measurement runs used the same two instrumented binaries built from
+the reference and `dd51892d` snapshots with separate Cargo targets. The candidate
 snapshot contains the same production sources as `a9ff85ce`. Each run
 used three warmups and ten pairs per engine. Pooled medians in ms follow.
 A first PID Wasmtime package-load increase of 10.2% reversed on repeat.
-No pooled stage increased by 5%.
+None of the four displayed intervals rose 5% in the pooled samples.
 
 | Application and engine | Package loading | Source compilation | Engine startup | Guest call |
 | --- | ---: | ---: | ---: | ---: |
-| PID Robot, Wasmi | 1.125 → 1.117 | 11.173 → 11.192 | 0.903 → 0.876 | 14.901 → 14.925 |
-| PID Robot, Wasmtime | 1.134 → 1.103 | 11.325 → 11.245 | 29.320 → 28.117 | 1.824 → 1.847 |
-| XOR MLP, Wasmi | 1.395 → 1.341 | 7.900 → 7.979 | 0.727 → 0.733 | 46.375 → 46.538 |
-| XOR MLP, Wasmtime | 1.395 → 1.360 | 7.938 → 8.007 | 10.069 → 9.749 | 22.541 → 22.250 |
-| Stream Report, Wasmi | 13.054 → 13.216 | 65.994 → 65.429 | 1.070 → 1.078 | 1.400 → 1.395 |
-| Stream Report, Wasmtime | 13.400 → 13.362 | 67.878 → 66.650 | 55.731 → 55.428 | 0.101 → 0.104 |
+| PID Robot, Wasmi | 1.108 → 1.081 | 11.124 → 10.994 | 0.881 → 0.864 | 14.847 → 14.887 |
+| PID Robot, Wasmtime | 1.124 → 1.072 | 11.260 → 11.120 | 28.739 → 28.065 | 1.829 → 1.845 |
+| XOR MLP, Wasmi | 1.382 → 1.342 | 7.896 → 8.030 | 0.717 → 0.736 | 46.609 → 46.868 |
+| XOR MLP, Wasmtime | 1.392 → 1.360 | 7.925 → 8.007 | 10.025 → 9.703 | 22.763 → 22.250 |
+| Stream Report, Wasmi | 13.013 → 13.195 | 65.447 → 65.325 | 1.064 → 1.068 | 1.401 → 1.392 |
+| Stream Report, Wasmtime | 13.339 → 13.173 | 67.195 → 65.929 | 55.546 → 55.140 | 0.100 → 0.104 |
+
+Some small startup intervals crossed 5%. XOR Wasmi export lookup rose
+551 → 611 ns across the first two runs. It reversed on the third run.
+Across all three, XOR Wasmi linking rose 17.84 → 18.99 µs. Wasmtime lookup
+rose 1.95 → 2.24 µs for XOR and 2.17 → 2.56 µs for Stream Report.
+Stream Report bundle inspection rose 12.36 → 13.04 µs on Wasmtime.
+The host implementation of these operations did not change. The samples
+do not isolate the cause. We accept the measured subinterval costs for
+the smaller modules on these workloads. The largest aggregate startup
+increase was 2.6% and neither memory limits nor accuracy changed.
 
 ### Local application fixtures
 
@@ -154,8 +166,8 @@ Gelgit V2 shrank from 135,649 to 135,539 bytes at 17 pages. In each order,
 between 3.415 and 3.480 ms per 100 ticks. The first build comparison
 (55.48 → 62.45 ms) had individual samples spanning 44 to 138 ms. The
 repeat gave 43.77 → 43.92 ms. A further 48 alternating build pairs after
-four warmups, with per-child Linux wait4 counters and identical artifact
-hashes, measured 44.84 → 44.10 ms elapsed, 44.12 → 43.51 ms CPU and
+four warmups, with per-child Linux wait4 counters and each compiler
+reproducing its own recorded artifact hash, measured 44.84 → 44.10 ms elapsed, 44.12 → 43.51 ms CPU and
 25,272 → 25,400 KiB peak RSS. RGB art took 16.66 → 17.06 ms elapsed,
 16.28 → 16.58 ms CPU and 18,304 KiB on both builds. The reliable benefit
 here is the smaller artifact. Timings do not support a general speedup.
