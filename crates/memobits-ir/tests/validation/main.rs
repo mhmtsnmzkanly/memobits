@@ -259,11 +259,141 @@ fn adding_and_removing_an_address_taken_target_invalidates_the_caller() {
         InstructionKind::Constant(Constant::Function(FunctionId(2))),
     ));
     extended.functions.push(extra);
-    let added = VerifiedRevision::check(extended, Some(&base)).unwrap();
-    let removed = VerifiedRevision::check(base.program().clone(), Some(&added)).unwrap();
-    for revision in [&added, &removed] {
-        assert!(!revision.reused(0));
-        assert!(revision.unchanged_inputs(0));
-        assert!(revision.reused(1));
+    // Moving the caller preserves local inputs but must not mask a
+    // different indirect target set in either direction.
+    for shift in [0, 100] {
+        let mut candidate = extended.clone();
+        let mut moved = candidate.functions[0].span;
+        moved.start += shift;
+        moved.end += shift;
+        candidate.functions[0]
+            .try_relocate(moved, |_| None)
+            .unwrap();
+        let added = VerifiedRevision::check(candidate.clone(), Some(&base)).unwrap();
+        assert_eq!(added.program(), &candidate);
+        let removed = VerifiedRevision::check(base.program().clone(), Some(&added)).unwrap();
+        for revision in [&added, &removed] {
+            assert!(!revision.reused(0));
+            assert!(revision.unchanged_inputs(0));
+            assert!(revision.reused(1));
+        }
     }
+}
+
+#[test]
+fn revision_reuses_only_uniform_moves_with_matching_operands_and_constants() {
+    use common::*;
+    use memobits_diagnostics::{SourceId, Span};
+    use memobits_ir::*;
+
+    fn returned(program: &mut Program) -> &mut Span {
+        let TerminatorKind::Return(Some(value)) =
+            &mut program.functions[0].blocks[0].terminator.kind
+        else {
+            unreachable!()
+        };
+        value.span.as_mut().unwrap()
+    }
+
+    let mut original = Program {
+        functions: vec![function()],
+        ..Program::default()
+    };
+    original.functions[0].span.end = 10;
+    *returned(&mut original) = Span {
+        start: 4,
+        end: 6,
+        ..span()
+    };
+    let base = VerifiedRevision::check(original.clone(), None).unwrap();
+    let mut moved = original.clone();
+    moved.functions[0]
+        .try_relocate(
+            Span {
+                start: 20,
+                end: 30,
+                ..span()
+            },
+            |_| None,
+        )
+        .unwrap();
+    assert_eq!(returned(&mut moved).start, 24);
+    let shifted = VerifiedRevision::check(moved.clone(), Some(&base)).unwrap();
+    assert!(shifted.reused(0));
+    assert_eq!(shifted.program(), &moved);
+    let back = VerifiedRevision::check(original.clone(), Some(&shifted)).unwrap();
+    assert!(back.reused(0));
+
+    let miss = |input: Program| {
+        let checked = VerifiedRevision::check(input.clone(), Some(&base)).unwrap();
+        assert!(!checked.reused(0));
+        assert_eq!(checked.program(), &input);
+    };
+    let mut changed = moved.clone();
+    changed.functions[0].blocks[0].instructions[0].kind =
+        InstructionKind::Constant(Constant::Integer("43".into()));
+    miss(changed);
+    let valid = *returned(&mut moved);
+    for operand in [
+        Span {
+            source: SourceId(1),
+            ..valid
+        },
+        Span { start: 25, ..valid },
+        Span { end: 31, ..valid },
+        Span { end: 24, ..valid },
+    ] {
+        *returned(&mut moved) = operand;
+        miss(moved.clone());
+    }
+
+    *returned(&mut moved) = Span { end: 23, ..valid };
+    let (raw, errors) = VerifiedRevision::check(moved.clone(), Some(&base))
+        .err()
+        .unwrap();
+    assert_eq!(raw, moved);
+    assert_eq!(errors, moved.validate().unwrap_err());
+    assert_eq!(base.program(), &original);
+}
+
+#[test]
+fn moved_caller_still_checks_the_callee_signature() {
+    use common::*;
+    use memobits_diagnostics::Span;
+    use memobits_ir::*;
+
+    let mut caller = function();
+    caller.blocks[0].instructions[0].kind = InstructionKind::Call {
+        callee: operand(Source::Function(FunctionId(1)), UseMode::Read),
+        arguments: vec![],
+    };
+    let mut target = function();
+    target.path.name = "target".into();
+    let mut program = Program {
+        functions: vec![caller, target],
+        ..Program::default()
+    };
+    let base = VerifiedRevision::check(program.clone(), None).unwrap();
+    program.functions[0]
+        .try_relocate(
+            Span {
+                start: 10,
+                end: 11,
+                ..span()
+            },
+            |_| None,
+        )
+        .unwrap();
+    let moved = VerifiedRevision::check(program.clone(), Some(&base)).unwrap();
+    assert!(moved.reused(0));
+
+    let target = &mut program.functions[1];
+    *target.signature.result = bool_ty();
+    target.values[0] = bool_ty();
+    target.blocks[0].instructions[0].kind = InstructionKind::Constant(Constant::Bool(true));
+    let (raw, errors) = VerifiedRevision::check(program.clone(), Some(&base))
+        .err()
+        .unwrap();
+    assert_eq!(raw, program);
+    assert_eq!(errors, program.validate().unwrap_err());
 }

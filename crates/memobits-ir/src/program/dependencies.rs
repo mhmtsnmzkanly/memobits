@@ -11,11 +11,13 @@ fn same_declaration(a: &Function, b: &Function) -> bool {
 pub(super) fn compare(
     previous: (&Program, &CheckedGlobals),
     current: (&Program, &CheckedGlobals),
+    moved: &[bool],
     reused: &mut Vec<bool>,
     unchanged_inputs: &mut Vec<bool>,
 ) {
     let (old, before) = previous;
     let (new, after) = current;
+    let same_body = |i: usize, a: &Function, b: &Function| moved.get(i) == Some(&true) || a == b;
     let types = crate::type_dependencies::Changes::new(old, new);
     let pairs = old.functions.iter().zip(&new.functions);
     if types.is_empty()
@@ -24,7 +26,7 @@ pub(super) fn compare(
         && before.targets == after.targets
         && pairs.clone().all(|(a, b)| same_declaration(a, b))
     {
-        reused.extend(pairs.map(|(a, b)| a == b));
+        reused.extend(pairs.enumerate().map(|(i, (a, b))| same_body(i, a, b)));
         return;
     }
 
@@ -40,7 +42,7 @@ pub(super) fn compare(
     };
 
     for (index, (a, b)) in pairs.enumerate() {
-        if a != b || !types.unchanged(b) {
+        if !same_body(index, a, b) || !types.unchanged(b) {
             reused.push(false);
             continue;
         }

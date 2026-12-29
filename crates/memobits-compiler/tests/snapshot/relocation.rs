@@ -485,14 +485,17 @@ fn late_signature_edits_relocate_a_trap_after_an_unchanged_prefix_and_repair() {
     let wide = "fn producer(x:i32)->i64 { x as i64 }";
     let call = "producer(fixed())";
     let cast = "producer(fixed()) as i32";
-    for (helper, caller, valid, repaired) in [
+    for (round, (helper, caller, valid, repaired)) in [
         (narrow, call, true, false),
         (wide, cast, true, false),
         (narrow, call, true, false),
         (wide, call, false, false),
         (wide, cast, true, true),
         (narrow, call, true, false),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let text = format!(
             "fn fixed()->i32 {{ 2 }} {helper} fn per_item(n:i32)->i32 {{ 84 / n }} \
              fn main()->i32 {{ per_item({caller}) }}"
@@ -510,6 +513,12 @@ fn late_signature_edits_relocate_a_trap_after_an_unchanged_prefix_and_repair() {
         assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
         assert_eq!(cold.program.is_ok(), valid);
         assert_eq!(session.reuse.repaired, repaired);
+        if valid && round != 0 {
+            assert_eq!(session.reuse.checked_bodies, 2);
+            assert_eq!(session.reuse.relocated_functions, 1);
+            assert_eq!(session.reuse.structural_functions, 2);
+            assert_eq!(session.reuse.ownership_functions, 2);
+        }
         let output = || Output::Application(FunctionId(3));
         for component in [false, true] {
             let options = memobits_wasm::CompileOptions::default();
@@ -575,5 +584,55 @@ fn independent_translation_rejects_a_foreign_or_empty_operand_at_a_valid_offset(
         }
         assert!(changed);
         assert!(candidate.try_relocate(dest, |_| None).is_none());
+    }
+}
+
+#[test]
+fn shifted_ownership_errors_preserve_labels_and_repair_at_a_new_offset() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    let mut original_start = None;
+    // Reading a after the move fails availability. Reading its earlier borrow
+    // instead keeps the loan live across the move and adds secondary labels.
+    for (value, read) in [(1, "b"), (10, "a"), (100, "view"), (1000, "b")] {
+        let text = format!(
+            r#"fn stable()->i32 {{ {value} }} fn main()->i32 {{ let a := "x".concat("y"); let view := a.borrow(); let b := a; {read}.len() as i32 }}"#
+        );
+        let start = text.find("fn main").unwrap();
+        let sources = BTreeMap::from([(path.clone(), text)]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert!(warm.resolution() == &cold.resolution);
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(warm.program().is_ok(), read == "b");
+        match warm.program() {
+            Ok(program) => {
+                assert_eq!(program.functions[1].span.start, start);
+                if let Some(previous) = original_start.replace(start) {
+                    assert!(start > previous);
+                }
+            }
+            Err(errors) => {
+                assert!(errors.iter().any(|error| {
+                    error.code.category() == Category::Borrow
+                        && error.span.is_some_and(|span| span.start >= start)
+                        && (read != "view"
+                            || error.labels.iter().any(|label| label.span.start >= start))
+                }));
+            }
+        }
     }
 }

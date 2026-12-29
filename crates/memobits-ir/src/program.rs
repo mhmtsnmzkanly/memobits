@@ -101,7 +101,7 @@ impl Program {
     /// let _ = facts.strings();
     /// ```
     pub fn validated_heap(&self) -> Result<ValidatedHeap<'_>, Vec<ValidationError>> {
-        let globals = check_revision(self, None, &mut Vec::new(), &mut Vec::new())?;
+        let globals = check_revision(self, None, &[], &mut Vec::new(), &mut Vec::new())?;
         Ok(ValidatedHeap {
             checked: ValidatedProgram(self),
             strings: globals.strings,
@@ -145,7 +145,8 @@ impl Function {
         {
             return None;
         }
-        let mut map = |span: &mut Span| {
+        self.span = destination;
+        self.map_sites(|span| {
             if span.start >= span.end {
                 return None;
             }
@@ -159,8 +160,11 @@ impl Function {
             span.start = destination.start + (span.start - original.start);
             span.end = destination.start + (span.end - original.start);
             Some(())
-        };
-        self.span = destination;
+        })
+    }
+
+    // Includes nested reads, transfers and outgoing edge arguments.
+    fn map_sites(&mut self, mut map: impl FnMut(&mut Span) -> Option<()>) -> Option<()> {
         for local in &mut self.locals {
             map(&mut local.span)?;
         }
@@ -186,6 +190,39 @@ impl Function {
             valid?;
         }
         Some(())
+    }
+
+    // Compare the entire owned candidate in its previous coordinates. Preflight
+    // every site before mutating anything, including on malformed input. With
+    // equal widths the translation is a bijection on these nonempty ranges.
+    // The baseline is immutable and the candidate is restored even on a miss.
+    fn same_after_move(&mut self, old: &Self) -> bool {
+        let here = self.span;
+        let there = old.span;
+        if here.source != there.source
+            || here.start == there.start
+            || here.start >= here.end
+            || there.start >= there.end
+            || here.end - here.start != there.end - there.start
+            || self.path != old.path
+            || self
+                .map_sites(|s| {
+                    (s.source == here.source
+                        && here.start <= s.start
+                        && s.start < s.end
+                        && s.end <= here.end)
+                        .then_some(())
+                })
+                .is_none()
+        {
+            return false;
+        }
+        self.try_relocate(there, |_| None)
+            .expect("preflighted function sites");
+        let same = self == old;
+        self.try_relocate(here, |_| None)
+            .expect("inverse of a uniform translation");
+        same
     }
 
     /// The immediately preceding definition must supply the exact SSA
@@ -274,7 +311,7 @@ impl<'a> VerificationCache<'a> {
             .as_ref()
             .filter(|_| !baseline)
             .map(|globals| (self.baseline, globals));
-        let globals = check_revision(program, previous, &mut self.reused, &mut Vec::new())?;
+        let globals = check_revision(program, previous, &[], &mut self.reused, &mut Vec::new())?;
         if baseline {
             self.checked = Some(globals);
         }
@@ -292,13 +329,30 @@ pub struct VerifiedRevision {
 
 impl VerifiedRevision {
     pub fn check(
-        program: Program,
+        mut program: Program,
         previous: Option<&Self>,
     ) -> Result<Self, (Program, Vec<ValidationError>)> {
         let mut reused = Vec::new();
         let baseline = previous.map(|old| (&old.program, &old.globals));
         let mut unchanged_inputs = Vec::new();
-        let globals = match check_revision(&program, baseline, &mut reused, &mut unchanged_inputs) {
+        // This is only local equality evidence. The dependency comparison
+        // still checks the current declarations, types, heap and call graph.
+        let mut moved = Vec::new();
+        if let Some((old, _)) = baseline {
+            for (index, (a, b)) in old.functions.iter().zip(&mut program.functions).enumerate() {
+                if a.span != b.span && b.same_after_move(a) {
+                    moved.resize(index + 1, false);
+                    moved[index] = true;
+                }
+            }
+        }
+        let globals = match check_revision(
+            &program,
+            baseline,
+            &moved,
+            &mut reused,
+            &mut unchanged_inputs,
+        ) {
             Ok(globals) => globals,
             Err(errors) => return Err((program, errors)),
         };
@@ -315,8 +369,9 @@ impl VerifiedRevision {
     }
 
     /// Same function, referenced types and directly referenced declarations
-    /// as the previous snapshot. Excludes heap facts and indirect targets,
-    /// so this alone does not justify skipping structural validation.
+    /// as the previous snapshot, allowing a uniform source offset. Excludes
+    /// heap facts and indirect targets, so this alone does not justify
+    /// skipping structural validation or reusing source locations.
     pub fn unchanged_inputs(&self, index: usize) -> bool {
         self.reused(index) || self.unchanged_inputs.get(index) == Some(&true)
     }
@@ -325,7 +380,8 @@ impl VerifiedRevision {
         self.reused.iter().filter(|&&hit| hit).count()
     }
 
-    /// Relative only to the previous snapshot passed to `check`.
+    /// Local validation was reused relative to the previous snapshot passed
+    /// to `check`. Sites may have moved, so this is not an emission cache key.
     pub fn reused(&self, index: usize) -> bool {
         self.reused.get(index) == Some(&true)
     }
@@ -334,6 +390,7 @@ impl VerifiedRevision {
 fn check_revision(
     program: &Program,
     previous: Option<(&Program, &CheckedGlobals)>,
+    moved: &[bool],
     reused: &mut Vec<bool>,
     unchanged_inputs: &mut Vec<bool>,
 ) -> Result<CheckedGlobals, Vec<ValidationError>> {
@@ -345,7 +402,13 @@ fn check_revision(
         targets,
     };
     if let Some(previous) = previous {
-        dependencies::compare(previous, (program, &current), reused, unchanged_inputs);
+        dependencies::compare(
+            previous,
+            (program, &current),
+            moved,
+            reused,
+            unchanged_inputs,
+        );
     }
     if let Err(errors) = program.validate_functions(&current.strings, &current.targets, reused) {
         reused.clear();
