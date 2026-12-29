@@ -1,0 +1,132 @@
+# mb-http
+
+A portable Memobits source library for routing and validating HTTP requests.
+The separate `http_host` module adapts the native event protocol.
+
+## Build and test
+
+From the repository root, with `mb` and `mb-runtime` built:
+
+    mb test --project libraries/mb-http/project.toml
+    work=$(mktemp -d)
+    python3 libraries/mb-http/build.py path/to/application "$work/app.wasm"
+
+The build script stages platform imports, the adapter and application sources
+in a temporary directory. It resolves dependency paths relative to the
+application manifest. Set `MEMOBITS_MB` to select a compiler. The SDK is discovered under the
+compiler directory at `share/memobits/web/platform`, or set `MEMOBITS_SDK`
+to its directory explicitly. Repository target binaries also support the
+checkout SDK. Use `--check` instead of an output path to validate staging.
+`--test` invokes the CLI test runner on the staged project. Native host imports
+require custom callbacks, which the CLI test runner cannot register. Test pure
+packages directly with `mb test` and test host behavior with a platform session.
+The staging script copies flat `src/*.mb` modules and the optional `assets/`
+directory. Use a fresh output
+path. The runtime requires a private policy granting `native-network` and `timer` and an
+`http-listen` numeric loopback route. See the
+[native protocol](../../crates/memobits-runner/src/platform/net/PROTOCOL.md).
+Keep policies and databases outside guest-writable directories.
+
+Declare the library in the application manifest, adjusting the path as needed.
+
+    [dependencies.http]
+    type = "source"
+    path = "../../libraries/mb-http"
+    import = []
+    memory = "internal"
+
+## Public API
+
+Import `use http;`. `http::Request` contains a method, path, raw query, byte
+body, content type and incoming request ID. Method values are `Get`, `Post`,
+`Put`, `Patch`, `Delete` and `Other`. `http::parse` accepts the native JSON
+envelope and returns an optional request. Applications normally receive an
+already parsed request from the adapter.
+
+`http::route(method, pattern, handler)` constructs a route. Register literal
+routes before parameterized routes such as `/items/:id`. Pass the list and
+request by borrow to `http::dispatch`. A positive handler number selects the
+application handler, while -404 and -405 indicate missing path and wrong
+method. `http::match_route` returns the first captured segment. Segments are
+not percent-decoded. `http::query_value` returns a raw value and
+`http::form_value` decodes percent escapes and plus signs, rejecting invalid
+UTF-8 and malformed escapes. These functions choose the first matching key.
+Validate application-specific fields before changing persistent state.
+
+Run `http::middleware(request, limit)` before dispatch. It returns
+`Ok200`, `Bad400` or `TooLarge413`. Construct responses with
+`http::text`, `http::html`, `http::json` or `http::css`, each taking a
+status and borrowed body. `http::code` maps statuses to numeric codes.
+`http::escape_html` escapes text and quoted attribute values. It does not
+validate URLs or escape JavaScript or CSS contexts. Escape each untrusted
+value before interpolation.
+
+## Native event adapter
+
+The build script makes `use http_host;` available. In a fresh dedicated
+session, call `http_host::start(route)` on startup. On subsequent turns,
+match `http_host::poll()` against `Idle`, `Ready(handle, request)`,
+`Failed(status)` and `Closed`. A ready request must be answered exactly once
+with `http_host::respond(handle, response.borrow(), request_id)` or
+`http_host::respond_binary(handle, status, bytes.borrow(), request_id)`.
+A positive request ID is emitted as the response header. Call
+`http_host::stop()` to release the listener. Host shutdown is separate.
+
+Applications using asynchronous SQL must inspect their own completion IDs
+before calling `poll`. Reserve positive multiples of four for application
+commands, for example `handle * 4` for a SQL request. On completion recover
+the handle with division by four and call `respond`. Inspect event kind and
+status before consuming a completion. This preserves the handle across turns
+without exposing wire IDs to business handlers.
+
+The adapter serves one connection at a time, polling with a 10 ms timer after
+a would-block result. It requires listener handle 1 in a fresh host session.
+The envelope copy is capped at 16 KiB, including JSON expansion of byte arrays.
+Oversize envelopes receive 413 and malformed envelopes receive 400. Responses
+are subject to the host's 64 KiB command limit. A failed host operation is
+surfaced to the application for shutdown or recovery. The native host controls
+socket timeouts, authorization and connection closure. The adapter does not
+support TLS, streaming response, chunked requests, pipelining, WebSocket or
+arbitrary response headers. Use a trusted reverse proxy for production TLS
+and authentication. CORS is configured in the host policy and provides no
+authentication.
+
+Storage belongs in a separate repository adapter using the native SQLite
+capability and operator-defined parameterized statements. The portable
+library does not request storage or network grants.
+
+## Native SQL and events
+
+Import `http_sql` and `http_sql::Value`. Construct a `List<Value>` with
+`Value::Null`, `Value::Bool`, `Value::Int` or `Value::Text` values. Call
+`http_sql::query(token, statement_id, params.borrow())`. Tokens must be
+positive multiples of four and unique while outstanding. A false return means
+no command was sent. Call `http_sql::poll()` before `http_host::poll()`.
+Match `Completion::Changed(token, count)`, `Completion::Rows(token, json)`,
+`Completion::Error(token, status)`, or `Completion::Unrelated`. The last
+case leaves the event for the HTTP adapter. Rows contain the native
+`{"columns":[...],"rows":[...]}` JSON. Results over 16 KiB return error 4.
+
+Grant `storage` and define the database path, namespace, keys and approved
+statements in the trusted policy. Statement IDs select SQL with bound
+parameters. Each invocation is a SQLite transaction, which rolls back on
+failure. The host does not offer a transaction spanning multiple invocations.
+Statements have database-wide authority. Review them as trusted configuration.
+See [storage protocol](../../crates/memobits-runner/src/platform/STORAGE.md).
+
+`http_host::respond_event(handle, data.borrow(), event_id)` sends one bounded
+SSE frame. It rejects CR and LF in data and negative IDs. The host closes the
+response after the frame. Browser EventSource can reconnect, but the native
+request envelope does not expose Last-Event-ID. Applications cannot resume
+from that header through this adapter. This helper has no streaming backpressure.
+
+On a failed read or response the adapter releases the request and re-arms
+acceptance. A would-block result uses a timer, so grant `timer` as well as
+`native-network`. After a response completion an application can shut down
+with `wire::send(1404, 0, 0, 0, 0, 0, 0, "")` and return from the session.
+A successful response completion has kind 2 and an ID greater than 3 with
+remainder 3 modulo 4. Stop the listener with `http_host::stop()` when needed.
+
+The HTTP library depends on the portable source package at
+`crates/memobits-core/portable` in the repository. Keep that package available
+at the same relative location when relocating the library.

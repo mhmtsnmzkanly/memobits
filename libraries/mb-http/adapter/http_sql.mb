@@ -1,0 +1,75 @@
+// Parameterized native SQLite operations. Statements are selected by trusted policy.
+use wire;
+
+pub type Value = enum [Null, Bool(bool), Int(i32), Text(string)];
+pub type Completion = enum [Unrelated, Error(i32, i32), Rows(i32, string), Changed(i32, i32)];
+
+fn hex(n: u32) -> string {
+    let digits := "0123456789abcdef";
+    digits.slice(n, n + 1) ?? ""
+}
+
+pub fn quote(s: borrow string) -> string {
+    var out := "\"";
+    loop ch in s {
+        let n := ch as u32;
+        if ch == '"' { out.push_str("\\\""); }
+        else if n == 92 { out.push_str("\\\\"); }
+        else if n < 32 {
+            out.push_str("\\u00");
+            let hi := hex(n / 16);
+            out.push_str(hi.borrow());
+            let lo := hex(n % 16);
+            out.push_str(lo.borrow());
+        } else {
+            let part := "{ch}";
+            out.push_str(part.borrow());
+        }
+    }
+    out.push_str("\"");
+    out
+}
+
+// Tokens must be positive multiples of four and unique while outstanding.
+// Returns false without sending when the token, statement or parameter count is invalid.
+pub fn query(token: i32, statement: i32, params: borrow List<Value>) -> bool {
+    if token <= 0 || token % 4 != 0 || statement <= 0 || params.len() > 128 { return false; }
+    var data := "[";
+    loop i in 0..params.len() {
+        if i > 0 { data.push_str(","); }
+        match params[i] {
+            Null => { data.push_str("null"); }
+            Bool(b) => { if b { data.push_str("true"); } else { data.push_str("false"); } }
+            Int(n) => { let v := "{n}"; data.push_str(v.borrow()); }
+            Text(s) => { let q := quote(s.borrow()); data.push_str(q.borrow()); }
+        }
+    }
+    data.push_str("]");
+    if data.len() > 65536 { return false; }
+    wire::send(1300, token, statement, 0, 0, 0, 0, data.borrow());
+    true
+}
+
+// Call before http_host::poll. Unrelated leaves the wire event untouched.
+pub fn poll() -> Completion {
+    let token := wire::id();
+    if wire::kind() != 2 || token <= 0 || token % 4 != 0 { return Unrelated; }
+    let status := wire::status();
+    if status != 0 { return Error(token, status); }
+    if wire::len() == 0 { return Changed(token, wire::x()); }
+    let size := wire::len();
+    if size < 0 || size > 16384 || wire::is_binary() { return Error(token, 4); }
+    var bytes: array<u8, 16384> = [0; 16384];
+    var i := 0;
+    loop if i < size {
+        let b := wire::byte(i);
+        if b < 0 || b > 255 { return Error(token, 2); }
+        bytes[i] = b as u8;
+        i += 1;
+    }
+    let result := match bytes.to_utf8_string(size) {
+        Ok(s) => s,
+        Err(_) => { return Error(token, 2); }
+    };
+    Rows(token, result)
+}

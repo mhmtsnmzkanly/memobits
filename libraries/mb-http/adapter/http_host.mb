@@ -1,0 +1,116 @@
+// Native event host adapter. Stage this module alongside the platform SDK.
+// The listener owns handle 1 in a fresh, dedicated host session.
+use http;
+use http::Request;
+use http::Response;
+use http::Status;
+use wire;
+use system;
+
+pub type Event [Idle, Ready(i32, Request), Failed(i32), Closed]
+
+fn accept() { wire::send(1221, 5, 1, 0, 0, 0, 0, ""); }
+fn read(handle: i32) { wire::send(1224, handle * 4 + 2, handle, 0, 0, 0, 0, ""); }
+
+pub fn start(route: i32) { wire::send(1220, 1, route, 0, 0, 0, 0, ""); }
+pub fn stop() { wire::send(1205, 2, 1, 0, 0, 0, 0, ""); }
+
+// A capped envelope prevents unbounded copies in the guest. Reject larger
+// requests without dispatching to application code.
+fn envelope() -> string? {
+    let size := wire::len();
+    if size < 0 || size > 16384 || wire::is_binary() { return None; }
+    var bytes: array<u8, 16384> = [0; 16384];
+    var i := 0;
+    loop if i < size {
+        let b := wire::byte(i);
+        if b < 0 || b > 255 { return None; }
+        bytes[i] = b as u8;
+        i += 1;
+    }
+    match bytes.to_utf8_string(size) { Ok(s) => Some(s), Err(_) => None }
+}
+
+pub fn respond(handle: i32, response: borrow Response, request_id: i32) {
+    var kind := 1;
+    if response.content_type.len() == 24 && response.content_type.starts_with("text/html; charset=utf-8") { kind = 2; }
+    if response.content_type.len() == 16 && response.content_type.starts_with("application/json") { kind = 3; }
+    if response.content_type.len() == 23 && response.content_type.starts_with("text/css; charset=utf-8") { kind = 4; }
+    wire::send(1225, handle * 4 + 3, handle, http::code(response.status), kind, request_id, 0, response.body.borrow());
+}
+
+fn reject(handle: i32, status: i32) {
+    wire::send(1225, handle * 4 + 3, handle, status, 1, 0, 0, "Request rejected");
+}
+
+// Call once per host turn. Ready carries the request handle for exactly one
+// response. The caller must respond before requesting another event.
+pub fn poll() -> Event {
+    let id := wire::id();
+    let kind := wire::kind();
+    let status := wire::status();
+    if kind == 0 { return Idle; }
+    if kind == 50 {
+        if id % 4 == 1 { accept(); }
+        else if id % 4 == 2 { read(id / 4); }
+        return Idle;
+    }
+    if kind != 2 { return Failed(status); }
+    if id == 3 { return Idle; }
+    if id == 2 { return Closed; }
+    if status == 5 && (id % 4 == 1 || id % 4 == 2) {
+        system::timer(id, 10, 0);
+        return Idle;
+    }
+    if status != 0 {
+        // A failed read or response may leave a live request, or the host
+        // may already have expired it. Release is safe in either case.
+        if id > 0 && (id % 4 == 2 || id % 4 == 3) {
+            wire::send(1205, 3, id / 4, 0, 0, 0, 0, "");
+            accept();
+            return Idle;
+        }
+        return Failed(status);
+    }
+    if id == 1 {
+        if wire::x() != 1 { return Failed(2); }
+        accept();
+        return Idle;
+    }
+    if id % 4 == 1 {
+        read(wire::x());
+        return Idle;
+    }
+    if id % 4 == 2 {
+        let handle := id / 4;
+        let raw := try envelope() else { reject(handle, 413); return Idle; };
+        let request := try http::parse(raw.borrow()) else { reject(handle, 400); return Idle; };
+        return Ready(handle, request);
+    }
+    if id % 4 == 3 { accept(); return Idle; }
+    Failed(2)
+}
+
+// Send arbitrary bytes without converting them to UTF-8. The host bounds
+// each command payload to 64 KiB.
+pub fn respond_binary(handle: i32, status: Status, body: borrow List<u8>, request_id: i32) {
+    wire::binary_begin(1225, handle * 4 + 3, handle, http::code(status), 5, request_id, 0);
+    loop i in 0..body.len() {
+        let b := body.get(i) ?? 0u8;
+        wire::binary_word(b as i32, 1);
+    }
+    wire::binary_end();
+}
+
+// Send one complete SSE frame. A reconnecting client receives the numeric ID
+// through the standard Last-Event-ID mechanism. The native host does not
+// expose that header to the guest. Reject line breaks to prevent field injection.
+pub fn respond_event(handle: i32, data: borrow string, event_id: i32) -> bool {
+    if event_id < 0 || data.len() > 65000 { return false; }
+    loop ch in data {
+        if ch as u32 == 10 || ch as u32 == 13 { return false; }
+    }
+    let frame := "id: {event_id}\ndata: {data}\n\n";
+    wire::send(1225, handle * 4 + 3, handle, 200, 6, 0, 0, frame.borrow());
+    true
+}
