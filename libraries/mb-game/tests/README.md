@@ -28,3 +28,14 @@ graphics here. Mobile emulation does not represent a physical mobile device.
 Browser heap readings are coarse and exclude GPU and Worker memory. No physical
 GPU or hardware performance claim is made. The application-specific tests cover
 full victory routes separately.
+
+Print the measurement table and replay hashes with
+
+```sh
+python3 libraries/mb-game/tests/summarize.py /tmp/playhouse-check/browser.json
+```
+
+The transfer counter is the cumulative frame payload received by the shell,
+including frames preceding the sample. The test injects a position observer
+into the served shell to verify actual keyboard and touch movement. The
+observer is absent from production builds.
