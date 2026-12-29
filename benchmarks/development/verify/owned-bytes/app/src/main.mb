@@ -1,0 +1,22 @@
+use codec::echo;
+
+fn run() -> i32 {
+    let empty: List<u8> = [];
+    let first := echo(empty);
+    assert(first.len() == 0);
+
+    // Each payload crosses two 8192-byte boundaries. Repeated calls exceed
+    // either one-page pool unless temporary storage is released.
+    loop round in 0u32..8u32 {
+        var data: List<u8> = List::with_capacity(20000);
+        loop i in 0u32..16387u32 {
+            data.push(((i + round) % 256u32) as u8);
+        }
+        let copy := echo(data);
+        assert(copy.len() == 16387);
+        loop i in 0u32..16387u32 {
+            assert(copy[i] == ((i + round) % 256u32) as u8);
+        }
+    }
+    42
+}

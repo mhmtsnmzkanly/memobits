@@ -1,0 +1,14 @@
+[package]
+name = "owned-bytes"
+
+[host.cli]
+entry = "main::run"
+allocator = "fixed"
+fixed_heap_pages = 1
+
+[dependencies.codec]
+type = "binary"
+memory = "isolated"
+external = true
+path = "codec.wasm"
+import = ["api::echo"]

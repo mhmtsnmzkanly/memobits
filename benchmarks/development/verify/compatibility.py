@@ -93,6 +93,45 @@ def package(work, mb, runtime, report, mode):
     report["checks"].append(f"rollback/{mode}")
 
 
+def owned_bytes(work, mb, runtime, report):
+    fixture = HERE / "owned-bytes"
+    ignore = shutil.ignore_patterns("target", "memobits.lock", "*.wasm", "*.json")
+    codec = work / "bytes-codec"
+    shutil.copytree(fixture / "codec", codec, ignore=ignore)
+    library = codec / "codec.wasm"
+    run(mb, "build", "--core", "--lib", "--project", codec / "project.toml",
+        "--output", library, cwd=work)
+    library_hash = digest(library)
+    payload = library.read_bytes()
+    shutil.rmtree(codec)
+
+    # run.py stages a matching mb beside each mb-runtime. Build the caller
+    # with the library writer, then with the reader's compiler on cross runs.
+    compilers = [("writer", mb)]
+    reader_mb = runtime.with_name(mb.name)
+    if reader_mb != mb:
+        compilers.append(("reader", reader_mb))
+    for role, compiler in compilers:
+        app = work / f"bytes-{role}-src"
+        shutil.copytree(fixture / "app", app, ignore=ignore)
+        (app / "codec.wasm").write_bytes(payload)
+        dist = work / f"bytes-{role}"
+        run(compiler, "build", "--core", "--project", app / "project.toml",
+            "--output", dist / "app.wasm", cwd=work)
+        shutil.rmtree(app)
+        meta = json.loads((dist / "app.json").read_text())
+        require(meta["format_version"] == 2 and meta["dependency_memory"] == {"codec": "isolated"}
+                and len(meta["dependencies"]) == 1 and meta["dependencies"][0]["path"],
+                f"unexpected owned byte package linkage for {role}")
+        restored = restore(work, dist)
+        sidecar = restored / "app.wasm.dependencies/dependency-0000.wasm"
+        require(digest(sidecar) == library_hash, f"{role} app changed the byte library")
+        for engine in report["engines"]:
+            run(runtime, "run", restored / "app.wasm", "--engine", engine,
+                cwd=work, expected=RESULT)
+            report["checks"].append(f"owned-bytes/{role}-app/{engine}")
+
+
 def rehearse(work, mb, runtime, report):
     frozen(work, runtime, report)
     dist = work / "component-set"
@@ -105,3 +144,4 @@ def rehearse(work, mb, runtime, report):
     report["checks"].append("component-archive")
     for mode in ["internal", "isolated", "bundled", "external"]:
         package(work, mb, runtime, report, mode)
+    owned_bytes(work, mb, runtime, report)

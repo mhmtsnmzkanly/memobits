@@ -104,6 +104,32 @@ Both installations must support the same CLI commands. By default both
 writers compile the checkout's examples. The test does not establish
 long-term binary compatibility.
 
+### Owned byte lists across package versions
+
+The same `--compat` invocation also builds the [byte codec](owned-bytes/codec/src/api.mb)
+and a [caller](owned-bytes/app/src/main.mb) with separate one-page fixed
+heaps. The caller sends an empty owned `List<u8>` and then eight lists of
+16,387 bytes with spare capacity. It checks the returned length and every
+byte, including zero and 255, across two 8 KiB boundaries. The repeated
+payloads exceed either heap if each transfer leaks its entire buffer.
+The runner removes the staged sources, archives and restores the application,
+checks that its external Wasm sidecar exactly matches the library writer's
+SHA-256 digest and requires 42 on each enabled Core engine.
+
+With `--previous-bin`, the same library artifact goes to both compilers in
+each direction. The checks appear as `owned-bytes/writer-app/<engine>`
+or `owned-bytes/reader-app/<engine>` in the corresponding report array.
+
+| Report array | Library compiler | Application compiler | Runtime |
+| --- | --- | --- | --- |
+| `checks` | Current | Current | Current |
+| `upgrade` | Previous | Previous, then current | Current |
+| `rollback` | Current | Current, then previous | Previous |
+
+Both installations must support isolated external binary dependencies and
+owned primitive lists. This check targets the Core package bridge. Component and browser
+transfers have separate contracts.
+
 ### Rehearsing an older guide
 
 The compiler at `09076378` predates the guide's owned record parameter

@@ -1,0 +1,10 @@
+[package]
+name = "codec"
+version = "1.0.0"
+
+[host.cli]
+allocator = "fixed"
+fixed_heap_pages = 1
+
+[exports]
+echo = "api::echo"

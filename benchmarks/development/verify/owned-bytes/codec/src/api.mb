@@ -1,0 +1,3 @@
+pub fn echo(bytes: List<u8>) -> List<u8> {
+    bytes
+}
