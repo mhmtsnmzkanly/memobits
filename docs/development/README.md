@@ -4,8 +4,9 @@ The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
 [V3 Core review](core.md), [source loading measurements](source-loading.md),
 [cross-build syntax measurements](syntax-reuse.md),
 [revision reuse comparison](revision-reuse.md),
-[declaration edits and CLI costs](declaration-reuse.md), and
-[V4–V12 measurements and release evidence](v4-v12.md)
+[declaration edits and CLI costs](declaration-reuse.md),
+[V4–V12 measurements and release evidence](v4-v12.md) and
+[later edits and upgrade checks](verified-upgrades.md)
 track readiness for a first stable release and the current compiler checks.
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
@@ -32,8 +33,13 @@ strict Clippy, workspace tests, both native profiles, extended fixed
 workloads and smoke tests. Run the installation runner for each profile
 before replacing the binaries. The [host matrix](../compiler/tools/host-matrix.sh)
 needs the default CLI, runtime and web_descriptor, Playwright, Chromium,
-Node, Xvfb and a new absolute output directory. Keep the source tree and
-private policies outside the served directory. Additional commands run
+Node, Xvfb and a new absolute output directory. Run it with the original
+Cargo target directory or extract the full default distribution and add
+the matching `examples/web_descriptor` test helper there. An isolated
+copy of `mb` requires its own `share/memobits/web` for the builder test.
+The CLI only uses the checkout SDK from its original Cargo target
+directory. Keep the source tree and private policies outside the served
+directory. Additional commands run
 from the repository root with a fresh working directory.
 
 ```sh

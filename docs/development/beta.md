@@ -48,8 +48,11 @@ python3 -B benchmarks/development/verify/run.py --mode light --bin "$candidate" 
 ```
 
 Repeat with two default pairs and `--mode default`. The [rehearsal](../../benchmarks/development/verify/README.md#compatibility-rehearsal)
-runs the older writer against the newer runtime and the reverse using the
-current example sources. Separately retain prior published sources, binary
+runs the older writer against the newer runtime and the reverse. By default
+it uses current sources. For a compiler predating owned record defaults,
+pass its [archived guide](../../benchmarks/development/verify/README.md#rehearsing-an-older-guide)
+explicitly. See the [local comparison](verified-upgrades.md).
+Separately retain prior published sources, binary
 fixtures and data. Test their recovery before replacing an installation.
 An incompatible reader may require a whole-graph rebuild. Binary-only
 dependencies need a compatible producer or a retained toolchain.

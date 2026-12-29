@@ -10,6 +10,13 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+Use the [incremental edit and upgrade checks](../development/verified-upgrades.md)
+for simultaneous width changes, relocated bodies and owned record defaults.
+Run `cargo test --locked -p memobits-cli --test record_parameter_defaults --test field_defaults`
+and the snapshot suite. The [portable matrix](tools/v3-matrix.sh) includes
+the packet application. Run the [frozen examples](../../benchmarks/development/contracts/README.md)
+against both tool profiles after extraction.
+
 The [V4–V12 review](../development/v4-v12.md) links the changed contracts,
 release probes, scale limits and browser checks. For cache measurements
 distinguish a fresh output path from an intact destination. Pass

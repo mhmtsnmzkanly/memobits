@@ -21,6 +21,10 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [latest incremental and upgrade checks](development/verified-upgrades.md)
+cover batched body edits, relocated independent computations across signature
+changes, owned record defaults, frozen behavior examples and versioned guides.
+
 The [V4–V12 engineering review](development/v4-v12.md) covers verified
 incremental edits, the opt-in scalar pass, portable collections and JSON,
 bounded browser tasks, editor and package tooling, and release rehearsals.
