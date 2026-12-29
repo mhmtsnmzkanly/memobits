@@ -1,0 +1,118 @@
+{
+  "builtin/integer": [
+    "O(1) for fixed-width operations; pow O(log exponent). No guest allocation or host calls. Checked operations return None on invalid arithmetic; overflowing operations return a value and overflow flag. abs is signed-only and traps on the minimum value.",
+    "crates/memobits-core/tests/registry_contract.rs"
+  ],
+  "builtin/float": [
+    "Fixed-width scalar operations, O(1) space and time. WebAssembly floating-point semantics, including NaN and infinities. No allocation or host calls.",
+    "crates/memobits-cli/tests/g6_numerics.rs"
+  ],
+  "builtin/string": [
+    "UTF-8 byte offsets. Length, boundaries and scalar decoding O(1); searches and splitting scan bytes, with substring search potentially O(n*m). view lends a checked range, slice copies on valid boundaries, concat copies both operands. Owned copies can trap on allocation refusal. No host calls.",
+    "crates/memobits-core/tests/registry_contract.rs"
+  ],
+  "builtin/intrinsics": [
+    "Ownership depends on the operation. assert may trap, drop releases an owned value, replace and swap operate on writable places, unbox consumes a Box, Box allocates and may trap, char::from_u32 validates a scalar. Costs include destruction of owned payloads. No host calls.",
+    "examples/guide/src/ownership.mb"
+  ],
+  "$core_collections": [
+    "Queue uses a List and removes its first element in O(n). Set and Map scan linearly; string comparisons also depend on byte lengths. Capacity is growable guest memory. try_reserve returns false without changing the collection on refusal. Unchecked growth may trap. Visits follow storage order and stop on false. Map put replaces existing values. try_put returns the rejected value for integer keys and the rejected key for string keys on capacity refusal, or None on success including replacement. Set try_insert returns bool? for i32 and (bool, string?) for string keys. Duplicate insertion leaves the set unchanged.",
+    "examples/guide/src/core_collections.mb"
+  ],
+  "$core_keys": [
+    "KeySet/KeyMap use key identity, EqSet/EqMap use equality. Lookup and insertion scan linearly, with comparison cost determined by the key. Guest Lists grow; reservation can refuse. Visits use storage order. try_insert reports whether insertion occurred and returns an owner on capacity refusal; duplicate input is consumed. try_put replaces existing values and returns a rejected entry on refusal. try_insert_entry returns the pending entry on duplicate or refusal. read/update lend values only during the callback. Unchecked growth can trap.",
+    "crates/memobits-cli/tests/core_receiver_matrix.rs"
+  ],
+  "$core_byte_io": [
+    "ByteView and EmbeddedByteView hold ranges; bounds checks and slicing are O(1), scans/copies O(n). Views borrow caller-provided bytes or refer to embedded data. Copy operations return false for invalid ranges; ByteCursor advances according to its checked read contracts. No host access.",
+    "examples/guide/src/byte_io_examples.mb"
+  ],
+  "portable/algorithms": [
+    "Traversal, filtering and folding O(n) plus callback costs. Sorted searches O(log n); stable_sort uses insertion sort with O(n²) worst-case comparisons and swaps. Merge takes O(n + m). Output Lists allocate unless the operation reuses caller storage. try_append and map_into report refusal before changing output. Other growing operations may trap.",
+    ""
+  ],
+  "portable/binary": [
+    "BinaryBuffer owns a bounded growable byte List; BinaryCursor holds an offset. Reads/writes validate lengths and return typed errors or refusal without committing partial fields. Processing and copying cost O(field bytes); capacity growth may copy existing bytes. utf8_bytes validates and returns owned text. No host I/O.",
+    ""
+  ],
+  "portable/calendar": [
+    "Duration stores signed milliseconds. DateTime operations validate civil dates and checked arithmetic; invalid inputs return None or false. Fixed-size arithmetic and fixed-width UTC rendering use O(1) space and time. No clock or time zone host access.",
+    ""
+  ],
+  "portable/events": [
+    "Agenda owns a bounded list of pending work and drives callbacks with a caller-provided time and budget. Scheduling and scanning depend on pending count. Capacity and budget limit work; growth may refuse. No host clock or event loop.",
+    ""
+  ],
+  "portable/exponential": [
+    "Floating-point approximations with explicit special-value handling. Bounded numerical work and constant scratch space; results follow the implementation's approximation and range limits. No allocation or host calls.",
+    ""
+  ],
+  "portable/fixed": [
+    "FixedDecimal stores signed units and a scale. Checked arithmetic and parsing report invalid scales, overflow or malformed input through options/results. Arithmetic uses fixed scratch space; parsing scans text. No host calls.",
+    ""
+  ],
+  "portable/floating": [
+    "Decimal parsing scans the input and uses bounded scratch storage for conversion. Returns DecimalError for invalid input or unsupported range. No host calls.",
+    ""
+  ],
+  "portable/geometry": [
+    "Fixed-size floating-point calculations with bounded scratch space and special-value handling. No guest allocation or host calls.",
+    ""
+  ],
+  "portable/hash": [
+    "Integer-key facades over policy tables. Expected O(1) lookup with good distribution, O(n) under collisions; growth reindexes entries. Guest storage is growable and construction/reservation can refuse. Visit order follows dense storage and may change after removal. No host calls.",
+    ""
+  ],
+  "portable/json": [
+    "Scans UTF-8 bytes from a caller-supplied offset. Parsing returns None on invalid input; quote creates owned text and can trap on allocation refusal. O(n) in token length, with output storage proportional to text.",
+    ""
+  ],
+  "portable/json_stream": [
+    "Reader and writer retain bounded grammar state and token/buffer storage. Work is linear in processed bytes plus nesting checks. Depth, token and buffer limits are explicit; errors carry byte offsets. Drain the writer buffer and retry when appropriate. No host I/O.",
+    ""
+  ],
+  "portable/keyed": [
+    "Table uses a caller-supplied HashPolicy and dense rows with bucket chains. Expected O(1) lookup with good hashing, O(n) for collisions; reindexing costs O(n + buckets). Guest storage grows on reservation. try_insert returns the incoming pair on duplicate or refusal; take returns the stored pair. try_append leaves duplicates at the source. Removal may reorder visits. Policy hash and equality must agree.",
+    ""
+  ],
+  "portable/linear": [
+    "Vec2, Mat2 and Bounds2 use fixed-size scalar storage; arithmetic and geometry are O(1). Invalid or nonfinite inputs and singular operations can return None. RunningStats updates and merges fixed-size state and refuses invalid updates. No host calls.",
+    ""
+  ],
+  "portable/outcomes": [
+    "Option/result combinators consume their input and invoke only the selected callback. ContextError stores bounded context and reports truncation. Cost includes callback work and owned text handling. No host calls.",
+    ""
+  ],
+  "portable/priority": [
+    "PriorityQueue owns a heap of Ranked values. Heap operations take O(log n) comparisons, with additional allocation cost on growth. Rank comes from user code; equal ranks have no stable ordering. Fallible operations report refused owners.",
+    ""
+  ],
+  "portable/ring": [
+    "RingQueue owns bounded slots. Enqueue/dequeue are O(1) after creation; reserve may move O(capacity) slots. Construction and reserve can refuse allocation. try_enqueue returns the original value when full. FIFO order survives wrap and growth. clear retains storage.",
+    ""
+  ],
+  "portable/scan": [
+    "Numeric scanning examines ASCII text, O(n), with bounded scratch storage supplied for floating digits. DecimalError identifies invalid input or range failures. No host calls.",
+    ""
+  ],
+  "portable/storage": [
+    "DenseSlots and SparseSlots own guest Lists of slots or pages. Bounds are checked; growth can refuse. put_slot returns the incoming owner if unavailable or occupied; take_slot transfers an optional owner. Costs depend on slot/page lookup and growth. No host calls.",
+    ""
+  ],
+  "portable/summation": [
+    "Compensated sums use fixed-size floating state. List reductions scan O(n), returning None for rejected inputs where specified. No host calls or growing storage.",
+    ""
+  ],
+  "portable/text": [
+    "UTF-8 byte offsets and UTF-16 indices are distinct. Conversion and text scans take O(n); invalid positions return None. Numeric conversion validates radix and range. join/surround allocate owned text; try_join enforces a limit and reports refusal. No host calls.",
+    ""
+  ],
+  "portable/trigonometry": [
+    "Bounded floating-point approximation and range reduction using fixed scratch space. Nonfinite inputs follow the implementation's special-value rules. No host calls.",
+    ""
+  ],
+  "unicode/unicode": [
+    "Unicode 17 tables are embedded in the program. Grapheme iteration scans scalars with table lookups. Normalization builds a growable scalar list, reorders combining marks and creates owned UTF-8 output. Short runs use insertion ordering, and runs longer than 32 use a counting pass with additional scratch storage. try_* returns None on allocation refusal; nfc/nfd/nfkc/nfkd can trap on refusal. Case conversion uses bounded table lookups and growable output. No host calls or locale state.",
+    ""
+  ]
+}

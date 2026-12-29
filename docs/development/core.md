@@ -286,3 +286,13 @@ The [graph loading study](source-loading.md) separates dependency
 validation from test body costs and exercises invalid unused declarations
 on warm builds. The [next comparison](syntax-reuse.md) measures the effect
 of reusing successful parses between processes.
+
+## Current API inventory
+
+The [source-derived Core inventory](maturity/core-api.md) lists current
+built-in, Core, portable and Unicode signatures with family contracts and test
+evidence. The [built-in supplement](maturity/core-builtins.md) covers
+compiler-selected collection and byte operations. From the repository root,
+run `python3 docs/development/maturity/generate_core_inventory.py --check`
+to detect signature drift. Regenerate without `--check` and review the
+contracts when an API changes.
