@@ -137,6 +137,18 @@ async function main() {
             await rejects(tooSmall.queryInto(small, "preview", 8), /too small/);
             check(small.every(x => x === 99), "partial write");
             await tooSmall.close();
+            const badFill = await open();
+            await badFill.start("start", 32);
+            const wrongType = new Float64Array(16).fill(99);
+            await rejects(badFill.fillInto(wrongType, "fill", 0), /projection|capacity/i);
+            check(wrongType.every(x => x === 99), "invalid fill wrote destination");
+            await rejects(badFill.stats(), /closed/);
+            const invalidCount = await open();
+            await invalidCount.start("start", 32);
+            const untouched = new Uint32Array(16).fill(99);
+            await rejects(invalidCount.fillInto(untouched, "invalid_count"), /projection length/i);
+            check(untouched.every(x => x === 99), "invalid count wrote destination");
+            await rejects(invalidCount.stats(), /closed/);
             check(active.size === 0 && started === terminated, "worker leak");
             return { started, terminated, pages: stats.pages, projectionMs, bytesRead: stats2.bytesRead, bytesWritten: restoredStats.bytesWritten };
         });

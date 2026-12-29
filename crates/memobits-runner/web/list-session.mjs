@@ -3,6 +3,8 @@
 const arrays = new Map([["u8", Uint8Array], ["u32", Uint32Array], ["f64", Float64Array]]);
 const scalars = new Set(["u32", "i32", "f32", "f64"]);
 const headerSize = 8, descriptorSize = 12, maxPayload = 256 * 1024 * 1024;
+// Internal Worker adapter entry point. Returns owned copies only.
+export const workerFill = Symbol("workerFill");
 
 function accepts(type, value) {
     if (!Number.isFinite(value)) return false;
@@ -471,6 +473,19 @@ function bind(w, types, maxBytes, root) {
                 return count;
             });
         }
+        function workerProjection(kind, capacity, name, ...args) {
+            const Type = arrays.get(kind);
+            const array = types.get(name)?.parameters?.at(-1)?.ty?.array;
+            const length = array?.length;
+            if (!Type || !Number.isSafeInteger(capacity) || capacity < 0 ||
+                array?.element !== kind || !Number.isSafeInteger(length) || length < 1 || length > capacity ||
+                length * Type.BYTES_PER_ELEMENT > maxBytes) {
+                throw RangeError("Invalid projection capacity");
+            }
+            const dest = new Type(length);
+            const count = fillInto(dest, name, ...args);
+            return dest.slice(0, count);
+        }
         function close() {
             if (!w) return;
             ready();
@@ -492,6 +507,7 @@ function bind(w, types, maxBytes, root) {
             query: (name, ...args) => call("query", name, args),
             queryInto: (dest, name, ...args) => queryInto(dest, name, args, call),
             fillInto,
+            [workerFill]: workerProjection,
             stats() {
                 ready();
                 return {pages:memory.buffer.byteLength / 65536, calls, bytesRead, bytesWritten, projectionAllocations};

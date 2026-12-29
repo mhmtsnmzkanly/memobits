@@ -315,3 +315,45 @@ Run the Chromium lifecycle checks against the record fixture.
 mb build --lib --core --project benchmarks/record-session/project.toml --output /tmp/record.wasm
 node crates/memobits-runner/web/worker-lifecycle.cjs /tmp/record.wasm
 ```
+
+### Comparing local and Worker transport
+
+From the repository root, build the record fixture and run the Chromium
+benchmark with Playwright and its Chromium installed.
+
+```sh
+mb build --lib --core --project benchmarks/record-session/project.toml --output /tmp/record.wasm
+node benchmarks/maturity/transport.mjs /tmp/record.wasm
+```
+
+The optional second argument selects a directory containing
+`list-session.mjs`, `worker-session.mjs` and `state-worker.mjs` from an
+installed SDK. Serve these files together when using the SDK in a browser.
+The benchmark uses a loopback server and blocks requests to other origins.
+
+The fixture has 128, 2048 or 16384 rows. Each case starts with a fresh session.
+Three warmups precede 15 measured samples. The report identifies the fixture
+by SHA-256 and records Chromium's version, p50 and p95 elapsed milliseconds.
+Snapshot and reopen includes saving, closing, opening, loading and reading the
+next value. The other cases time one projection, one whole-state save query,
+eight updates of one, or one update of eight. Both update workloads advance
+the counters by eight, while their tick counts differ. Session setup and
+result checks are outside the measured interval except for the reopen case.
+The direct path calls synchronous methods, while the Worker path awaits each
+message. Small timings can fall below the browser clock's resolution.
+
+Guest read and write counts cover typed payload bytes at the guest boundary.
+Worker payload counts cover typed bytes sent between the caller and Worker,
+excluding protocol fields, scalar values and the Wasm image cloned at each
+open. Caller copy counts cover the additional typed copies for Worker loads
+and writes to caller destinations. Worker `fillInto` also copies its result
+from a temporary typed array into a transferable buffer. These figures are
+logical copy counts, not measurements of browser-internal allocations.
+
+The Worker compiles the module once per open and uses the same validated
+signature contract as the direct adapter. A failed Worker operation retires
+the session. A caller-side destination validation failure rejects that call
+before sending a message, and a destination that becomes invalid while a
+reply is pending is rejected without copying into it. The Worker adapter is
+for trusted standalone state libraries. It cannot interrupt and resume a
+synchronous guest call.
