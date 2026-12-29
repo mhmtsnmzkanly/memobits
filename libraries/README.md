@@ -22,7 +22,7 @@ chmod 700 "$work"
 export MEMOBITS_MB="$(command -v mb)"
 mb test --project libraries/mb-http/project.toml
 python3 libraries/mb-http/build.py applications/stock-service "$work/stock.wasm"
-python3 applications/stock-service/policy.py --database "$work/stock.sqlite" \\
+python3 applications/stock-service/policy.py --database "$work/stock.sqlite" \
   --port 18082 --output "$work/policy.json"
 mb-runtime platform "$work/stock.wasm" --policy "$work/policy.json"
 ```
@@ -39,7 +39,7 @@ Use a fresh destination outside the project and shared library.
 
 ```sh
 work=$(mktemp -d)
-python3 libraries/mb-game/tools/build.py --bin "$(dirname "$(command -v mb)")" \\
+python3 libraries/mb-game/tools/build.py --bin "$(dirname "$(command -v mb)")" \
   applications/mini-market "$work/site"
 mb serve "$work/site"
 ```

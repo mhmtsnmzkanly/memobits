@@ -17,7 +17,7 @@ export MEMOBITS_MB="$PWD/target/debug/mb"
 python3 libraries/mb-http/build.py applications/catalog "$work/catalog.wasm"
 python3 applications/catalog/policy.py --database "$work/catalog.sqlite" \
   --port 18081 --output "$work/policy.json"
-target/debug/mb-runtime platform "$work/catalog.wasm" --policy "$work/policy.json" --exit-code
+target/debug/mb-runtime platform "$work/catalog.wasm" --policy "$work/policy.json"
 ```
 
 Open [the local calendar](http://127.0.0.1:18081/). The policy generator prints
