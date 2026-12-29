@@ -196,11 +196,16 @@ original instruction and span. It never propagates through a mutable local.
 
 Dead code elimination selects a successor only for a known boolean. It
 retains the chosen edge arguments, walks reachability from the entry and
-renumbers blocks and values together. Within live blocks only unused
-primitive literals can disappear. Calls, potential traps and loop back
-edges stay live even if their results have no users. Functions with
-nonprimitive locals or SSA values skip pruning. Shared operand visitors
-cover instruction operands, switch defaults and edge arguments.
+renumbers blocks and values together. In the remaining blocks, a
+[backward liveness walk](../../crates/memobits-compiler/src/passes/scalar/liveness.rs)
+can remove chains of unused primitive computations proven to have no
+effects and no possible trap. It follows single initializations of ordinary
+immutable locals through their temporary values. Calls, potential traps,
+mutable writes, moves from locals and loop back edges stay live. Shared
+operand visitors cover instruction operands, switch defaults and edge
+arguments. Functions with nonprimitive locals or SSA values skip pruning.
+Automatic pruning also checks transitive callees before removing an
+unreachable call, since a dependency can affect imports or heap diagnostics.
 See [execution comparisons](../../crates/memobits-cli/tests/optimization.rs)
 and [measurements](research.md#scalar-pass-comparison).
 

@@ -456,20 +456,27 @@ no source text, so the driver resolves spans to file, line, column, caret width
 and the source line, and appends them as a Wasm custom section named
 `memobits.traps`: UTF-8 text, first line `memobits-traps 1`, then one line per
 id (id = line number - 1): `file<TAB>line<TAB>column<TAB>width<TAB>text`. The
-section is appended to the module for `mb build` and equally to the in-memory
-module for `mb run`, so source runs and artifacts report identically, and an
-artifact is self-describing (the line text is included so no source is needed).
+section is embedded by default for both `mb build` and source `mb run`.
+The stored line text lets the runner report locations without source files.
 `memobits-runtime` reads `__mb_trap` after a trap and returns
 `RunError::Checked { reason, location }`; the CLI renders it as `RE007` with a
-caret snippet. A module without the `memobits.traps` section (stripped, or built
-by an older compiler) keeps the generic `RunError::Trap` message.
+caret snippet. Without a location table, checked traps fall back to the
+generic trap message.
+
+`mb build --split-debug` detaches trap tables after final packaging and
+writes a separate `.debug` file bound to the published Wasm digest.
+The [native runner](../../crates/memobits-runner/README.md#detached-trap-locations)
+checks the artifact locator before restoring tables in memory. Both
+native run commands and `mb test FILE.wasm` require an explicit
+`--debug-file PATH` to restore locations. Bundled packages retain their
+original bytes.
 
 The `file` field is the source directory's name plus the module path
 (`math::vector` is `src/math/vector.mb`), never the builder's absolute path, so an
-artifact does not reveal the build directory. The section still embeds source
-line text and is about half of a typical artifact; `mb build --core --strip` omits it
-entirely, at the cost of the location in `RE007` (traps then report only the
-generic message).
+artifact does not reveal the build directory through this field. The size
+of the table depends on the number of checks and the length of their source
+lines. Use `mb size FILE.wasm` to inspect the actual custom sections.
+`mb build --core --strip` omits the root table without writing a debug file.
 
 ### Memory layout and stack
 

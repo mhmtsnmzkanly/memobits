@@ -45,3 +45,84 @@ levels and 250,000 records across sections, imports, defined memories,
 function bodies, function names and function exports. The reader checks
 the version 1 package envelope and validates the embedded Wasm. It does
 not link packages or check their interfaces against an application.
+
+## Code selection and publication
+
+The compiler makes several different selections. A source dependency can
+bring more declarations into analysis than the public names that the client
+imports. After checking the program, emission follows reachable functions
+from the entry or library exports. The selected functions determine runtime
+helpers, memory, static data and diagnostics. Calls in branches known to be
+unreachable can still enlarge an ordinary build. A separately shipped Web
+SDK, native runtime or bundled binary dependency has its own size boundary.
+
+1. **Qualified calls.** A selected source export can be used inside a cast or
+   tuple. The old resolver missed the qualified call in
+   `portable::sin(1.0) as i32` and reported TE009. The
+   [cold and edited regression](../../crates/memobits-compiler/tests/qualified_package.rs)
+   also checks nested tuples and refusal of unselected exports.
+2. **Unreachable calls.** `--optimize` may now eliminate a constant branch
+   with a direct numeric call. It follows transitive dependencies first.
+   Unknown callees, host imports and data or allocation dependencies still
+   block this automatic choice. Required grants remain observable.
+3. **Runtime helpers.** An integer interpolation can omit the decimal float
+   converter. A list can omit the owned range copier. See the
+   [selection rules and cache checks](../compiler/runtime-helpers.md).
+4. **Trap locations.** Use `--split-debug` to publish stripped Wasm and a
+   separate map. Supply `--debug-file` explicitly on native execution.
+   The map can contain source text. Keep it private and use trusted maps.
+   The [digest checks](../../crates/memobits-runner/README.md#detached-trap-locations)
+   detect mismatches and corruption. They cannot authenticate the author.
+5. **Unused local calculations.** The scalar pass follows dependencies
+   through single assignments to immutable primitive locals. It preserves
+   potentially failing operations, calls, mutable state and ownership effects.
+   See the [planner](../compiler/optimization-planner.md) for scope and costs.
+6. **Inspection.** `mb size` measures the emitted bytes. Compare the real
+   delivery file with a second build using `--function-names` when you need
+   private labels. The latter includes additional metadata.
+
+To reproduce the selection probes, use two default release tools. The
+[driver](../../benchmarks/development/alpha/codegen.py) builds in temporary
+directories. It runs each Core artifact in both candidate engines, runs
+Components with Wasmtime, and checks the three applications against their
+documented output. It requires identical public bytes for split and stripped
+output. Ten pairs follow three warmups in alternating order. Build times
+include process launch. Wasmi run times include fresh process and engine
+startup. These short timings do not isolate the guest.
+
+```sh
+python3 benchmarks/development/alpha/codegen.py --before "$old/mb" --after "$new/mb" > codegen.json
+```
+
+### Linux release comparison
+
+The reference is `ea9ac84f`, the candidate is `a9ff85ce`. Both use the same
+portable sources. Tables give raw file bytes. The first table compares
+`--core --optimize` and shows defined bodies, including runtime helpers.
+
+| Input | Before | After | Bodies before → after | Candidate with split debug |
+| --- | ---: | ---: | ---: | ---: |
+| Return 42 | 105 | 105 | 1 → 1 | 105 |
+| Unreachable portable sine | 7,892 | 166 | 6 → 1 | 166 |
+| List of i32 | 1,525 | 1,415 | 5 → 4 | 1,220 |
+| Integer interpolation | 2,303 | 1,948 | 9 → 6 | 1,556 |
+| Boolean interpolation | 2,346 | 1,624 | 9 → 4 | 1,224 |
+| Fixed precision float | 4,786 | 3,998 | 17 → 12 | 3,586 |
+| Unused immutable chain | 137 | 105 | 1 → 1 | 105 |
+
+Without `--optimize` the unreachable sine still occupied 8,208 bytes on
+both builds, and the chain occupied 137. Helper selection also applied to
+ordinary builds. For the sine probe, median Wasmi process time changed
+from 2.54 to 1.93 ms and build time from 18.70 to 18.92 ms. A removed
+function can reduce startup costs even though its body never executed.
+
+| Application with `--optimize` | Core before → after | Component before → after | Public Core after split | Private map |
+| --- | ---: | ---: | ---: | ---: |
+| PID Robot | 41,994 → 41,419 | 42,771 → 42,196 | 28,777 | 12,700 |
+| XOR MLP | 14,598 → 14,488 | 14,964 → 14,854 | 10,007 | 4,539 |
+| Stream Report | 86,326 → 86,216 | 86,383 → 86,273 | 63,224 | 23,049 |
+
+Splitting trades smaller public files for separate storage and a small
+envelope overhead. In PID Robot the combined size is 41,477 bytes. Keep
+the public Wasm and its own locator together when moving a build. Use
+the separate map only with that exact artifact.

@@ -23,6 +23,8 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 The [M0–M7 numeric review](development/numerics.md) covers independent
 reference checks, decimal conversion, portable math and application costs.
+The [Wasm size measurements](development/size.md) cover code selection, runtime helpers
+and detached locations.
 The proposed [developer alpha](development/alpha-plan.md) defines a narrow
 installation and recovery trial before the next beta decision.
 

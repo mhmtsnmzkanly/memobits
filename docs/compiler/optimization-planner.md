@@ -70,8 +70,8 @@ after removing unreachable blocks in eligible scalar functions. Terminators
 operations and unknown instructions keep their inputs live. Each live use
 retains its definition and transitively its inputs, regardless of block
 order. A dead chain may contain primitive literals, read-only copies and
-captures, comparisons, saturation, logical or bitwise operations and unary
-plus. Ordinary immutable local initializers can disappear only for a single
+captures, comparisons, saturation, logical operations, bitwise complement
+and unary plus. Ordinary immutable local initializers can disappear only for a single
 assignment consuming such a primitive SSA result. Parameter writes, local
 moves, loans, block parameters and local declarations stay in place.
 
@@ -126,7 +126,8 @@ slot nor changes the input to the next rule.
 | Site | Saved operations | Estimated Wasm bytes saved | Extra operations |
 | --- | ---: | ---: | ---: |
 | Fold | 2 | 0 | 0 |
-| Prune, once per function with a proven branch and per dead definition | 1 | 2 | 0 |
+| Prune, once per function with a reachable proven branch and per reachable dead definition | 1 | 2 | 0 |
+| Prune, per dead definition in an unreachable block | 0 | 2 | 0 |
 | Prune, additional credit per unreachable direct call | 0 | 12 | 0 |
 | ReuseScalar | 2 | 3 | 0 |
 | HoistInvariant | 32 | 0 | 2 |
@@ -141,8 +142,9 @@ Compilation work is one point per started group of 128 IR units. Recount
 after pruning. Cap this charge at 12 for loop hoisting, inlining and a
 buffer pass containing a scan. Apply the same cap when pruning removes
 a direct call. The twelve-byte estimate allows for argument setup, the
-call and a potentially unreferenced callee. A profile weights branches and
-dead definitions. The unreachable call earns no execution savings.
+call and a potentially unreferenced callee. A profile weights only
+reachable branches and dead definitions. Unreachable operations earn
+no execution savings.
 This keeps unrelated code from outweighing
 the assumed repeated work of a short loop or scan. The separate 250,000
 unit admission gate still applies.

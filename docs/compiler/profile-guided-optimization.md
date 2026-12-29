@@ -25,7 +25,8 @@ Both executions return `Result: i32(42)` with the default CLI. Component
 execution requires the Wasmtime feature. The same profile works for both
 outputs because the input program is identical. Training writes only the
 profile. It excludes manual passes, optimization flags, output selection
-by path, stripping and the build cache. Profile use requires `--optimize`.
+by path, stripping, `--split-debug`, `--function-names` and the build cache.
+Profile use requires `--optimize`.
 Library, session, test and binary dependency builds cannot train or use
 profiles.
 
@@ -75,9 +76,12 @@ instruction timings, breakpoints or allocation samples.
 
 ## How decisions change
 
-For each of eight local rules, multiply each function's estimated saved
-operations and extra operations by its entry count capped at 64. Keep
-the size estimate and whole-program verification charge unchanged.
+For the seven local rules and whole-program pruning, multiply each
+function's estimated saved operations and extra operations by its entry
+count capped at 64. Pruning credits execution savings only for a proven
+branch and dead definitions in reachable blocks. Unreachable calls and
+definitions can still earn byte savings. The profile leaves the size
+estimate and whole-program verification charge unchanged.
 Without a profile the multiplier is one. Cold functions can still earn
 size credit. A rule is selected across the program, so a hot function can
 justify rewriting cold sites too. Inlining keeps its static cycle model
@@ -95,7 +99,7 @@ write access to the build cache can supply executable artifacts.
 
 - Exact hits include profile content in the artifact key and skip planning.
   An edit can still reuse the pre-pass semantic snapshot and final Wasm bodies.
-- A local entry groups eight rule results under one fingerprint of the
+- A local entry groups up to seven rule results under one fingerprint of the
   current function, including its signature, spans, slot and type table.
   Counts include negative results. The hit metric counts function-rule
   pairs. It is separate from the number of Wasm bodies reused.
@@ -104,8 +108,10 @@ write access to the build cache can supply executable artifacts.
   Other local transformations recollect positive sites on the affected
   functions. Profile weights, global costs and pass order are recomputed.
 - A changed function gets a new fingerprint before another lookup.
-  Inlining inspects current callees. Inlining and pruning invalidate
-  all current lookup slots. All modified revisions must pass structural,
+  Inlining inspects current callees. Pruning recomputes transitive
+  dependencies on the current program because an unchanged caller can
+  acquire a new effect through an edited callee. Applying either rule
+  invalidates all current lookup slots. All modified revisions must pass structural,
   dominance, ownership and declaration checks before emission. Only the
   [in-memory verifier](optimization-planner.md#verification-between-passes)
   can reuse those checks within a pass pipeline.

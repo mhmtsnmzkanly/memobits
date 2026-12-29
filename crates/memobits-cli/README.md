@@ -202,13 +202,16 @@ beside a Core module stays untouched on another Core build. Publication
 stages external dependencies from the loaded graph
 without copying their Wasm buffers. Edited builds skip the artifact and can reuse matching checked
 IR and Wasm bodies across processes. Switching between Core and
-Component or changing `--strip` or `--optimize` invalidates the executable.
+Component or changing `--strip`, `--optimize` or `--function-names` invalidates
+the cached executable. Switching `--split-debug` alone can reuse the same
+unstripped cache entry because splitting happens at publication.
 The compiler can still reuse eligible bodies from before those passes.
 The application or library target remains part of the semantic key.
 The compiler validates the rebuilt program and checks ownership. Changed declarations,
 source locations or generated registrations may require broader analysis.
-Functions that generate interpolation helpers are rechecked so changed text
-cannot redirect an unchanged call to a different helper.
+The body cache tracks the selected [heap and interpolation helpers](../../docs/compiler/runtime-helpers.md)
+and their individual function indices. A changed helper index invalidates
+the shared generation, including otherwise unchanged bodies.
 
 Even an exact hit validates the current dependency exports, applicable
 lock and resources. The [source loader](../../docs/development/source-loading.md)
@@ -769,8 +772,8 @@ import, `RE003` instantiation error, `RE004` missing export, `RE005` unsupported
 signature, `RE006` fuel exhaustion (raise the budget with `--fuel N` or use
 `--no-fuel-limit`), `RE007` guest trap, `RE008` stack overflow, and `RE009`
 invalid outcome entry adapter. A checked failure (integer overflow, division by zero, array index out of bounds, a false `assert`) is an RE007 that names the
-reason and shows the source line and column for source runs and built artifacts
-alike. The CLI counts lines in byte order within each source and keeps the
+reason and shows the source line and column when the trap table is
+embedded or restored. The CLI counts lines in byte order within each source and keeps the
 original trap IDs, including when reusing compiled functions. Columns and
 caret widths count Unicode scalars. Each site includes its source line,
 so a long line with many checked operations can enlarge the table.
@@ -942,9 +945,11 @@ TE010 and a non-`bool` argument is TE002.
 - `mb build --tests [--project PATH] [--output PATH]` writes the test artifact
   (default `target/<host>/<name>.tests.wasm`). It exports each test as
   `test::<module>::<name>`. `mb check --tests` compiles it without writing.
-- `mb test FILE.wasm [FILTER]` runs an existing test artifact and prints the
-  same report as the source form (`--project` supplies host capabilities, as
-  for `run`; trap locations come from the artifact's `memobits.traps` section).
+- `mb test FILE.wasm [--debug-file PATH] [FILTER]` runs an existing test
+  artifact and prints the same report as the source form. `--project`
+  supplies host capabilities as for `run`. Trap locations come from the
+  embedded `memobits.traps` section or an explicitly supplied matching
+  debug file for a split build.
 - Exit status: 0 when every selected test passes (including zero tests), 1 when
   any test fails or the project does not compile (compile errors go to
   stderr; the report goes to stdout).

@@ -11,6 +11,8 @@ The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
 [application and release readiness](application-readiness.md) and
 [numeric accuracy checks](numerics.md)
 track readiness for a first stable release and the current compiler checks.
+The [Wasm size measurements](size.md) cover code selection, runtime helpers
+and detached locations.
 The [developer alpha plan](alpha-plan.md) proposes the next trials.
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
