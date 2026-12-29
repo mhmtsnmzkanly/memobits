@@ -18,23 +18,9 @@ covers List append, Queue and map measurements, Wasm encoding and optional
 passes. The [RGB Studio follow-up](rgb-performance.md) measures bounded
 dispatch, checked arithmetic, List operations and browser transfers.
 
-## Evidence
-
-| Review | What it measures or inspects |
-| --- | --- |
-| [Baseline](baseline.md) | Clean and incremental builds, 24 compiler and stage measurements, 35 compiler configurations, suite timing |
-| [Semantic analysis](semantics.md) | Resolution, type environments, generic specialization, lowering, ownership, IR and editor latency |
-| [Guest execution](guest.md) | Core collections, allocator calls, Wasm code size, fuel, retained pages, both engines and Component adapters |
-| [Platform](hosts.md) | Native and browser sessions, Worker delivery, streaming, copies, grants and cleanup |
-| [Architecture](architecture.md) | Package graph, overlap, slow test paths, independent review and corrections |
-
-The original measurements prioritized the **loan checker**. At 100
-moved-string blocks, type-only analysis took 4.31 ms and full project
-ownership analysis took 158.67 ms at the median. At 100 independent
-scalar helpers, those paths were 3.91 and 4.63 ms. The generated cases
-have different instruction counts and control flow. Use the same shape
-before and after each change. Neither a large file nor a repeated pattern
-alone demonstrates a hot path.
+The [baseline](baseline.md) records the original build flags, workloads
+and suite timings. Use the [application review](../../development/maturity/README.md)
+for later compiler, collection and host comparisons.
 
 ## Completed experiments
 

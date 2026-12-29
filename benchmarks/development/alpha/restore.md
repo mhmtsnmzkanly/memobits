@@ -1,6 +1,6 @@
 # Dispatch Desk data restoration
 
-This is the Web storage part of [A3](../../../docs/development/alpha-plan.md).
+This is the Web storage part of [A3](../../../docs/development/alpha.md#a3-clean-installation-and-rollback).
 Run it alongside the [installation and compatibility checks](../verify/README.md#compatibility-rehearsal)
 for each pair of matching profiles. Use absolute installation roots for
 `previous` and `current`. Both need an installed Web SDK. Start at the

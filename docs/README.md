@@ -34,6 +34,12 @@ Changing a rule requires an owner decision.
 
 ## Portability and measurements
 
+Start with the [application matrix](development/maturity/README.md),
+[verification results](development/maturity/verification.md) and
+[host capabilities](development/maturity/host-matrix.md). The
+[application catalog](../applications/README.md) covers services and games
+that need additional setup beyond the standalone examples.
+
 The [D0–D7 review](development/README.md) links the [editor measurements](development/editor.md),
 [bounded imports and heap inspection](development/data.md) and
 [isolated dispatch comparisons](../benchmarks/development/dispatch/README.md).
@@ -43,4 +49,4 @@ Use the [Core inventory](compiler/core.md) to select host-independent operations
 The [embedded host checks](compiler/embedded-hosts.md#reproduce) compare the
 same Core artifact across hosts. Component builds have a separate contract.
 See the [storage and code generation results](compiler/refactor/phase-8.md)
-for current workload measurements and the limits of those comparisons.
+for the earlier workload measurements and the limits of those comparisons.

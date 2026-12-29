@@ -4,20 +4,8 @@ See the [Beta readiness checklist](development/beta.md) for proposed stability b
 
 See the [D0–D7 local review](development/README.md) for the offline inventory, editor and compiler experiments and release boundaries.
 
-The [compiler and host refactor](compiler/refactor/README.md) completed
-phases 0 through 8. The reports record independent review, measurements
-and remaining limits.
-The [Phase 2 measurements](compiler/refactor/phase-2.md) cover the loan
-checker and isolated test runner. [Phase 3](compiler/refactor/phase-3.md)
-covers native event transport. [Phase 4](compiler/refactor/phase-4.md) covers
-semantic analysis, lowering and editor performance. [Phase 5](compiler/refactor/phase-5.md)
-covers package transfer cleanup and Core and Component outcome shapes.
-[Phase 5.1](compiler/refactor/phase-5-1.md) adds checked allocation and
-rollback on failed Core package preparation. [Phase 6](compiler/refactor/phase-6.md)
-covers browser event snapshots, command buffers and Worker transfers.
-[Phase 7](compiler/refactor/phase-7.md) covers editor revisions, structural
-validation and function erasure. [Phase 8](compiler/refactor/phase-8.md)
-covers List append and Wasm code generation. Shipped language rules are unchanged.
+The [compiler and host measurements](compiler/refactor/README.md) cover
+phases 0–8 and their workload-specific limits.
 
 ## Work list
 
@@ -29,7 +17,7 @@ reference checks, decimal conversion, portable math and application costs.
 The [Wasm size measurements](development/size.md) cover code selection, runtime helpers
 and detached locations.
 The [developer alpha rehearsal](development/alpha.md) tracks installation,
-behavior, recovery and authoring against the [plan](development/alpha-plan.md).
+behavior, recovery and authoring across A0–A5.
 
 The [five-phase application review](development/application-readiness.md)
 connects the guest measurements, language fixes, developer tools and

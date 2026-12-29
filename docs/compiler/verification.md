@@ -63,8 +63,9 @@ and compare diagnostics with `docs/compiler/refactor/ownership_parity.py`.
 Check `--strip`, trap locations and cache publication with
 `cargo test --locked -p memobits-cli --bin mb --test cache_tests --test f1_followups --test trap_reports_cli`.
 
-See [portable library and compiler verification](portable-phases.md) for
-collection, browser, editor and Component evidence and scope limits.
+See the [application verification matrix](../development/maturity/verification.md)
+for collection, browser and Component coverage and the
+[editor measurements](../development/editor.md) for editor workloads.
 
 For static resources, native grants and the browser adapter, run the
 [embedded host probes](embedded-hosts.md#reproduce) and

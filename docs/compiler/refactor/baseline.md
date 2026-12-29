@@ -95,8 +95,7 @@ concatenated string and inspects it in a branch. For 100 blocks,
 `ownership-project` includes lowering, validation and ownership. Its
 87.7 MB peak heap and 158.67 ms median contrast with 0.98 MB and 4.31 ms
 on the type-only path. The difference cannot be assigned to loans alone.
-See the [separate ownership and editor probes](semantics.md) to narrow the
-investigation. Ten to 100 blocks produced about 79 times the peak heap on
+Ten to 100 blocks produced about 79 times the peak heap on
 the ownership path. This is an observed growth ratio on this shape, not a
 proof of complexity on arbitrary inputs.
 
@@ -121,8 +120,7 @@ The other 14 rows explore opt-in passes. Folding and pruning together
 changed basics from 6233 to 6221 bytes and left CSV at 8279 bytes.
 On stripped synthetic cases the comparison, return-copy and fixed-index
 passes respectively changed 565 to 499 bytes, 465 to 453 and 662 to 620.
-These workloads do not justify a default flag change. See [guest fuel
-and time](guest.md) for why size alone is insufficient.
+These workloads do not justify a default flag change. Compare [execution costs](phase-8.md) alongside artifact size.
 
 ## Workspace wall time
 
@@ -142,8 +140,8 @@ It cannot predict CI time or savings from any single change.
 | [Float tests](../../../crates/memobits-cli/tests/f3_floats.rs) | 39.47 | Separate large reference tables from compiler cost. Keep boundary checks. |
 
 Do not sum time across concurrent tests within one binary. The suite clock
-uses only the binary's summary. See [test architecture](architecture.md)
-for the independent review of duplicated work and instance isolation.
+uses only the binary's summary. See the [runner measurements](phase-2.md)
+for validation costs and instance isolation.
 
 ### Test selection cost
 

@@ -14,6 +14,25 @@ examples/
   analysis/   single-file inputs for the analyze and ownership commands
 ```
 
+## Run a first example
+
+From the repository root, use a default CLI build. The [numeric project](topics/numeric/README.md)
+needs no host permissions. Both runs print `Result: Ok(i32(42))` and the test command reports
+two passing tests.
+
+```sh
+cargo build --locked -p memobits-cli --bin mb
+project=examples/topics/numeric/project.toml
+target/debug/mb test --project "$project"
+target/debug/mb run --project "$project"
+target/debug/mb build --core --project "$project"
+target/debug/mb run examples/topics/numeric/target/cli/numeric-demo.wasm
+```
+
+For console programs, use the permissions and input in the project's README.
+The [binary package](apps/binary-package/README.md) needs a library build and lock
+before the application can run.
+
 ## Run the same Core bytes across hosts
 
 The [host verification guide](../docs/compiler/embedded-hosts.md) runs the
@@ -218,8 +237,10 @@ expectations in fenced `text` blocks.
 A separate test builds the [binary package](apps/binary-package/README.md)
 in a clean directory, locks the dependency and runs the bundle after
 removing the library. The [analysis inputs](analysis/README.md) have their
-own single-file commands. The example CI runner checks formatting, types
-and ownership on each input.
+own single-file commands. The [example CI runner](../.github/scripts/example-ci.py)
+checks formatting, analysis and ownership on those inputs. For selected
+standalone projects it checks the documented test summary and compares
+stdout from source, Wasmi and Wasmtime against the same expected output.
 
 When a supported language feature changes, update the guide in the same change
 (see [AGENTS.md](../AGENTS.md)).

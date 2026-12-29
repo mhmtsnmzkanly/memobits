@@ -1,6 +1,6 @@
 # A0 candidate operations
 
-This [developer alpha proposal](../../../docs/development/alpha-plan.md)
+This [developer alpha rehearsal](../../../docs/development/alpha.md#a0-candidate-and-scope)
 covers Linux x86-64 GNU, a matching light or default pair and its Web SDK.
 Use Playwright 1.66.1 with Chromium 161.0.8219.4 (revision 1260) across
 both profiles. Set `NODE_PATH` to the absolute parent of the Playwright

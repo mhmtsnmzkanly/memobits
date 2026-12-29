@@ -1,6 +1,7 @@
 # Numeric project fixture
 
-A minimal source project for the new compiler pipeline. Its application root is
+This project exposes one function as a library and calls it from an application.
+The application root is
 `main::main`; its library root exports only `math::add` as `add`.
 
 Project inventory can be inspected with:

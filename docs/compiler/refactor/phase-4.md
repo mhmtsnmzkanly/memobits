@@ -3,7 +3,7 @@
 Baseline `8bb7ac2b`, integrated compiler `98b24e6d`, Linux x86-64,
 rustc 1.99.0 (b940084d7), locked release builds, default features.
 The language, diagnostics contract, ownership rules and host ABI are unchanged.
-The [original review](semantics.md) and [plan](README.md) describe the motivation.
+The [experiment summary](README.md#completed-experiments) records the scope and rollback criteria.
 
 ## Decisions
 

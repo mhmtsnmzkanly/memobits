@@ -1,9 +1,16 @@
 # Local developer alpha rehearsal
 
-This record follows the [A0–A5 criteria](alpha-plan.md). It describes
-local evidence for specific operations. The [compatibility contract](../compatibility.md)
+This record describes local evidence for specific operations. The [compatibility contract](../compatibility.md)
 and the [beta decision gates](beta.md) remain in effect. No release,
 distribution approval, long-term ABI or support guarantee follows from a run.
+
+## Acceptance criteria
+
+Block promotion on wrong results, ownership violations, unauthorized effects,
+data loss or failed rollback. Reproduce each failure on the previous build
+and check the fix on the candidate. Mark unavailable targets unverified.
+Before expanding support, repeat installation, execution and recovery on
+each proposed target. Keep human testing separate from automated checks.
 
 ## A0. Candidate and scope
 
