@@ -1,5 +1,10 @@
 # mb
 
+Use [source inspection](../../docs/development/inspection.md) for
+`mb debug`, `mb profile` and `mb coverage` on import-free projects.
+Use `mb deps --why NAME` to explain a dependency by package name or alias
+without refreshing its lock.
+
 The [native platform host](../../docs/agents/native-platform-host.md) runs persistent event applications with `mb platform`.
 
 | Command | Default engine |

@@ -12,7 +12,7 @@ pub(super) fn encode(
     component_abi: bool,
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
-    emission: Emission,
+    emission: Emission<'_>,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let structs = struct_layouts(&program.types)?;
@@ -153,11 +153,15 @@ pub(super) fn encode_frames_traced(
     heap_strings: &[memobits_ir::HeapStrings],
     package_abi: bool,
     fixed_heap_pages: Option<u32>,
-    emission: Emission,
+    emission: Emission<'_>,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
-    let optimize_dispatch = emission == Emission::Optimized;
-    let training = emission == Emission::Training;
+    let optimize_dispatch = matches!(emission, Emission::Optimized);
+    let training = matches!(emission, Emission::Training);
+    let mut debug_sites = match emission {
+        Emission::Debug(sites) => Some(sites),
+        _ => None,
+    };
     let mut reachable = BTreeSet::new();
     let mut pending = exports.values().copied().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
@@ -203,6 +207,9 @@ pub(super) fn encode_frames_traced(
         .iter()
         .map(|id| &program.functions[*id as usize])
         .collect::<Vec<_>>();
+    if debug_sites.is_some() && selected.iter().any(|f| host_import(f).is_some()) {
+        return Err("debug tracing does not support reachable guest imports".into());
+    }
     // Optional text uses a length probe followed by a guest-allocated copy.
     use memobits_core::host::{ARGS_MODULE, ENV_MODULE, READ_MODULE};
     let string_input = |function: &Function| match host_import(function) {
@@ -220,7 +227,9 @@ pub(super) fn encode_frames_traced(
     // wrappers for different ownership modes and concrete buffer sizes.
     let mut indices = BTreeMap::new();
     let mut raw_console = BTreeMap::new();
-    let mut import_count = 0u32;
+    // Reserve function index zero before assigning any definition,
+    // adapter, helper or indirect-call thunk indices.
+    let mut import_count = u32::from(debug_sites.is_some());
     let mut emit_import = BTreeSet::new();
     for (&id, function) in reachable.iter().zip(&selected) {
         let Some((_, name)) = host_import(function) else {
@@ -724,6 +733,11 @@ pub(super) fn encode_frames_traced(
         index
     });
     let mut import_section = ImportSection::new();
+    if debug_sites.is_some() {
+        let index = types.len();
+        types.ty().function([ValType::I32], []);
+        import_section.import("memobits:debug", "site", EntityType::Function(index));
+    }
     // Wrapper bodies must follow the order of their function-section entries:
     // `WriteStr(raw import, owned)` or `StringInput(length import, copy import,
     // payload offset, probe arity)`.
@@ -944,6 +958,7 @@ pub(super) fn encode_frames_traced(
             sizes[*id as usize],
             observe,
             optimize_dispatch,
+            debug_sites.as_deref_mut(),
             training.then(|| {
                 let index = counter_base + counters.len() as u32;
                 counters.push((*id, index));
@@ -1260,6 +1275,9 @@ pub(super) fn encode_frames_traced(
         static_pages
     };
     if has_memory {
+        if debug_sites.is_some() {
+            export_section.export(DEBUG_MEMORY, ExportKind::Memory, 0);
+        }
         let initial_pages = if fixed_heap_pages.is_some() {
             memory_pages
         } else {
@@ -1362,10 +1380,7 @@ pub(super) fn encode_frames_traced(
     }
     let mut module = Module::new();
     module.section(&types);
-    if !selected
-        .iter()
-        .all(|function| host_import(function).is_none())
-    {
+    if !import_section.is_empty() {
         module.section(&import_section);
     }
     module.section(&functions);

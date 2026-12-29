@@ -120,3 +120,109 @@ fn reordered_records_are_reported_and_ambiguous_or_malformed_locks_fail_closed()
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
     }
 }
+
+#[test]
+fn deps_why_selects_exact_paths_across_versions_and_aliases_without_writes() {
+    let f = fixture();
+    f.write(
+        "project.toml",
+        format!(
+            "{APP}{EDGE}
+[dependencies.via]
+type='source'
+path='bridge'
+import=[]
+[dependencies.other]
+type='source'
+path='unrelated'
+import=[]
+[dependencies.newer]
+type='source'
+path='v2'
+import=[]
+"
+        ),
+    );
+    for (dir, manifest) in [
+        (
+            "bridge",
+            format!(
+                "{}{}",
+                LIB.replace("name='lib'", "name='bridge'"),
+                EDGE.replace("helper", "nested")
+                    .replace("path='lib'", "path='../lib'")
+            ),
+        ),
+        ("unrelated", LIB.replace("name='lib'", "name='extra'")),
+        ("v2", LIB.replace("version='1'", "version='2'")),
+    ] {
+        f.write(format!("{dir}/project.toml"), manifest);
+        f.write(format!("{dir}/src/api.mb"), "pub fn answer()->i32 { 42 }");
+    }
+    let query = |name: &str| {
+        let out = f.run(&["deps", "--why", name]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty());
+        assert_eq!(
+            out.stdout,
+            f.run(&["deps", "--project", "project.toml", "--why", name])
+                .stdout
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let all = query("lib");
+    assert_eq!(all["root"]["name"], "app");
+    assert_eq!(all["query"], "lib");
+    assert_eq!(
+        all["matches"],
+        json!([{"name":"lib","version":"1"},{"name":"lib","version":"2"}])
+    );
+    let aliases = |report: &Value| {
+        report["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["alias"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(aliases(&all), ["helper", "newer", "via", "nested"]);
+    assert!(!f.0.join("memobits.lock").exists());
+    f.write("memobits.lock", "stale lock");
+    assert_eq!(aliases(&query("nested")), ["via", "nested"]);
+    assert_eq!(aliases(&query("helper")), ["helper"]);
+    assert_eq!(
+        fs::read_to_string(f.0.join("memobits.lock")).unwrap(),
+        "stale lock"
+    );
+    assert!(!f.0.join("target").exists());
+}
+
+#[test]
+fn deps_why_rejects_missing_duplicate_malformed_and_unknown_names() {
+    let f = fixture();
+    for args in [
+        &["deps", "--why"][..],
+        &["deps", "--why", ""],
+        &["deps", "--why", "--project", "project.toml"],
+        &["deps", "--why", "lib", "--why", "helper"],
+        &["deps", "--why", "../lib"],
+        &["deps", "--why", "typo"],
+        &["lock", "--why", "lib"],
+    ] {
+        let out = f.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty());
+        assert!(!out.stderr.is_empty());
+    }
+    assert!(!f.0.join("memobits.lock").exists());
+}
+
+#[test]
+fn deps_why_accepts_a_leading_hyphen_in_a_package_name() {
+    let f = fixture();
+    f.write("lib/project.toml", LIB.replace("name='lib'", "name='-lib'"));
+    let out = f.run(&["deps", "--why", "-lib"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["matches"][0]["name"], "-lib");
+}

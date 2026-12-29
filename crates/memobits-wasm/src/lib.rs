@@ -529,11 +529,36 @@ pub fn training_counter(id: FunctionId) -> String {
     format!("__mb_training_{}", id.0)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Emission {
+/// Emit an uncached, bare module for a private debugger. The sole import
+/// is `memobits:debug.site(i32)`, whose argument indexes the returned spans.
+/// When present, linear memory is exported as `__mb_debug_memory`.
+pub fn compile_debug(
+    program: &Program,
+    output: Output<'_>,
+    options: &CompileOptions,
+) -> Result<(Compiled, Vec<Span>), Vec<Diagnostic>> {
+    if matches!(&output, Output::Library(exports) if exports.contains_key(DEBUG_MEMORY)) {
+        return Err(vec![diagnostic("reserved debug memory export name", None)]);
+    }
+    let mut sites = Vec::new();
+    let compiled = compile_with_dispatch(
+        program,
+        output,
+        options,
+        ExportAbi::Bare,
+        None,
+        Emission::Debug(&mut sites),
+    )?;
+    Ok((compiled, sites))
+}
+
+const DEBUG_MEMORY: &str = "__mb_debug_memory";
+
+enum Emission<'a> {
     Baseline,
     Optimized,
     Training,
+    Debug(&'a mut Vec<Span>),
 }
 
 fn compile_with_dispatch(
@@ -542,7 +567,7 @@ fn compile_with_dispatch(
     options: &CompileOptions,
     abi: ExportAbi,
     cache: Option<&mut BodyCache>,
-    emission: Emission,
+    emission: Emission<'_>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let session = matches!(output, Output::Session(_));
     if session && abi != ExportAbi::Package {

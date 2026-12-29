@@ -48,6 +48,7 @@ pub(crate) fn compile_function(
     frame_size: u32,
     observe: bool,
     optimize_dispatch: bool,
+    mut debug_sites: Option<&mut Vec<Span>>,
     counter: Option<u32>,
     structs: &[StructLayout],
     stack_size: u32,
@@ -118,6 +119,9 @@ pub(crate) fn compile_function(
         wasm.instruction(&WasmInstruction::GlobalSet(index));
     }
     let body = &mut wasm;
+    if let Some(sites) = debug_sites.as_deref_mut() {
+        emit_probe(body, sites, function.span)?;
+    }
     let frame = (frame_size != 0).then_some(FrameState {
         base: power_count + 1 + if has_string_search { 3 } else { 0 },
         size: frame_size,
@@ -216,7 +220,7 @@ pub(crate) fn compile_function(
             count,
         ));
     }
-    let uses = use_counts(function);
+    let uses = debug_sites.is_none().then(|| use_counts(function));
     for (block_id, block) in function.blocks.iter().enumerate() {
         if table {
             body.instruction(&WasmInstruction::End);
@@ -226,15 +230,28 @@ pub(crate) fn compile_function(
             body.instruction(&WasmInstruction::I32Eq);
             body.instruction(&WasmInstruction::If(BlockType::Empty));
         }
+        // A repeated block entry must fire again, even on a back edge.
+        let mut previous = None;
+        let mut probe = |body: &mut WasmFunction, span: Option<Span>| -> Result<(), String> {
+            if let (Some(sites), Some(span)) = (debug_sites.as_deref_mut(), span) {
+                if previous != Some(span) {
+                    emit_probe(body, sites, span)?;
+                    previous = Some(span);
+                }
+            }
+            Ok(())
+        };
         let mut instructions = block.instructions.iter().peekable();
         while let Some(instruction) = instructions.next() {
-            let destination = instructions.peek().and_then(|next| {
+            probe(body, instruction.span)?;
+            let destination = uses.as_ref().and_then(|uses| {
+                let next = instructions.peek()?;
                 binding_destination(
                     instruction,
                     next,
                     function,
                     &layout,
-                    &uses,
+                    uses,
                     optimize_dispatch,
                 )
             });
@@ -267,6 +284,7 @@ pub(crate) fn compile_function(
                 traps,
             )?;
         }
+        probe(body, block.terminator.span)?;
         compile_terminator(
             body,
             &block.terminator.kind,
@@ -367,4 +385,16 @@ fn binding_destination(
         }
         _ => None,
     }
+}
+
+fn emit_probe(body: &mut WasmFunction, sites: &mut Vec<Span>, span: Span) -> Result<(), String> {
+    const MAX_DEBUG_SITES: usize = 1_000_000;
+    if sites.len() >= MAX_DEBUG_SITES {
+        return Err(format!("debug tracing exceeds {MAX_DEBUG_SITES} sites"));
+    }
+    let index = sites.len() as i32;
+    sites.push(span);
+    body.instruction(&WasmInstruction::I32Const(index));
+    body.instruction(&WasmInstruction::Call(0));
+    Ok(())
 }

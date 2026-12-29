@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex, OnceLock,
+        mpsc, Arc, Mutex, OnceLock, Weak,
     },
     thread,
 };
@@ -36,9 +36,16 @@ struct Document {
     // Closing or replacing a buffer can restart numbering at any version.
     edit_session: Arc<AtomicBool>,
     diagnostics: OnceLock<Vec<Value>>,
-    declarations: OnceLock<Vec<(String, u32, Span)>>,
+    declarations: OnceLock<Vec<Declaration>>,
     locals: OnceLock<LocalIndex>,
     syntax: OnceLock<(memobits_syntax::ParseResult, Vec<memobits_syntax::Token>)>,
+}
+
+struct Declaration {
+    name: String,
+    kind: u32,
+    span: Span,
+    selection: Span,
 }
 
 impl Document {
@@ -82,6 +89,44 @@ impl Document {
         &self.snapshot().0
     }
 
+    // Keep only root-independent names and source spans. Closed files need
+    // no retained parse tree, and cancellation cannot publish a partial index.
+    fn top_level(&self, open: bool, canceled: Option<&AtomicBool>) -> Option<&[Declaration]> {
+        if let Some(entries) = self.declarations.get() {
+            return Some(entries);
+        }
+        let transient;
+        let (parsed, tokens) = if open {
+            self.snapshot()
+        } else {
+            transient = memobits_syntax::parse_with_tokens(SourceId(0), &self.text);
+            &transient
+        };
+        let mut entries = Vec::new();
+        for item in &parsed.module.items {
+            if canceled.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return None;
+            }
+            let (name, kind) = match &item.kind {
+                ItemKind::Function { name, .. } => (name, 12),
+                ItemKind::Type { name, .. } => (name, 5),
+                ItemKind::Const { name, .. } => (name, 21),
+                ItemKind::Interface { name, .. } => (name, 8),
+                _ => continue,
+            };
+            let first = tokens.partition_point(|t| t.span.end <= item.span.start);
+            if let Some(selection) = declaration_span(&tokens[first..], name, item.span) {
+                entries.push(Declaration {
+                    name: name.clone(),
+                    kind,
+                    span: item.span,
+                    selection,
+                });
+            }
+        }
+        Some(self.declarations.get_or_init(|| entries))
+    }
+
     fn tokens(&self) -> &[memobits_syntax::Token] {
         &self.snapshot().1
     }
@@ -119,6 +164,8 @@ struct Server {
     open_documents: BTreeMap<String, String>,
     published: BTreeMap<String, String>,
     sessions: Arc<Mutex<BTreeMap<PathBuf, RootSession>>>,
+    document_changes: bool,
+    hierarchical_symbols: bool,
     quick_fixes: bool,
     shutdown: bool,
 }
@@ -133,6 +180,27 @@ struct Incoming {
     queued: std::time::Instant,
 }
 
+enum EditTrust {
+    Session(Arc<AtomicBool>),
+    Rename(BTreeMap<String, Weak<Document>>),
+}
+
+impl EditTrust {
+    // Revisions are immutable. Weak references distinguish even a close and
+    // reopen at the same version without retaining a document's syntax tree.
+    fn current(&self, server: &Server) -> bool {
+        match self {
+            Self::Session(active) => active.load(Ordering::Relaxed),
+            Self::Rename(revisions) => revisions.iter().all(|(uri, prior)| {
+                server
+                    .documents
+                    .get(uri)
+                    .is_some_and(|doc| prior.ptr_eq(&Arc::downgrade(doc)))
+            }),
+        }
+    }
+}
+
 enum LoopEvent {
     Message(Incoming),
     Eof,
@@ -142,7 +210,7 @@ enum LoopEvent {
         method: String,
         /// `Err` carries the message of a panic in the request handler.
         result: Result<Value, String>,
-        edit_trust: Option<Arc<AtomicBool>>,
+        edit_trust: Option<EditTrust>,
         canceled: Arc<AtomicBool>,
     },
 }
@@ -201,6 +269,8 @@ fn asynchronous(method: &str) -> bool {
         "textDocument/references"
             | "textDocument/codeAction"
             | "textDocument/rename"
+            | "textDocument/prepareRename"
+            | "textDocument/documentSymbol"
             | "textDocument/semanticTokens/full"
             | "textDocument/definition"
             | "textDocument/completion"
@@ -277,6 +347,8 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         open_documents: BTreeMap::new(),
         published: BTreeMap::new(),
         sessions: Default::default(),
+        document_changes: false,
+        hierarchical_symbols: false,
         quick_fixes: false,
         shutdown: false,
     };
@@ -326,9 +398,14 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     Ok(_)
                         if edit_trust
                             .as_ref()
-                            .is_some_and(|trust| !trust.load(Ordering::Relaxed)) =>
+                            .is_some_and(|trust| !trust.current(&server)) =>
                     {
-                        json!({ "jsonrpc": "2.0", "id": id, "result": [] })
+                        let empty = if method == "textDocument/codeAction" {
+                            json!([])
+                        } else {
+                            Value::Null
+                        };
+                        json!({ "jsonrpc": "2.0", "id": id, "result": empty })
                     }
                     Ok(result) if method == "textDocument/completion" => {
                         json!({ "jsonrpc": "2.0", "id": id,
@@ -377,6 +454,14 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             "initialize" => {
                 server.initialize(&params);
                 if let Some(id) = id {
+                    let rename_provider = if params
+                        .pointer("/capabilities/textDocument/rename/prepareSupport")
+                        == Some(&Value::Bool(true))
+                    {
+                        json!({"prepareProvider":true})
+                    } else {
+                        Value::Bool(true)
+                    };
                     write_message(
                         &mut output,
                         &json!({
@@ -387,7 +472,8 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                                     "textDocumentSync": { "openClose": true, "change": 2 },
                                     "definitionProvider": true,
                                     "referencesProvider":true,
-                                    "renameProvider":true,
+                                    "renameProvider":rename_provider,
+                                    "documentSymbolProvider":true,
                                     "codeActionProvider":server.quick_fixes,
                                     "semanticTokensProvider":{"full":true,"legend":{"tokenTypes":features::LEGEND,"tokenModifiers":[]}},
                                     "documentFormattingProvider": true,
@@ -476,6 +562,8 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             "textDocument/references"
             | "textDocument/codeAction"
             | "textDocument/rename"
+            | "textDocument/prepareRename"
+            | "textDocument/documentSymbol"
             | "textDocument/semanticTokens/full" => {
                 if let Some(id) = id {
                     active_requests += 1;
@@ -484,6 +572,8 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         "textDocument/references" => "textDocument/references",
                         "textDocument/codeAction" => "textDocument/codeAction",
                         "textDocument/rename" => "textDocument/rename",
+                        "textDocument/prepareRename" => "textDocument/prepareRename",
+                        "textDocument/documentSymbol" => "textDocument/documentSymbol",
                         _ => "textDocument/semanticTokens/full",
                     };
                     spawn_request(
@@ -493,8 +583,8 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         method,
                         params,
                         canceled,
-                        move |server, params, canceled| {
-                            server.language_feature(method, params, canceled)
+                        move |server, params, canceled, trust| {
+                            server.language_feature(method, params, canceled, trust)
                         },
                     );
                 }
@@ -510,7 +600,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         "textDocument/definition",
                         params,
                         canceled,
-                        |server, params, canceled| server.definition(params, canceled),
+                        |server, params, canceled, _| server.definition(params, canceled),
                     );
                 }
             }
@@ -525,7 +615,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         "textDocument/completion",
                         params,
                         canceled,
-                        |server, params, canceled| {
+                        |server, params, canceled, _| {
                             Value::Array(server.completion(params, canceled))
                         },
                     );
@@ -542,7 +632,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         "textDocument/formatting",
                         params,
                         canceled,
-                        |server, params, canceled| {
+                        |server, params, canceled, _| {
                             Value::Array(server.formatting(params, canceled))
                         },
                     );
@@ -587,10 +677,15 @@ impl Server {
     }
 
     fn initialize(&mut self, params: &Value) {
+        self.hierarchical_symbols = params
+            .pointer("/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport")
+            == Some(&Value::Bool(true));
         // Returning a literal edit with its source version avoids applying a
         // delayed fix to a buffer that has advanced since request dispatch.
-        self.quick_fixes = params.pointer("/capabilities/workspace/workspaceEdit/documentChanges")
-            == Some(&Value::Bool(true)) && params
+        self.document_changes = params
+            .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
+            == Some(&Value::Bool(true));
+        self.quick_fixes = self.document_changes && params
                 .pointer("/capabilities/textDocument/codeAction/codeActionLiteralSupport/codeActionKind/valueSet")
                 .and_then(Value::as_array)
                 .is_some_and(|kinds| kinds.iter().any(|k| k == "quickfix"));
@@ -1202,56 +1297,24 @@ impl Server {
             else {
                 continue;
             };
-            // Keep only root-independent names and spans. Recompute aliases
-            // from this request's inventory and never cache a cancelled scan.
-            if document.declarations.get().is_none() {
-                let transient;
-                let (parsed, tokens) = if self.open_documents.contains_key(uri) {
-                    (document.parsed(), document.tokens())
-                } else {
-                    transient = memobits_syntax::parse_with_tokens(SourceId(0), &document.text);
-                    (&transient.0, transient.1.as_slice())
-                };
-                let mut entries = Vec::new();
-                for item in &parsed.module.items {
-                    if canceled.is_some_and(|canceled| canceled.load(Ordering::Relaxed)) {
-                        return None;
-                    }
-                    let (name, kind) = match &item.kind {
-                        ItemKind::Function { name, .. } => (name, 12),
-                        ItemKind::Type { name, .. } => (name, 5),
-                        ItemKind::Const { name, .. } => (name, 21),
-                        ItemKind::Interface { name, .. } => (name, 8),
-                        _ => continue,
-                    };
-                    let Some(token) = tokens.iter().find(|token| {
-                        token.span.start >= item.span.start
-                            && token.span.end <= item.span.end
-                            && matches!(&token.kind, TokenKind::Word(found) if found == name)
-                    }) else {
-                        continue;
-                    };
-                    entries.push((name.clone(), kind, token.span));
-                }
-                let _ = document.declarations.set(entries);
-            }
+            let entries = document.top_level(self.open_documents.contains_key(uri), canceled)?;
             let path = uri_to_path(uri).and_then(|p| canonicalize_file_path(&p));
             let variants = path
                 .as_ref()
                 .and_then(|p| inventory.get(p))
                 .map(Vec::as_slice)
                 .unwrap_or(std::slice::from_ref(&module));
-            for (name, kind, span) in document.declarations.get().unwrap() {
+            for entry in entries {
                 if canceled.is_some_and(|c| c.load(Ordering::Relaxed)) {
                     return None;
                 }
                 for module in variants {
                     symbols.push(Symbol {
-                        name: name.clone(),
+                        name: entry.name.clone(),
                         module: Some(module.clone()),
                         uri: uri.clone(),
-                        range: range_json(&document.text, *span),
-                        kind: *kind,
+                        range: range_json(&document.text, entry.selection),
+                        kind: entry.kind,
                     });
                 }
             }
@@ -1848,6 +1911,7 @@ fn qualified_path_at(tokens: &[memobits_syntax::Token], span: Span) -> Option<Ve
 fn declaration_span(tokens: &[memobits_syntax::Token], name: &str, within: Span) -> Option<Span> {
     tokens
         .iter()
+        .take_while(|token| token.span.start < within.end)
         .find(|token| {
             token.span.start >= within.start
                 && token.span.end <= within.end
@@ -2197,7 +2261,7 @@ fn spawn_request(
     method: &'static str,
     params: Value,
     canceled: Arc<AtomicBool>,
-    handler: impl FnOnce(&Server, &Value, &AtomicBool) -> Value + Send + 'static,
+    handler: impl FnOnce(&Server, &Value, &AtomicBool, &mut Option<EditTrust>) -> Value + Send + 'static,
 ) {
     if canceled.load(Ordering::Relaxed) {
         drop(params);
@@ -2210,26 +2274,20 @@ fn spawn_request(
         });
         return;
     }
-    let edit_trust = if method == "textDocument/codeAction" {
-        params
-            .pointer("/textDocument/uri")
-            .and_then(Value::as_str)
-            .and_then(|uri| server.documents.get(uri))
-            .map(|doc| doc.edit_session.clone())
-    } else {
-        None
-    };
     let snapshot = server.clone();
     let request_sender = sender.clone();
     let failure_id = id.clone();
     let spawned = thread::Builder::new()
         .stack_size(super::COMPILER_STACK_SIZE)
         .spawn(move || {
+            let mut edit_trust = None;
             let result = if canceled.load(Ordering::Relaxed) {
                 Ok(Value::Null)
             } else {
-                panic::catch_unwind(AssertUnwindSafe(|| handler(&snapshot, &params, &canceled)))
-                    .map_err(|payload| internal_error(method, payload.as_ref()))
+                panic::catch_unwind(AssertUnwindSafe(|| {
+                    handler(&snapshot, &params, &canceled, &mut edit_trust)
+                }))
+                .map_err(|payload| internal_error(method, payload.as_ref()))
             };
             // Release this revision before the event loop admits a replacement.
             drop(snapshot);
@@ -2480,6 +2538,8 @@ mod tests {
                 open_documents: BTreeMap::new(),
                 published: BTreeMap::new(),
                 sessions: Default::default(),
+                document_changes: false,
+                hierarchical_symbols: false,
                 quick_fixes: false,
                 shutdown: false,
             };
@@ -2568,6 +2628,8 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            document_changes: false,
+            hierarchical_symbols: false,
             quick_fixes: false,
             shutdown: false,
         };
@@ -2610,6 +2672,8 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            document_changes: false,
+            hierarchical_symbols: false,
             quick_fixes: false,
             shutdown: false,
         };
@@ -2663,6 +2727,8 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            document_changes: false,
+            hierarchical_symbols: false,
             quick_fixes: true,
             shutdown: false,
         };
@@ -2755,6 +2821,8 @@ mod tests {
             open_documents: BTreeMap::new(),
             published: BTreeMap::new(),
             sessions: Default::default(),
+            document_changes: false,
+            hierarchical_symbols: false,
             quick_fixes: false,
             shutdown: false,
         };
@@ -2766,7 +2834,7 @@ mod tests {
             "textDocument/definition",
             Value::Null,
             Arc::new(AtomicBool::new(false)),
-            |_, _, _| panic!("simulated internal compiler error"),
+            |_, _, _, _| panic!("simulated internal compiler error"),
         );
         let event = receiver
             .recv_timeout(std::time::Duration::from_secs(60))

@@ -614,7 +614,7 @@ fn borrowed_string_record_path(
 /// test name `module::name`.
 pub(super) const TEST_EXPORT_PREFIX: &str = "test::";
 
-fn build_test_exports(
+pub(super) fn build_test_exports(
     resolution: &memobits_resolve::Resolution,
     program: &Program,
 ) -> CliResult<BTreeMap<String, FunctionId>> {

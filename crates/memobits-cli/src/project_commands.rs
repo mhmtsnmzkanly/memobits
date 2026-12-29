@@ -162,6 +162,7 @@ pub(super) fn project_command(
     let mut output = None;
     let mut lock_check = false;
     let mut lock_diff = false;
+    let mut why = None;
     let mut locked = false;
     while let Some(arg) = args.next() {
         if is_help(&arg) {
@@ -184,6 +185,20 @@ pub(super) fn project_command(
         }
         if arg == "--tests" && (command == "build" || command == "check") {
             set_flag(&mut tests, "--tests")?;
+            continue;
+        }
+        if arg == "--why" && command == "deps" {
+            ensure_unique(why.is_some(), "--why")?;
+            // A manifest name may start with a hyphen.
+            let value = args
+                .next()
+                .ok_or_else(|| CliError::usage("--why requires a dependency name or alias"))?;
+            let name = value
+                .into_string()
+                .ok()
+                .filter(|s| memobits_package_abi::artifact::valid_identity_atom(s))
+                .ok_or_else(|| CliError::usage("invalid --why dependency name or alias"))?;
+            why = Some(name);
             continue;
         }
         if arg == "--diff" && command == "lock" {
@@ -371,6 +386,9 @@ pub(super) fn project_command(
         let graph = PackageGraph::declared(root_project).map_err(project_error)?;
         if command == "deps" {
             let lock = memobits_project::Lockfile::from_graph(&graph).map_err(project_error)?;
+            if let Some(name) = why {
+                return super::lockfile::why(&lock, &name).map(CommandOutcome::success);
+            }
             let mut output = format!("Dependencies ({})\n", lock.dependencies.len());
             for edge in lock.dependencies {
                 let _ = writeln!(

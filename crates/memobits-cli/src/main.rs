@@ -15,6 +15,7 @@ mod execution;
 mod external_sources;
 mod format_report;
 mod formatting;
+mod inspect;
 mod lockfile;
 mod lsp;
 mod outcome;
@@ -49,6 +50,9 @@ Usage: mb project [--project PATH]
        mb web-descriptor FILE.wasm
        mb serve DIRECTORY [--port N]
        mb info|deps|clean [--project PATH] [--host NAME]
+       mb deps --why NAME [--project PATH] [--host NAME]
+       mb debug [--project PATH] [--break MODULE:LINE] [--fuel N]
+       mb profile|coverage [--project PATH] [--fuel N]
        mb check syntax|analyze|ownership FILE
        mb check ownership-project|lock [--project PATH]
        mb syntax FILE
@@ -74,6 +78,9 @@ Usage: mb project [--project PATH]
        mb --help
 
 Commands:
+  debug            Step through a source app in a private Wasmi instance
+  profile          Report source hits, CPU where available and linear memory growth
+  coverage         Run source tests in isolation and report executable line hits
   doctor           Inspect installation files without running external tools
   init             Create a CLI, library or Web starter with a test
   serve            Preview a generated Web distribution on loopback
@@ -155,6 +162,9 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport
     if is_help(&command) {
         ensure_help_end(args.next().is_some())?;
         return Ok(CommandReport::Plain(CommandOutcome::success(help())));
+    }
+    if command == "profile" || command == "coverage" || command == "debug" {
+        return inspect::command(&command, args).map(CommandReport::Plain);
     }
     if command == "doctor" {
         return doctor::report(args).map(CommandReport::Plain);

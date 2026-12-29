@@ -139,3 +139,54 @@ fn changes<'a, T: serde::Serialize + Eq, K: Ord>(
         .map(|[old, new]| serde_json::json!({"before":old, "after":new}))
         .collect())
 }
+
+/// Every edge in the declared graph is reachable from the root. Starting
+/// with matching edges, walk backwards from their parents to keep every
+/// incoming path without enumerating exponentially many paths in a diamond.
+pub(super) fn why(lock: &Lockfile, query: &str) -> CliResult<String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut incoming = BTreeMap::new();
+    let mut matches = BTreeSet::new();
+    let mut pending = Vec::new();
+    let mut keep = vec![false; lock.dependencies.len()];
+    for (index, edge) in lock.dependencies.iter().enumerate() {
+        incoming
+            .entry(&edge.target)
+            .or_insert_with(Vec::new)
+            .push(index);
+        if edge.target.name == query || edge.alias == query {
+            matches.insert(&edge.target);
+            keep[index] = true;
+            pending.push(&edge.parent);
+        }
+    }
+    if matches.is_empty() {
+        return Err(CliError::project(memobits_project::Error::Invalid(
+            format!("no dependency named or aliased '{query}'"),
+        )));
+    }
+    while let Some(parent) = pending.pop() {
+        if let Some(indices) = incoming.remove(parent) {
+            for index in indices {
+                keep[index] = true;
+                pending.push(&lock.dependencies[index].parent);
+            }
+        }
+    }
+    let dependencies: Vec<_> = lock
+        .dependencies
+        .iter()
+        .zip(keep)
+        .filter_map(|(edge, include)| include.then_some(edge))
+        .collect();
+    let mut report = serde_json::json!({
+        "format_version": lock.format_version,
+        "root": lock.root,
+        "query": query,
+        "matches": matches,
+        "dependencies": dependencies,
+    })
+    .to_string();
+    report.push('\n');
+    Ok(report)
+}

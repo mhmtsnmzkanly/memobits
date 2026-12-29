@@ -1277,3 +1277,78 @@ fn scalar_updates_preserve_wide_overflow_inputs() {
         }
     }
 }
+
+#[test]
+fn debug_trace_preserves_indirect_calls_and_exposes_only_private_hooks() {
+    use memobits_wasm::{compile_debug, CompileOptions, Output};
+    let program = lower(
+        "fn inc(x: i32) -> i32 { x + 1 }
+         fn apply(f: fn(i32) -> i32) -> i32 { let values := [41, 0]; f(values[0]) }
+         fn main() -> i32 { apply(inc) }",
+    );
+    let roots = exports("main", 2);
+    let baseline = memobits_wasm::compile(&program, &roots).unwrap();
+    let (compiled, sites) = compile_debug(
+        &program,
+        Output::Library(&roots),
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    wasmparser::validate(&compiled.bytes).unwrap();
+    let engine = Engine::default();
+    let module = Module::new(&engine, &compiled.bytes[..]).unwrap();
+    assert_eq!(module.imports().count(), 1);
+    let mut store = Store::new(&engine, Vec::<i32>::new());
+    let mut linker = Linker::new(&engine);
+    linker
+        .func_wrap(
+            "memobits:debug",
+            "site",
+            |mut caller: wasmi::Caller<'_, Vec<i32>>, site: i32| {
+                caller.data_mut().push(site);
+            },
+        )
+        .unwrap();
+    let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
+    assert!(instance.get_memory(&store, "__mb_debug_memory").is_some());
+    let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+    assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+    let hits: Vec<_> = store.data().iter().map(|&id| sites[id as usize]).collect();
+    assert_eq!(hits[0], program.functions[2].span);
+    assert!(hits.contains(&program.functions[0].span));
+    assert!(hits.contains(&program.functions[1].span));
+    assert_eq!(memobits_wasm::compile(&program, &roots).unwrap(), baseline);
+    let (_, store, instance) = instantiate(&baseline);
+    assert!(instance.get_memory(&store, "__mb_debug_memory").is_none());
+}
+
+#[test]
+fn debug_trace_rejects_only_reachable_imports_and_disallows_sessions() {
+    use memobits_wasm::{compile_debug, CompileOptions, Output};
+    let mut program = lower(
+        "fn external() -> i32 { 0 } fn needs_host() -> i32 { external() } fn main() -> i32 { 42 }",
+    );
+    program.functions[0].path.module = vec![
+        memobits_ir::HOST_IMPORT_MODULE.into(),
+        memobits_core::host::CUSTOM_MODULE.into(),
+    ];
+    let options = CompileOptions::default();
+    let roots = exports("main", 2);
+    let (compiled, _) = compile_debug(&program, Output::Library(&roots), &options).unwrap();
+    wasmparser::validate(&compiled.bytes).unwrap();
+    assert!(compile_debug(&program, Output::Session(&roots), &options).is_err());
+    let direct =
+        compile_debug(&program, Output::Library(&exports("external", 0)), &options).unwrap_err();
+    assert!(direct
+        .iter()
+        .any(|d| d.message.contains("cannot be exported")));
+    let errors = compile_debug(
+        &program,
+        Output::Library(&exports("needs_host", 1)),
+        &options,
+    )
+    .unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|d| d.message.contains("reachable guest imports")));
+}

@@ -1049,6 +1049,7 @@ dependencies = [
  "memobits-syntax",
  "memobits-wasm",
  "postcard",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

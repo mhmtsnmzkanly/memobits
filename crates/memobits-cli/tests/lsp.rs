@@ -885,10 +885,19 @@ fn rename_references_and_tokens_use_the_open_snapshot_and_utf16() {
             request(6, "semanticTokens/full", 0, ""),
             request(7, "rename", col("value }"), "note"),
             request(8, "rename", col("value }"), "if"),
+            request(9, "prepareRename", col("value }") + 1, ""),
+            request(10, "prepareRename", col("answer()"), ""),
+            json!({"id":11,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
         ],
     );
     let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
     assert_eq!(result(1)["capabilities"]["renameProvider"], true);
+    assert_eq!(result(9)["placeholder"], "value");
+    assert_eq!(result(9)["range"], result(4)["changes"][&uri][1]["range"]);
+    assert_eq!(result(10)["placeholder"], "answer");
+    assert_eq!(result(10)["range"], result(3)["changes"][&uri][1]["range"]);
+    assert_eq!(result(11)[0]["location"]["uri"], uri);
+    assert_eq!(result(11)[0]["name"], "main");
     assert_eq!(result(2).as_array().unwrap().len(), 3);
     assert_eq!(result(3)["changes"][&lib][0]["newText"], "compute");
     assert_eq!(result(3)["changes"][&uri].as_array().unwrap().len(), 2);
@@ -998,10 +1007,12 @@ fn rename_preserves_parentheses_and_rejects_ambiguous_or_manifest_bindings() {
             json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
             rename(2, 0, 4),
             rename(3, 1, 23),
+            json!({"id":4,"method":"textDocument/prepareRename","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":4}}}),
         ],
     );
     let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
     assert!(result(2).is_null());
+    assert!(result(4).is_null());
     let edits = result(3)["changes"][&uri].as_array().unwrap();
     assert_eq!(edits.len(), 2);
     assert_eq!(
@@ -1031,11 +1042,15 @@ fn interpolated_alias_references_and_comments_have_exact_spans() {
             req(2, "textDocument/references", "worker()"),
             req(3, "textDocument/rename", "comment"),
             req(4, "textDocument/rename", "x :="),
+            req(5, "textDocument/prepareRename", "worker()"),
+            req(6, "textDocument/prepareRename", "comment"),
         ],
     );
     let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
     assert_eq!(result(2).as_array().unwrap().len(), 4);
     assert!(result(3).is_null());
+    assert!(result(5).is_null());
+    assert!(result(6).is_null());
     assert_eq!(
         result(4)["changes"][&uri][1]["range"]["start"]["character"],
         at("x)")
@@ -1050,12 +1065,14 @@ fn queued_feature_cancellations_return_no_edits_or_tokens() {
         (2, "textDocument/references"),
         (3, "textDocument/rename"),
         (4, "textDocument/semanticTokens/full"),
+        (5, "textDocument/prepareRename"),
+        (6, "textDocument/documentSymbol"),
     ] {
         requests.push(json!({"method":"$/cancelRequest","params":{"id":id}}));
         requests.push(json!({"id":id,"method":method,"params":{}}));
     }
     let messages = session(&f, requests);
-    for id in 2..=4 {
+    for id in 2..=6 {
         let response = messages.iter().find(|m| m["id"] == id).unwrap();
         assert_eq!(response["error"]["code"], -32800);
         assert!(response.get("result").is_none());
@@ -1290,7 +1307,15 @@ fn grouped_constant_definition_points_to_the_declaration_after_a_forward_use() {
             json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
             json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":text}}}),
             json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":text.find("B,").unwrap()}}}),
+            json!({"id":3,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
         ],
+    );
+    let outline = &messages.iter().find(|m| m["id"] == 3).unwrap()["result"];
+    assert_eq!(outline[1]["name"], "B");
+    assert_eq!(outline[1]["kind"], 21);
+    assert_eq!(
+        outline[1]["location"]["range"]["start"]["character"],
+        text.find("B:").unwrap()
     );
     let answer = &messages.iter().find(|m| m["id"] == 2).unwrap()["result"];
     let target = answer.get(0).unwrap_or(answer);
@@ -1728,6 +1753,7 @@ fn web_project_without_a_manifest_resolves_sdk_and_unsaved_type_errors() {
             json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":source,"version":1}}}),
             json!({"id":2,"method":"textDocument/definition","params":{"textDocument":doc,"position":pos}}),
             json!({"id":3,"method":"textDocument/rename","params":{"textDocument":doc,"position":pos,"newName":"privatePadding"}}),
+            json!({"id":4,"method":"textDocument/prepareRename","params":{"textDocument":doc,"position":pos}}),
             json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":typo}]}}),
             json!({"method":"textDocument/didSave","params":{"textDocument":doc}}),
             json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":source}]}}),
@@ -1736,6 +1762,7 @@ fn web_project_without_a_manifest_resolves_sdk_and_unsaved_type_errors() {
     let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
     assert!(result(2)["uri"].as_str().unwrap().ends_with("/ui.mb"));
     assert!(result(3).is_null());
+    assert!(result(4).is_null());
     let published = |version: i32| {
         &messages
             .iter()
@@ -1915,5 +1942,148 @@ fn quick_fixes_wait_for_versioned_resync_after_save_or_invalid_ranges() {
             result(id)[0]["edit"]["documentChanges"][0]["textDocument"]["version"],
             version
         );
+    }
+}
+
+#[test]
+fn outline_and_prepare_rename_follow_unsaved_versions_and_utf16() {
+    let f = Fixture::new("memobits-lsp-outline");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\n[host.cli]\nentry='main::main'\n",
+    );
+    let disk = "fn main() -> i32 { 0 }";
+    f.write("src/main.mb", disk);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let draft = "/* 🌙 */ fn answer() -> i32 { 42 }\r\nfn main() -> i32 { answer() }";
+    let start = "/* 🌙 */ fn ".encode_utf16().count();
+    let request = |id, method: &str, version, character| {
+        json!({
+            "id":id, "method":format!("textDocument/{method}"),
+            "params":{"textDocument":{"uri":uri,"version":version},
+                "position":{"line":0,"character":character},"newName":"updated"}
+        })
+    };
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root,"capabilities":{"textDocument":{
+                "rename":{"prepareSupport":true},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}
+            }}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":disk}}}),
+            request(2, "documentSymbol", 1, 0),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":draft}]}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{
+                "range":{"start":{"line":0,"character":4},"end":{"line":0,"character":4}},"text":""
+            }]}}),
+            request(9, "prepareRename", 3, start),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":4},"contentChanges":[{"text":draft}]}}),
+            request(3, "documentSymbol", 4, 0),
+            request(4, "prepareRename", 4, start + 2),
+            request(5, "prepareRename", 1, start),
+            request(6, "prepareRename", 4, 4),
+            request(7, "rename", 1, start),
+            request(8, "documentSymbol", 1, 0),
+        ],
+    );
+    let result = |id: i32| {
+        let response = messages.iter().find(|m| m["id"] == id).unwrap();
+        assert!(response.get("error").is_none(), "{response:?}");
+        &response["result"]
+    };
+    assert_eq!(
+        result(1)["capabilities"]["renameProvider"]["prepareProvider"],
+        true
+    );
+    assert_eq!(result(1)["capabilities"]["documentSymbolProvider"], true);
+    assert_eq!(result(2).as_array().unwrap().len(), 1);
+    assert_eq!(result(3).as_array().unwrap().len(), 2);
+    let first = &result(3)[0];
+    assert_eq!(first["name"], "answer");
+    assert_eq!(first["kind"], 12);
+    assert_eq!(
+        first["range"]["start"],
+        json!({"line":0,"character":start-3})
+    );
+    assert_eq!(
+        first["range"]["end"]["character"],
+        draft.lines().next().unwrap().encode_utf16().count()
+    );
+    assert_eq!(
+        first["selectionRange"],
+        json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+6}})
+    );
+    assert_eq!(
+        result(3)[1]["selectionRange"]["start"],
+        json!({"line":1,"character":3})
+    );
+    assert_eq!(
+        result(4),
+        &json!({"placeholder":"answer","range":first["selectionRange"]})
+    );
+    for id in 5..=9 {
+        assert!(result(id).is_null(), "{id}: {:?}", result(id));
+    }
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("src/main.mb")).unwrap(),
+        disk
+    );
+}
+
+#[test]
+fn versioned_rename_uses_each_open_draft_and_null_for_closed_files() {
+    let f = Fixture::new("memobits-lsp-versioned-rename");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\n[host.cli]\nentry='main::main'\n",
+    );
+    let main_text = "use lib::answer; fn main() -> i32 { answer() }";
+    let lib_text = "pub fn answer() -> i32 { 42 }";
+    f.write("src/main.mb", main_text);
+    f.write("src/lib.mb", lib_text);
+    let root = path_to_uri(&f.0).unwrap();
+    let main = format!("{root}/src/%6dain.mb");
+    let lib = format!("{root}/src/lib.mb");
+    for library_open in [false, true] {
+        let mut requests = vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root,"capabilities":{
+                "workspace":{"workspaceEdit":{"documentChanges":true}}
+            }}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":main,"version":7,"text":main_text}}}),
+        ];
+        if library_open {
+            requests.push(
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                    "uri":lib,"version":16,"text":format!("// unsaved\n{lib_text}")
+                }}}),
+            );
+        }
+        requests.push(json!({"id":2,"method":"textDocument/rename","params":{
+            "textDocument":{"uri":main,"version":7},
+            "position":{"line":0,"character":main_text.rfind("answer").unwrap()},"newName":"compute"
+        }}));
+        let messages = session(&f, requests);
+        let edit = &messages.iter().find(|m| m["id"] == 2).unwrap()["result"];
+        assert!(edit.get("changes").is_none());
+        let changes = edit["documentChanges"].as_array().expect("versioned edits");
+        assert_eq!(changes.len(), 2);
+        let file = |uri: &str| {
+            changes
+                .iter()
+                .find(|c| c["textDocument"]["uri"] == uri)
+                .unwrap()
+        };
+        assert_eq!(file(&main)["textDocument"]["version"], 7);
+        assert_eq!(file(&main)["edits"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            file(&lib)["textDocument"],
+            json!({"uri":lib,"version":library_open.then_some(16)})
+        );
+        assert_eq!(
+            file(&lib)["edits"][0]["range"]["start"]["line"],
+            usize::from(library_open)
+        );
+        assert_eq!(file(&lib)["edits"][0]["newText"], "compute");
     }
 }

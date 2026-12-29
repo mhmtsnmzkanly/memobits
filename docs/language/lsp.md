@@ -27,8 +27,9 @@ canonical document. Responses use the open client's spelling and UTF-16
 offsets. The deepest matching root takes precedence. If dependencies are
 missing, navigation still uses the local project's source directory.
 
-Definition, completion, formatting, references, rename, code actions and
-semantic tokens run asynchronously and respond with JSON-RPC error `-32800` when canceled.
+Definition, completion, formatting, document symbols, references, rename
+preparation, rename, code actions and semantic tokens run asynchronously.
+Canceled requests return JSON-RPC error `-32800`.
 At most four asynchronous requests are active. Queued input has sixteen
 credits. A frame uses one credit per 4 MiB of body length rounded up, so at
 most sixteen messages totaling at most 64 MiB on the wire can wait for
@@ -151,12 +152,26 @@ filesystem snapshot across roots.
   fix at `i32` in `fn read(x i32) { }` inserts a colon after `x`. The edit
   uses the open URI, document version and UTF-16 position. The client
   decides whether to apply it. See [punctuation fixes](#punctuation-fixes).
+- `textDocument/documentSymbol` lists top-level functions, types, interfaces
+  and constants in source order, including unsaved declarations. Clients
+  advertising `hierarchicalDocumentSymbolSupport` receive a declaration
+  range and a name-only `selectionRange` for each entry. Other clients get
+  flat locations with the open URI and the name range. Both use UTF-16.
 - `textDocument/references` returns sorted, unique source locations for
   local bindings and resolved top-level symbols. The declaration is included
   when requested. A use through an import alias counts as a reference.
+- Clients advertising `textDocument.rename.prepareSupport` receive
+  `renameProvider.prepareProvider`. Send `textDocument/prepareRename` at
+  a declaration or use to get the editable identifier's UTF-16 range
+  and current spelling as `placeholder`. A null result means the server
+  cannot safely offer a rename there. For an explicit import alias,
+  select the original name in the import or its declaration.
 - `textDocument/rename` returns a workspace edit for supported bindings.
   Explicit aliases keep their spelling. The server applies the proposed
   edits to a temporary snapshot and checks resolution and types first.
+  Clients advertising `workspace.workspaceEdit.documentChanges` receive
+  one `TextDocumentEdit` per file with that open buffer's captured version
+  or null for a closed file. Other clients receive `changes`.
 - `textDocument/semanticTokens/full` returns delta-encoded UTF-16 tokens.
   Classification uses lexical and syntactic context, so highlighting can
   work while a file contains errors. It does not infer receiver types.
@@ -191,9 +206,21 @@ unsaved revisions, stale diagnostics, comments, URI aliases and UTF-16.
 
 ## Limits and recovery
 
-Rename returns null for unsupported or ambiguous targets, external or
-manifest-bound definitions, changes across packages, and unsafe pattern
-edits. A whole-word match for the requested name in an edited document
+Rename and preparation return null for unsupported or ambiguous targets,
+external or manifest-bound definitions, changes across packages, SDK edits,
+unsafe pattern edits and untrusted open revisions. A complete versioned
+buffer replacement restores trust after a malformed incremental change.
+Requests normally identify the document by URI. If the client also supplies
+`textDocument.version` for document symbols, preparation or rename, it must
+match the trusted version captured at dispatch. Preparation checks the
+current binding without changing its name. Rename checks the proposed name
+again. For both requests the worker rereads closed targets and rejects
+changed or missing files. Before replying, the server checks that the
+initiating document and all edit targets still have the same revisions.
+Closed files can change after the disk check. Legacy edits carry no
+version, so clients should discard a reply if their buffers have advanced.
+
+A whole-word match for the requested name in an edited document
 can prevent a rename, including occurrences in comments or strings.
 References are limited to the active source graph and available buffers.
 Cancellation cannot

@@ -169,6 +169,22 @@ and modules, [embedded files](static-resources.md) referenced by those modules
 under `target/` if selected explicitly. Moving the workspace preserves
 relative paths. Refresh the lock when these inputs change.
 
+### Explain a dependency
+
+Run `mb deps --why codec` from the binary package application after building
+its codec. Replace `codec` with an exact package name or dependency alias.
+The command reads the current declared graph without reading or writing
+`memobits.lock`. An unknown name is an error.
+
+The command prints one JSON object. It includes the lock `format_version`,
+the `root` identity, the original `query`, the sorted matching target
+identities in `matches` and the full edge records in `dependencies`.
+A package name selects all versions. An alias selects edges with that
+alias, even in transitive dependencies. If both match, the report includes
+both sets of paths. Each edge on a path from the root to a matching edge
+appears once in lock order. Unrelated branches and dependencies below a
+match are omitted unless they lead to another match.
+
 ### Review before refreshing
 
 `mb lock --diff` prints one compact JSON object and leaves the project
