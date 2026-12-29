@@ -46,3 +46,15 @@ cargo test --locked -p memobits-analysis nested_division_evaluates_each_node_onc
 ```
 
 See [numeric accuracy and portability](../development/numerics.md) for the independent MPFR reference and Chromium matrix.
+
+## Arithmetic inside integer casts
+
+A literal tree of same-width primitive floating additions, subtractions,
+multiplications and divisions can prove a subsequent integer failure.
+For example, `1 / ((1.0f32 - 1.0f32) as i32)` now reports LE002 during
+checking. With a dynamic input in place of a literal, a zero divisor still
+traps at execution. Float division by zero itself remains valid. Each
+intermediate uses the declared width and the cast retains its saturation
+and NaN rules. The [differential suite](../../crates/memobits-cli/tests/numeric_differential.rs)
+checks adjacent valid cases and the dynamic counterpart. This can reject
+a previously accepted program with a provable integer failure.

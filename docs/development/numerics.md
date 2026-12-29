@@ -68,3 +68,32 @@ still vary by order and a nonfinite intermediate still causes refusal.
 After the fixes all 698 checks matched on the M0 matrix with a one-page
 fixed heap. The guide includes the runtime formatting reproductions.
 A singleton stream preserves the sign of a negative zero sample in its mean.
+
+## M2. Operators, casts and optimization
+
+```sh
+python3 -B benchmarks/development/numerics/operators.py
+python3 -B benchmarks/development/numerics/floating.py
+```
+
+The [cast generator](../../benchmarks/development/numerics/operators.py)
+uses unbounded integers, modular narrowing and direct nearest-even rounding of
+dyadic values. This avoids double rounding a large integer through binary64
+when the target is binary32. It includes all 100 ordered primitive
+conversions, comparisons, shifts, bitwise operators and nontrapping
+arithmetic. [Floating checks](../../benchmarks/development/numerics/floating.py)
+exercise constants and calls, subnormals, signed zeros, comparisons, square
+roots and integer-valued rounding. MPFR also rounds directly to binary32 with
+24-bit precision. The probe widens binary32 results exactly before printing.
+
+Both scripts compare plain builds, explicit constant folding with dead-code
+elimination and the automatic optimizer. Each emits a per-module digest
+ledger. The [static checks](../compiler/numeric-verification.md#arithmetic-inside-integer-casts)
+also inspect float arithmetic inside integer casts. The separate CLI tests
+check diagnostics and traps. Operand sets are deterministic samples.
+
+The three-mode matrix passed 813 cast assertions, 1,024 integer operator
+assertions and 1,076 floating comparisons per mode. Independent review also
+identified an overload returning a primitive integer. A nominal `Div` or
+`Rem` implementation can accept a zero argument. The checker now leaves
+that decision to the implementation. A regression covers both operations.

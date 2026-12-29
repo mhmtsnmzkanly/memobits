@@ -89,3 +89,84 @@ fn negative_f32_rounding_is_used_in_static_integer_checks() {
         "{result:?}"
     );
 }
+
+#[test]
+fn float_arithmetic_in_static_integer_divisors() {
+    let f = Fixture::new("numeric-float-divisors");
+    f.write(
+        "project.toml",
+        "[package]\nname='numeric-float-divisors'\n[host.cli]\nentry='app::main'\n",
+    );
+    for (divisor, zero) in [
+        ("(1.0f32 - 1.0f32) as i32", true),
+        ("(16777216.0f32 + 1.0 - 16777216.0f32) as i32", true),
+        ("(16777216f32 + 1f32 - 16777216f32) as i32", true),
+        ("(16777216f64 + 1f64 - 16777216f64) as i32", false),
+        ("(16777216.0f32 + 2.0f32 - 16777216.0f32) as i32", false),
+        ("(0.5 * 1.999) as i32", true),
+        ("(0.5 * 2.0) as i32", false),
+        ("(0.0f64 / 0.0f64) as i32", true),
+        ("((1.0f32 / -0.0f32) as u32) as i32", true),
+        ("((1.0f32 / 0.0f32) as i32) - 2147483647", true),
+        ("(1.0f32 / 0.0f32) as i32", false),
+    ] {
+        f.write(
+            "src/app.mb",
+            &format!("fn main() -> i32 {{ 1 / ({divisor}) }}"),
+        );
+        let check = f.run(&["check"]);
+        assert_eq!(check.status.success(), !zero, "{divisor}: {check:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&check.stderr)
+                .matches("error[LE002]")
+                .count(),
+            usize::from(zero),
+            "{divisor}: {check:?}"
+        );
+    }
+    f.write(
+        "src/app.mb",
+        "fn divide(x: f32) -> i32 { 1 / ((x - 1.0f32) as i32) } fn main() -> i32 { divide(1.0f32) }",
+    );
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{check:?}");
+    let run = f.run(&["run"]);
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("error[RE007]"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn primitive_result_does_not_impose_primitive_rules_on_an_overload() {
+    let f = Fixture::new("numeric-custom-div");
+    f.write(
+        "project.toml",
+        "[package]\nname='custom-div'\n[host.cli]\nentry='app::main'\n",
+    );
+    f.write(
+        "src/app.mb",
+        r#"use core::ops::{Div, Rem};
+type D { value: i32 }
+extend D of Div {
+    type Rhs = i32;
+    type Output = i32;
+    fn div(self, rhs: i32) -> i32 { self.value + rhs }
+}
+extend D of Rem {
+    type Rhs = i32;
+    type Output = i32;
+    fn rem(self, rhs: i32) -> i32 { self.value - rhs }
+}
+fn main() -> i32 {
+    let d := D { value: 42 };
+    let r := D { value: 42 };
+    assert(r % 0 == 42);
+    d / ((1.0f32 - 1.0f32) as i32)
+}"#,
+    );
+    let run = f.run(&["run"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: i32(42)\n");
+}

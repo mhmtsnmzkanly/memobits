@@ -64,22 +64,26 @@ fn evaluate_uncached(
     types: &HashMap<usize, StaticFact>,
     cache: &mut HashMap<usize, Value>,
 ) -> Value {
-    let is_f32 = matches!(
-        types
-            .get(&(expr as *const Expr as usize))
-            .and_then(|fact| fact.ty.as_ref()),
-        Some(Type::Primitive(Primitive::F32))
-    );
-    if is_f32 {
+    let ty = types
+        .get(&(expr as *const Expr as usize))
+        .and_then(|fact| fact.ty.as_ref());
+    let is_f32 = matches!(ty, Some(Type::Primitive(Primitive::F32)));
+    if matches!(ty, Some(Type::Primitive(Primitive::F32 | Primitive::F64))) {
         let raw = match &expr.kind {
-            ExprKind::Number(raw) if raw.is_float() => Some(raw.as_str()),
+            ExprKind::Number(raw) => Some(raw.as_str()),
             ExprKind::TypedNumber { raw, .. } => Some(raw.as_str()),
             _ => None,
         };
         if let Some(raw) = raw {
-            if let Ok(number) = raw.replace('_', "").parse::<f32>() {
-                return Value::Float(number as f64);
+            // Integer-looking float literals also round at their declared width.
+            let raw = raw.replace('_', "");
+            return if is_f32 {
+                raw.parse::<f32>().map(f64::from)
+            } else {
+                raw.parse::<f64>()
             }
+            .map(Value::Float)
+            .unwrap_or(Value::Unknown);
         }
     }
     let value = evaluate_inner(expr, types, cache);
@@ -89,6 +93,26 @@ fn evaluate_uncached(
         }
     }
     value
+}
+
+// Compute at the operand width before widening for storage. Float division
+// follows IEEE 754 even for a zero divisor, until an explicit integer cast.
+fn float_binary<T>(operator: &str, left: T, right: T) -> Value
+where
+    T: std::ops::Add<Output = T>
+        + std::ops::Sub<Output = T>
+        + std::ops::Mul<Output = T>
+        + std::ops::Div<Output = T>
+        + Into<f64>,
+{
+    let result = match operator {
+        "+" => left + right,
+        "-" => left - right,
+        "*" => left * right,
+        "/" => left / right,
+        _ => return Value::Unknown,
+    };
+    Value::Float(result.into())
 }
 
 fn evaluate_inner(
@@ -314,13 +338,39 @@ fn evaluate_inner(
             "+" | "-" | "*" | "/" | "%" | "&" | "^" | "|" | "<<" | ">>"
         ) =>
         {
-            let Some(kind) = types
-                .get(&(expr as *const Expr as usize))
-                .and_then(|fact| fact.ty.as_ref())
-                .and_then(int_kind)
-            else {
+            let type_of = |node: &Expr| {
+                types
+                    .get(&(node as *const Expr as usize))
+                    .and_then(|fact| fact.ty.as_ref())
+            };
+            let Some(ty) = type_of(expr) else {
                 return Value::Unknown;
             };
+            if matches!(ty, Type::Primitive(Primitive::F32 | Primitive::F64)) {
+                // An overloaded operator can return a primitive float.
+                if type_of(left) != Some(ty) || type_of(right) != Some(ty) {
+                    return Value::Unknown;
+                }
+                let (Value::Float(a), Value::Float(b)) = (
+                    evaluate_cached(left, types, cache),
+                    evaluate_cached(right, types, cache),
+                ) else {
+                    return Value::Unknown;
+                };
+                return if matches!(ty, Type::Primitive(Primitive::F32)) {
+                    float_binary(operator, a as f32, b as f32)
+                } else {
+                    float_binary(operator, a, b)
+                };
+            }
+            let Some(kind) = int_kind(ty) else {
+                return Value::Unknown;
+            };
+            // A nominal receiver may define division by zero or large shifts
+            // even when its Output is an integer.
+            if type_of(left).is_some_and(|lhs| lhs != ty) {
+                return Value::Unknown;
+            }
             let right_value = evaluate_cached(right, types, cache);
             // A zero divisor is invalid even when the numerator is dynamic.
             if matches!(operator.as_str(), "/" | "%") && right_value == Value::Integer(0) {

@@ -54,25 +54,30 @@ def version() -> str:
     return _version().decode("ascii")
 
 
-def reference(op: str, *args: float) -> float:
-    """Round once to binary64, including gradual underflow. atan2 takes y, x."""
+def reference(op: str, *args: float, bits: int = 64) -> float:
+    """Round once at the requested width, with gradual underflow. atan2 takes y, x."""
+    if bits not in (32, 64):
+        raise ValueError(bits)
+    precision, emin, emax = (24, -148, 128) if bits == 32 else (53, -1073, 1024)
     if op not in _ops:
         raise ValueError(f"unsupported operation {op!r}")
     arity, fn = _ops[op]
     if len(args) != arity:
         raise ValueError(f"{op} expects {arity} arguments")
     inputs = tuple(map(float, args))
+    if bits == 32:
+        inputs = tuple(c.c_float(x).value for x in inputs)
     output = _Number()
     operands = [_Number() for _ in inputs]
     with _lock:
         low, high, flags = _emin(), _emax(), _flags()
         numbers = [output, *operands]
         for value in numbers:
-            _init(value, 53)
+            _init(value, precision)
         try:
-            # MPFR's significand is in [0.5, 1), so emin represents 2^-1074.
-            if _set_min(-1073) or _set_max(1024):
-                raise RuntimeError("MPFR cannot represent the binary64 exponent range")
+            # MPFR's significand is in [0.5, 1), so emin is one above the tiniest bit.
+            if _set_min(emin) or _set_max(emax):
+                raise RuntimeError("MPFR cannot represent the requested exponent range")
             for value, x in zip(operands, inputs):
                 _set(value, x, _NEAREST)
             direction = fn(output, *operands, _NEAREST)

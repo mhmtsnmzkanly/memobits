@@ -51,6 +51,12 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(ulps(math.inf, sys.float_info.max), math.inf)
         self.assertEqual(ulps(math.inf, -math.inf), math.inf)
 
+    def test_binary32(self):
+        self.assertEqual(reference("add", 2**24, 1, bits=32), 2**24)
+        self.assertEqual(reference("div", 3 * 2**-149, 2, bits=32), 2**-148)
+        self.assertEqual(reference("sqrt", 2, bits=32), 1.4142135381698608)
+        self.assertEqual(reference("mul", 2**127, 2, bits=32), math.inf)
+
     def test_invalid(self):
         for op in ("unknown", "add"):
             with self.assertRaises(ValueError):
