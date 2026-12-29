@@ -53,20 +53,26 @@ POST movements require `Content-Type: application/json` and an object such as
 `opening-` prefix. Amounts are nonzero integers of magnitude at most 10,000.
 Orders require positive amounts. Stock must remain between 0 and 1,000,000.
 List responses are JSON objects containing `columns` and `rows` in column order.
-The maximum page size is 50 and offset is at most 1,000,000. The application
-accepts at most 2,048 body bytes. Invalid input returns 400, missing routes or
-export products 404, unsupported methods 405, conflicts 409, excess body 413,
+The maximum page size is 50 and offset is at most 1,000,000. An omitted
+product filter or `product=0` lists orders for all products. The application
+accepts at most 2,048 body bytes. Invalid input and unrecognized methods
+such as HEAD and OPTIONS return 400. A recognized method on a matching path
+that does not support it returns 405. Missing routes or export products return
+404, conflicts 409, excess application body 413,
 and storage failures 500. Product IDs are positive decimal integers up to
 2147483647 without leading zeros. Out-of-range IDs return 400. A successful
 shutdown sends the response and closes the listener without admitting further
-requests. Initialization failure exits with status 98.
+requests. Initialization failure returns guest value 98. Use `--exit-code`
+to propagate the guest value to the process exit status. Native envelope
+overflow can be rejected before dispatch or cause the connection to close.
 
 The ledger is the source of stock. A single guarded INSERT checks the product,
 unique reference and resulting stock inside one SQLite transaction. A rejected
 insert changes no rows. SQLite serializes competing writers. Initialization
 creates tables and seeds opening balances in separate idempotent transactions.
 The native HTTP adapter handles one connection at a time and uses bounded
-polling. It has no streaming, TLS or arbitrary response headers.
+polling. This application uses complete responses. The [board](../board/README.md)
+uses bounded streaming. The adapter provides no TLS or arbitrary response headers.
 
 ## Verification
 

@@ -13,7 +13,7 @@ From the repository root, using the matching `mb` and Web SDK, run
 mb test --project applications/colony/project.toml
 mb run --project applications/colony/project.toml
 python3 libraries/mb-game/tools/build.py --bin target/debug applications/colony /tmp/cedarstead-site
-mb serve /tmp/cedarstead-site --port 8080
+python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/cedarstead-site
 ```
 
 The site output directory must be fresh. Open the loopback URL. Enter starts,
@@ -86,3 +86,5 @@ node applications/colony/tests/victory.cjs http://127.0.0.1:8080
 ```
 
 The Chromium replay exercises the keyboard controls through a twelve-cottage victory.
+
+Open http://127.0.0.1:8080/ while the local server is running.

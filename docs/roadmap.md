@@ -76,7 +76,7 @@ ships. Check the [inventory](language/feature-inventory.md) and
 | N | Core and Component results | Supported values round-trip with explicit ownership and cleanup. |
 | O | Host profiles and capabilities | The same program observes the same grants across supported formats. |
 | P | Component packaging | WIT and executable exports agree, including package imports. |
-| Q | CLI and runtime selection | Source runs stay on Wasmi. Artifact runs choose the engine by format. |
+| Q | CLI and runtime selection | Source runs default to Wasmi. Artifact runs choose the engine by format. |
 | R | [Dependency memory](language/package-dependencies.md#dependency-memory) | Verify mixed graphs, metadata and isolated calls in Core and Component builds. |
 
 ## Core, embedded resources and hosts

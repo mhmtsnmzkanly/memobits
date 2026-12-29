@@ -268,7 +268,7 @@ see [cooperative task groups](task-group.md).
 ## Dedicated Worker sessions
 
 [openWorkerSession](worker-session.mjs) runs the same trusted state adapter in
-a dedicated module Worker. Each method returns a promise. Only one operation
+a dedicated module Worker. Each operation returns a promise except synchronous `terminate()`. Only one operation
 may be in flight; a second rejects as busy. The deadline defaults to 5000 ms.
 An abort, deadline, worker error or failed worker operation terminates the
 session. Close is idempotent. A terminated session cannot be reused.

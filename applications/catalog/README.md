@@ -41,8 +41,11 @@ Search matches title and description using SQLite's built-in case folding.
 Category is restricted to Market, Music or Workshop. The calendar displays the
 first 10 matching events in date order, with descriptions previewed to 120
 characters. Open an event for its full description. Edits validate field
-lengths in UTF-8 bytes and validate calendar dates. Missing events return 404,
-unsupported methods 405, invalid fields 400, and oversized bodies 413. Event
+lengths in UTF-8 bytes and validate calendar dates. Missing events return 404.
+Unrecognized methods such as HEAD and OPTIONS return 400, and recognized
+methods on a matching path without that method return 405. Invalid fields
+return 400 and oversized application bodies return 413.
+Native envelope overflow may be rejected before dispatch or close the connection. Event
 IDs must be positive decimal integers without leading zeros, up to 2147483647.
 Out-of-range IDs return 404. A successful shutdown sends the response and
 closes the listener without admitting further requests. SQL
@@ -70,3 +73,6 @@ The staged host modules import the native custom transport, so
 `build.py applications/catalog --test` requires an embedding that grants that
 capability. The end-to-end command above exercises the compiled application
 against the real runtime instead.
+
+Initialization failure returns guest value 98. The documented `--exit-code`
+option propagates the guest result to the process exit status.

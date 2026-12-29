@@ -7,9 +7,11 @@ save and load through the sidebar. The run ends after 600 ticks.
 ```sh
 mb test --project applications/game-lab/project.toml
 python3 libraries/mb-game/tools/build.py --bin target/debug applications/game-lab /tmp/game-lab-site
-mb serve /tmp/game-lab-site --port 8080
+python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/game-lab-site
 ```
 
 The browser suite in [the shared tests](../../libraries/mb-game/tests/README.md)
 also stages the scene with the WebGL renderer and matching grant. Seed 42
 selects its perspective camera and seed 41 selects the isometric camera.
+
+Open http://127.0.0.1:8080/ while the local server is running.

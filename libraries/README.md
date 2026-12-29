@@ -41,8 +41,10 @@ Use a fresh destination outside the project and shared library.
 work=$(mktemp -d)
 python3 libraries/mb-game/tools/build.py --bin "$(dirname "$(command -v mb)")" \
   applications/mini-market "$work/site"
-mb serve "$work/site"
+python3 -m http.server 8080 --bind 127.0.0.1 --directory "$work/site"
 ```
+
+Open http://127.0.0.1:8080/ while the local server is running.
 
 The [market](../applications/mini-market/README.md) and
 [orchard](../applications/garden/README.md) show two camera modes and

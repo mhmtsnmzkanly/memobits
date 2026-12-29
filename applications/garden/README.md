@@ -10,7 +10,7 @@ From the repository root, with a matching `mb` build and a fresh output director
 
 ```sh
 python3 libraries/mb-game/tools/build.py --bin target/debug applications/garden /tmp/sunpear-site
-target/debug/mb serve /tmp/sunpear-site --port 8080
+python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/sunpear-site
 ```
 
 Open the loopback URL printed by the server. Press Enter to start. Move with
@@ -55,3 +55,5 @@ BASE_URL=http://127.0.0.1:8080 node applications/garden/tests/browser.cjs
 The test observes the frame packet in the test page to steer keyboard input.
 It checks victory, all five collections, restart and saved-game restoration.
 The observation hook is injected by Playwright and is absent from the site.
+
+Open http://127.0.0.1:8080/ while the local server is running.

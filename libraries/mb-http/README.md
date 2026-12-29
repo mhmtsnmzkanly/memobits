@@ -102,8 +102,9 @@ the handle with division by four and call `respond`. Inspect event kind and
 status before consuming a completion. This preserves the handle across turns
 without exposing wire IDs to business handlers.
 
-The adapter serves one connection at a time, polling with a 10 ms timer after
-a would-block result. It requires listener handle 1 in a fresh host session.
+The adapter accepts one request at a time, polling with a 10 ms timer after
+a would-block result. A started stream can outlive its turn and allow another
+request to be accepted. It requires listener handle 1 in a fresh host session.
 The native request envelope must fit 65,536 serialized bytes, including JSON
 expansion of byte arrays. Exceeding that limit closes the connection on the
 native read path, so the guest cannot send a response. Once delivered, the
@@ -149,12 +150,12 @@ response after the frame. Browser EventSource can reconnect, but the native
 request envelope does not expose Last-Event-ID. Applications cannot resume
 from that header through this adapter. This helper has no streaming backpressure.
 
-On a failed read or response the adapter releases the request and re-arms
-acceptance. A would-block result uses a timer, so grant `timer` as well as
-`native-network`. After a response completion an application can shut down
-with `wire::send(1404, 0, 0, 0, 0, 0, 0, "")` and return from the session.
-A successful response completion has kind 2 and an ID greater than 3 with
-remainder 3 modulo 4. Stop the listener with `http_host::stop()` when needed.
+Poll `http_stream::poll()` first, then `http_sql::poll()`, then
+`http_host::poll()` for unrelated events. A would-block result uses a timer,
+so grant `timer` as well as `native-network`. On an authorized shutdown,
+send the final response and call `http_host::stop()` in the same turn.
+Handle `Closed` and `Failed` explicitly. The example applications return
+from the guest on closure. See their policies for required grants and routes.
 
 The HTTP library depends on the portable source package at
 `crates/memobits-core/portable` in the repository. Keep that package available
@@ -162,7 +163,7 @@ at the same relative location when relocating the library.
 
 ## Bounded response streaming
 
-Import `http_stream`. Call `http_stream::poll()` before `http_host::poll()`
+Import `http_stream`. Call `http_stream::poll()` before `http_sql::poll()` and `http_host::poll()`
 on each host turn. A non-idle stream event belongs to the stream adapter.
 `begin(handle, Binary)` and `begin(handle, Sse)` start a chunked response.
 After `Started(handle)`, call `http_host::resume()` once to accept another
@@ -170,8 +171,10 @@ connection. Send `chunk(handle, bytes.borrow())` and wait for `Wrote(handle)`
 before sending another chunk. Alternatively, `chunk_step(handle, step,
 bytes.borrow())` accepts a step from 0 through 3 and returns
 `WroteStep(handle, step)`. Tags are local correlation data. Call `finish(handle)` and wait for
-`Finished(handle)`, or call `cancel(handle)` to close early. A failed
-operation reports `Failed(handle, status)`. A false return means the
+`Finished(handle)`, or call `cancel(handle)` to close early. A rejected start reports `StartRejected(handle, status)`, and a failed start
+reports `StartFailed(handle, status)`. Cancellation reports `Cancelled(handle)`
+or `CancelFailed(handle, status)`. Other failed operations report
+`Failed(handle, status)`. A false return means the
 arguments were rejected locally and no command was sent.
 If begin fails with status 4 because the stream quota is full, the request
 remains open. Respond with a bounded error and let response completion rearm
@@ -185,3 +188,11 @@ expired streams during polling. SSE data must be formatted by the application.
 EventSource reconnects after a finished burst. Send the current committed
 state on each connection to recover missed changes. Last-Event-ID is not
 exposed. The API has no arbitrary response headers.
+
+## Input limits
+
+`form_value` rejects an encoded value longer than 4,096 bytes, invalid
+escapes and invalid UTF-8. `body_text` returns None for bodies longer than
+16,384 bytes or invalid UTF-8. The [native event adapter](#native-event-adapter)
+checks the 16 KiB copy limit after the host accepts the serialized envelope
+within its 64 KiB transport limit. JSON expansion counts toward both.
