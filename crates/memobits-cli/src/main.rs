@@ -26,6 +26,7 @@ mod project_commands;
 mod project_files;
 mod publication;
 mod session;
+mod size;
 mod standalone;
 mod test_report;
 mod testing;
@@ -47,6 +48,7 @@ Usage: mb project [--project PATH]
        mb init --web [DIRECTORY]
        mb build --web [--project DIRECTORY] --output DIRECTORY
        mb doctor
+       mb size FILE.wasm [--json]
        mb web-descriptor FILE.wasm
        mb serve DIRECTORY [--port N]
        mb info|deps|clean [--project PATH] [--host NAME]
@@ -132,6 +134,7 @@ Options:
   --fixed-indices  build: remove proven fixed-array bounds checks
   --inline-comparisons  build: inline direct i32 comparisons in small loops
   --dead-code      build: prune constant scalar branches and unused total computations
+  --function-names  build: include standard Wasm function names for size reports
   --split-debug    build: detach trap locations into FILE.wasm.debug
   --debug-file PATH  run/test FILE.wasm: use matching detached trap locations
   --strip          build: omit the trap location table (smaller artifact, traps report no source location)
@@ -217,6 +220,9 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport
             return web_project::init(args).map(CommandReport::Plain);
         }
         return project_files::init(args).map(CommandReport::Plain);
+    }
+    if command == "size" {
+        return size::command(args.collect()).map(CommandReport::Plain);
     }
     if command == "fmt" {
         return formatting::fmt_command(args.collect());

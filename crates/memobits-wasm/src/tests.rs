@@ -448,6 +448,70 @@ mod activation_tests {
     }
 
     #[test]
+    fn function_names_are_per_emission_and_do_not_change_cached_bodies() {
+        let program = lower(
+            r#"fn helper() -> i32 {
+            let whole := 7 as i32;
+            let text := "{whole:>3}";
+            text.len() as i32
+        }
+        fn main() -> i32 { helper() }"#,
+        );
+        let exports = BTreeMap::from([("main".into(), FunctionId(1))]);
+        let options = CompileOptions::default();
+        let emit = |cache: &mut BodyCache| {
+            compile_core_cached(
+                &program,
+                Output::Library(&exports),
+                &options,
+                ExportAbi::Bare,
+                Some(cache),
+            )
+            .unwrap()
+            .bytes
+        };
+        let mut cache = BodyCache::default();
+        let plain = emit(&mut cache);
+        let snapshot = cache.snapshot([0; 32]).unwrap();
+        cache.set_function_names(true);
+        let named = emit(&mut cache);
+        assert_eq!(cache.hits(), cache.len());
+        assert_eq!(snapshot, cache.snapshot([0; 32]).unwrap());
+        assert!(named.starts_with(&plain));
+        wasmparser::validate(&named).unwrap();
+        let mut labels = Vec::new();
+        let mut functions = 0;
+        for payload in wasmparser::Parser::new(0).parse_all(&named) {
+            match payload.unwrap() {
+                wasmparser::Payload::CodeSectionStart { count, .. } => functions = count,
+                wasmparser::Payload::CustomSection(section) => {
+                    if let wasmparser::KnownCustom::Name(reader) = section.as_known() {
+                        for item in reader {
+                            if let wasmparser::Name::Function(map) = item.unwrap() {
+                                for entry in map {
+                                    let entry = entry.unwrap();
+                                    assert_eq!(entry.index as usize, labels.len());
+                                    labels.push(entry.name);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(labels.len(), functions as usize);
+        assert!(labels.contains(&"test::main::helper"));
+        assert!(labels.contains(&"heap::reserve"));
+        assert!(labels.contains(&"format::fill_write"));
+        assert!(!labels.contains(&"heap::copy_ranges"));
+        cache.set_function_names(false);
+        assert_eq!(emit(&mut cache), plain);
+        let mut restored = BodyCache::from_trusted_snapshot(&snapshot, [0; 32]).unwrap();
+        assert_eq!(emit(&mut restored), plain);
+    }
+
+    #[test]
     fn heap_copy_is_selected_only_for_owned_range_copies() {
         let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
         for (source, copies, expected) in [

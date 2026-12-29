@@ -225,11 +225,20 @@ pub(super) fn encode_frames_traced(
     // The virtual console and legacy declarations can reach the same raw
     // operation. Components require unique import names. Keep distinct
     // wrappers for different ownership modes and concrete buffer sizes.
+    let mut function_names = cache
+        .as_ref()
+        .filter(|cache| cache.function_names)
+        .map(|_| BTreeMap::<u32, String>::new());
     let mut indices = BTreeMap::new();
     let mut raw_console = BTreeMap::new();
     // Reserve function index zero before assigning any definition,
     // adapter, helper or indirect-call thunk indices.
     let mut import_count = u32::from(debug_sites.is_some());
+    if debug_sites.is_some() {
+        if let Some(names) = &mut function_names {
+            names.insert(0, "memobits:debug::site".into());
+        }
+    }
     let mut emit_import = BTreeSet::new();
     for (&id, function) in reachable.iter().zip(&selected) {
         let Some((_, name)) = host_import(function) else {
@@ -701,6 +710,16 @@ pub(super) fn encode_frames_traced(
     for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
         if let Some((module, name)) = host_import(function) {
             let emit = emit_import.contains(id);
+            // Save the physical import names before wrappers redirect calls.
+            if let Some(names) = function_names.as_mut().filter(|_| emit) {
+                let raw = indices[id];
+                if string_input(function).is_some() {
+                    names.insert(raw, format!("{module}::{name}_len"));
+                    names.insert(raw + 1, format!("{module}::{name}_copy"));
+                } else {
+                    names.insert(raw, format!("{module}::{name}"));
+                }
+            }
             if is_buffer_io(function) {
                 let Some(Type::Array { len, .. }) = function
                     .signature
@@ -801,6 +820,80 @@ pub(super) fn encode_frames_traced(
                 import_section.import(module, name, EntityType::Function(*type_index));
             }
         }
+    }
+    if let Some(names) = &mut function_names {
+        for (&id, &index) in &indices {
+            if index >= import_count {
+                let path = &program.functions[id as usize].path;
+                let name = qualified(&path.package, &path.module, &path.name);
+                names.insert(index, name);
+            }
+        }
+        if entry.is_some() {
+            names.insert(adapter_base, "adapter::entry".into());
+        }
+        for (alias, &index) in &adapter_indices {
+            names.insert(index, format!("adapter::{alias}"));
+        }
+        if let Some(heap) = heap_helpers {
+            names.insert(heap.release, "heap::release".into());
+            names.insert(heap.reserve, "heap::reserve".into());
+            for (index, label) in [
+                (heap.copy, "heap::copy_ranges"),
+                (heap.list_push, "list::push"),
+                (heap.string_append, "string::append"),
+                (heap.list_reserve, "list::reserve"),
+                (heap.list_shrink, "list::shrink"),
+            ] {
+                if let Some(index) = index {
+                    names.insert(index, label.into());
+                }
+            }
+        }
+        if let Some((index, _)) = utf8 {
+            names.insert(index, "utf8::validate".into());
+        }
+        if let Some(index) = fmt.integer {
+            names.insert(index, "format::int_len".into());
+            names.insert(index + 1, "format::int_write".into());
+        }
+        if let Some(index) = fmt.character {
+            names.insert(index, "format::char_write".into());
+        }
+        if let Some(index) = fmt.fill {
+            names.insert(index, "format::fill_write".into());
+        }
+        if let Some(first) = fmt.float {
+            let labels: [&str; float_format::FUNCTION_COUNT as usize] = [
+                "big_set",
+                "big_mul",
+                "big_cmp",
+                "big_sub",
+                "big_add",
+                "big_pow10",
+                "float_text",
+                "float_write",
+            ];
+            for (index, label) in (first..).zip(labels) {
+                names.insert(index, format!("format::{label}"));
+            }
+        }
+        for (target, &index) in &thunk_indices {
+            let name = format!("thunk::{}", names[&indices[target]]);
+            names.insert(index, name);
+        }
+        let mut next = cleanup_base;
+        for &id in &cleanup_ids {
+            let path = &program.types[id as usize].path;
+            let name = qualified(&path.package, &path.module, &path.name);
+            names.insert(next, format!("release::{name}"));
+            names.insert(next + 1, format!("clear::{name}"));
+            next += 2;
+        }
+        if !cleanup_ids.is_empty() {
+            names.insert(next, "cleanup::drain".into());
+        }
+        debug_assert!(names.keys().copied().eq(0..import_count + functions.len()));
     }
     let mut cache = cache.map(|cache| {
         cache.begin(&reachable, program);
@@ -1377,5 +1470,24 @@ pub(super) fn encode_frames_traced(
             data: data.into(),
         });
     }
+    if let Some(names) = function_names {
+        let mut map = wasm_encoder::NameMap::new();
+        for (index, name) in names {
+            map.append(index, &name);
+        }
+        let mut section = wasm_encoder::NameSection::new();
+        section.functions(&map);
+        module.section(&section);
+    }
     Ok((module.finish(), traps.spans))
+}
+
+fn qualified(package: &str, module: &[String], name: &str) -> String {
+    std::iter::once(package)
+        .chain(module.iter().map(String::as_str))
+        .chain(std::iter::once(name))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("::")
+        .replace('\0', "$")
 }

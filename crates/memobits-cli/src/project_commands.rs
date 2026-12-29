@@ -154,6 +154,7 @@ pub(super) fn project_command(
     let mut session = false;
     let mut strip = false;
     let mut split_debug = false;
+    let mut function_names = false;
     let mut optimize = false;
     let mut explain = false;
     let mut return_copies = false;
@@ -243,6 +244,10 @@ pub(super) fn project_command(
             set_flag(&mut prune, "--dead-code")?;
             continue;
         }
+        if arg == "--function-names" && command == "build" {
+            set_flag(&mut function_names, "--function-names")?;
+            continue;
+        }
         if arg == "--split-debug" && command == "build" {
             set_flag(&mut split_debug, "--split-debug")?;
             continue;
@@ -322,6 +327,7 @@ pub(super) fn project_command(
             || session
             || strip
             || split_debug
+            || function_names
             || manual
             || optimize
             || explain
@@ -338,6 +344,7 @@ pub(super) fn project_command(
             || session
             || strip
             || split_debug
+            || function_names
             || manual
             || optimize
             || explain
@@ -455,7 +462,12 @@ pub(super) fn project_command(
     if tests {
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
         // Keep the unstripped byte count in `check --tests`.
-        let (bytes, count) = compile_tests(&compilation, false, strip && command != "check")?;
+        let (bytes, count) = compile_tests(
+            &compilation,
+            false,
+            strip && command != "check",
+            function_names,
+        )?;
         let test_target = crate::web_project::test_target(project, web, &bytes)?;
         if command == "check" {
             let output = format!(
@@ -545,7 +557,7 @@ pub(super) fn project_command(
                     &result,
                     &compilation.binary_artifacts,
                     false,
-                    [false; 9],
+                    [false; 10],
                     None,
                 )
                 .exact
@@ -580,6 +592,7 @@ pub(super) fn project_command(
                     fixed_indices,
                     return_copies,
                     optimize,
+                    function_names,
                 ];
                 let key = super::build_cache::revision_key(
                     project,
@@ -661,10 +674,16 @@ pub(super) fn project_command(
             };
             // Persist only pre-pass semantic evidence. Wasm caching sees the
             // verified revision after the last selected transformation.
-            let (bodies, plans) = match cache.as_mut() {
+            let mut local_cache = memobits_wasm::BodyCache::default();
+            let (mut bodies, plans) = match cache.as_mut() {
                 Some(store) => (Some(&mut store.bodies), store.plans.as_mut()),
                 None => (None, None),
             };
+            if function_names {
+                bodies
+                    .get_or_insert(&mut local_cache)
+                    .set_function_names(true);
+            }
             let bytes = super::compiler::emit_with_locations(
                 &program,
                 roots,
@@ -750,7 +769,7 @@ pub(super) fn project_command(
                 // `check` covers the whole project: every module (reachable
                 // from the roots or not) and every test. `build` only
                 // compiles what the root reaches and ignores tests.
-                let (bytes, _) = compile_tests(&compilation, false, false)?;
+                let (bytes, _) = compile_tests(&compilation, false, false, false)?;
                 crate::web_project::test_target(project, web, &bytes)?;
             }
             if command == "check" {

@@ -54,6 +54,7 @@ pub(super) fn key(input: impl Hash) -> Key {
 pub struct BodyCache {
     entries: BTreeMap<u32, Entry>,
     reused: usize,
+    pub(super) function_names: bool,
 }
 
 struct Entry {
@@ -63,6 +64,12 @@ struct Entry {
 }
 
 impl BodyCache {
+    /// Include a standard Wasm function name section in subsequent emissions.
+    /// This option does not affect body reuse and is omitted from snapshots.
+    pub fn set_function_names(&mut self, enabled: bool) {
+        self.function_names = enabled;
+    }
+
     pub fn hits(&self) -> usize {
         self.reused
     }
@@ -182,6 +189,9 @@ impl BodyCache {
                 },
             );
         }
-        Some(Self { entries, reused: 0 })
+        Some(Self {
+            entries,
+            ..Self::default()
+        })
     }
 }

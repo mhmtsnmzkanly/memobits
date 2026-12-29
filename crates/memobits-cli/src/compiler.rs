@@ -643,6 +643,7 @@ pub(super) fn compile_tests(
     compilation: &PackageCompilation,
     bundle_external: bool,
     strip: bool,
+    function_names: bool,
 ) -> CliResult<(Vec<u8>, usize)> {
     let project = &compilation.project;
     super::artifacts::validate_fixed_dependencies(
@@ -658,12 +659,19 @@ pub(super) fn compile_tests(
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project, &program, &exports)?;
-    let mut bytes = compile_core(
+    let mut cache = memobits_wasm::BodyCache::default();
+    cache.set_function_names(function_names);
+    let mut bytes = emit_with_locations(
         &program,
         memobits_compiler::Output::Library(&exports),
         &options,
         &resolution,
-        strip,
+        EmissionTarget {
+            component: false,
+            strip,
+        },
+        EmissionPolicy::Manual(&[]),
+        function_names.then_some(&mut cache),
     )?;
     for dep in compilation
         .binary_artifacts

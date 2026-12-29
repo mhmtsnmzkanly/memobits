@@ -32,7 +32,7 @@ pub(super) fn revision_key(
     r: &Resolution,
     deps: &[BinaryPackageArtifact],
     library: bool,
-    output_flags: [bool; 9],
+    output_flags: [bool; 10],
     profile: Option<Key>,
 ) -> Revision {
     let context = fingerprint((

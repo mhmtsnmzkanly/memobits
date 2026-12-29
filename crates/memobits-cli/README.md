@@ -135,6 +135,12 @@ report successful completion of their implemented subset, not a proof of safety
 for every possible language feature.
 The ownership commands check owned `String` transfers and internal loans.
 
+Use `mb size FILE.wasm` for an exact byte breakdown of a Core module or
+Component, including embedded modules, data, function bodies and metadata.
+Add `--json` for machine-readable totals. `mb build --function-names` adds
+a standard name section for private functions and runtime helpers. See the
+[size report](../../docs/development/size.md) for limits and examples.
+
 Use `mb build --optimize` to select transformations automatically on checked
 IR. Eligible rewrites must exceed a [static cost threshold](../../docs/compiler/optimization-planner.md#cost-model).
 Add `--explain-optimizations` for site counts, estimated savings, costs and
