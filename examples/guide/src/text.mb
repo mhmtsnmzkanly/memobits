@@ -1064,3 +1064,7 @@ test fn fixed_precision_near_powers_of_ten() {
     assert(match "{small:.0}" { "99999997952" => true, _ => false });
     assert(match "{large:.2}" { "99999999999999991611392.00" => true, _ => false });
 }
+
+// Unicode normalization is opt-in through the source package. See the
+// runnable benchmarks/unicode-client project for its manifest and calls.
+// Core string comparisons retain exact UTF-8 equality.

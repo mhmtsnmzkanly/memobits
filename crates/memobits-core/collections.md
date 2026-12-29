@@ -225,12 +225,13 @@ See the [executable checks](../../examples/guide/src/core_collections.mb).
 
 ## Storage and failure
 
-Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
-`shrink`. To handle allocation refusal, start with `new()` and check
+Collections provide capacity, length, reservation and shrinking operations.
+Signed Set and Map construction uses `new_i32` or `with_capacity_i32`. To handle allocation refusal, start with `new()` and check
 `try_reserve(n)`. The backing Lists are private.
 
 All collections support `clear()`. Clearing releases the
-stored values and retains the backing capacity. Use `shrink()` afterward
+stored values and retains allocated backing storage. For zero-width elements,
+capacity follows length, so clearing can reduce capacity to zero. Use `shrink()` afterward
 when the allocation is no longer needed.
 
 When a List already has allocated space for another element, the append

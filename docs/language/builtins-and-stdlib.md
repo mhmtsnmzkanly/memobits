@@ -637,6 +637,7 @@ Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
 
 [Unicode 17](../../crates/memobits-core/unicode/README.md) supplies
 `next_grapheme`, `grapheme_count`, `nfc`, `nfd`, `nfkc`, `nfkd`,
+`try_nfc`, `try_nfd`, `try_nfkc`, `try_nfkd`,
 `try_lowercase`, `try_uppercase`, `try_case_fold` and `try_turkic_fold`
 as an opt-in dependency. The [client](../../benchmarks/unicode-client/src/main.mb)
 uses byte offsets and explicit normalization. Built-in comparisons are unchanged.

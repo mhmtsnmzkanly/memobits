@@ -418,3 +418,8 @@ test fn map_insertion_replacement_and_scoped_updates() {
     assert(signed.update(-1, checked_map_increment) ?? false);
     assert((signed.read(-1, fn(n) => n.copy()) ?? 0) == 42);
 }
+
+// Core take transfers the stored owner. The clear check above exercises
+// retained allocated storage. Zero-width element capacity follows length.
+// For bounded FIFO clear and its fixed slot count, see the portable
+// package examples in crates/memobits-core/portable/README.md.

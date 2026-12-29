@@ -45,3 +45,19 @@ conversion allocates owned text and can trap on allocation refusal.
 validated UTF-8 from a stable array place. The latter receives a shared error
 destination. Bounds and UTF-8 errors are reported without copying the bytes.
 See the [byte guide](../../../examples/guide/src/byte_io_examples.mb).
+
+## String append, array search and static inputs
+
+`push_str` and `try_push_str` require a whole mutable string local or direct
+`share string` parameter. Both append a borrowed suffix. The former can trap
+on allocation refusal, while the latter returns false and preserves the text.
+See the [append checks](../../../examples/guide/src/text.mb) and
+[string contract](../../language/builtins-and-stdlib.md).
+
+Fixed arrays support `contains(value)` and `index_of(value)` for numeric and
+Boolean elements. Both scan the array and the latter returns the first index
+or None. See the [array contract](../../language/builtins-and-stdlib.md#arrayt-n-core).
+
+`embed_bytes(path)` provides an EmbeddedBytes handle with length and checked
+byte access. `embed_text(path)` produces a validated string literal. Paths
+are relative to the declaring package manifest. See [static inputs](../../language/static-resources.md).

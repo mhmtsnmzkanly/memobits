@@ -149,7 +149,7 @@ fn task_tree_drives_typed_children_on_one_page() {
 
 #[test]
 fn unicode_package_and_fixed_client() {
-    check_package("unicode", 3);
+    check_package("unicode", 4);
     check_fixed_probe("unicode-client");
 }
 

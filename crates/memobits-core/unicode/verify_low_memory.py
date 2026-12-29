@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-mb = Path(sys.argv[1]).resolve()
+mb = sys.argv[1]
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
     (project / "src").mkdir()
@@ -20,8 +20,8 @@ fixed_heap_pages = 1
 type = "source"
 path = {json.dumps(str(root), ensure_ascii=False)}
 import = []
-''')
-    (project / "input.txt").write_text("q" + "̣́" * 16000)
+''', encoding="utf-8")
+    (project / "input.txt").write_text("q" + "̣́" * 16000, encoding="utf-8")
     (project / "src/main.mb").write_text('''fn main() -> i32 {
     let text := embed_text("input.txt");
     if uc::try_nfc(text.borrow()).is_some() { return 1; }
@@ -33,7 +33,7 @@ import = []
     if !small.starts_with("é") { return 7; }
     42
 }
-''')
+''', encoding="utf-8")
     result = subprocess.run([mb, "run", "--project", project / "project.toml"],
                             capture_output=True, text=True, check=True)
     if result.stdout.strip() != "Result: i32(42)":

@@ -57,6 +57,7 @@ python3 verify_low_memory.py mb
 mb test --project project.toml
 ```
 
-Both scripts verify the input digests. The conformance guest checks 1,391
+The generator and conformance verifier check the input digests. The low-memory
+verifier exercises allocation refusal using embedded input. The conformance guest checks 1,391
 cluster spans, 400,680 normalization results per API family and 12,156 case results in a
 temporary Core Wasm module. Routine workspace tests use the checked-in tables offline.

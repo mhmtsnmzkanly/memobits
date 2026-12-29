@@ -15,7 +15,7 @@ normalization functions trap on refusal. Tables are embedded without host calls.
 | `portable::json_writer` | Writes to a caller-owned byte list with a byte limit. Reserves before emitting; failed writes preserve visible bytes and grammar state. |
 | `portable::binary_buffer` | Bounded byte list, writes report false on refusal or limit. |
 | `portable::utf8_bytes` | Validates and copies bounded chunks; reports invalid UTF-8 or allocation refusal as an error. |
-| `Bytes.to_utf8_string` | Validates the prefix before copying. Allocation refusal traps. |
+| `array<u8, N>.to_utf8_string(length: i32) -> string ! Utf8Error` | Validates the prefix before copying. Allocation refusal traps. |
 
 The [collection report](../../../examples/apps/collection-report/src/main.mb)
 uses whole-string JSON helpers for small fields. A 100,002-byte quoted field
