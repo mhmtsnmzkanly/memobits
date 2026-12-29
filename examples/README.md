@@ -22,6 +22,12 @@ and [image](apps/embedded-image/README.md) projects on native engines,
 Chromium and a Worker. It also checks denial for a native-only capability.
 Keep each assets directory beside its project manifest.
 
+## Application libraries
+
+For larger local HTTP and game consumers, see the [application index](../applications/README.md)
+and [source-library quickstarts](../libraries/README.md). These projects use
+separate host setup and verification steps.
+
 ## Start here
 
 A suggested reading path, from the language itself to larger programs:

@@ -1,5 +1,9 @@
 # Application and release readiness
 
+For the subsequent source-library and capability work, see the
+[application maturity review](maturity/README.md). The results below describe
+the earlier rehearsal at its recorded revisions.
+
 The previous checkout was `56d01400`. Its Linux x86-64 tool pairs
 report revision `7134e76a`. Intervening changes affected documentation,
 measurements and test formatting. The new compiler and package gates are at

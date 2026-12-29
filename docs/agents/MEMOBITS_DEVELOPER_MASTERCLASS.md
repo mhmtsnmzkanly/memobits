@@ -576,3 +576,19 @@ Follow [AGENTS.md](../../AGENTS.md) and the
 [verification contract](../compiler/verification.md)
 for the change. The [roadmap](../roadmap.md#work-list) separates production
 work from experiments.
+
+
+## 7. Build against a source library
+
+Start with the [library quickstarts](../../libraries/README.md). A source
+dependency is selected in the consumer manifest using a path relative to
+that manifest. Keep the matching SDK beside the compiler. The HTTP builder
+stages native adapters and requires a private operator policy for execution.
+The game builder creates a fresh site with a typed session and trusted browser
+shell. The [application index](../../applications/README.md) links the
+consumer-specific controls, error cases and verification commands.
+
+Use the [host matrix](../development/maturity/host-matrix.md) before changing
+an export shape. Private Core support does not automatically imply Component
+or browser projection support. Verify host denial and cleanup as well as the
+successful path.

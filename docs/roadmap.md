@@ -21,6 +21,9 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [application maturity review](development/maturity/README.md) records
+Core, compiler, host and application evidence and remaining limits.
+
 The [M0–M7 numeric review](development/numerics.md) covers independent
 reference checks, decimal conversion, portable math and application costs.
 The [Wasm size measurements](development/size.md) cover code selection, runtime helpers
@@ -88,7 +91,9 @@ The [native event host](agents/native-platform-host.md) and the browser
 share a bounded subset of the scalar event protocol. See the
 [application matrix](../crates/memobits-runner/platform/README.md#what-runs-where)
 for implementations and platform limits. The [Web platform](../crates/memobits-runner/web/platform/README.md) adds an application builder and scoped browser services using the existing custom import contract.
-Keep production deployment and game-engine integration outside this round.
+The [source libraries](../libraries/README.md) provide local HTTP and game
+workflows on these host boundaries. Production deployment remains outside
+the demonstrated scope.
 
 ## Core and Component delivery
 

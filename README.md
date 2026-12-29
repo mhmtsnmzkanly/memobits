@@ -72,6 +72,7 @@ analysis, formatting and execution commands.
 | Build and verify a CLI application | [Developer Masterclass](docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md#3-build-the-task-list) |
 | Choose a constructor, receiver or interface | [Size](examples/topics/structs/src/main.mb), [Cache](examples/apps/cache-sim/src/cache.mb) and [qualified methods](examples/guide/src/generics.mb) |
 | Build an offline Web application | [Stock by aisle](docs/development/application.md) and [host capabilities](docs/development/hosts.md) |
+| Build a local HTTP service or browser game | [Source libraries](libraries/README.md) and [application examples](applications/README.md) |
 | Build with fixed memory | [Guarded List growth](examples/topics/fixed-list/README.md) |
 | Use terminal input and output | [Text I/O](examples/apps/text-io/README.md) and [mini-games](examples/apps/mini-games/README.md) |
 

@@ -1,5 +1,10 @@
 # Compatibility contract
 
+The [source-library examples](../libraries/README.md) use local dependency
+paths and matching host adapters. Preserve the complete source graph and
+matching SDK when rebuilding; the application libraries are not a separate
+stable binary distribution.
+
 The [local rehearsal](../benchmarks/development/verify/README.md#compatibility-rehearsal) checks both reader directions when a prior installation is supplied.
 
 Memobits is pre-1.0. Pin the compiler, runner and dependency sources for

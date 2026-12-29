@@ -1,5 +1,9 @@
 # Local development review after R9
 
+The [application maturity review](maturity/README.md) collects the newer
+Core, compiler, host and source-library evidence. The records below retain
+their original measurement boundaries.
+
 The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
 [V3 Core review](core.md), [source loading measurements](source-loading.md),
 [cross-build syntax measurements](syntax-reuse.md),
