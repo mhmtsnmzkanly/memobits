@@ -11,6 +11,14 @@ from ci_scope import classify
 class ScopeTests(unittest.TestCase):
     projects = ["examples/guide", "examples/apps/mini-games", "examples/apps/repl"]
 
+    def test_host_examples_require_compiler_without_console_runner(self):
+        for project in ("games/garden", "services/catalog", "data/import-stream"):
+            root = "examples/" + project
+            with self.subTest(root=root):
+                self.assertNotIn(root, ci_scope.project_manifests()[0])
+                self.assertEqual(classify([root + "/src/main.mb"], [root]),
+                                 (True, [], False, []))
+
     def test_docs_only(self):
         self.assertEqual(
             classify(["docs/language/rules.md", "README.md", ".github/README.md", ".github/CI.md"], self.projects),

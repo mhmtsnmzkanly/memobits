@@ -26,7 +26,7 @@ CASES = {
 
 
 def load_policy(name):
-    spec = importlib.util.spec_from_file_location("service_policy", ROOT / "applications" / name / "policy.py")
+    spec = importlib.util.spec_from_file_location("service_policy", ROOT / "examples" / "services" / name / "policy.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -163,7 +163,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mb-services-") as tmp:
         work = Path(tmp)
         for name in CASES:
-            project = ROOT / "applications" / name
+            project = ROOT / "examples" / "services" / name
             if not project.is_dir():
                 continue
             image = work / (name + ".wasm")

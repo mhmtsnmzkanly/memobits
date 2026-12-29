@@ -585,7 +585,7 @@ dependency is selected in the consumer manifest using a path relative to
 that manifest. Keep the matching SDK beside the compiler. The HTTP builder
 stages native adapters and requires a private operator policy for execution.
 The game builder creates a fresh site with a typed session and trusted browser
-shell. The [application index](../../applications/README.md) links the
+shell. The [application index](../../examples/README.md#host-examples) links the
 consumer-specific controls, error cases and verification commands.
 
 Use the [host matrix](../development/maturity/host-matrix.md) before changing

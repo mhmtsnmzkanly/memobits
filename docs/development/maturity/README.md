@@ -7,7 +7,7 @@ passed before this work began. Compatibility remains governed by the
 or persistent storage guarantee follows from running these tests.
 
 Start with the [source package quickstarts](../../../libraries/README.md).
-The [application index](../../../applications/README.md) links to controls,
+The [application index](../../../examples/README.md#host-examples) links to controls,
 protocol examples, host grants and expected behavior. Use a fresh output
 directory and matching compiler, runtime and SDK. The libraries, staging
 adapters, application source and assets are distributed as repository
@@ -32,14 +32,14 @@ with the checked-in source.
 
 | Consumer | Guest responsibilities | Boundary and failure checks |
 | --- | --- | --- |
-| [Fieldnotes](../../../applications/catalog/README.md) | HTML escaping, filters, validation, routing and edit flow | Native listener and SQLite. Verify form edits, invalid requests, rollback, restart and denied access in [loopback tests](../../../applications/catalog/test.py). |
-| [Stock](../../../applications/stock-service/README.md) | JSON input, filters, order decisions and binary export | Bound SQL parameters, guarded writes and conflicts. [Exercise](../../../applications/stock-service/verify.py) concurrent submissions, limits, rollback, reopening and shutdown. |
-| [Relay](../../../applications/board/README.md) | Task transitions, rendering, snapshots and stream scheduling | [Two browser clients](../../../applications/board/browser.cjs), disconnect, reconnect and persistence over bounded SSE. |
-| [Streaming import](../../../applications/import-stream/README.md) | Chunked numeric CSV, JSON validation, record recovery and a non-cryptographic byte fingerprint | Console for stdin, optional loopback summary. [Cross-check](../../../applications/import-stream/verify.py) the pure parser with embedded input in a browser page and Worker. |
-| [Marigold Market](../../../applications/mini-market/README.md) | Stock, movement, placement, sales and progression | Canvas atlas, ordering, [keyboard victory and state restore](../../../applications/mini-market/tests/browser.cjs). |
-| [Sunpear Orchard](../../../applications/garden/README.md) | Collectibles, elevation, timing, movement and collision | Indexed WebGL meshes and texture, [interactive jump, victory and restart](../../../applications/garden/tests/browser.cjs). |
-| [Cedarstead](../../../applications/colony/README.md) | Seeded resource crews, routing, building and map expansion | [12, 36 and 72 crews](../../../applications/colony/tests/browser.cjs), [twelve-cottage replay](../../../applications/colony/tests/victory.cjs) and a bounded visible set. |
-| [Playhouse test range](../../../applications/game-lab/README.md) | Scene control, actions, animation and serialization | [Renderer](../../../libraries/mb-game/tests/render.mjs) and [browser](../../../libraries/mb-game/tests/browser.cjs) tests include resize, context loss, input, session and storage failures. |
+| [Fieldnotes](../../../examples/services/catalog/README.md) | HTML escaping, filters, validation, routing and edit flow | Native listener and SQLite. Verify form edits, invalid requests, rollback, restart and denied access in [loopback tests](../../../examples/services/catalog/test.py). |
+| [Stock](../../../examples/services/stock-service/README.md) | JSON input, filters, order decisions and binary export | Bound SQL parameters, guarded writes and conflicts. [Exercise](../../../examples/services/stock-service/verify.py) concurrent submissions, limits, rollback, reopening and shutdown. |
+| [Relay](../../../examples/services/board/README.md) | Task transitions, rendering, snapshots and stream scheduling | [Two browser clients](../../../examples/services/board/browser.cjs), disconnect, reconnect and persistence over bounded SSE. |
+| [Streaming import](../../../examples/data/import-stream/README.md) | Chunked numeric CSV, JSON validation, record recovery and a non-cryptographic byte fingerprint | Console for stdin, optional loopback summary. [Cross-check](../../../examples/data/import-stream/verify.py) the pure parser with embedded input in a browser page and Worker. |
+| [Marigold Market](../../../examples/games/mini-market/README.md) | Stock, movement, placement, sales and progression | Canvas atlas, ordering, [keyboard victory and state restore](../../../examples/games/mini-market/tests/browser.cjs). |
+| [Sunpear Orchard](../../../examples/games/garden/README.md) | Collectibles, elevation, timing, movement and collision | Indexed WebGL meshes and texture, [interactive jump, victory and restart](../../../examples/games/garden/tests/browser.cjs). |
+| [Cedarstead](../../../examples/games/colony/README.md) | Seeded resource crews, routing, building and map expansion | [12, 36 and 72 crews](../../../examples/games/colony/tests/browser.cjs), [twelve-cottage replay](../../../examples/games/colony/tests/victory.cjs) and a bounded visible set. |
+| [Playhouse test range](../../../examples/games/game-lab/README.md) | Scene control, actions, animation and serialization | [Renderer](../../../libraries/mb-game/tests/render.mjs) and [browser](../../../libraries/mb-game/tests/browser.cjs) tests include resize, context loss, input, session and storage failures. |
 
 ## Reproducing the measurements
 

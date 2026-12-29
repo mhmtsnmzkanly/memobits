@@ -84,7 +84,7 @@ CLI smoke checks used the matching debug profile after each build. The
 have environment-specific prerequisites. The [public documentation checker](../../../benchmarks/maturity/public-docs.md)
 checks signatures, CLI help, a fresh Web starter and the game README
 example. That example returns 26 on source and the same Core file in both
-native engines. The [application index](../../../applications/README.md)
+native engines. The [application index](../../../examples/README.md#host-examples)
 links the individual client, browser, SQLite and streaming procedures.
 
 ## Independent reproduction

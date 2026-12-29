@@ -182,7 +182,7 @@ arguments were rejected locally and no command was sent.
 On StartRejected, the request can still receive an ordinary error response,
 which rearms acceptance on completion. On StartFailed, cancel the handle and
 call `http_host::resume()` to rearm acceptance separately, as in the
-[board](../../applications/board/src/main.mb).
+[board](../../examples/services/board/src/main.mb).
 
 Each chunk must contain 1–16,384 bytes. The host allows eight concurrent
 streams, 256 chunks and 1 MiB per stream, with a ten-second connection lifetime

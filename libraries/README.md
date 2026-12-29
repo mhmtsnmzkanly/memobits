@@ -21,14 +21,14 @@ work=$(mktemp -d)
 chmod 700 "$work"
 export MEMOBITS_MB="$(command -v mb)"
 mb test --project libraries/mb-http/project.toml
-python3 libraries/mb-http/build.py applications/stock-service "$work/stock.wasm"
-python3 applications/stock-service/policy.py --database "$work/stock.sqlite" \
+python3 libraries/mb-http/build.py examples/services/stock-service "$work/stock.wasm"
+python3 examples/services/stock-service/policy.py --database "$work/stock.sqlite" \
   --port 18082 --output "$work/policy.json"
 mb-runtime platform "$work/stock.wasm" --policy "$work/policy.json"
 ```
 
-The [stock service](../applications/stock-service/README.md) shows client
-requests and shutdown. The [board](../applications/board/README.md) adds
+The [stock service](../examples/services/stock-service/README.md) shows client
+requests and shutdown. The [board](../examples/services/board/README.md) adds
 HTML views and bounded event streams. The adapter requires a dedicated
 session and a private operator policy. It does not provide TLS, authentication
 or arbitrary response headers. See the library README for sizes and errors.
@@ -40,14 +40,14 @@ Use a fresh destination outside the project and shared library.
 ```sh
 work=$(mktemp -d)
 python3 libraries/mb-game/tools/build.py --bin "$(dirname "$(command -v mb)")" \
-  applications/mini-market "$work/site"
+  examples/games/mini-market "$work/site"
 python3 -m http.server 8080 --bind 127.0.0.1 --directory "$work/site"
 ```
 
 Open http://127.0.0.1:8080/ while the local server is running.
 
-The [market](../applications/mini-market/README.md) and
-[orchard](../applications/garden/README.md) show two camera modes and
+The [market](../examples/games/mini-market/README.md) and
+[orchard](../examples/games/garden/README.md) show two camera modes and
 deterministic replays. The guest owns simulation state; the trusted host
 schedules ticks, renders and persists saves. See the library README for
 snapshot validation, entity limits and rendering contracts.
@@ -55,21 +55,21 @@ snapshot validation, entity limits and rendering contracts.
 ## Consume a source package
 
 Declare a dependency in the consumer's `project.toml`. Paths are relative to
-that manifest. For example, a game under `applications/my-game/` can use
+that manifest. For example, a game under `examples/games/my-game/` can use
 
 ```toml
 [dependencies.game]
 type = "source"
-path = "../../libraries/mb-game"
+path = "../../../libraries/mb-game"
 import = []
 memory = "internal"
 ```
 
 Use `use game;` in the source and call exported functions through `game::`.
 For HTTP use the same declaration with alias `http` and path
-`../../libraries/mb-http`. The native HTTP adapters are staged by the HTTP
+`../../../libraries/mb-http`. The native HTTP adapters are staged by the HTTP
 builder, and are not portable package exports. Copy a consumer from
-[applications](../applications/README.md) to migrate application-local
+[applications](../examples/README.md#host-examples) to migrate application-local
 routing or simulation into the library. Adjust dependency paths and preserve
 the host policy or game configuration. Run the package tests, consumer tests
 and host verification before replacing the previous artifact set.

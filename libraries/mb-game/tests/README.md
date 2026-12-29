@@ -14,8 +14,8 @@ Each of `game-lab/`, `mini-market/`, `garden/` and `colony/` contains
 browser build, including `state.wasm`, `list-session.mjs`, `game.json` and
 the shell and assets). The common Chromium harness runs interaction scenarios
 for Lab, Market and Garden. Its Colony coverage is replay only. Colony has
-separate Chromium checks in `applications/colony/tests/browser.cjs` and
-`applications/colony/tests/victory.cjs`.
+separate Chromium checks in `examples/games/colony/tests/browser.cjs` and
+`examples/games/colony/tests/victory.cjs`.
 
 For a lightweight direct SDK check on an existing build, run
 

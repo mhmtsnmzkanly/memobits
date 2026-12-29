@@ -11,7 +11,7 @@ and isolated event host remain separate.
 From the repository root, with a matching compiler and SDK:
 
 ```sh
-python3 libraries/mb-game/tools/build.py --bin target/debug applications/mini-market /tmp/market-site
+python3 libraries/mb-game/tools/build.py --bin target/debug examples/games/mini-market /tmp/market-site
 python3 -m http.server 8000 --bind 127.0.0.1 --directory /tmp/market-site
 ```
 

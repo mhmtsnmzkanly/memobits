@@ -53,6 +53,10 @@ def classify(paths, manifests, has_dependencies=False):
         if p.suffix.lower() == ".md":
             docs.add(name)
         if name.startswith("examples/"):
+            # These projects need custom builders, runtime policies or browser tests.
+            if len(p.parts) >= 2 and p.parts[1] in {"games", "services", "data"}:
+                compiler = True
+                continue
             if name.startswith("examples/apps/binary-package/"):
                 # A Rust fixture builds the nested codec before loading the app.
                 compiler = True
@@ -67,7 +71,7 @@ def classify(paths, manifests, has_dependencies=False):
                 continue
             if len(p.parts) >= 3 and p.parts[1] == "guide":
                 root = "examples/guide"
-            elif len(p.parts) >= 4 and p.parts[1] in {"apps", "games", "topics"}:
+            elif len(p.parts) >= 4 and p.parts[1] in {"apps", "topics"}:
                 root = "/".join(p.parts[:3])
             else:
                 compiler = True
@@ -103,7 +107,7 @@ def classify(paths, manifests, has_dependencies=False):
 
 def project_manifests():
     paths = [ROOT / "examples/guide/project.toml"]
-    for group in ("apps", "games", "topics"):
+    for group in ("apps", "topics"):
         paths.extend((ROOT / "examples" / group).glob("*/project.toml"))
     roots = sorted(p.parent.relative_to(ROOT).as_posix() for p in paths if p.is_file())
     # Without a proven reverse-dependency graph, use the entire example

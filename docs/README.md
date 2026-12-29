@@ -37,7 +37,7 @@ Changing a rule requires an owner decision.
 Start with the [application matrix](development/maturity/README.md),
 [verification results](development/maturity/verification.md) and
 [host capabilities](development/maturity/host-matrix.md). The
-[application catalog](../applications/README.md) covers services and games
+[application catalog](../examples/README.md#host-examples) covers services and games
 that need additional setup beyond the standalone examples.
 
 The [D0–D7 review](development/README.md) links the [editor measurements](development/editor.md),

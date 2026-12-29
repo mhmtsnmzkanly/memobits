@@ -1,0 +1,15 @@
+[package]
+name = "stock-service"
+version = "0.1.0"
+
+[dependencies.http]
+type = "source"
+path = "../../../libraries/mb-http"
+import = []
+memory = "internal"
+
+[dependencies.portable]
+type = "source"
+path = "../../../crates/memobits-core/portable"
+import = ["json::quoted_string"]
+memory = "internal"

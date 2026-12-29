@@ -103,7 +103,7 @@ FORCE_COMPILER=true GITHUB_OUTPUT=/dev/null python -B .github/scripts/ci_scope.p
 
 - Documentation-only changes outside example projects need only the routing
   and documentation checks. No Rust toolchain is required.
-- Example projects (including README expected output/test summaries, manifests
+- Standalone projects in `examples/guide`, `examples/apps` and `examples/topics` (including README expected output/test summaries, manifests
   and other project files): build the default CLI using the Rust build cache,
   then run only selected projects through fmt, check, test, build, source run,
   Wasmi and Wasmtime. Both runtime outputs must equal the documented output.
@@ -113,11 +113,15 @@ FORCE_COMPILER=true GITHUB_OUTPUT=/dev/null python -B .github/scripts/ci_scope.p
   Standalone inputs run formatting, type analysis and ownership checks. If projects
   have dependencies or a project is removed, use the surviving full example
   corpus conservatively. Normal tests use EOF, not invented interactive input.
+- [Host examples](../examples/README.md#host-examples) in `examples/services`,
+  `examples/games` and `examples/data` select the compiler jobs. Run their
+  dedicated verification commands locally for HTTP, storage and browser coverage.
+  The standalone stdout runner cannot supply those hosts.
 - Compiler, runtime, Cargo, CI, Rust tests and fixtures (including .mb fixtures
   under crates), and unknown files: retain existing compiler coverage. Full CI
   retains all workspace and lightweight CLI tests and the entire documented
-  example corpus. Mixed changes receive the union of checks; compiler Full CI
-  already covers the entire corpus, and the new selected-example path is also
+  standalone example corpus. Mixed changes receive the union of checks; compiler Full CI
+  already covers the standalone corpus, and the new selected-example path is also
   exercised on branch pushes when examples change.
 - Manual and release/reusable runs always perform full compiler checks.
   Branch pushes compare against the merge base with main, ready PRs compare
