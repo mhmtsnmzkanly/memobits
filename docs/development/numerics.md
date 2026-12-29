@@ -40,3 +40,31 @@ paths, including signed zero, infinities and subnormals. Both modes emitted
 the same 18,678-byte Core module on this workload. This smoke test covers
 selected operands. An accuracy claim about an entire function needs
 additional evidence beyond a sampled maximum.
+
+## M1. Decimal output and running variance
+
+Run `python3 -B benchmarks/development/numerics/regressions.py` with
+the same prerequisites. It checks 39 powers for binary32 and 309 for
+binary64, starting at exponent zero, each at zero and two decimal places.
+The expected strings use Python fixed formatting of the actual stored
+width. The baseline had 302 unwanted leading zeros out of these 696
+boundary cases. This sample deliberately concentrates on decimal powers.
+
+For example, runtime `1e11f32` used to produce `099999997952` at precision
+zero, while constant interpolation produced `99999997952`. Fixed formatting
+now scales by the exact ratio of the stored value and its denominator.
+Only shortest formatting uses the upper rounding margin. Explicit padding
+is applied independently. [Wasm tests](../../crates/memobits-wasm/src/float_format.rs)
+cover signs, adjacent values, carry and padding.
+
+The [statistics implementation](math-time.md#streaming-statistics) previously
+reported population variance 2 or 0 for the two exactly representable inputs
+`1e16` and `1e16 + 2`, depending on order. Both orders should give 1.
+The update keeps the low part of the mean and computes the change in the
+second moment from the two input means. This costs one extra binary64
+field with constant space, including for batch merges. Other streams can
+still vary by order and a nonfinite intermediate still causes refusal.
+
+After the fixes all 698 checks matched on the M0 matrix with a one-page
+fixed heap. The guide includes the runtime formatting reproductions.
+A singleton stream preserves the sign of a negative zero sample in its mean.

@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 CORE = ROOT / "crates/memobits-core/portable"
 MB = Path(os.environ.get("MBBIN", ROOT / "target/release/mb")).resolve()
-FUEL = ["--fuel", "500000000"]
+FUEL = ["--fuel", "3000000000"]
 
 
 def invoke(cwd, *args):

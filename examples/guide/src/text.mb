@@ -1055,3 +1055,12 @@ test fn try_append_utf8_text() {
 // over bounded chunks. examples/apps/cargo-index imports a second source
 // package, uc, for Unicode 17 Turkic folding. Exact string equality and
 // hashing never perform implicit folding or normalization.
+
+// Fixed precision rounds the stored value, even if its shortest spelling
+// is a power of ten with one more integer digit.
+test fn fixed_precision_near_powers_of_ten() {
+    let small := 1e11f32;
+    let large := 1e23f64;
+    assert(match "{small:.0}" { "99999997952" => true, _ => false });
+    assert(match "{large:.2}" { "99999999999999991611392.00" => true, _ => false });
+}

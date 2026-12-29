@@ -74,7 +74,11 @@ demonstrates separate algorithms for larger matrices.
 
 Create an empty accumulator with `portable::running_stats()`. Replace
 local count, mean and squared-deviation updates with `stats.try_push(value)`.
-It uses Welford's update. Combine disjoint batches with
+It merges each incoming sample as a singleton. The mean carries one
+additional `f64` for its rounding residual. The second moment uses the
+weighted squared difference of the two means before rounding the updated
+mean. This preserves the variance of `1e16` and `1e16 + 2` in both orders.
+Combine disjoint batches with
 `stats.try_merge(other.borrow())` using their counts, means and second
 central moments. A refused update leaves all prior fields intact. Reasons
 include nonfinite input, overflowing the `u32` count or an unrepresentable

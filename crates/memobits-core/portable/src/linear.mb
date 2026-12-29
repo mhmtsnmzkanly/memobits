@@ -137,6 +137,7 @@ pub fn mat2(a: f64, b: f64, c: f64, d: f64) -> Mat2 { Mat2 { a, b, c, d } }
 pub type RunningStats {
     n: u32,
     average: f64,
+    residual: f64,
     m2: f64,
     low: f64,
     high: f64,
@@ -170,32 +171,41 @@ pub type RunningStats {
 
     pub fn try_push(share self, sample: f64) -> bool {
         if !sample.is_finite() || self.n == u32::MAX { return false; }
-        let n := self.n + 1;
-        let delta := sample - self.average;
-        let average := self.average + delta / (n as f64);
-        let m2 := self.m2 + delta * (sample - average);
-        if !average.is_finite() || !m2.is_finite() || m2 < 0.0 { return false; }
-        if self.n == 0 || sample < self.low { self.low = sample; }
-        if self.n == 0 || sample > self.high { self.high = sample; }
-        self.average = average;
-        self.m2 = m2;
-        self.n = n;
-        true
+        let single := RunningStats {
+            n: 1, average: sample, residual: 0.0, m2: 0.0, low: sample, high: sample
+        };
+        self.try_merge(single.borrow())
     }
 
     // Merge independently collected batches without replaying their samples.
     pub fn try_merge(share self, batch: borrow RunningStats) -> bool {
         if batch.n == 0 { return true; }
         let n := try self.n.checked_add(batch.n) else { return false; };
-        let delta := batch.average - self.average;
+        if self.n == 0 {
+            self.average = batch.average;
+            self.residual = batch.residual;
+            self.m2 = batch.m2;
+            self.low = batch.low;
+            self.high = batch.high;
+            self.n = n;
+            return true;
+        }
+        // Use both parts of each mean. A change smaller than one ulp can
+        // account for the entire spread between two nearby observations.
+        let delta := (batch.average - self.average) + (batch.residual - self.residual);
         let weight := (batch.n as f64) / (n as f64);
-        let average := self.average + delta * weight;
+        // TwoSum keeps the rounding error for the next update.
+        let step := self.residual + delta * weight;
+        let average := self.average + step;
+        let applied := average - self.average;
+        let residual := (self.average - (average - applied)) + (step - applied);
         let spread := delta * (weight * (self.n as f64)) * delta;
         let m2 := self.m2 + batch.m2 + spread;
-        if !average.is_finite() || !m2.is_finite() || m2 < 0.0 { return false; }
-        if self.n == 0 || batch.low < self.low { self.low = batch.low; }
-        if self.n == 0 || batch.high > self.high { self.high = batch.high; }
+        if !average.is_finite() || !residual.is_finite() || !m2.is_finite() || m2 < 0.0 { return false; }
+        if batch.low < self.low { self.low = batch.low; }
+        if batch.high > self.high { self.high = batch.high; }
         self.average = average;
+        self.residual = residual;
         self.m2 = m2;
         self.n = n;
         true
@@ -203,7 +213,7 @@ pub type RunningStats {
 }
 
 pub fn running_stats() -> RunningStats {
-    RunningStats { n: 0, average: 0.0, m2: 0.0, low: 0.0, high: 0.0 }
+    RunningStats { n: 0, average: 0.0, residual: 0.0, m2: 0.0, low: 0.0, high: 0.0 }
 }
 
 test fn vector_measurements_and_normalization() {
@@ -325,6 +335,41 @@ test fn streaming_statistics_merge_and_empty_policy() {
     assert(rest.count() == 3);
 }
 
+test fn streaming_stats_keep_the_unrounded_midpoint() {
+    let x := 1e16;
+    var forward := running_stats();
+    var reverse := running_stats();
+    assert(forward.try_push(x));
+    assert(forward.try_push(x + 2.0));
+    assert(reverse.try_push(x + 2.0));
+    assert(reverse.try_push(x));
+    assert((forward.population_variance() ?? 0.0) == 1.0);
+    assert((reverse.population_variance() ?? 0.0) == 1.0);
+    assert((reverse.sample_variance() ?? 0.0) == 2.0);
+    assert(!forward.try_push(1e300));
+    assert(forward.try_push(x + 4.0));
+    assert((forward.mean() ?? 0.0) == x + 2.0);
+    assert((forward.sample_variance() ?? 0.0) == 4.0);
+}
+
+test fn streaming_stats_merge_corrected_means() {
+    let x := 1e16;
+    var left := running_stats();
+    var single := running_stats();
+    var right := running_stats();
+    assert(left.try_push(x));
+    assert(single.try_push(x + 2.0));
+    assert(left.try_merge(single.borrow()));
+    assert((left.population_variance() ?? 0.0) == 1.0);
+    assert(right.try_push(x + 2.0));
+    assert(right.try_push(x + 4.0));
+    var copy_stats := running_stats();
+    assert(copy_stats.try_merge(right.borrow()));
+    assert(left.try_merge(copy_stats.borrow()));
+    assert((left.mean() ?? 0.0) == x + 2.0);
+    assert((left.population_variance() ?? 0.0) == 2.0);
+}
+
 test fn refused_stats_updates_do_not_mutate() {
     var stats := running_stats();
     assert(stats.try_push(42.0));
@@ -338,7 +383,7 @@ test fn refused_stats_updates_do_not_mutate() {
     assert((stats.minimum() ?? 0.0) == 42.0);
     assert((stats.maximum() ?? 0.0) == 42.0);
     assert((stats.population_variance() ?? -1.0) == 0.0);
-    var full := RunningStats { n: u32::MAX, average: 1.0, m2: 0.0, low: 1.0, high: 1.0 };
+    var full := RunningStats { n: u32::MAX, average: 1.0, residual: 0.0, m2: 0.0, low: 1.0, high: 1.0 };
     assert(!full.try_push(1.0));
     assert(!full.try_merge(stats.borrow()));
     assert(full.count() == u32::MAX);

@@ -284,8 +284,15 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                   i32.const {mp} i32.const 0 local.get $k i32.sub call $big_pow10
                   i32.const {mm} i32.const 0 local.get $k i32.sub call $big_pow10
                 end
-                i32.const {t} i32.const {r} i32.const {mp} call $big_add
-                i32.const {t} i32.const {s} call $big_cmp i32.const 0 local.get $incl i32.sub i32.gt_s
+                ;; Only shortest formatting may cross a power of ten using the upper margin.
+                local.get $precision i32.const 0 i32.ge_s
+                if $fixed_scale
+                  i32.const {r} i32.const {s} call $big_cmp i32.const 0 i32.ge_s local.set $c
+                else
+                  i32.const {t} i32.const {r} i32.const {mp} call $big_add
+                  i32.const {t} i32.const {s} call $big_cmp i32.const 0 local.get $incl i32.sub i32.gt_s local.set $c
+                end
+                local.get $c
                 if $fix
                   i32.const {s} i32.const 10 call $big_mul
                   local.get $k i32.const 1 i32.add local.set $k
@@ -313,8 +320,6 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                   end
                 loop $digit
                   i32.const {r} i32.const 10 call $big_mul
-                  i32.const {mp} i32.const 10 call $big_mul
-                  i32.const {mm} i32.const 10 call $big_mul
                   i32.const 0 local.set $d
                   block $out
                     loop $count
@@ -375,6 +380,8 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                     local.get $n i32.const 1 i32.add local.set $n
                     br $digit
                   end
+                  i32.const {mp} i32.const 10 call $big_mul
+                  i32.const {mm} i32.const 10 call $big_mul
                   i32.const {r} i32.const {mm} call $big_cmp local.get $incl i32.lt_s local.set $low
                   i32.const {t} i32.const {r} i32.const {mp} call $big_add
                   i32.const {t} i32.const {s} call $big_cmp i32.const 0 local.get $incl i32.sub i32.gt_s local.set $high
@@ -692,18 +699,52 @@ mod tests {
             .get_typed_func::<(i32, i64, i32, i32, i32), i32>(&store, "float_write")
             .unwrap();
         let memory = instance.get_memory(&store, "memory").unwrap();
-        let mut check = |bits: u64, is32: bool, precision: i32, expected: String| {
+        let mut padded = |bits: u64, is32: bool, precision: i32, pad: i32, expected: String| {
             let len = write
-                .call(&mut store, (0, bits as i64, i32::from(is32), precision, 0))
+                .call(
+                    &mut store,
+                    (0, bits as i64, i32::from(is32), precision, pad),
+                )
                 .unwrap();
             let mut text = vec![0u8; len as usize];
             memory.read(&store, 0, &mut text).unwrap();
             assert_eq!(
                 String::from_utf8(text).unwrap(),
                 expected,
-                "{bits:#x} {is32}"
+                "{bits:#x} {is32} {precision} {pad}"
             );
         };
+        // These powers round down in binary but have a shorter decimal above them.
+        for (bits, is32) in [
+            (u64::from(1e11f32.to_bits()), true),
+            (1e23f64.to_bits(), false),
+        ] {
+            for neighbor in [bits - 1, bits, bits + 1] {
+                for negative in [false, true] {
+                    let sign = u64::from(negative) << if is32 { 31 } else { 63 };
+                    let raw = neighbor | sign;
+                    let value = if is32 {
+                        f64::from(f32::from_bits(raw as u32))
+                    } else {
+                        f64::from_bits(raw)
+                    };
+                    for precision in [0usize, 2] {
+                        for pad in [0usize, 3] {
+                            let width = format!("{value:.precision$}").len() + pad;
+                            padded(
+                                raw,
+                                is32,
+                                precision as i32,
+                                pad as i32,
+                                format!("{value:0width$.precision$}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let mut check =
+            |bits, is32, precision, expected| padded(bits, is32, precision, 0, expected);
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut next = move || {
             seed ^= seed << 13;
@@ -767,6 +808,9 @@ mod tests {
             2.675,
             9.99,
             99.95,
+            -9.999,
+            1e22,
+            1e24,
             f64::MIN_POSITIVE,
             f64::from_bits(1),
             f64::MAX,
@@ -783,7 +827,18 @@ mod tests {
                     format!("{value:.precision$}"),
                 );
             }
-            for value in [0.0f32, -0.0, 0.05, 1.005, 9.99, f32::MIN_POSITIVE, f32::MAX] {
+            for value in [
+                0.0f32,
+                -0.0,
+                0.05,
+                1.005,
+                9.99,
+                -9.999,
+                1e10,
+                1e12,
+                f32::MIN_POSITIVE,
+                f32::MAX,
+            ] {
                 check(
                     u64::from(value.to_bits()),
                     true,
