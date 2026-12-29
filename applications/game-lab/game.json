@@ -7,5 +7,14 @@
   "action": "E finishes the test run.",
   "seed": 41,
   "renderer": "iso",
-  "grants": ["draw.iso", "input", "storage", "sound"]
+  "grants": [
+    "draw.iso",
+    "input",
+    "storage",
+    "sound"
+  ],
+  "controls": [
+    "interact",
+    "zoom"
+  ]
 }

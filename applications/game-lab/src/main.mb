@@ -82,6 +82,35 @@ fn rejected() -> State {
     s.rejected = 1;
     s
 }
+// Check saved entities against the scene definition. IDs follow spawn order.
+fn valid_scene(tail: borrow List<u32>, initial: borrow List<u32>, crate_id: u32) -> bool {
+    if tail.len() < 11 || initial.len() < 11 { return false; }
+    let count := tail[9];
+    let original := initial[9];
+    if count > 256 || original > 256 || tail[10] != 0 || tail.len() != 11 + count * 12 { return false; }
+    if tail[7] != initial[7] || tail[5] != initial[5] { return false; }
+    if tail[4] != original + 1 && (crate_id == 0 || tail[4] != crate_id + 1) { return false; }
+    loop i in 0..count {
+        let at := 11 + i * 12;
+        let id := tail[at];
+        if id == 0 { return false; }
+        if id > original {
+            if crate_id == 0 || id != crate_id || tail[at + 1] != 3 || tail[at + 2] != 8 ||
+                tail[at + 3] != (-1100i32 as u32) || tail[at + 4] != 350 || tail[at + 5] != 3000 ||
+                tail[at + 6] != 350 || tail[at + 7] != 350 || tail[at + 8] != 350 { return false; }
+            continue;
+        }
+        let base := 11 + (id - 1) * 12;
+        if initial[base] != id || tail[at + 1] != initial[base + 1] ||
+            tail[at + 2] != initial[base + 2] { return false; }
+        loop k in 6u32..9 { if tail[at + k] != initial[base + k] { return false; } }
+        if tail[at + 1] != 1 && tail[at + 1] != 2 {
+            loop k in 3u32..6 { if tail[at + k] != initial[base + k] { return false; } }
+        }
+    }
+    true
+}
+
 pub fn load(words: List<u32>) -> State {
     if words.len() < 18 || words[0] != 1279345228 || words[1] != 1 ||
         (words[2] != 41 && words[2] != 42) || words[3] > 3 || words[4] > 600 ||
@@ -93,9 +122,11 @@ pub fn load(words: List<u32>) -> State {
     var s := start(words[2]);
     var rest: List<u32> = [];
     loop i in 7..words.len() { rest.push(words[i]); }
+    let initial := game::save_words(s.world.borrow());
+    if !valid_scene(rest.borrow(), initial.borrow(), 0) { return rejected(); }
     if !game::restore_words(s.world.share(), rest.borrow()) { return rejected(); }
     let p := game::entity(s.world.borrow(), 1) ?? { return rejected(); };
-    if p.kind != 1 || p.asset != 1 || s.world.count() != 53 || s.world.tick() != words[4] ||
+    if p.kind != 1 || p.asset != 1 || p.position.y != 500 || s.world.count() != 53 || s.world.tick() != words[4] ||
         p.position.x < -6120 || p.position.x > 6120 || p.position.z < -6120 || p.position.z > 6120 {
         return rejected();
     }
@@ -143,4 +174,16 @@ fn main() -> i32 {
     replay(s.share());
     let b := load(save(s.borrow()));
     if s.stage == 2 && load_ok(b.borrow()) == 1 && digest(s.borrow()) == digest(b.borrow()) { 42 } else { 0 }
+}
+
+test fn corrupt_scene_is_rejected() {
+    let s := start(41);
+    var words := save(s.borrow());
+    words[308] = 999;
+    let bad := load(words);
+    assert(load_ok(bad.borrow()) == 0);
+    var hero := save(s.borrow());
+    hero[7 + 11 + 7] = 700;
+    let invalid := load(hero);
+    assert(load_ok(invalid.borrow()) == 0);
 }

@@ -40,7 +40,11 @@ snapshots, invalid frame counts, loss, restart and placement prerequisites.
 The session exports typed start/update/frame/save/load/load_ok/digest/dispose
 operations. The world snapshot and the market's counters are stored together.
 Loading checks the packet version, counters, player, world tick, entity count,
-fruit identities and crate identity before accepting the candidate.
+fruit identities and crate identity before accepting the candidate. It also
+checks every saved entity against the scene definition. The roaming villager
+uses the engine NPC behavior while the keeper remains stationary. Save version
+2 adds the villager and changes the crate ID. Version 1 saves are rejected;
+restart to create a new save.
 
 The shared engine handles movement, collision, interaction and projection.
 The browser renders the bundled original sprites and schedules fixed ticks.

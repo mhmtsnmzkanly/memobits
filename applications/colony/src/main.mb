@@ -348,12 +348,17 @@ pub fn frame(s: borrow State) -> List<u32> {
                         sprite(out.share(), 12, xx, 220, zz, 460, 220, 460, 0, cx, cz, scale);
                     }
                     // A small deterministic offset separates crews sharing a cell.
+                    var occupied_slots := 0u32;
                     loop i in 0..crews(s.seed) {
                         if s.positions[i] == c {
-                            let ox := ((i % 3) as i32 - 1) * 330;
-                            let oz := (((i / 3) % 3) as i32 - 1) * 330;
-                            // Show at most nine distinct crews per cell.
-                            if i < 9 || i >= 9 && s.positions[i - 9] != c {
+                            var slot := 9u32;
+                            loop k in 0u32..9 {
+                                if occupied_slots & (1u32 << k) == 0 { slot = k; break; }
+                            }
+                            if slot < 9 {
+                                occupied_slots = occupied_slots | (1u32 << slot);
+                                let ox := ((slot % 3) as i32 - 1) * 330;
+                                let oz := ((slot / 3) as i32 - 1) * 330;
                                 sprite(
                                     out.share(),
                                     2,
@@ -609,4 +614,16 @@ test fn viewport_and_population_are_bounded() {
     assert(crews(1073741867) == 12);
     assert(crews(2147483691) == 36);
     assert(crews(43) == 72);
+}
+
+test fn corrupt_crew_and_building_are_rejected() {
+    let s := start(43);
+    var crew := save(s.borrow());
+    crew[12 + CELLS] = CELLS;
+    let bad_crew := load(crew);
+    assert(load_ok(bad_crew.borrow()) == 0);
+    var building := save(s.borrow());
+    building[12 + 528] = 0;
+    let bad_building := load(building);
+    assert(load_ok(bad_building.borrow()) == 0);
 }

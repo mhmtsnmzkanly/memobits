@@ -52,6 +52,8 @@ pub fn start(seed: u32) -> State {
     add(w.share(), 5, 12, 3900, 250, 2000, 550, 250, 550);
     add(w.share(), 5, 19, -3300, 600, 2800, 220, 600, 220);
     add(w.share(), 5, 19, 1700, 600, 2800, 220, 600, 220);
+    // A roaming villager uses the engine NPC behavior. The keeper stays fixed.
+    add(w.share(), 2, 2, -5500, 500, -1500, 250, 500, 250);
     game::take_events(w.share());
     State { world: w, player: player, seed: seed, stage: 0, tick: 0, coins: 0,
         carried: 0, placed: 0, zoom: 100, effect: 0, previous: 0, rejected: 0 }
@@ -130,15 +132,44 @@ pub fn frame(s: borrow State) -> List<u32> {
 }
 
 pub fn save(s: borrow State) -> List<u32> {
-    var out: List<u32> = [1296912724, 1, s.seed, s.player, s.stage, s.tick, s.coins,
+    var out: List<u32> = [1296912724, 2, s.seed, s.player, s.stage, s.tick, s.coins,
         s.carried, s.placed, s.zoom, s.effect, s.previous];
     let w := game::save_words(s.world.borrow());
     loop n in w { out.push(n); }
     out
 }
 
+// Check saved entities against the scene definition. IDs follow spawn order.
+fn valid_scene(tail: borrow List<u32>, initial: borrow List<u32>, crate_id: u32) -> bool {
+    if tail.len() < 11 || initial.len() < 11 { return false; }
+    let count := tail[9];
+    let original := initial[9];
+    if count > 256 || original > 256 || tail[10] != 0 || tail.len() != 11 + count * 12 { return false; }
+    if tail[7] != initial[7] || tail[5] != initial[5] { return false; }
+    if tail[4] != original + 1 && (crate_id == 0 || tail[4] != crate_id + 1) { return false; }
+    loop i in 0..count {
+        let at := 11 + i * 12;
+        let id := tail[at];
+        if id == 0 { return false; }
+        if id > original {
+            if crate_id == 0 || id != crate_id || tail[at + 1] != 3 || tail[at + 2] != 8 ||
+                tail[at + 3] != (-1100i32 as u32) || tail[at + 4] != 350 || tail[at + 5] != 3000 ||
+                tail[at + 6] != 350 || tail[at + 7] != 350 || tail[at + 8] != 350 { return false; }
+            continue;
+        }
+        let base := 11 + (id - 1) * 12;
+        if initial[base] != id || tail[at + 1] != initial[base + 1] ||
+            tail[at + 2] != initial[base + 2] { return false; }
+        loop k in 6u32..9 { if tail[at + k] != initial[base + k] { return false; } }
+        if tail[at + 1] != 1 && tail[at + 1] != 2 {
+            loop k in 3u32..6 { if tail[at + k] != initial[base + k] { return false; } }
+        }
+    }
+    true
+}
+
 pub fn load(words: List<u32>) -> State {
-    if words.len() < 23 || words[0] != 1296912724 || words[1] != 1 ||
+    if words.len() < 23 || words[0] != 1296912724 || words[1] != 2 ||
         words[3] != 1 || words[4] > 3 || words[5] > 3600 ||
         words[7] > 3 || words[8] > 1 ||
         (words[9] != 80 && words[9] != 100 && words[9] != 120 && words[9] != 140) ||
@@ -152,6 +183,8 @@ pub fn load(words: List<u32>) -> State {
     var s := start(words[2]);
     var rest: List<u32> = [];
     loop i in 12..words.len() { rest.push(words[i]); }
+    let initial := game::save_words(s.world.borrow());
+    if !valid_scene(rest.borrow(), initial.borrow(), 102) { return rejected(); }
     if !game::restore_words(s.world.share(), rest.borrow()) { return rejected(); }
     let p := game::entity(s.world.borrow(), 1) ?? { return rejected(); };
     if p.kind != 1 || p.asset != 1 || p.position.y != 500 ||
@@ -159,7 +192,7 @@ pub fn load(words: List<u32>) -> State {
         p.position.z < -7620 || p.position.z > 7620 ||
         s.world.tick() != words[5] { return rejected(); }
     let gathered := if words[4] == 2 { 3u32 } else { words[7] };
-    if s.world.count() != 100 - gathered + words[8] { return rejected(); }
+    if s.world.count() != 101 - gathered + words[8] { return rejected(); }
     var missing := 0u32;
     loop id in 85u32..88 {
         if let Some(fruit) := game::entity(s.world.borrow(), id) {
@@ -168,7 +201,7 @@ pub fn load(words: List<u32>) -> State {
     }
     if missing != gathered { return rejected(); }
     if words[8] == 1 {
-        let crate := game::entity(s.world.borrow(), 101) ?? { return rejected(); };
+        let crate := game::entity(s.world.borrow(), 102) ?? { return rejected(); };
         if crate.kind != 3 || crate.asset != 8 { return rejected(); }
     }
     s.stage = words[4];
@@ -261,4 +294,21 @@ fn main() -> i32 {
     var s := start(41);
     tour(s.share());
     if s.stage == 2 && s.coins == 40 && s.placed == 1 { 42 } else { 0 }
+}
+
+test fn roaming_villager_and_corrupt_scene() {
+    var s := start(41);
+    let before := game::entity(s.world.borrow(), 101) ?? { assert(false); return; };
+    update(256, 1, s.share());
+    loop i in 0..48 { update(0, 1, s.share()); }
+    let after := game::entity(s.world.borrow(), 101) ?? { assert(false); return; };
+    assert(before.position.x != after.position.x || before.position.z != after.position.z);
+    var words := save(s.borrow());
+    words[313] = 999;
+    let bad := load(words);
+    assert(load_ok(bad.borrow()) == 0);
+    var old := save(s.borrow());
+    old[1] = 1;
+    let legacy := load(old);
+    assert(load_ok(legacy.borrow()) == 0);
 }

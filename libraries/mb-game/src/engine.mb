@@ -368,9 +368,9 @@ pub fn step(w: share World, input: Action) -> bool {
                     let id := w.entities[i].id;
                     emit(w.share(), 6, id, 0);
                 }
-                let v := if w.entities[i].vertical > -500 {
-                    w.entities[i].vertical - 25
-                } else { -500 };
+                let v := if w.entities[i].vertical < -475 {
+                    -500
+                } else { w.entities[i].vertical - 25 };
                 w.entities[i].vertical = v;
                 if v < 0 {
                     fall(w.share(), i, v);
@@ -498,18 +498,18 @@ pub fn project_iso(c: borrow Camera, p: borrow Vec3) -> Projection? {
     )
 }
 
+fn perspective_valid(c: borrow Camera) -> bool {
+    valid_camera(c)
+        && basis_valid(c.right.borrow())
+        && basis_valid(c.up.borrow())
+        && basis_valid(c.forward.borrow())
+        && basis_dot(c.right.borrow(), c.up.borrow()).abs() <= 10000i64
+        && basis_dot(c.right.borrow(), c.forward.borrow()).abs() <= 10000i64
+        && basis_dot(c.up.borrow(), c.forward.borrow()).abs() <= 10000i64
+}
+
 pub fn project_perspective(c: borrow Camera, p: borrow Vec3) -> Projection? {
-    if !valid_camera(c)
-        || !valid_position(p)
-        || !basis_valid(c.right.borrow())
-        || !basis_valid(c.up.borrow())
-        || !basis_valid(c.forward.borrow())
-        || basis_dot(c.right.borrow(), c.up.borrow())
-        .abs() > 10000i64
-        || basis_dot(c.right.borrow(), c.forward.borrow())
-        .abs() > 10000i64
-        || basis_dot(c.up.borrow(), c.forward.borrow())
-        .abs() > 10000i64 {
+    if !perspective_valid(c) || !valid_position(p) {
         return None;
     }
     let delta := Vec3 { x: p.x - c.position.x, y: p.y - c.position.y, z: p.z - c.position.z };
@@ -526,6 +526,44 @@ pub fn project_perspective(c: borrow Camera, p: borrow Vec3) -> Projection? {
     )
 }
 
+// Test the box against each frustum plane using its support radius.
+// The small padding covers integer rounding in projection.
+fn plane_radius(h: borrow Vec3, b: borrow Vec3) -> i64 {
+    ((h.x as i64) * (b.x as i64).abs()
+        + (h.y as i64) * (b.y as i64).abs()
+        + (h.z as i64) * (b.z as i64).abs()) / 1000i64 + 3i64
+}
+
+fn perspective_box(c: borrow Camera, e: borrow Entity) -> Projection? {
+    if !perspective_valid(c) { return None; }
+    let d := Vec3 {
+        x: e.position.x - c.position.x,
+        y: e.position.y - c.position.y,
+        z: e.position.z - c.position.z,
+    };
+    let x := dot_basis(d.borrow(), c.right.borrow());
+    let y := dot_basis(d.borrow(), c.up.borrow());
+    let z := dot_basis(d.borrow(), c.forward.borrow());
+    let rz := plane_radius(e.half.borrow(), c.forward.borrow());
+    if z + rz < 100 { return None; }
+    let rx := plane_radius(e.half.borrow(), c.right.borrow());
+    let ry := plane_radius(e.half.borrow(), c.up.borrow());
+    let scale := (c.scale as i64) * 2i64;
+    let width := c.width as i64;
+    let height := c.height as i64;
+    if x.abs() * scale > z * width + rx * scale + rz * width
+        || y.abs() * scale > z * height + ry * scale + rz * height {
+        return None;
+    }
+    // A box crossing the near plane can have its center behind it.
+    let depth := if z < 100 { 100i64 } else { z };
+    Some(Projection {
+        x: (c.width as i32) / 2 + (x * (c.scale as i64) / depth) as i32,
+        y: (c.height as i32) / 2 - (y * (c.scale as i64) / depth) as i32,
+        depth: z as i32,
+    })
+}
+
 // Items are returned far to near. Equal depths retain spawn order. The
 // renderer owns mesh and sprite resources identified by the asset number.
 pub fn draw_list(w: borrow World, c: Camera) -> List<DrawItem> {
@@ -535,14 +573,14 @@ pub fn draw_list(w: borrow World, c: Camera) -> List<DrawItem> {
         let projected := if c.mode == 0 {
             project_iso(c.borrow(), e.position.borrow())
         } else {
-            project_perspective(c.borrow(), e.position.borrow())
+            perspective_box(c.borrow(), e.borrow())
         };
         if let Some(p) := projected {
             // Conservative screen culling includes the projected extent.
             let margin := if c.mode == 0 {
                 ((e.half.x + e.half.y + e.half.z) as i64 * (c.scale as i64) / 1000i64) as i32 + 2
-            } else { 4096 };
-            if p
+            } else { 0 };
+            if c.mode == 1 || p
                 .x >= -margin
                 && p
                 .x <= (c.width as i32) + margin
@@ -680,7 +718,18 @@ pub fn restore(w: share World, data: borrow List<i32>) -> bool {
     loop i in 0..events {
         let at := 11 + count * 12 + i * 3;
         let kind := data[at] as u32;
+        let id := data[at + 1] as u32;
+        let value := data[at + 2] as u32;
         if kind < 1 || kind > 6 { return false; }
+        if kind == 3 {
+            if id != 0 { return false; }
+        } else {
+            // Queued events can refer to entities already despawned.
+            if id == 0 || id >= next.next_id { return false; }
+            if kind == 1 && (value < 1 || value > 7) { return false; }
+            if (kind == 2 || kind == 6) && value != 0 { return false; }
+            if kind == 5 && value != 2 && value != 6 { return false; }
+        }
         next
             .events
             .push(
@@ -689,6 +738,41 @@ pub fn restore(w: share World, data: borrow List<i32>) -> bool {
     }
     replace(w, next);
     true
+}
+
+test fn perspective_bounds_cross_screen_and_near_plane() {
+    var w := world(1);
+    let a := spawn(w.share(), Spawn {
+        kind: 5, asset: 1, position: point(1000, 0, 100), half: point(1000, 100, 100),
+    });
+    let b := spawn(w.share(), Spawn {
+        kind: 5, asset: 1, position: point(0, 0, 0), half: point(100, 100, 200),
+    });
+    spawn(w.share(), fixture(5, 90000, 200, 1000));
+    let items := draw_list(w.borrow(), camera_perspective(
+        point(0, 0, 0), point(1000, 0, 0), point(0, 1000, 0), point(0, 0, 1000),
+        960, 600, 700,
+    ));
+    assert(items.len() == 2);
+    assert(items[0].id == a);
+    assert(items[1].id == b);
+}
+
+test fn restored_velocity_and_event_validation() {
+    var w := world(1);
+    let id := spawn(w.share(), fixture(1, 0, 2000, 0));
+    set_gravity(w.share(), true);
+    var data := save_words(w.borrow());
+    data[20] = (-499i32) as u32;
+    assert(restore_words(w.share(), data.borrow()));
+    assert(step(w.share(), idle()));
+    let e := entity(w.borrow(), id) ?? { assert(false); return; };
+    assert(e.vertical == -500);
+    var bad := save_words(w.borrow());
+    bad[24] = 0;
+    assert(!restore_words(w.share(), bad.borrow()));
+    let after := save_words(w.borrow());
+    assert(after[20] == ((-500i32) as u32));
 }
 
 // Unsigned word transport for typed Web session adapters. Each word carries
