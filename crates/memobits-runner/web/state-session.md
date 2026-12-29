@@ -264,3 +264,54 @@ for later resumption. Keep the isolated entry runner for untrusted bytes.
 
 For independent roots with bounded polling and per-request cancellation,
 see [cooperative task groups](task-group.md).
+
+## Dedicated Worker sessions
+
+[openWorkerSession](worker-session.mjs) runs the same trusted state adapter in
+a dedicated module Worker. Each method returns a promise. Only one operation
+may be in flight; a second rejects as busy. The deadline defaults to 5000 ms.
+An abort, deadline, worker error or failed worker operation terminates the
+session. Close is idempotent. A terminated session cannot be reused.
+
+```js
+import {openWorkerSession} from "./worker-session.mjs";
+
+export async function roundTrip(bytes) {
+    const options = {dispose: "dispose", maxBytes: 4096};
+    const state = await openWorkerSession(bytes, options);
+    let saved;
+    try {
+        await state.start("start", 32);
+        await state.step("step", 3);
+        await state.update("update", 2);
+        const visible = new Uint32Array(16);
+        await state.fillInto(visible, "fill", 0);
+        saved = await state.query("save");
+    } finally {
+        await state.close();
+    }
+    const restored = await openWorkerSession(bytes, options);
+    try {
+        await restored.load("load", saved);
+        return await restored.query("peek", 7);
+    } finally {
+        await restored.close();
+    }
+}
+```
+
+Load copies only the supplied typed view before transferring the copy.
+`queryInto` and `fillInto` return the written element count and leave the
+destination tail untouched. They never transfer or detach the caller's
+buffer. Only the result prefix is transferred back. Destinations must remain
+attached and large enough until the promise resolves. Shared, detached and
+out-of-bounds views are rejected. Transfer limits and supported numeric types
+match the local adapter. `stats()` measures guest memory and guest boundary
+copies, excluding Worker message copies and scalar arguments.
+
+Run the Chromium lifecycle checks against the record fixture.
+
+```sh
+mb build --lib --core --project benchmarks/record-session/project.toml --output /tmp/record.wasm
+node crates/memobits-runner/web/worker-lifecycle.cjs /tmp/record.wasm
+```
