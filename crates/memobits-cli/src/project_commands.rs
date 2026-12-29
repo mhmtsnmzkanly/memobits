@@ -1,7 +1,7 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, set_flag, take_project, take_value};
 use super::artifacts::{
-    default_build_output, default_test_output, include_external_dependency_closures,
-    validate_fixed_dependencies, write_build_artifact_set_atomically,
+    default_build_output, default_test_output, include_external_dependency_closures, publish_build,
+    validate_fixed_dependencies,
 };
 use super::compiler::{backend_options, build_exports, compile_tests, package_interface};
 use super::diagnostics::{print_warnings, project_error, source_error};
@@ -113,6 +113,7 @@ fn check_cache_destination(dir: &Path, output: &Path) -> CliResult<()> {
         artifact.with_extension("json"),
         artifact.with_extension("wit"),
         super::artifacts::dependency_directory(&artifact),
+        super::artifacts::debug_path(&artifact),
         artifact,
     ] {
         if overlaps(&cache, &destination)? {
@@ -152,6 +153,7 @@ pub(super) fn project_command(
     let mut core_output = false;
     let mut session = false;
     let mut strip = false;
+    let mut split_debug = false;
     let mut optimize = false;
     let mut explain = false;
     let mut return_copies = false;
@@ -241,6 +243,10 @@ pub(super) fn project_command(
             set_flag(&mut prune, "--dead-code")?;
             continue;
         }
+        if arg == "--split-debug" && command == "build" {
+            set_flag(&mut split_debug, "--split-debug")?;
+            continue;
+        }
         if arg == "--strip" && command == "build" {
             set_flag(&mut strip, "--strip")?;
             continue;
@@ -315,6 +321,7 @@ pub(super) fn project_command(
             || tests
             || session
             || strip
+            || split_debug
             || manual
             || optimize
             || explain
@@ -330,6 +337,7 @@ pub(super) fn project_command(
             || tests
             || session
             || strip
+            || split_debug
             || manual
             || optimize
             || explain
@@ -379,6 +387,11 @@ pub(super) fn project_command(
         .host
         .as_ref()
         .is_some_and(|target| target.strip);
+    if strip && split_debug {
+        return Err(CliError::usage(
+            "--split-debug conflicts with --strip or target strip",
+        ));
+    }
     if command == "clean" {
         return super::project_files::clean(&root_project);
     }
@@ -459,12 +472,17 @@ pub(super) fn project_command(
             &bytes,
             &compilation.binary_artifacts,
         )?;
-        write_build_artifact_set_atomically(&output_path, &bytes, &compilation.binary_artifacts)?;
+        let size = publish_build(
+            &output_path,
+            &bytes,
+            &compilation.binary_artifacts,
+            split_debug,
+        )?;
         let output = format!(
             "Built {}: {}, {} bytes\n",
             output_path.display(),
             plural(count, "test"),
-            bytes.len()
+            size
         );
         return Ok(CommandOutcome::success(output));
     }
@@ -512,12 +530,12 @@ pub(super) fn project_command(
                 } else {
                     &compilation.binary_artifacts
                 };
-                write_build_artifact_set_atomically(&output_path, bytes, linked)?;
+                let size = publish_build(&output_path, bytes, linked, split_debug)?;
                 let output = format!(
                     "Built {}: {} export(s), {} bytes\n",
                     output_path.display(),
                     export_count,
-                    bytes.len()
+                    size
                 );
                 Ok(CommandOutcome::success(output))
             };

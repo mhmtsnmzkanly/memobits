@@ -771,6 +771,33 @@ so a long line with many checked operations can enlarge the table.
 `mb build --strip` skips creating the `memobits.traps` table. Such
 artifacts report the generic trap.
 
+To keep source locations off the distribution path, use a separate debug
+file. Run from a CLI project, for example `examples/topics/numeric`.
+
+```sh
+mb build --core --split-debug --output app.wasm
+mb run app.wasm --debug-file app.wasm.debug
+mb-runtime run app.wasm --debug-file app.wasm.debug
+```
+
+This option works on Core, Component (including its embedded Core modules)
+and test artifacts. Pass the matching file to `mb test suite.wasm --debug-file
+suite.wasm.debug` for compiled tests. Omitting it never searches adjacent
+files. Keep the map private because it includes source lines. A detached
+map is bound to the final Wasm SHA-256 and carries a checksum. These detect
+mismatches and accidental damage. They cannot authenticate the producer.
+Identical stripped Wasm can have multiple source versions. Keep the exact
+build's map and provenance together. A mismatch or invalid map fails before
+guest execution. Linked Core package artifacts retain their own bytes.
+See [reader limits](../memobits-runner/README.md).
+
+`--strip` and manifest stripping conflict with `--split-debug`. A cached
+build detaches the table at publication, so unstripped cache entries also
+contain private locations. The file set is published with rollback on
+ordinary I/O errors. Rebuilding without this flag or using `mb clean`
+removes a matching generated map at the standard location. A custom output
+remains outside the scope of `clean`.
+
 `[host.cli].stack_size` (bytes, default 1048576, multiple of 16, 4096 to 268435456)
 sets the stack used by `mb build` and `mb run`. A function frame larger than the
 stack is an LE900 compile error; exhausting the stack at run time reports RE008.

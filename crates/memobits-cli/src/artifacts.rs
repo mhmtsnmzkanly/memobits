@@ -100,10 +100,67 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> CliResult<()> {
     Ok(())
 }
 
+pub(super) fn debug_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".debug");
+    name.into()
+}
+
+fn previous_debug(path: &Path, required: bool) -> CliResult<Option<Vec<u8>>> {
+    let debug = debug_path(path);
+    if !debug
+        .try_exists()
+        .map_err(|e| CliError::file(debug.display(), e))?
+        && !debug.is_symlink()
+    {
+        return Ok(None);
+    }
+    let checked = || -> CliResult<Vec<u8>> {
+        if !path.is_file() || path.is_symlink() {
+            return Err(CliError::export("debug file has no matching Wasm artifact"));
+        }
+        let bytes = memobits_runner::debug_file::read(&debug)?;
+        memobits_runner::debug_file::verify(&read_bytes(path)?, &bytes)?;
+        Ok(bytes)
+    };
+    match checked() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if required => Err(e),
+        Err(_) => Ok(None), // Leave unrelated neighbors alone.
+    }
+}
+
+/// Split after cache lookup and final wrapping, so an exact cache hit and
+/// a fresh build use the same table and the digest covers the public file.
+pub(super) fn publish_build(
+    path: &Path,
+    wasm: &[u8],
+    dependencies: &[BinaryPackageArtifact],
+    split_debug: bool,
+) -> CliResult<usize> {
+    if split_debug {
+        let (stripped, locations) = memobits_runner::debug_file::split(wasm)?;
+        write_set(path, &stripped, dependencies, Some(&locations))?;
+        Ok(stripped.len())
+    } else {
+        write_build_artifact_set_atomically(path, wasm, dependencies)?;
+        Ok(wasm.len())
+    }
+}
+
 pub(super) fn write_build_artifact_set_atomically(
     path: &Path,
     wasm: &[u8],
     dependencies: &[BinaryPackageArtifact],
+) -> CliResult<()> {
+    write_set(path, wasm, dependencies, None)
+}
+
+fn write_set(
+    path: &Path,
+    wasm: &[u8],
+    dependencies: &[BinaryPackageArtifact],
+    debug: Option<&[u8]>,
 ) -> CliResult<()> {
     let parent = path
         .parent()
@@ -136,10 +193,12 @@ pub(super) fn write_build_artifact_set_atomically(
     };
     let locator = super::publication::locator(path, wasm)?;
     let same = super::publication::check_destination(path, wasm)?;
+    let previous = previous_debug(path, debug.is_some())?;
     // Destination ownership, symlinks and the old locator have been checked.
     // With identical Wasm, generated_wit compared against the same world.
     // A missing or noncanonical file must still be restored by publication.
     if same
+        && previous.as_deref() == debug
         && !dependencies.iter().any(|d| d.external)
         && previous_wit == document.is_some()
         && locator.as_ref().is_some_and(|expected| {
@@ -155,12 +214,16 @@ pub(super) fn write_build_artifact_set_atomically(
     let sidecar_temp = scratch.join("dependencies");
     let wit_temp = scratch.join("world");
     let json_temp = scratch.join("locator");
+    let debug_temp = scratch.join("locations");
     let mut outputs = vec![
         (path.to_owned(), root_temp.clone()),
         (sidecar, sidecar_temp.clone()),
     ];
     if previous_wit || document.is_some() {
         outputs.push((wit.clone(), wit_temp.clone()));
+    }
+    if debug.is_some() || previous.is_some() {
+        outputs.push((debug_path(path), debug_temp.clone()));
     }
     outputs.push((path.with_extension("json"), json_temp.clone()));
 
@@ -169,6 +232,9 @@ pub(super) fn write_build_artifact_set_atomically(
         &outputs,
         || {
             stage_file(&root_temp, wasm)?;
+            if let Some(data) = debug {
+                stage_file(&debug_temp, data)?;
+            }
             // Bundled dependencies are already in the artifact. Stage external
             // files in link order directly from the loaded dependency graph.
             let mut external = dependencies.iter().filter(|d| d.external).peekable();
@@ -220,6 +286,9 @@ pub(super) fn write_build_artifact_set_atomically(
             }
             // Revalidate ownership after potentially expensive dependency writes.
             super::publication::check_destination(path, wasm)?;
+            if (debug.is_some() || previous.is_some()) && previous_debug(path, true)? != previous {
+                return Err(CliError::export("debug companion changed while staging"));
+            }
             if previous_wit && !super::publication::generated_wit(path, &read_bytes(path)?)? {
                 return Err(CliError::export("generated WIT disappeared while staging"));
             }

@@ -1,4 +1,5 @@
 //! Artifact loading and startup policy shared by the compiler CLI and the standalone runner.
+pub mod debug_file;
 mod launch;
 mod version;
 pub use version::version_report;
@@ -80,7 +81,18 @@ impl Launch {
         engine: Engine,
         options: &RunOptions,
     ) -> LoadResult<RunValue> {
-        let (bytes, header) = load(path, false)?;
+        self.run_with_debug(path, entry, engine, options, None)
+    }
+
+    pub fn run_with_debug(
+        self,
+        path: &Path,
+        entry: &str,
+        engine: Engine,
+        options: &RunOptions,
+        debug: Option<&Path>,
+    ) -> LoadResult<RunValue> {
+        let (bytes, header) = load_with_debug(path, false, debug)?;
         let header =
             header.ok_or_else(|| LoadError::usage("a memobits.artifact header is required"))?;
         let execute = engine.select(&bytes)?;
@@ -496,6 +508,15 @@ pub fn verify_linked(
 }
 
 pub fn load(path: &Path, tests: bool) -> LoadResult<(Vec<u8>, Option<Header>)> {
+    load_with_debug(path, tests, None)
+}
+
+/// Validate the published artifact before adding any in-memory custom sections.
+pub fn load_with_debug(
+    path: &Path,
+    tests: bool,
+    debug: Option<&Path>,
+) -> LoadResult<(Vec<u8>, Option<Header>)> {
     let mut wasm = fs::read(path).map_err(|e| LoadError::file(path.display(), e))?;
     let header = Header::read(&wasm)
         .map_err(|e| LoadError::runtime(memobits_runtime::RunError::Validate(e.to_string())))?;
@@ -513,6 +534,9 @@ pub fn load(path: &Path, tests: bool) -> LoadResult<(Vec<u8>, Option<Header>)> {
             ));
         }
         verify(path, &wasm, h)?;
+    }
+    if let Some(debug) = debug {
+        wasm = debug_file::restore(&wasm, &debug_file::read(debug)?)?;
     }
     if wasm.starts_with(b"\0asm\x01\0\0\0") {
         let external = load_external_dependencies(path)?;

@@ -61,7 +61,7 @@ Usage: mb project [--project PATH]
        mb resolve [--project PATH] [--lib]
        mb analyze-project [--project PATH] [--lib]
        mb ownership-project [--project PATH] [--lib]
-       mb build [--project PATH] [--lib] [--core] [--strip] [--fold-constants] [--dead-code] [--inline-comparisons] [--fixed-indices] [--return-copies] [--locked] [--output PATH] [--cache-dir DIR]
+       mb build [--project PATH] [--lib] [--core] [--strip | --split-debug] [--fold-constants] [--dead-code] [--inline-comparisons] [--fixed-indices] [--return-copies] [--locked] [--output PATH] [--cache-dir DIR]
        mb build --lib --core --session [--project PATH] [--output PATH]
        mb check [--project PATH] [--lib] [--locked]
        mb lock [--check | --diff] [--project PATH]
@@ -69,9 +69,9 @@ Usage: mb project [--project PATH]
        mb check --tests [--project PATH]
        mb run [--project PATH] [--locked] [--fuel N | --no-fuel-limit]
        mb platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]
-       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]
+       mb run FILE.wasm [--debug-file PATH] [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]
        mb test [--project PATH] [--locked] [--fuel N | --no-fuel-limit] [FILTER]
-       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]
+       mb test FILE.wasm [--debug-file PATH] [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]
        mb fmt [--check] [--project PATH | FILE...]
        mb lsp
        mb --version [--json]
@@ -132,6 +132,8 @@ Options:
   --fixed-indices  build: remove proven fixed-array bounds checks
   --inline-comparisons  build: inline direct i32 comparisons in small loops
   --dead-code      build: prune constant scalar branches and unused literals
+  --split-debug    build: detach trap locations into FILE.wasm.debug
+  --debug-file PATH  run/test FILE.wasm: use matching detached trap locations
   --strip          build: omit the trap location table (smaller artifact, traps report no source location)
   --tests          Build or check the test artifact (every `test fn`) instead of the app or library
   FILTER           Run only tests whose qualified name (module::name) contains FILTER

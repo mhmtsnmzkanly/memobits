@@ -68,6 +68,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
         let mut entry = "main".to_owned();
         let mut explicit_entry = false;
         let mut display_unsigned = false;
+        let mut debug = None;
         let mut selected = None;
         let mut fuel = FuelArgs::default();
         let mut grants = Grants::default();
@@ -79,6 +80,10 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
             }
             if arg == "--exit-code" {
                 super::args::set_flag(&mut exit_code, "--exit-code")?;
+                continue;
+            }
+            if arg == "--debug-file" {
+                super::args::take_debug_file(&mut debug, &mut args)?;
                 continue;
             }
             if arg == "--display-unsigned" {
@@ -94,7 +99,7 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
             }
             if arg != "--entry" {
                 return Err(CliError::usage(format!(
-                    "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --allow, --allow-env, --allow-cwd, --allow-read, --allow-write, --, --exit-code, --display-unsigned, --fuel, and --no-fuel-limit",
+                    "unexpected run argument '{}'; artifact mode accepts only --entry, --debug-file, --project, --allow, --allow-env, --allow-cwd, --allow-read, --allow-write, --, --exit-code, --display-unsigned, --fuel, and --no-fuel-limit",
                     arg.to_string_lossy()
                 )));
             }
@@ -114,7 +119,8 @@ pub(super) fn run_command(mut arguments: Vec<OsString>) -> CliResult<CommandOutc
             .as_deref()
             .map(|path| Project::load(".", Some(path)).map_err(project_error))
             .transpose()?;
-        let (bytes, header) = super::publication::load(&wasm_path, false)?;
+        let (bytes, header) =
+            memobits_runner::load_with_debug(&wasm_path, false, debug.as_deref())?;
         let execute = engine.select(&bytes)?;
         let capabilities = grants.resolve(project.as_ref(), header.as_ref())?;
         let result = execute(&bytes, &entry, &run_options, &capabilities);

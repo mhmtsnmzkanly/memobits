@@ -49,6 +49,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
     let mut grants = Grants::default();
     let mut host = None;
     let mut locked = false;
+    let mut debug = None;
     let mut positional: Vec<String> = Vec::new();
     let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
@@ -57,6 +58,10 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
             return Ok(CommandReport::Plain(CommandOutcome::success(help())));
         }
         if grants.take(&arg, &mut args)? || fuel.take(&arg, &mut args)? {
+            continue;
+        }
+        if arg == "--debug-file" {
+            super::args::take_debug_file(&mut debug, &mut args)?;
             continue;
         }
         if arg == "--host" {
@@ -101,9 +106,18 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
             .as_deref()
             .map(|path| Project::load(".", Some(path)).map_err(project_error))
             .transpose()?;
-        let (bytes, header) = super::publication::load(std::path::Path::new(&wasm_path), true)?;
+        let (bytes, header) = memobits_runner::load_with_debug(
+            std::path::Path::new(&wasm_path),
+            true,
+            debug.as_deref(),
+        )?;
         let capabilities = grants.resolve(project.as_ref(), header.as_ref())?;
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
+    }
+    if debug.is_some() {
+        return Err(CliError::usage(
+            "--debug-file requires a Wasm test artifact",
+        ));
     }
     let (root_project, web) = crate::web_project::resolve(
         std::path::Path::new("."),

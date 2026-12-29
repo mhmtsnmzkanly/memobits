@@ -40,6 +40,15 @@ pub(super) fn take_value(
         .ok_or_else(|| CliError::usage(missing_message))
 }
 
+pub(super) fn take_debug_file(
+    debug: &mut Option<PathBuf>,
+    args: &mut impl Iterator<Item = OsString>,
+) -> CliResult<()> {
+    ensure_unique(debug.is_some(), "--debug-file")?;
+    *debug = Some(take_value(args, "--debug-file requires a path")?.into());
+    Ok(())
+}
+
 /// Consume the value of an already recognized `--project` option.
 pub(super) fn take_project(
     selected: &mut Option<PathBuf>,

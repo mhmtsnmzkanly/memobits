@@ -115,6 +115,13 @@ pub(super) fn clean(project: &Project) -> CliResult<CommandOutcome> {
             continue;
         }
         super::publication::verify(&path, &wasm, &header)?;
+        let debug = super::artifacts::debug_path(&path);
+        if memobits_runner::debug_file::read(&debug)
+            .and_then(|data| memobits_runner::debug_file::verify(&wasm, &data))
+            .is_ok()
+        {
+            fs::remove_file(&debug).map_err(|e| CliError::file(debug.display(), e))?;
+        }
         if component && super::publication::generated_wit(&path, &wasm)? {
             let wit = path.with_extension("wit");
             fs::remove_file(&wit).map_err(|e| CliError::file(wit.display(), e))?;

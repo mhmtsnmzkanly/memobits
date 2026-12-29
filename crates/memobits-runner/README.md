@@ -7,13 +7,36 @@ Use the [Web platform](web/platform/README.md) to build a browser application fr
 See the [embedded host contract](../../docs/compiler/embedded-hosts.md) for shared capability boundaries and browser verification.
 
 Use `memobits-runner` to run a Memobits artifact in a Rust application.
-The [standalone runner](src/main.rs) uses the same `Launch::run` path.
+The [standalone runner](src/main.rs) shares the startup path of `Launch::run`.
 The interpreter is always available. The default `wasmtime` feature adds
 `Engine::Wasmtime`. Neither engine needs the compiler to load a program.
 
 Use `mb-runtime run FILE.wasm --display-unsigned` for known unsigned i32
 or i64 carriers. The [CLI display rules](../memobits-cli/README.md#unsigned-artifact-display)
 apply to both tools. Use the default display for signed results.
+
+## Detached trap locations
+
+Use `mb-runtime run FILE.wasm --debug-file PATH` to restore source locations
+from a matching split build. Without that option the runner reads no debug
+file. Rust callers can use `load_with_debug` or `Launch::run_with_debug`.
+The runner checks the published artifact locator first, restores locations in
+memory, then links external dependencies. It leaves the files on disk alone.
+
+[`debug_file::split`](src/debug_file.rs) returns stripped Wasm and a versioned
+binary file. Core builds detach only the root trap table. Bundled package
+bytes are opaque and may still contain source text. Component builds detach
+tables from embedded Core modules in parser order, up to 32 Component levels.
+Each module gets a little-endian u32 byte length and a canonical
+`memobits.traps` payload, with zero length for an absent table. The file
+begins with `MBDEBUG`, version byte 1 and the stripped Wasm SHA-256 digest.
+A final SHA-256 covers all preceding bytes, including empty records.
+These checks detect mismatches and corruption. They do not authenticate the
+publisher. Keep debug files private because they contain source lines.
+
+The runner requires a regular debug file of at most 16 MiB, at most 262,144
+locations per table and caret columns and widths up to 65,536 Unicode scalars.
+It rejects control characters in decoded file names and line text.
 
 ## Register a callback
 

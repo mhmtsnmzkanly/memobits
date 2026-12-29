@@ -65,7 +65,7 @@ pub(super) fn describe(
     header.append(wasm).map_err(metadata_error)
 }
 
-pub(super) use memobits_runner::{load, locator, verify, verify_linked};
+pub(super) use memobits_runner::{locator, verify, verify_linked};
 
 /// Only replace generated companions tied to the previous artifact.
 /// The explicitly selected Wasm output may already be a regular file.

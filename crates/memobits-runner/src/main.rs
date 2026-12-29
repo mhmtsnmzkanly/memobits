@@ -3,7 +3,7 @@ use memobits_runner::{display_artifact_value, Engine, Launch};
 use memobits_runtime::RunOptions;
 use std::{env, path::PathBuf, process::ExitCode};
 
-const HELP: &str = "Usage: mb-runtime platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]\n       mb-runtime run FILE.wasm [--engine wasmi|wasmtime] [--exit-code | --display-unsigned] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]\n       mb-runtime --version [--json]\n  --display-unsigned  Show scalar i32/i64 result bits as u32/u64.";
+const HELP: &str = "Usage: mb-runtime platform FILE.wasm --policy POLICY.json [--engine wasmi|wasmtime] [--fuel N] [--exit-code]\n       mb-runtime run FILE.wasm [--debug-file PATH] [--engine wasmi|wasmtime] [--exit-code | --display-unsigned] [--entry NAME] [--allow LIST] [--allow-env NAME] [--allow-cwd NAME] [--allow-read NAME=PATH] [--allow-write NAME=PATH] [--allow-delete NAME=PATH] [--allow-move NAME=PATH] [--fuel N | --no-fuel-limit] [-- ARG...]\n       mb-runtime --version [--json]\n  --display-unsigned  Show scalar i32/i64 result bits as u32/u64.";
 fn execute() -> Result<u8, String> {
     let mut args = env::args_os().skip(1);
     let command = args.next();
@@ -41,6 +41,7 @@ fn execute() -> Result<u8, String> {
     if path.as_os_str().is_empty() || path.as_os_str().as_encoded_bytes().starts_with(b"-") {
         return Err(HELP.into());
     }
+    let mut debug = None;
     let mut entry = None;
     let mut launch = Launch::default();
     let mut exit_code = false;
@@ -62,6 +63,14 @@ fn execute() -> Result<u8, String> {
             Some("--display-unsigned") => {
                 return Err("--display-unsigned may only be specified once".into())
             }
+            Some("--debug-file") if debug.is_none() => {
+                let path = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.as_encoded_bytes().starts_with(b"-"))
+                    .ok_or(HELP)?;
+                debug = Some(PathBuf::from(path));
+            }
+            Some("--debug-file") => return Err("--debug-file may only be specified once".into()),
             Some("--entry") if entry.is_none() => entry = Some(next()?),
             Some("--fuel") if fuel.is_none() => {
                 fuel = Some(Some(
@@ -80,7 +89,7 @@ fn execute() -> Result<u8, String> {
     };
     let entry = entry.as_deref().unwrap_or("main");
     let value = launch
-        .run(&path, entry, engine, &options)
+        .run_with_debug(&path, entry, engine, &options, debug.as_deref())
         .map_err(|e| e.to_string())?;
     if exit_code {
         return memobits_runner::guest_status(value).map_err(|e| e.to_string());

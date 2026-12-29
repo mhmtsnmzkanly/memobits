@@ -106,6 +106,7 @@ pub(super) fn read(
         output.with_extension("json"),
         output.with_extension("wit"),
         super::artifacts::dependency_directory(output),
+        super::artifacts::debug_path(output),
     ];
     if let Some(dir) = cache {
         destinations.push(dir.join(super::build_cache::FILE));
