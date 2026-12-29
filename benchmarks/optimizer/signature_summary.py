@@ -58,15 +58,23 @@ def main():
     parser.add_argument("--by-pair", action="store_true", help="keep each process median separate")
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow("series lines case tool pair checks median_ms p95_ms mad_ms edit_ms undo_ms "
-                    "process_cpu_ms rss_kib reused moved structural ownership declaration_edit".split())
+    header = ("series lines case tool pair checks median_ms p95_ms mad_ms edit_ms undo_ms "
+              "process_cpu_ms rss_kib reused moved structural ownership declaration_edit").split()
+    if args.by_pair:
+        header.extend(["samples_ns", "samples_rss_kib"])
+    writer.writerow(header)
     for path in args.inputs:
         for (lines, case), group in sessions(path):
             pairs = range(len(group) // 2)
             for pair in pairs if args.by_pair else ["all"]:
                 for tool in ("before", "after"):
                     processes = [group[p, tool] for p in pairs if pair == "all" or p == pair]
-                    writer.writerow([path.stem, lines, case, tool, pair, *summary(processes)])
+                    result = [path.stem, lines, case, tool, pair, *summary(processes)]
+                    if args.by_pair:
+                        # Keep the initial load too, so callers can vary the warm-up window.
+                        for field in ("ns", "rss_kib"):
+                            result.append(" ".join(row[field] for row in processes[0]))
+                    writer.writerow(result)
 
 
 if __name__ == "__main__":

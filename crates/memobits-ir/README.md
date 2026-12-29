@@ -105,8 +105,23 @@ successful program and its global summaries. Neither proof is serialized.
 
 Every revision recomputes heap String propagation and address-taken
 targets. It checks type validity and duplicate function paths even when
-local checks are reused. If global summaries agree, comparison needs only
-exact function equality at the same slot, including spans.
+local checks are reused. The borrowed pass cache requires exact function
+equality at the same slot, including spans.
+
+An owned editor revision can additionally prove that a function moved
+within the same source. Its old and new outer ranges must have the same
+positive length. Before any temporary translation, the verifier checks
+that all local, instruction, terminator and operand ranges are nonempty
+and inside the new extent. This includes edge arguments. It compares
+the entire candidate with the old function at the old coordinates, then
+restores the new coordinates even on a mismatch. The baseline stays
+immutable. The check uses constant auxiliary space per function and a
+per-revision vector of matching slots. No location from a failed check
+becomes evidence for another revision.
+
+This proof only replaces the local equality test. It cannot validate
+a changed caller against a stale signature, retain old trap positions
+or authorize reuse of emitted bytes. See the [signature edit results](../../docs/development/signature-edits.md).
 
 On a global edit, an identical function can still reuse local checks when
 its referenced types (including transitive definitions), heap facts and

@@ -143,6 +143,9 @@ program order. The [Wasm input gate](../memobits-wasm/src/lib.rs) rejects
 both failure forms.
 
 `CheckedRevision` owns an editor snapshot only after both checks succeed.
+A uniformly translated body can reuse a successful check at the same
+slot after the IR verifier establishes complete equality in the original
+coordinates. Errors always use the current revision's sites and labels.
 Move checks read local IR. Loan checks also consult referenced types and
 direct callee signatures, including the source of a borrowed result.
 Indirect calls use the signature in local IR. The editor can therefore

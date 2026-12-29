@@ -1,5 +1,9 @@
 # Automatic optimizer measurements
 
+For editor work on changed declarations, see the [paired signature
+measurements](../../docs/development/signature-edits.md). The source-size
+probe and application fixtures measure the release compiler's live session.
+
 See [dependency-based verification](dependencies.md),
 [incremental verification measurements](verification.md),
 [profile-guided builds and function cache measurements](pgo.md)

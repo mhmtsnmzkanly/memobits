@@ -10,6 +10,13 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 
 ## Regression corpus
 
+For [signature edits that move later functions](../development/signature-edits.md),
+run the syntax tests, IR validation suite and compiler snapshots. Check
+both movement directions, a stale caller, an indirect target change and
+ownership errors with secondary labels. Require the same traps and emitted
+bytes as a fresh build. Compare balanced pairs in both starting orders
+and keep per-process CPU separate from wall time inside the editor.
+
 Use the [incremental edit and upgrade checks](../development/verified-upgrades.md)
 for simultaneous width changes, relocated bodies and owned record defaults.
 Run `cargo test --locked -p memobits-cli --test record_parameter_defaults --test field_defaults`

@@ -104,6 +104,9 @@ emission. Inspect `session.reuse` after releasing the borrow.
   checks were reused from the previous successful snapshot. See the
   [invalidation rules](../memobits-ir/README.md#incremental-validation).
   `reuse.ownership_functions` counts skipped move and loan checks separately.
+  Both verification counters can include a function at the same slot
+  that moved by one uniform byte offset. These hits do not retain old
+  source positions or imply a declaration, parse or artifact hit.
   Ownership can still match after a global heap or indirect target change.
   During invalid edits the session also keeps the last verified revision.
   It never exposes that earlier program or artifact to a failed request.

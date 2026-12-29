@@ -21,7 +21,9 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
-The [latest incremental and upgrade checks](development/verified-upgrades.md)
+The [signature edit measurements](development/signature-edits.md) cover
+shifted syntax, reuse of structural and ownership checks, and edit and
+undo latency with both tool orders. The [earlier incremental and upgrade checks](development/verified-upgrades.md)
 cover batched body edits, relocated independent computations across signature
 changes, owned record defaults, frozen behavior examples and versioned guides.
 

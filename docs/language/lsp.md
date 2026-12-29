@@ -92,7 +92,10 @@ its identity, source bytes, resolved syntax and signature match. The
 compiler checks dependent callers again. After an error, a repair can use the previous
 successful revision when the inputs still qualify.
 Previously validated functions can reuse move and loan results when their
-IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
+IR and dependencies match. This includes a [uniform move](../development/signature-edits.md)
+of all source sites in a function at the same slot. Diagnostics, labels and
+trap locations still refer to the current text. Removed roots lose their
+sessions. A disk change alone does not
 trigger a publication. There is no background file watcher or atomic
 filesystem snapshot across roots.
 

@@ -51,23 +51,31 @@ same type can still qualify.
 
 For [in-place declaration edits](src/lower/reuse/declarations.rs), the
 session compares the full resolution environment and symbol references.
-It admits private, owned scalar computations and non-generic records with
-scalar fields. Names, parameter modes, field visibility and source anchors
+It admits public and private owned scalar computations and non-generic
+records with scalar fields. Names, parameter modes, field visibility and source anchors
 must be stable. A change to a field can affect an inferred expression in
 a caller that never spells the record name. The checker follows resolved
 references through ordinary functions until the exposed signature contains
 only scalar types. It rechecks the affected declarations, including uses in
 untaken branches, and requires matching ordered IR tables outside the
-edited slots. An unsupported user such as a type alias, generic declaration
-or receiver method requests ordinary checking. A nonliteral parameter
-default in a loaded top-level function also disables this path. A default
-can be copied to call sites after the resolver records references, and
-the type checker evaluates it outside the parameter scope.
-A declaration without users
-can be lowered in isolation. A direct whole-record identity function also
+edited slots. The checker follows simple aliases. Ambiguous prefixes,
+generic users or receiver methods can require ordinary checking. For
+nonliteral parameter defaults, it revisits both the declaring function
+and sites that expanded the default, even without a direct reference.
+A declaration without users can be lowered in isolation.
+A direct whole-record identity function also
 retains its typed body if the result never flows to another declaration.
 The verifier still considers the changed type definition when deciding
 whether to reuse structural and ownership checks.
+
+A signature edit that moves later items can still retain independent
+scalar bodies. For a single resolved module with strictly increasing
+item starts, [the lookup](src/lower/reuse.rs) tries the function position,
+then binary search. Both require a complete matching span and consume
+each item at most once. Multiple modules or unordered starts use a span
+map that rejects duplicate anchors. Both paths check symbol identity,
+source, resolved syntax and the type-checked signature. A scratch list
+of local names is cleared before checking the next eligible body.
 
 The standalone `relower_local_changes` and
 `relower_body_edits` functions still validate the assembled IR themselves.

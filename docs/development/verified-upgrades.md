@@ -1,5 +1,9 @@
 # Incremental edits, record defaults and upgrade fixtures
 
+For the subsequent compiler changes and the repeat with both starting
+orders, see [signature edits](signature-edits.md). The timings below
+describe the earlier pair of releases.
+
 The reference checkout is `09076378`. Its release executables identify
 themselves as `6103c267`. The intervening change recorded measurements.
 The candidate is `1294751a`. Both have version 0.1.0. Compare the

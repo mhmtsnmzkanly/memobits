@@ -21,6 +21,12 @@ A span from another origin invalidates the entire move. The
 keeps its clean declaration prefix available after a move. Resolved names
 and source-dependent identities are built later with the current IDs.
 
+[`Item::matches_shifted`](src/rebase.rs) compares two borrowed items
+without cloning a tree. It checks translated spans and every field using
+the same exhaustive node definitions as rebasing. A different source,
+an offset outside checked arithmetic or a different nested field prevents
+a match. The caller must separately prove source and declaration identity.
+
 Implemented syntax: functions, parameter access modes, basic named types,
 field/enum/alias declarations, path imports with aliases, explicit and inferred
 bindings, assignments, numeric/boolean expressions, calls, field access, blocks,
