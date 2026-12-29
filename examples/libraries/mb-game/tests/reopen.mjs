@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
 const base = process.argv[2];
-if (!base) throw Error('Usage: node libraries/mb-game/tests/reopen.mjs <sites-directory>');
+if (!base) throw Error('Usage: node examples/libraries/mb-game/tests/reopen.mjs <sites-directory>');
 
 for (const id of ['game-lab', 'mini-market', 'garden', 'colony']) {
   const project = resolve(base, id);

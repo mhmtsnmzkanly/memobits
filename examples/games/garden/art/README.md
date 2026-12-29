@@ -1,8 +1,8 @@
 # Orchard scene art
 
 The scene is assembled in `start` from the original meshes in
-`libraries/mb-game/art/assets/models.json`. The shared generator and palette
-are documented in `libraries/mb-game/art/README.md`. The following catalog
+`examples/libraries/mb-game/art/assets/models.json`. The shared generator and palette
+are documented in `examples/libraries/mb-game/art/README.md`. The following catalog
 records the shared pack and its use in this scene.
 
 | ID | Model | Orchard use |

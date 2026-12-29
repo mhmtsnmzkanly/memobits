@@ -1,7 +1,7 @@
 # Cedarstead scenery
 
 The game uses the original shared Meadow Workshop pack. The generator and
-source conventions live in [the art pack](../../../../libraries/mb-game/art/README.md).
+source conventions live in [the art pack](../../../libraries/mb-game/art/README.md).
 The map uses the following catalog entries.
 
 | ID | Asset | Colony use |

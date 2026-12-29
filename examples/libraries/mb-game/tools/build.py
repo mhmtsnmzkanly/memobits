@@ -10,8 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[3]
-LIB = ROOT / "libraries" / "mb-game"
+ROOT = Path(__file__).resolve().parents[4]
+LIB = ROOT / "examples" / "libraries" / "mb-game"
 SDK_NAMES = ("list-session.mjs", "worker-session.mjs", "state-worker.mjs")
 ASSETS = ("atlas.png", "models.json", "palette.png")
 

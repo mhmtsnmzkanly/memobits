@@ -12,7 +12,7 @@ class ScopeTests(unittest.TestCase):
     projects = ["examples/guide", "examples/apps/mini-games", "examples/apps/repl"]
 
     def test_host_examples_require_compiler_without_console_runner(self):
-        for project in ("games/garden", "services/catalog", "data/import-stream"):
+        for project in ("games/garden", "services/catalog", "data/import-stream", "libraries/mb-game"):
             root = "examples/" + project
             with self.subTest(root=root):
                 self.assertNotIn(root, ci_scope.project_manifests()[0])

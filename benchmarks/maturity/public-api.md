@@ -6,7 +6,7 @@ These source signatures do not establish host permissions or behavioral coverage
 
 ## HTTP portable
 
-[Source](../../libraries/mb-http/src/http.mb)
+[Source](../../examples/libraries/mb-http/src/http.mb)
 
 - `type Method = enum [Get, Post, Put, Patch, Delete, Other]`
 - `type Status = enum [Ok200, Bad400, NotFound404, Method405, Conflict409, TooLarge413, Internal500]`
@@ -36,7 +36,7 @@ These source signatures do not establish host permissions or behavioral coverage
 
 ## Game portable
 
-[Source](../../libraries/mb-game/src/engine.mb)
+[Source](../../examples/libraries/mb-game/src/engine.mb)
 
 - `type Vec3 { x: i32, y: i32, z: i32 }`
 - `type Spawn { kind: u32, asset: u32, position: Vec3, half: Vec3 }`
@@ -76,7 +76,7 @@ These source signatures do not establish host permissions or behavioral coverage
 
 ## HTTP staged http_host
 
-[Source](../../libraries/mb-http/adapter/http_host.mb)
+[Source](../../examples/libraries/mb-http/adapter/http_host.mb)
 
 - `type Event [Idle, Ready(i32, Request), Failed(i32), Closed]`
 - `fn resume()`
@@ -89,7 +89,7 @@ These source signatures do not establish host permissions or behavioral coverage
 
 ## HTTP staged http_sql
 
-[Source](../../libraries/mb-http/adapter/http_sql.mb)
+[Source](../../examples/libraries/mb-http/adapter/http_sql.mb)
 
 - `type Value = enum [Null, Bool(bool), Int(i32), Text(string)]`
 - `type Completion = enum [Unrelated, Error(i32, i32), Rows(i32, string), Changed(i32, i32)]`
@@ -99,7 +99,7 @@ These source signatures do not establish host permissions or behavioral coverage
 
 ## HTTP staged http_stream
 
-[Source](../../libraries/mb-http/adapter/http_stream.mb)
+[Source](../../examples/libraries/mb-http/adapter/http_stream.mb)
 
 - `type Kind [Binary, Sse]`
 - `type Event [Idle, Started(i32), StartRejected(i32, i32), StartFailed(i32, i32), Wrote(i32), WroteStep(i32, i32), Finished(i32), Cancelled(i32), CancelFailed(i32, i32), Failed(i32, i32)]`

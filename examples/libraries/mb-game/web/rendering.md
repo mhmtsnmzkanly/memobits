@@ -44,7 +44,7 @@ With Playwright and its Chromium browser installed, run from the repository
 root:
 
 ```sh
-node libraries/mb-game/tests/render.mjs
+node examples/libraries/mb-game/tests/render.mjs
 ```
 
 The loopback fixture exercises both renderers, invalid packets, cleanup and

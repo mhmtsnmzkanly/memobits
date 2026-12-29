@@ -14,7 +14,7 @@ following commands use the debug binaries and a fresh private working directory.
 work=$(mktemp -d)
 chmod 700 "$work"
 export MEMOBITS_MB="$PWD/target/debug/mb"
-python3 libraries/mb-http/build.py examples/services/catalog "$work/catalog.wasm"
+python3 examples/libraries/mb-http/build.py examples/services/catalog "$work/catalog.wasm"
 python3 examples/services/catalog/policy.py --database "$work/catalog.sqlite" \
   --port 18081 --output "$work/policy.json"
 target/debug/mb-runtime platform "$work/catalog.wasm" --policy "$work/policy.json"

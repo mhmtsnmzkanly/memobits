@@ -25,7 +25,7 @@ version = "0.1.0"
 entry = "main::main"
 [dependencies.http]
 type = "source"
-path = "{ROOT}/libraries/mb-http"
+path = "{ROOT}/examples/libraries/mb-http"
 import = []
 memory = "internal"
 [dependencies.portable]

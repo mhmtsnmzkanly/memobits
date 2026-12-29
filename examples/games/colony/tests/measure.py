@@ -13,7 +13,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[4]
 source = (root / "examples/games/colony/src/main.mb").read_text()
 manifest = (root / "examples/games/colony/project.toml").read_text()
-manifest = manifest.replace("../../../libraries/mb-game", str(root / "libraries/mb-game"))
+manifest = manifest.replace("../../libraries/mb-game", str(root / "examples/libraries/mb-game"))
 with tempfile.TemporaryDirectory(prefix="colony-measure-") as tmp:
     project = Path(tmp)
     (project / "src").mkdir()

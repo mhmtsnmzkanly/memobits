@@ -7,9 +7,9 @@ The separate `http_host` module adapts the native event protocol.
 
 From the repository root, with `mb` and `mb-runtime` built:
 
-    mb test --project libraries/mb-http/project.toml
+    mb test --project examples/libraries/mb-http/project.toml
     work=$(mktemp -d)
-    python3 libraries/mb-http/build.py path/to/application "$work/app.wasm"
+    python3 examples/libraries/mb-http/build.py path/to/application "$work/app.wasm"
 
 The build script stages platform imports, the adapter and application sources
 in a temporary directory. It resolves dependency paths relative to the
@@ -24,7 +24,7 @@ The staging script copies flat `src/*.mb` modules and the optional `assets/`
 directory. Use a fresh output
 path. The runtime requires a private policy granting `native-network` and `timer` and an
 `http-listen` numeric loopback route. See the
-[native protocol](../../crates/memobits-runner/src/platform/net/PROTOCOL.md).
+[native protocol](../../../crates/memobits-runner/src/platform/net/PROTOCOL.md).
 Keep policies and databases outside guest-writable directories.
 
 Declare the library in the application manifest, adjusting the path as needed.
@@ -145,7 +145,7 @@ statements in the trusted policy. Statement IDs select SQL with bound
 parameters. Each invocation is a SQLite transaction, which rolls back on
 failure. The host does not offer a transaction spanning multiple invocations.
 Statements have database-wide authority. Review them as trusted configuration.
-See [storage protocol](../../crates/memobits-runner/src/platform/STORAGE.md).
+See [storage protocol](../../../crates/memobits-runner/src/platform/STORAGE.md).
 
 `http_host::respond_event(handle, data.borrow(), event_id)` sends one bounded
 SSE frame. It rejects CR and LF in data and negative IDs. The host closes the
@@ -182,7 +182,7 @@ arguments were rejected locally and no command was sent.
 On StartRejected, the request can still receive an ordinary error response,
 which rearms acceptance on completion. On StartFailed, cancel the handle and
 call `http_host::resume()` to rearm acceptance separately, as in the
-[board](../../examples/services/board/src/main.mb).
+[board](../../services/board/src/main.mb).
 
 Each chunk must contain 1–16,384 bytes. The host allows eight concurrent
 streams, 256 chunks and 1 MiB per stream, with a ten-second connection lifetime

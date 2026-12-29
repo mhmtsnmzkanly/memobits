@@ -1,12 +1,12 @@
 # Game replay and browser measurements
 
-The [test harness](../../../libraries/mb-game/tests/README.md) built
+The [test harness](../../../examples/libraries/mb-game/tests/README.md) built
 four executable replays and four separate state libraries. For each
 project the source, plain and optimized Core in both engines and the
 Wasmtime Component returned 42. The page and Worker executed the same
 unoptimized Core replay as the two native engines. These replays check
 the guest route and its assertions. Interactive sites load libraries with
-eight session exports. The direct SDK [reopen tests](../../../libraries/mb-game/tests/reopen.mjs)
+eight session exports. The direct SDK [reopen tests](../../../examples/libraries/mb-game/tests/reopen.mjs)
 compare restored frames and subsequent actions and cover 14 invalid saves.
 
 ## Executables
@@ -60,4 +60,4 @@ The dedicated keyboard checks also played through Market and Orchard
 victory, restart and restore. Colony reached twelve cottages and exercised
 12, 36 and 72 crews. The common browser suite uses Colony for replay
 only. The technical scene covers opt-in audio, failure and recovery paths.
-Use the [site instructions](../../../libraries/mb-game/web/README.md) to run each build locally.
+Use the [site instructions](../../../examples/libraries/mb-game/web/README.md) to run each build locally.

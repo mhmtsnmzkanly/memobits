@@ -4,11 +4,11 @@ Run from the repository root with the default tool package (including Wasmtime),
 and its Chromium installation available. The output directory must be fresh.
 
 ```sh
-libraries/mb-game/tests/build-browser.sh /path/to/sdk /tmp/playhouse-check
+examples/libraries/mb-game/tests/build-browser.sh /path/to/sdk /tmp/playhouse-check
 ```
 
 For an existing build, run
-`node libraries/mb-game/tests/browser.cjs BUILD_ROOT SDK/mb-runtime OUTPUT_JSON`.
+`node examples/libraries/mb-game/tests/browser.cjs BUILD_ROOT SDK/mb-runtime OUTPUT_JSON`.
 Each of `game-lab/`, `mini-market/`, `garden/` and `colony/` contains
 `replay.wasm` (the import-free CLI replay) and `site/` (the standalone
 browser build, including `state.wasm`, `list-session.mjs`, `game.json` and
@@ -20,7 +20,7 @@ separate Chromium checks in `examples/games/colony/tests/browser.cjs` and
 For a lightweight direct SDK check on an existing build, run
 
 ```sh
-node libraries/mb-game/tests/reopen.mjs BUILD_ROOT
+node examples/libraries/mb-game/tests/reopen.mjs BUILD_ROOT
 ```
 
 This also accepts a root with each site's files directly under its project
@@ -50,7 +50,7 @@ full victory routes separately.
 Print the measurement table and replay hashes with
 
 ```sh
-python3 libraries/mb-game/tests/summarize.py /tmp/playhouse-check/browser.json
+python3 examples/libraries/mb-game/tests/summarize.py /tmp/playhouse-check/browser.json
 ```
 
 The transfer counter is the cumulative frame payload received by the shell,

@@ -6,7 +6,7 @@ entry = "main::main"
 allocator = "growable"
 [dependencies.game]
 type = "source"
-path = "../../../libraries/mb-game"
+path = "../../libraries/mb-game"
 import = []
 memory = "internal"
 [exports]

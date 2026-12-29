@@ -29,6 +29,6 @@ run_policies = "http::run_policies"
 decision_status = "http::decision_status"
 [dependencies.portable]
 type = "source"
-path = "../../crates/memobits-core/portable"
+path = "../../../crates/memobits-core/portable"
 import = ["json::quoted_string"]
 memory = "internal"

@@ -54,7 +54,7 @@ def classify(paths, manifests, has_dependencies=False):
             docs.add(name)
         if name.startswith("examples/"):
             # These projects need custom builders, runtime policies or browser tests.
-            if len(p.parts) >= 2 and p.parts[1] in {"games", "services", "data"}:
+            if len(p.parts) >= 2 and p.parts[1] in {"games", "services", "data", "libraries"}:
                 compiler = True
                 continue
             if name.startswith("examples/apps/binary-package/"):

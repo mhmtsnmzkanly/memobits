@@ -6,7 +6,7 @@ import {validateFrame} from '../web/render.mjs';
 const source=readFileSync(new URL('../web/boot.mjs',import.meta.url),'utf8')
   .replace(/^import.*$/gm,'').replaceAll('import.meta.url',"'http://localhost/'")
   .replace('void boot();','this.ready=boot(); this.restore=()=>operation("load");');
-const config=JSON.parse(readFileSync(new URL('../../../examples/games/game-lab/game.json',import.meta.url)));
+const config=JSON.parse(readFileSync(new URL('../../../games/game-lab/game.json',import.meta.url)));
 function mock(invalid=false) {
   const elements=new Map(), events=new Map(), listeners=new Map(), log=[];
   const get=id=>{

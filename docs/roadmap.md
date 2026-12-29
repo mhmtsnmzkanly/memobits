@@ -79,7 +79,7 @@ The [native event host](agents/native-platform-host.md) and the browser
 share a bounded subset of the scalar event protocol. See the
 [application matrix](../crates/memobits-runner/platform/README.md#what-runs-where)
 for implementations and platform limits. The [Web platform](../crates/memobits-runner/web/platform/README.md) adds an application builder and scoped browser services using the existing custom import contract.
-The [source libraries](../libraries/README.md) provide local HTTP and game
+The [source libraries](../examples/libraries/README.md) provide local HTTP and game
 workflows on these host boundaries. Production deployment remains outside
 the demonstrated scope.
 

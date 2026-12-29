@@ -12,7 +12,7 @@ From the repository root, using the matching `mb` and Web SDK, run
 ```sh
 mb test --project examples/games/colony/project.toml
 mb run --project examples/games/colony/project.toml
-python3 libraries/mb-game/tools/build.py --bin target/debug examples/games/colony /tmp/cedarstead-site
+python3 examples/libraries/mb-game/tools/build.py --bin target/debug examples/games/colony /tmp/cedarstead-site
 python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/cedarstead-site
 ```
 

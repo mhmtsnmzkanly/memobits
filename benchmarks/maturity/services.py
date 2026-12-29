@@ -167,7 +167,7 @@ def main():
             if not project.is_dir():
                 continue
             image = work / (name + ".wasm")
-            subprocess.run(["python3", str(ROOT / "libraries/mb-http/build.py"), str(project), str(image)],
+            subprocess.run(["python3", str(ROOT / "examples/libraries/mb-http/build.py"), str(project), str(image)],
                            env=env, check=True)
             pair = []
             for engine in ("wasmi", "wasmtime"):

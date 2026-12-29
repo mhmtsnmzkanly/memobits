@@ -7,6 +7,6 @@ mkdir -p "$out"
 for id in game-lab mini-market garden colony; do
   mkdir -p "$out/$id"
   "$sdk/mb" build --core --project "examples/games/$id/project.toml" --output "$out/$id/replay.wasm"
-  python3 libraries/mb-game/tools/build.py --bin "$sdk" "examples/games/$id" "$out/$id/site"
+  python3 examples/libraries/mb-game/tools/build.py --bin "$sdk" "examples/games/$id" "$out/$id/site"
 done
-node libraries/mb-game/tests/browser.cjs "$out" "$sdk/mb-runtime" "$out/browser.json"
+node examples/libraries/mb-game/tests/browser.cjs "$out" "$sdk/mb-runtime" "$out/browser.json"

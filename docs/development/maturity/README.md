@@ -6,7 +6,7 @@ passed before this work began. Compatibility remains governed by the
 [project policy](../../compatibility.md). No stable ABI, server deployment
 or persistent storage guarantee follows from running these tests.
 
-Start with the [source package quickstarts](../../../libraries/README.md).
+Start with the [source package quickstarts](../../../examples/libraries/README.md).
 The [application index](../../../examples/README.md#host-examples) links to controls,
 protocol examples, host grants and expected behavior. Use a fresh output
 directory and matching compiler, runtime and SDK. The libraries, staging
@@ -39,7 +39,7 @@ with the checked-in source.
 | [Marigold Market](../../../examples/games/mini-market/README.md) | Stock, movement, placement, sales and progression | Canvas atlas, ordering, [keyboard victory and state restore](../../../examples/games/mini-market/tests/browser.cjs). |
 | [Sunpear Orchard](../../../examples/games/garden/README.md) | Collectibles, elevation, timing, movement and collision | Indexed WebGL meshes and texture, [interactive jump, victory and restart](../../../examples/games/garden/tests/browser.cjs). |
 | [Cedarstead](../../../examples/games/colony/README.md) | Seeded resource crews, routing, building and map expansion | [12, 36 and 72 crews](../../../examples/games/colony/tests/browser.cjs), [twelve-cottage replay](../../../examples/games/colony/tests/victory.cjs) and a bounded visible set. |
-| [Playhouse test range](../../../examples/games/game-lab/README.md) | Scene control, actions, animation and serialization | [Renderer](../../../libraries/mb-game/tests/render.mjs) and [browser](../../../libraries/mb-game/tests/browser.cjs) tests include resize, context loss, input, session and storage failures. |
+| [Playhouse test range](../../../examples/games/game-lab/README.md) | Scene control, actions, animation and serialization | [Renderer](../../../examples/libraries/mb-game/tests/render.mjs) and [browser](../../../examples/libraries/mb-game/tests/browser.cjs) tests include resize, context loss, input, session and storage failures. |
 
 ## Reproducing the measurements
 
@@ -50,7 +50,7 @@ with the checked-in source.
 - [Typed Worker transfers](../../../crates/memobits-runner/web/state-session.md)
   compare logical payload sizes and browser time. A projection owns a copy.
   Do not keep a reference to guest linear memory across asynchronous work.
-- [Game checks](../../../libraries/mb-game/tests/README.md) report each replay's
+- [Game checks](../../../examples/libraries/mb-game/tests/README.md) report each replay's
   SHA-256 and results from Wasmi, Wasmtime, page and Worker. Distinguish
   animation frame intervals, Worker turn time, sampled JS heap, live handles
   and cumulative transferred bytes. The state library and the executable

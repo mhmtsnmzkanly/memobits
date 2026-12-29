@@ -45,7 +45,7 @@ fn example() -> u32 {
 ```
 
 Run the library checks from the repository root with
-`mb test --project libraries/mb-game/project.toml`. Tests cover lifecycle,
+`mb test --project examples/libraries/mb-game/project.toml`. Tests cover lifecycle,
 invalid input, collision, jumping, collection, deterministic replay,
 transactional restore, projection, ordering and frame encoding.
 

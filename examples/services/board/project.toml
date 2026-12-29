@@ -4,6 +4,6 @@ version = "0.1.0"
 
 [dependencies.http]
 type = "source"
-path = "../../../libraries/mb-http"
+path = "../../libraries/mb-http"
 import = []
 memory = "internal"

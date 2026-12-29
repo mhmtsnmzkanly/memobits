@@ -9,7 +9,7 @@ fruit. Jump from its western approach to land on it.
 From the repository root, with a matching `mb` build and a fresh output directory:
 
 ```sh
-python3 libraries/mb-game/tools/build.py --bin target/debug examples/games/garden /tmp/sunpear-site
+python3 examples/libraries/mb-game/tools/build.py --bin target/debug examples/games/garden /tmp/sunpear-site
 python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/sunpear-site
 ```
 

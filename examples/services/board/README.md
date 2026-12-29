@@ -9,7 +9,7 @@ From the repository root, use a private scratch directory and a fresh output pat
 ```bash
 work=$(mktemp -d)
 chmod 700 "$work"
-MEMOBITS_MB="$PWD/target/debug/mb" python3 libraries/mb-http/build.py examples/services/board "$work/site.wasm"
+MEMOBITS_MB="$PWD/target/debug/mb" python3 examples/libraries/mb-http/build.py examples/services/board "$work/site.wasm"
 python3 examples/services/board/policy.py --database "$work/board.sqlite" --port 18083 --output "$work/policy.json"
 chmod 600 "$work/policy.json"
 target/debug/mb-runtime platform "$work/site.wasm" --policy "$work/policy.json"

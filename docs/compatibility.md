@@ -1,6 +1,6 @@
 # Compatibility contract
 
-The [source-library examples](../libraries/README.md) use local dependency
+The [source-library examples](../examples/libraries/README.md) use local dependency
 paths and matching host adapters. Preserve the complete source graph and
 matching SDK when rebuilding; the application libraries are not a separate
 stable binary distribution.

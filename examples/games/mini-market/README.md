@@ -12,7 +12,7 @@ From the repository root, with the matching `mb` and Web SDK built:
 ```sh
 mb test --project examples/games/mini-market/project.toml
 mb run --project examples/games/mini-market/project.toml
-python3 libraries/mb-game/tools/build.py --bin target/debug examples/games/mini-market /tmp/marigold-site
+python3 examples/libraries/mb-game/tools/build.py --bin target/debug examples/games/mini-market /tmp/marigold-site
 python3 -m http.server 8000 --bind 127.0.0.1 --directory /tmp/marigold-site
 ```
 

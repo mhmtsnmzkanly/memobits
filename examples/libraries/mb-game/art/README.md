@@ -9,12 +9,12 @@ Python 3's standard library is sufficient. No external assets are required.
 From the repository root, run
 
 ```sh
-python3 libraries/mb-game/art/generate.py
-python3 libraries/mb-game/art/generate.py --check
+python3 examples/libraries/mb-game/art/generate.py
+python3 examples/libraries/mb-game/art/generate.py --check
 ```
 
 To generate a separate copy for comparison, use
-`python3 libraries/mb-game/art/generate.py --output /tmp/meadow-art`.
+`python3 examples/libraries/mb-game/art/generate.py --output /tmp/meadow-art`.
 The generator also checks the output. The check validates mesh bounds, finite
 values, unit normals, triangle winding, index ranges, size limits, PNG dimensions
 and PNG checksums.

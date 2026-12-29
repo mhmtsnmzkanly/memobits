@@ -580,7 +580,7 @@ work from experiments.
 
 ## 7. Build against a source library
 
-Start with the [library quickstarts](../../libraries/README.md). A source
+Start with the [library quickstarts](../../examples/libraries/README.md). A source
 dependency is selected in the consumer manifest using a path relative to
 that manifest. Keep the matching SDK beside the compiler. The HTTP builder
 stages native adapters and requires a private operator policy for execution.

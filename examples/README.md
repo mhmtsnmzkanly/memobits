@@ -11,6 +11,7 @@ examples/
   guide/      the runnable language guide, one project split into topic modules
   topics/     small projects that each teach one area
   apps/       larger programs built from several features
+  libraries/  shared HTTP and game source packages
   services/   local HTTP and SQLite services
   games/      browser games and replay fixtures
   data/       streaming data applications
@@ -46,7 +47,7 @@ Keep each assets directory beside its project manifest.
 
 ## Host examples
 
-The services and games use the [shared source libraries](../libraries/README.md).
+The services and games use the [shared source libraries](libraries/README.md).
 Run commands from the repository root with a matching `mb`, `mb-runtime` and
 Web SDK. Use fresh output paths and a private scratch directory for policies
 and databases. The examples are local demonstrations and have no production

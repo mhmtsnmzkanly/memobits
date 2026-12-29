@@ -1,7 +1,7 @@
 # Stock and work orders
 
 A loopback REST service written in Memobits. The application imports the
-shared [HTTP library](../../../libraries/mb-http/README.md). The Python client
+shared [HTTP library](../../libraries/mb-http/README.md). The Python client
 only transports requests. Inventory rules and typed JSON validation live in
 Memobits, and the operator's policy supplies the parameterized SQL.
 
@@ -13,7 +13,7 @@ a fresh private directory. The commands use the workspace debug binaries.
 ```sh
 work=$(mktemp -d)
 export MEMOBITS_MB="$PWD/target/debug/mb"
-python3 libraries/mb-http/build.py examples/services/stock-service "$work/stock.wasm"
+python3 examples/libraries/mb-http/build.py examples/services/stock-service "$work/stock.wasm"
 python3 examples/services/stock-service/policy.py --database "$work/stock.sqlite" \
   --port 18082 --output "$work/policy.json"
 target/debug/mb-runtime platform "$work/stock.wasm" --policy "$work/policy.json"
