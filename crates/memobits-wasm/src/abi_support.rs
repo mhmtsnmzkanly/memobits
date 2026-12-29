@@ -271,142 +271,98 @@ pub(super) fn package_record_error<'a>(
     )
 }
 
-pub(super) fn package_record_supported(program: &Program, ty: &Type) -> bool {
-    package_record_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
+// Core package export shapes share one traversal. Lists in enum payloads and
+// array elements use canonical component lowering, while record fields also
+// permit Core row lists. Keep this distinction at the edge that introduces it.
+#[derive(Clone, Copy)]
+enum PackageEdge {
+    Reference,
+    RecordField,
+    EnumPayload,
+    ArrayElement,
 }
 
-pub(super) fn package_record_supported_inner(
+fn package_shape_supported(
     program: &Program,
     ty: &Type,
-    active_records: &mut HashSet<memobits_ir::TypeId>,
-    active_enums: &mut HashSet<memobits_ir::TypeId>,
+    edge: PackageEdge,
+    active: &mut HashSet<memobits_ir::TypeId>,
 ) -> bool {
-    let Type::Struct(id) = ty else { return false };
-    if !active_records.insert(*id) {
-        return false;
-    }
-    let Some(definition) = program.types.get(id.0 as usize) else {
-        active_records.remove(id);
-        return false;
-    };
-    if !package_path_supported(definition) {
-        active_records.remove(id);
-        return false;
-    }
-    let TypeDefKind::Struct { fields } = &definition.kind else {
-        active_records.remove(id);
-        return false;
-    };
-    let supported = !fields.is_empty()
-        && fields.iter().all(|field| match &field.ty {
-            Type::Primitive(primitive) => *primitive != Primitive::Unit,
-            Type::String => true,
-            Type::List(_) => package_list_supported(program, &field.ty),
-            Type::Array { .. } => {
-                package_array_supported_inner(program, &field.ty, active_records, active_enums)
-            }
-            Type::Struct(_) => {
-                package_record_supported_inner(program, &field.ty, active_records, active_enums)
-            }
-            Type::Enum(_) if program.borrowed_string_option_depth(&field.ty).is_some() => true,
-            Type::Enum(_) => {
-                package_enum_supported_inner(program, &field.ty, active_records, active_enums)
-            }
-            _ => false,
-        });
-    active_records.remove(id);
-    supported
-}
-
-pub(super) fn package_enum_supported(program: &Program, ty: &Type) -> bool {
-    package_enum_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
-}
-
-pub(super) fn package_enum_supported_inner(
-    program: &Program,
-    ty: &Type,
-    active_records: &mut HashSet<memobits_ir::TypeId>,
-    active_enums: &mut HashSet<memobits_ir::TypeId>,
-) -> bool {
-    let Type::Enum(id) = ty else { return false };
-    if !active_enums.insert(*id) {
-        return false;
-    }
-    let Some(definition) = program.types.get(id.0 as usize) else {
-        active_enums.remove(id);
-        return false;
-    };
-    if !package_path_supported(definition) {
-        active_enums.remove(id);
-        return false;
-    }
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        active_enums.remove(id);
-        return false;
-    };
-    let supported = !variants.is_empty()
-        && variants.iter().all(|variant| {
-            variant.payload.iter().all(|field| match field {
-                Type::Primitive(primitive) => *primitive != Primitive::Unit,
-                Type::String => true,
-                Type::List(_) => component_list_supported(field),
-                Type::Array { .. } => {
-                    package_array_supported_inner(program, field, active_records, active_enums)
-                }
-                Type::Struct(_) => {
-                    package_record_supported_inner(program, field, active_records, active_enums)
-                }
-                Type::Enum(_) => {
-                    package_enum_supported_inner(program, field, active_records, active_enums)
-                }
-                _ => false,
-            })
-        });
-    active_enums.remove(id);
-    supported
-}
-
-pub(super) fn package_array_supported(program: &Program, ty: &Type) -> bool {
-    package_array_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
-}
-
-pub(super) fn package_array_supported_inner(
-    program: &Program,
-    ty: &Type,
-    active_records: &mut HashSet<memobits_ir::TypeId>,
-    active_enums: &mut HashSet<memobits_ir::TypeId>,
-) -> bool {
-    match ty {
-        Type::Array { element, len } if *len > 0 => match element.as_ref() {
-            Type::Primitive(primitive) => *primitive != Primitive::Unit,
-            Type::String => true,
-            Type::List(_) => component_list_supported(element),
-            Type::Struct(_) => {
-                package_record_supported_inner(program, element, active_records, active_enums)
-            }
-            Type::Enum(_) if program.borrowed_string_option_depth(element).is_some() => true,
-            Type::Enum(_) => {
-                package_enum_supported_inner(program, element, active_records, active_enums)
-            }
-            Type::Array { .. } => {
-                package_array_supported_inner(program, element, active_records, active_enums)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-pub(super) fn package_reference_supported(program: &Program, ty: &Type) -> bool {
     match ty {
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
         Type::String => true,
-        Type::List(_) => package_list_supported(program, ty),
-        Type::Struct(_) => package_record_supported(program, ty),
-        Type::Enum(_) => package_enum_supported(program, ty),
-        Type::Array { .. } => package_array_supported(program, ty),
+        Type::List(_) => match edge {
+            PackageEdge::Reference | PackageEdge::RecordField => {
+                package_list_supported(program, ty)
+            }
+            PackageEdge::EnumPayload | PackageEdge::ArrayElement => component_list_supported(ty),
+        },
+        Type::Array { element, len } => {
+            *len > 0 && package_shape_supported(program, element, PackageEdge::ArrayElement, active)
+        }
+        Type::Enum(_)
+            if matches!(edge, PackageEdge::RecordField | PackageEdge::ArrayElement)
+                && program.borrowed_string_option_depth(ty).is_some() =>
+        {
+            true
+        }
+        Type::Struct(id) | Type::Enum(id) => {
+            if !active.insert(*id) {
+                return false;
+            }
+            let supported = program.types.get(id.0 as usize).is_some_and(|definition| {
+                if !package_path_supported(definition) {
+                    return false;
+                }
+                match (&definition.kind, ty) {
+                    (TypeDefKind::Struct { fields }, Type::Struct(_)) => {
+                        !fields.is_empty()
+                            && fields.iter().all(|field| {
+                                package_shape_supported(
+                                    program,
+                                    &field.ty,
+                                    PackageEdge::RecordField,
+                                    active,
+                                )
+                            })
+                    }
+                    (TypeDefKind::Enum { variants }, Type::Enum(_)) => {
+                        !variants.is_empty()
+                            && variants.iter().all(|variant| {
+                                variant.payload.iter().all(|field| {
+                                    package_shape_supported(
+                                        program,
+                                        field,
+                                        PackageEdge::EnumPayload,
+                                        active,
+                                    )
+                                })
+                            })
+                    }
+                    _ => false,
+                }
+            });
+            active.remove(id);
+            supported
+        }
         _ => false,
     }
+}
+
+pub(super) fn package_record_supported(program: &Program, ty: &Type) -> bool {
+    matches!(ty, Type::Struct(_)) && package_reference_supported(program, ty)
+}
+
+pub(super) fn package_enum_supported(program: &Program, ty: &Type) -> bool {
+    matches!(ty, Type::Enum(_)) && package_reference_supported(program, ty)
+}
+
+pub(super) fn package_array_supported(program: &Program, ty: &Type) -> bool {
+    matches!(ty, Type::Array { .. }) && package_reference_supported(program, ty)
+}
+
+pub(super) fn package_reference_supported(program: &Program, ty: &Type) -> bool {
+    package_shape_supported(program, ty, PackageEdge::Reference, &mut HashSet::new())
 }
 
 pub(super) fn scalar_option_offsets(
@@ -594,4 +550,58 @@ pub(super) fn borrowed_string_option_paths(
         return Err("borrowed result aggregate has no borrowed Option".into());
     }
     Ok(paths)
+}
+
+#[cfg(test)]
+mod package_shape_tests {
+    use super::*;
+
+    fn fixture() -> Program {
+        let parsed = memobits_syntax::parse(
+            memobits_diagnostics::SourceId(0),
+            "type Row { value: i32 } fn main() -> i32 { 0 }",
+        );
+        assert!(parsed.diagnostics.is_empty());
+        memobits_analysis::lower_module(&parsed.module, "test", &["main".into()]).unwrap()
+    }
+
+    #[test]
+    fn nested_shapes_and_cycles_are_checked_without_expanding_arrays() {
+        let mut program = fixture();
+        let id = program
+            .types
+            .iter()
+            .position(|def| def.path.name == "Row")
+            .unwrap();
+        let row = Type::Struct(memobits_ir::TypeId(id as u32));
+        assert!(package_record_supported(&program, &row));
+        let array = Type::Array {
+            element: Box::new(row.clone()),
+            len: 1_000_000,
+        };
+        assert!(package_array_supported(&program, &array));
+        let empty = Type::Array {
+            element: Box::new(row.clone()),
+            len: 0,
+        };
+        assert!(!package_array_supported(&program, &empty));
+        let TypeDefKind::Struct { fields } = &mut program.types[id].kind else {
+            panic!()
+        };
+        fields[0].ty = array;
+        assert!(!package_record_supported(&program, &row));
+    }
+
+    #[test]
+    fn component_list_depth_and_invalid_leaves_are_bounded() {
+        let mut ty = Type::String;
+        for _ in 0..16 {
+            ty = Type::List(Box::new(ty));
+        }
+        assert!(component_list_supported(&ty));
+        assert!(!component_list_supported(&Type::List(Box::new(ty))));
+        assert!(!component_list_supported(&Type::List(Box::new(
+            Type::Primitive(Primitive::Unit)
+        ))));
+    }
 }
