@@ -379,7 +379,6 @@ impl Sockets {
                     if op == 1224
                         && matches!(self.resources.get(&a), Some(Resource::Http(_, _, _, started)) if started.elapsed() > Duration::from_secs(10))
                     {
-                        self.resources.remove(&a);
                         return Err(3);
                     }
                     let Some(Resource::Http(stream, buffer, _, _)) = self.resources.get_mut(&a)
@@ -888,6 +887,7 @@ mod tests {
             .unwrap();
         let request = until(&mut s, 1221, listener.x, 0).x;
         assert_eq!(until(&mut s, 1224, request, 0).status, 2);
+        assert!(!s.extended_http.contains(&request));
         assert_eq!(call(&mut s, 1205, request, 0, &[]).status, 2);
         drop(client);
         let client = TcpStream::connect(("127.0.0.1", listener.y as u16)).unwrap();
@@ -903,6 +903,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(!s.extended_http.contains(&request));
         let _client = TcpStream::connect(("127.0.0.1", listener.y as u16)).unwrap();
         let request = until(&mut s, 1221, listener.x, 0).x;
         if let Some(Resource::Http(_, _, _, started)) = s.resources.get_mut(&request) {
@@ -911,6 +912,23 @@ mod tests {
             panic!("missing request");
         }
         assert_eq!(call(&mut s, 1224, request, 0, &[]).status, 3);
+        assert!(s.extended_http.is_empty());
+        assert_eq!(call(&mut s, 1205, request, 0, &[]).status, 2);
+        assert_eq!(call(&mut s, 1205, listener.x, 0, &[]).status, 0);
+        assert!(s.resources.is_empty());
+        assert!(s.extended_http.is_empty());
+    }
+    #[test]
+    fn extended_http_expanded_envelope_over_limit_closes_request() {
+        let mut s = Sockets::new(&policy());
+        let listener = call(&mut s, 1220, 1, 0, &[]);
+        let mut client = TcpStream::connect(("127.0.0.1", listener.y as u16)).unwrap();
+        write!(client, "POST / HTTP/1.1\r\nContent-Length: 16384\r\n\r\n").unwrap();
+        client.write_all(&vec![b'x'; 16384]).unwrap();
+        let request = until(&mut s, 1221, listener.x, 0).x;
+        assert_eq!(until(&mut s, 1224, request, 0).status, 4);
+        assert!(!s.resources.contains_key(&request));
+        assert!(!s.extended_http.contains(&request));
         assert_eq!(call(&mut s, 1205, request, 0, &[]).status, 2);
         assert_eq!(call(&mut s, 1205, listener.x, 0, &[]).status, 0);
         assert!(s.resources.is_empty());

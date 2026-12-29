@@ -57,7 +57,13 @@ small server handles one response per connection, without pipelining or TLS.
 Extended request headers are limited to `Content-Type` and `X-Request-Id`,
 matched case-insensitively. Each is at most 256 UTF-8 bytes. Duplicates are
 rejected and absent values become empty strings. The JSON envelope must fit
-65,536 bytes. A fatal extended read closes its request. Extended requests expire
+65,536 bytes. This limit applies to the serialized envelope, including decimal
+byte values and JSON punctuation, so a body smaller than 65,536 bytes can
+exceed it. A fatal extended read returns an error status and closes its request
+without an HTTP response. This includes status 4 for a raw request or serialized
+envelope exceeding the native limit. A guest can send its own bounded HTTP 413
+only after the envelope has been delivered successfully and its own size check
+rejects the request. Extended requests expire
 ten seconds after acceptance and are released on host polling or the next read.
 Legacy 1223 and 1222 retain their original formats.
 
