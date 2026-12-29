@@ -1,0 +1,216 @@
+use portable::quoted_string;
+use http;
+
+pub type Movement { pub reference: string, pub product: i32, pub amount: i32 }
+pub type Page { pub limit: i32, pub offset: i32, pub product: i32 }
+
+pub fn equal(a: borrow string, b: borrow string) -> bool {
+    a.len() == b.len() && a.starts_with(b)
+}
+
+pub fn digits(s: borrow string, start: u32) -> (i32, u32)? {
+    var i := start;
+    var n := 0i32;
+    let first := (s.byte_at(i) ?? 0u8) as i32;
+    if first < 48 || first > 57 { return None; }
+    loop if i < s.len() {
+        let b := (s.byte_at(i) ?? 0u8) as i32;
+        if b < 48 || b > 57 { break; }
+        if i > start && first == 48 { return None; }
+        if n > 214748364 || (n == 214748364 && b > 55) { return None; }
+        n = n * 10 + b - 48;
+        i += 1;
+    }
+    Some((n, i))
+}
+
+pub fn number(s: borrow string) -> i32? {
+    let n := try digits(s, 0) else { return None; };
+    if n.1 != s.len() { return None; }
+    Some(n.0)
+}
+
+fn space(s: borrow string, start: u32) -> u32 {
+    var i := start;
+    loop if i < s.len() {
+        let b := s.byte_at(i) ?? 0u8;
+        if b != 32u8 && b != 10u8 && b != 13u8 && b != 9u8 { break; }
+        i += 1;
+    }
+    i
+}
+
+fn reference_ok(s: borrow string) -> bool {
+    if s.len() < 1 || s.len() > 48 || s.starts_with("opening-") { return false; }
+    loop ch in s {
+        let n := ch as u32;
+        if !((n >= 48 && n <= 57) || (n >= 65 && n <= 90) ||
+             (n >= 97 && n <= 122) || n == 45 || n == 95) { return false; }
+    }
+    true
+}
+
+// Strict JSON object with exactly reference, product and amount.
+pub fn movement(s: borrow string, order: bool) -> Movement? {
+    var i := space(s, 0);
+    if (s.byte_at(i) ?? 0u8) != 123u8 { return None; }
+    i += 1;
+    var reference := "";
+    var product := 0;
+    var amount := 0;
+    var seen_ref := false;
+    var seen_product := false;
+    var seen_amount := false;
+    loop {
+        i = space(s, i);
+        let key := try quoted_string(s, i) else { return None; };
+        i = space(s, key.1);
+        if (s.byte_at(i) ?? 0u8) != 58u8 { return None; }
+        i = space(s, i + 1);
+        if equal(key.0.borrow(), "reference") {
+            if seen_ref { return None; }
+            let value := try quoted_string(s, i) else { return None; };
+            if !reference_ok(value.0.borrow()) { return None; }
+            reference.push_str(value.0.borrow());
+            i = value.1;
+            seen_ref = true;
+        } else if equal(key.0.borrow(), "product") {
+            if seen_product { return None; }
+            let value := try digits(s, i) else { return None; };
+            product = value.0;
+            i = value.1;
+            seen_product = true;
+        } else if equal(key.0.borrow(), "amount") {
+            if seen_amount { return None; }
+            var negative := false;
+            if (s.byte_at(i) ?? 0u8) == 45u8 { negative = true; i += 1; }
+            let value := try digits(s, i) else { return None; };
+            if value.0 > 10000 { return None; }
+            amount = if negative { 0 - value.0 } else { value.0 };
+            i = value.1;
+            seen_amount = true;
+        } else { return None; }
+        i = space(s, i);
+        let b := s.byte_at(i) ?? 0u8;
+        if b == 125u8 { i += 1; break; }
+        if b != 44u8 { return None; }
+        i += 1;
+    }
+    if space(s, i) != s.len() || !seen_ref || !seen_product || !seen_amount ||
+       product <= 0 || amount == 0 || (order && amount < 0) { return None; }
+    Some(Movement { reference, product, amount })
+}
+
+fn parameter(query: borrow string, key: borrow string, fallback: i32, maximum: i32) -> i32? {
+    let value := http::query_value(query, key);
+    match value {
+        None => Some(fallback),
+        Some(s) => {
+            let n := try number(s.borrow()) else { return None; };
+            if n < 0 || n > maximum { return None; }
+            Some(n)
+        }
+    }
+}
+
+pub fn page(query: borrow string) -> Page? {
+    let limit := try parameter(query, "limit", 20, 50) else { return None; };
+    let offset := try parameter(query, "offset", 0, 1000000) else { return None; };
+    let product := try parameter(query, "product", 0, 2147483647) else { return None; };
+    if limit == 0 { return None; }
+    Some(Page { limit, offset, product })
+}
+
+test fn movement_validation() {
+    assert(movement(`{"reference":"abc","product":1,"amount":3}`, true).is_some());
+    assert(movement(`{"reference":"abc","product":1,"amount":-3}`, true).is_none());
+    assert(movement(`{"reference":"abc","product":1,"amount":-3}`, false).is_some());
+    assert(movement(`{"reference":"abc","product":1,"amount":0}`, false).is_none());
+    assert(movement(`{"reference":"abc","product":1,"amount":1,"amount":2}`, false).is_none());
+    assert(page("limit=0").is_none());
+    assert(page("limit=50&offset=1").is_some());
+}
+
+pub type Product { pub id: i32, pub name: string, pub stock: i32 }
+pub type WorkOrder { pub id: i32, pub reference: string, pub product: i32, pub quantity: i32 }
+
+// SQLite read completions contain a columns array and compact rows array.
+// Decode the expected schema before exposing the result to HTTP clients.
+fn first_row(json: borrow string) -> u32? {
+    let p := try json.find(`"rows":[`) else { return None; };
+    Some(space(json, p + 8))
+}
+
+fn comma(json: borrow string, start: u32) -> u32? {
+    let i := space(json, start);
+    if (json.byte_at(i) ?? 0u8) != 44u8 { return None; }
+    Some(space(json, i + 1))
+}
+
+fn end_row(json: borrow string, start: u32) -> u32? {
+    let i := space(json, start);
+    if (json.byte_at(i) ?? 0u8) != 93u8 { return None; }
+    Some(space(json, i + 1))
+}
+
+fn next_row(json: borrow string, start: u32) -> i32 {
+    let b := json.byte_at(start) ?? 0u8;
+    if b == 93u8 { return 0; }
+    if b != 44u8 { return -1; }
+    1
+}
+
+pub fn products(json: borrow string) -> List<Product>? {
+    var i := try first_row(json) else { return None; };
+    var result: List<Product> = [];
+    if (json.byte_at(i) ?? 0u8) == 93u8 { return Some(result); }
+    loop {
+        if (json.byte_at(i) ?? 0u8) != 91u8 { return None; }
+        let id := try digits(json, space(json, i + 1)) else { return None; };
+        i = try comma(json, id.1) else { return None; };
+        let name := try quoted_string(json, i) else { return None; };
+        i = try comma(json, name.1) else { return None; };
+        let stock := try digits(json, i) else { return None; };
+        i = try end_row(json, stock.1) else { return None; };
+        var label := "";
+        label.push_str(name.0.borrow());
+        result.push(Product { id: id.0, name: label, stock: stock.0 });
+        let next := next_row(json, i);
+        if next == 0 { return Some(result); }
+        if next < 0 || result.len() >= 50 { return None; }
+        i = space(json, i + 1);
+    }
+    None
+}
+
+pub fn orders(json: borrow string) -> List<WorkOrder>? {
+    var i := try first_row(json) else { return None; };
+    var result: List<WorkOrder> = [];
+    if (json.byte_at(i) ?? 0u8) == 93u8 { return Some(result); }
+    loop {
+        if (json.byte_at(i) ?? 0u8) != 91u8 { return None; }
+        let id := try digits(json, space(json, i + 1)) else { return None; };
+        i = try comma(json, id.1) else { return None; };
+        let reference := try quoted_string(json, i) else { return None; };
+        i = try comma(json, reference.1) else { return None; };
+        let product := try digits(json, i) else { return None; };
+        i = try comma(json, product.1) else { return None; };
+        let quantity := try digits(json, i) else { return None; };
+        i = try end_row(json, quantity.1) else { return None; };
+        var label := "";
+        label.push_str(reference.0.borrow());
+        result.push(WorkOrder { id: id.0, reference: label, product: product.0, quantity: quantity.0 });
+        let next := next_row(json, i);
+        if next == 0 { return Some(result); }
+        if next < 0 || result.len() >= 50 { return None; }
+        i = space(json, i + 1);
+    }
+    None
+}
+
+test fn typed_read_results() {
+    assert(products(`{"columns":["id","name","stock"],"rows":[[1,"Copper",100]]}`).is_some());
+    assert(products(`{"columns":[],"rows":[[1,"Copper",-1]]}`).is_none());
+    assert(orders(`{"columns":[],"rows":[[4,"job",1,3]]}`).is_some());
+    assert(orders(`{"columns":[],"rows":[]}`).is_some());
+}

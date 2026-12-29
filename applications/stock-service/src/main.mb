@@ -1,0 +1,202 @@
+use http;
+use http::Status;
+use http::Method;
+use http::Request;
+use http::Route;
+use http_sql::Value;
+use http_sql::Completion;
+use http_host::Event;
+use http_host;
+use http_sql;
+use model;
+use system;
+use wire;
+
+fn fatal() -> i32 {
+    wire::send(1404, 0, 0, 0, 0, 0, 0, "");
+    -1
+}
+
+fn init(statement: i32) -> bool {
+    let args: List<Value> = [];
+    http_sql::query(statement * 4, statement, args.borrow())
+}
+
+fn failure(handle: i32) {
+    let response := http::json(Status::Internal500, `{"error":"storage failure"}`);
+    http_host::respond(handle, response.borrow(), 0);
+}
+
+fn response(handle: i32, status: Status, body: borrow string) {
+    let r := http::json(status, body);
+    http_host::respond(handle, r.borrow(), 0);
+}
+
+fn routes() -> List<Route> {
+    [
+        http::route(Method::Get, "/products", 1),
+        http::route(Method::Get, "/orders", 2),
+        http::route(Method::Post, "/orders", 3),
+        http::route(Method::Post, "/adjustments", 4),
+        http::route(Method::Get, "/export/:id", 5),
+        http::route(Method::Post, "/shutdown", 6)
+    ]
+}
+
+// Tokens preserve the request handle and operation across asynchronous SQL
+// turns. The native listener keeps only one request active at a time.
+fn issue(handle: i32, action: i32, statement: i32, args: borrow List<Value>) {
+    if !http_sql::query(handle * 32 + action * 4, statement, args) { failure(handle); }
+}
+
+fn dispatch(handle: i32, request: borrow Request) {
+    let status := http::middleware(request, 2048);
+    if http::code(status) == 413 {
+        response(handle, status, `{"error":"body too large"}`); return;
+    }
+    if http::code(status) != 200 {
+        response(handle, Status::Bad400, `{"error":"invalid request"}`); return;
+    }
+    let table := routes();
+    let route := http::dispatch(table.borrow(), request);
+    if route == -404 { response(handle, Status::NotFound404, `{"error":"not found"}`); return; }
+    if route == -405 { response(handle, Status::Method405, `{"error":"method not allowed"}`); return; }
+    if route == 6 {
+        let body := try http::body_text(request) else {
+            response(handle, Status::Bad400, `{"error":"confirmation required"}`); return;
+        };
+        if !model::equal(request.content_type.borrow(), "application/json") ||
+           !model::equal(body.borrow(), `{"confirm":"shutdown"}`) {
+            response(handle, Status::Bad400, `{"error":"confirmation required"}`); return;
+        }
+        response(handle, Status::Ok200, `{"closed":true}`);
+        system::timer(1000000, 100, 0);
+        return;
+    }
+    let invalid := `{"error":"invalid parameters or JSON body"}`;
+    if route == 1 || route == 2 {
+        let page := try model::page(request.query.borrow()) else {
+            response(handle, Status::Bad400, invalid.borrow()); return;
+        };
+        if route == 1 {
+            var search := "";
+            if http::query_value(request.query.borrow(), "q").is_some() {
+                let decoded := try http::form_value(request.query.borrow(), "q") else {
+                    response(handle, Status::Bad400, invalid.borrow()); return;
+                };
+                search.push_str(decoded.borrow());
+            }
+            if search.len() > 80 { response(handle, Status::Bad400, invalid.borrow()); return; }
+            let args: List<Value> = [
+                Value::Text(search), Value::Int(page.limit), Value::Int(page.offset)
+            ];
+            issue(handle, 1, 4, args.borrow());
+        } else {
+            let args: List<Value> = [
+                Value::Int(page.product), Value::Int(page.limit), Value::Int(page.offset)
+            ];
+            issue(handle, 4, 5, args.borrow());
+        }
+        return;
+    }
+    if route == 3 || route == 4 {
+        if !model::equal(request.content_type.borrow(), "application/json") {
+            response(handle, Status::Bad400, invalid.borrow()); return;
+        }
+        let body := try http::body_text(request) else { response(handle, Status::Bad400, invalid.borrow()); return; };
+        let m := try model::movement(body.borrow(), route == 3) else {
+            response(handle, Status::Bad400, invalid.borrow()); return;
+        };
+        let delta := if route == 3 { 0 - m.amount } else { m.amount };
+        let kind := if route == 3 { "order" } else { "adjustment" };
+        var reference := "";
+        reference.push_str(m.reference.borrow());
+        let args: List<Value> = [
+            Value::Text(reference), Value::Int(m.product),
+            Value::Int(delta), Value::Text(kind)
+        ];
+        issue(handle, 2, 6, args.borrow());
+        return;
+    }
+    if route == 5 {
+        let id := try http::match_route("/export/:id", request.path.borrow()) else {
+            response(handle, Status::Bad400, invalid.borrow()); return;
+        };
+        let product := try model::number(id.borrow()) else { response(handle, Status::Bad400, invalid.borrow()); return; };
+        if product <= 0 { response(handle, Status::Bad400, invalid.borrow()); return; }
+        let args: List<Value> = [Value::Int(product)];
+        issue(handle, 3, 7, args.borrow());
+    }
+}
+
+// Export format is two unsigned 32-bit big-endian values, product and stock.
+fn word(out: share List<u8>, n: i32) {
+    out.push(((n / 16777216) % 256) as u8);
+    out.push(((n / 65536) % 256) as u8);
+    out.push(((n / 256) % 256) as u8);
+    out.push((n % 256) as u8);
+}
+
+fn binary(handle: i32, rows: borrow string) {
+    let p := try rows.find("\"rows\":[[") else {
+        response(handle, Status::NotFound404, `{"error":"product not found"}`); return;
+    };
+    let id := try model::digits(rows, p + 9) else { failure(handle); return; };
+    if (rows.byte_at(id.1) ?? 0u8) != 44u8 { failure(handle); return; }
+    let stock := try model::digits(rows, id.1 + 1) else { failure(handle); return; };
+    var bytes: List<u8> = [];
+    word(bytes.share(), id.0);
+    word(bytes.share(), stock.0);
+    http_host::respond_binary(handle, Status::Ok200, bytes.borrow(), 0);
+}
+
+fn main() -> i32 {
+    if wire::kind() == 50 && wire::id() == 1000000 {
+        http_host::stop();
+        return 0;
+    }
+    if wire::kind() == 0 {
+        if !init(1) { return fatal(); }
+        return 0;
+    }
+    match http_sql::poll() {
+        Completion::Error(token, _) => {
+            if token < 32 { return fatal(); }
+            failure(token / 32);
+            return 0;
+        }
+        Completion::Changed(token, count) => {
+            if token == 4 { if !init(2) { return fatal(); } }
+            else if token == 8 { if !init(3) { return fatal(); } }
+            else if token == 12 { if !init(8) { return fatal(); } }
+            else if token == 32 { http_host::start(1); }
+            else if token >= 32 && (token % 32) / 4 == 2 {
+                let handle := token / 32;
+                if count == 1 { response(handle, Status::Ok200, `{"changed":1}`); }
+                else { response(handle, Status::Conflict409, `{"error":"duplicate reference, unknown product, or insufficient stock"}`); }
+            } else { return fatal(); }
+            return 0;
+        }
+        Completion::Rows(token, rows) => {
+            let handle := token / 32;
+            let action := (token % 32) / 4;
+            if action == 3 { binary(handle, rows.borrow()); }
+            else if action == 1 {
+                if model::products(rows.borrow()).is_none() { failure(handle); }
+                else { response(handle, Status::Ok200, rows.borrow()); }
+            } else if action == 4 {
+                if model::orders(rows.borrow()).is_none() { failure(handle); }
+                else { response(handle, Status::Ok200, rows.borrow()); }
+            } else { failure(handle); }
+            return 0;
+        }
+        Completion::Unrelated => {}
+    }
+    match http_host::poll() {
+        Event::Idle => {}
+        Event::Ready(handle, request) => { dispatch(handle, request.borrow()); }
+        Event::Failed(_) => { return fatal(); }
+        Event::Closed => { return 99; }
+    }
+    0
+}
