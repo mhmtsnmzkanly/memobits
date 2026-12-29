@@ -873,3 +873,28 @@ test fn save_operands_before_request() {
     }
     job.cancel();
 }
+
+// Both the compound target and the direct call result are saved before
+// the request. The call runs once and the request sees its update.
+async fn ordered_compound() -> u32 {
+    var n: u32 = 1;
+    n += next_key(n.share()) + (await n);
+    n
+}
+
+test fn save_call_and_compound_target_before_request() {
+    var job := ordered_compound();
+    match job.poll(None) {
+        ordered_compoundStep::Pending(id, key) => { assert(id == 1); assert(key == 2); }
+        _ => assert(false),
+    }
+    match job.poll(Some((2, 100))) {
+        ordered_compoundStep::Waiting(id) => assert(id == 1),
+        _ => assert(false),
+    }
+    match job.poll(Some((1, 39))) {
+        ordered_compoundStep::Ready(value) => assert(value == 42),
+        _ => assert(false),
+    }
+    job.cancel();
+}

@@ -1,0 +1,60 @@
+fn next_key(n: share u32) -> u32 {
+    n += 1;
+    n
+}
+
+async fn compound() -> u32 {
+    var n: u32 = 1;
+    n += (await next_key(n.share()));
+    n
+}
+
+async fn ordered() -> u64 using(u32, u64) {
+    var n: u32 = 1;
+    combine(wide(next_key(n.share())), wide(next_key(n.share())), (await n))
+}
+
+fn wide(x: u32) -> u64 { x as u64 }
+fn combine(a: u64, b: u64, c: u64) -> u64 { 10u64 * a + b + c }
+
+async fn forward() -> u32 { side() + (await 1u32) }
+fn side() -> u32 { 1u32 }
+
+fn main() -> i32 ! Error {
+    var job := compound();
+    match job.poll(None) {
+        compoundStep::Pending(id, key) => { assert(id == 1); assert(key == 2); }
+        _ => assert(false),
+    }
+    match job.poll(Some((2, 100))) {
+        compoundStep::Waiting(id) => assert(id == 1),
+        _ => assert(false),
+    }
+    match job.poll(Some((1, 41))) {
+        compoundStep::Ready(value) => assert(value == 42),
+        _ => assert(false),
+    }
+    job.cancel();
+    var calls := ordered();
+    match calls.poll(None) {
+        orderedStep::Pending(id, key) => { assert(id == 1); assert(key == 3); }
+        _ => assert(false),
+    }
+    match calls.poll(Some((2, 0))) {
+        orderedStep::Waiting(id) => assert(id == 1),
+        _ => assert(false),
+    }
+    match calls.poll(Some((1, 19))) {
+        orderedStep::Ready(value) => assert(value == 42),
+        _ => assert(false),
+    }
+    calls.cancel();
+    var later := forward();
+    later.poll(None);
+    let result := match later.poll(Some((1, 41))) {
+        forwardStep::Ready(value) => value,
+        _ => 0u32,
+    };
+    later.cancel();
+    Ok(result as i32)
+}

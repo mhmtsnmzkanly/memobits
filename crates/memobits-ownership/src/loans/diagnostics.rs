@@ -39,6 +39,15 @@ pub(super) fn diagnostic(number: u16, span: Option<Span>, message: impl Into<Str
     }
 }
 
+/// Give a concrete remedy only when aligned index projections can alias.
+/// Whole-owner and field conflicts have different causes.
+pub(super) fn index_help(a: &Place, b: &Place) -> Option<String> {
+    a.path.iter().zip(&b.path).any(|(a, b)| {
+        matches!((a, b), (Step::Dynamic, Step::Dynamic | Step::Const(_)) |
+            (Step::Const(_), Step::Dynamic))
+    }).then(|| "these indices may select the same element. Use distinct constant indices or end the first loan before taking the second".into())
+}
+
 pub(super) fn conflict_diagnostic(
     span: Option<Span>,
     action: &str,
@@ -54,6 +63,7 @@ pub(super) fn conflict_diagnostic(
             loan_state(conflict.loan_access)
         ),
     );
+    pending.diagnostic.help = index_help(&conflict.loan_place, &conflict.access_place);
     pending.conflict = Some(conflict);
     pending
 }

@@ -74,6 +74,11 @@ For complete examples see [HTTP status counts](../apps/log-analyzer/src/main.mb)
 [big-endian hashing](../apps/hashing/src/sha.mb) and the [FIFO path oracle](../apps/astar/src/grid.mb).
 For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
 
+In [functions](src/functions.mb), `save_call_and_compound_target_before_request`
+checks eager evaluation and stale replies. In [generics](src/generics.mb),
+`callback_input_from_expected_result` infers an anonymous function input
+from the expected type of the surrounding call.
+
 ## Source-level tests
 
 A top-level `test fn name() { ... }` is a test: no parameters, no result, never
@@ -95,7 +100,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 433 passed; 0 failed; 0 filtered out
+test result: ok. 435 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

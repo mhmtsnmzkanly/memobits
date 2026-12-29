@@ -215,27 +215,32 @@ impl Checker {
             parameters = inferred;
             result = inferred_result;
             function = inferred_function;
-        } else if !type_arguments.is_empty() {
-            self.error(
-                7,
-                expr.span,
-                "explicit generic arguments require a generic interface method",
-            );
-            return Ty::Error;
-        }
-        if parameters.len() != arguments.len() {
-            self.error(
-                10,
-                expr.span,
-                format!(
-                    "expected {} method arguments, found {}",
-                    parameters.len(),
-                    arguments.len()
-                ),
-            );
-        }
-        for (argument, parameter) in arguments.iter().zip(&parameters) {
-            self.check_call_argument(argument, Some(parameter), true);
+        } else {
+            // Generic inference already checks each argument. Checking a
+            // callback twice registers two function IDs for one syntax node,
+            // leaving the second without a body during lowering.
+            if !type_arguments.is_empty() {
+                self.error(
+                    7,
+                    expr.span,
+                    "explicit generic arguments require a generic interface method",
+                );
+                return Ty::Error;
+            }
+            if parameters.len() != arguments.len() {
+                self.error(
+                    10,
+                    expr.span,
+                    format!(
+                        "expected {} method arguments, found {}",
+                        parameters.len(),
+                        arguments.len()
+                    ),
+                );
+            }
+            for (argument, parameter) in arguments.iter().zip(&parameters) {
+                self.check_call_argument(argument, Some(parameter), true);
+            }
         }
         if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
             let mut function_parameters = vec![FunctionParameter {

@@ -4,6 +4,12 @@ use super::*;
 
 const MARKER: &str = "\0__taskSuspend";
 
+pub(super) fn has_request(tokens: &[Token]) -> bool {
+    tokens
+        .iter()
+        .any(|t| matches!(&t.kind, TokenKind::Word(w) if w == MARKER))
+}
+
 impl Parser {
     pub(super) fn mark_requests(&mut self) -> Vec<usize> {
         let mut marks = vec![];
@@ -49,15 +55,28 @@ impl Parser {
             return self.fail("task control flow exceeds 128 stages");
         }
         for (request, name, snapshot) in requests.into_iter().rev() {
-            if let Some(ty) = snapshot {
+            if let Some(snapshot) = snapshot {
                 let mut live = f.stages[at].scope.clone();
+                // A deferred call gets its concrete state field type after
+                // module parsing. The initializer itself uses ordinary inference.
+                let ty = match &snapshot {
+                    Snapshot::Primitive(ty) => ty.clone(),
+                    Snapshot::Call(_) => "u32".into(),
+                };
                 live.push(Slot {
                     name: name.clone(),
                     ty: ty.clone(),
                     mutable: false,
                 });
                 let next = f.stage(&live);
-                f.init(at, request, &name, &ty, next);
+                match snapshot {
+                    Snapshot::Primitive(_) => f.init(at, request, &name, &ty, next),
+                    Snapshot::Call(callee) => {
+                        f.saved_calls.insert(name.clone(), (callee, request.span));
+                        f.value(at, request);
+                        f.stages[at].code = format!("let {name} := __taskValue; {}", f.jump(next));
+                    }
+                }
                 at = next;
                 continue;
             }
@@ -85,7 +104,11 @@ impl Parser {
 
 // Walk siblings backwards to discover whether their value must survive a
 // later request. Emit in reverse order too, including nested requests.
-type Operand = (Expr, String, Option<String>);
+enum Snapshot {
+    Primitive(String),
+    Call(String),
+}
+type Operand = (Expr, String, Option<Snapshot>);
 
 fn collect(
     expr: &mut Expr,
@@ -100,14 +123,24 @@ fn collect(
             let Some(slot) = scope.iter().find(|s| s.mutable && s.name == p[0]) else {
                 return Ok(());
             };
-            Some(slot.ty.clone())
+            primitive(&slot.ty).then(|| Snapshot::Primitive(slot.ty.clone()))
         }
         ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::CharLiteral(_) => {
             return Ok(())
         }
         ExprKind::Cast { target, .. } if target.path.len() == 1 && target.arguments.is_empty() => {
-            Some(target.path[0].clone())
+            primitive(&target.path[0]).then(|| Snapshot::Primitive(target.path[0].clone()))
         }
+        ExprKind::Call {
+            callee,
+            type_arguments,
+            ..
+        } if later && type_arguments.is_empty() => match &callee.kind {
+            ExprKind::Path(p) if p.len() == 1 && !scope.iter().any(|s| s.name == p[0]) => {
+                Some(Snapshot::Call(p[0].clone()))
+            }
+            _ => None,
+        },
         _ => None,
     };
     match &mut expr.kind {
@@ -165,7 +198,7 @@ fn collect(
         _ => {}
     }
     if later {
-        let ty = snapshot.filter(|ty| primitive(ty)).ok_or(())?;
+        let ty = snapshot.ok_or(())?;
         let name = format!("__taskSaved{base_stage}_{}", out.len());
         let kind = std::mem::replace(&mut expr.kind, ExprKind::Path(vec![format!("\0{name}")]));
         out.insert(

@@ -2,7 +2,9 @@
 //! environment. Ordinary ownership analysis checks the generated transitions.
 use super::*;
 mod operands;
+mod saved_calls;
 use crate::ast::Statement;
+pub(in crate::parser) use saved_calls::resolve_saved_calls;
 
 pub(super) fn needed(tokens: &[Token]) -> bool {
     let mut depth = 0;
@@ -61,6 +63,7 @@ struct Flow {
     stages: Vec<Stage>,
     waits: usize,
     lifted: usize,
+    saved_calls: std::collections::BTreeMap<String, (String, Span)>,
 }
 impl Flow {
     fn stage(&mut self, scope: &[Slot]) -> usize {
@@ -149,6 +152,7 @@ impl Parser {
             stages: vec![],
             waits: 0,
             lifted: 0,
+            saved_calls: Default::default(),
         };
         let scope: Scope = params
             .iter()
@@ -538,12 +542,12 @@ impl Parser {
                 }
                 let early = self.eat("return");
                 let mut extra = vec![];
+                let start = self.pos;
                 let (stmt, tail) = if early {
                     let e = self.task_expression()?;
                     self.expect(";")?;
                     (None, Some(e))
                 } else {
-                    let start = self.pos;
                     let statement = self.statement(&mut extra)?;
                     self.check_task_jumps(start)?;
                     statement
@@ -565,9 +569,34 @@ impl Parser {
                     return self.fail("expected a task statement");
                 };
                 match &mut stmt.kind {
-                    StatementKind::Assign { target, value, .. }
-                        if matches!(target.kind, ExprKind::Path(_)) =>
-                    {
+                    StatementKind::Assign {
+                        target,
+                        operator,
+                        value,
+                    } if matches!(target.kind, ExprKind::Path(_)) => {
+                        // A compound write reads its target before any effects
+                        // in the RHS, including request construction.
+                        if operator != "=" && operands::has_request(&self.tokens[start..self.pos]) {
+                            if operator == "??=" {
+                                return self.fail("put a conditional await in a separate branch");
+                            }
+                            if !matches!(&target.kind, ExprKind::Path(p) if p.len() == 1
+                                && scope.iter().any(|s| s.name == p[0] && s.mutable
+                                    && primitive(&s.ty) && !matches!(s.ty.as_str(), "bool" | "char")))
+                            {
+                                return self.fail("bind the reply before updating this target");
+                            }
+                            let binary = operator.strip_suffix('=').unwrap().to_owned();
+                            *operator = "=".into();
+                            *value = Expr {
+                                span: stmt.span,
+                                kind: ExprKind::Binary {
+                                    operator: binary,
+                                    left: Box::new(target.clone()),
+                                    right: Box::new(value.clone()),
+                                },
+                            };
+                        }
                         at = self.lift(f, &scope, at, value)?
                     }
                     StatementKind::Expression(expr) => at = self.lift(f, &scope, at, expr)?,
@@ -725,9 +754,14 @@ impl Flow {
                     definition: TypeDefinition::Enum(variants),
                     ..
                 } => {
-                    for v in variants {
-                        for (ty, p) in v.payload.iter_mut().zip(&params) {
+                    for (variant, stage) in variants.iter_mut().zip(&self.stages) {
+                        for (ty, p) in variant.payload.iter_mut().zip(&params) {
                             *ty = p.ty.clone();
+                        }
+                        for (ty, slot) in variant.payload.iter_mut().zip(&stage.scope) {
+                            if let Some((callee, span)) = self.saved_calls.get(&slot.name) {
+                                saved_calls::defer(ty, callee, *span);
+                            }
                         }
                     }
                 }

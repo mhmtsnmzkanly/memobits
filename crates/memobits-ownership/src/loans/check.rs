@@ -1,6 +1,6 @@
 use super::diagnostics::{
-    access_verb, address_action, conflict_diagnostic, diagnostic, feeds_swap, loan_state,
-    place_name, Conflict, Pending,
+    access_verb, address_action, conflict_diagnostic, diagnostic, feeds_swap, index_help,
+    loan_state, place_name, Conflict, Pending,
 };
 use super::liveness::{is_borrow_option, is_reference, type_at};
 use super::place::{places_may_overlap, LoanKey, Place, Root, Step};
@@ -196,10 +196,16 @@ fn active_conflict(
 }
 
 /// A pair of overlapping places from two root sets, for call-argument conflicts.
-fn first_overlap(left: &BTreeSet<Place>, right: &BTreeSet<Place>) -> Option<Place> {
-    left.iter()
-        .find(|a| right.iter().any(|b| places_may_overlap(a, b)))
-        .cloned()
+fn first_overlap<'a>(
+    left: &'a BTreeSet<Place>,
+    right: &'a BTreeSet<Place>,
+) -> Option<(&'a Place, &'a Place)> {
+    left.iter().find_map(|a| {
+        right
+            .iter()
+            .find(|b| places_may_overlap(a, b))
+            .map(|b| (a, b))
+    })
 }
 
 fn source_provenance(function: &Function, state: &State, operand: &Operand) -> Provenance {
@@ -833,10 +839,10 @@ fn check_call(
             ));
         }
         for (other_argument, other_access, other_provenance) in call_loans.iter().skip(index + 1) {
-            if let Some(place) = first_overlap(&provenance.roots, &other_provenance.roots)
+            if let Some((place, other)) = first_overlap(&provenance.roots, &other_provenance.roots)
                 .filter(|_| loan_conflicts(*access, *other_access))
             {
-                let name = place_name(function, program, &place);
+                let name = place_name(function, program, place);
                 let mut pending = diagnostic(
                     5,
                     other_argument.span.or(instruction.span),
@@ -852,6 +858,7 @@ fn check_call(
                         message: format!("{name} is {} here first", loan_state(*access)),
                     });
                 }
+                pending.diagnostic.help = index_help(place, other);
                 pending.preferred = true;
                 diagnostics.push(pending);
             }

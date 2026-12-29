@@ -587,6 +587,10 @@ for field moves through `Box` and List indices.
   (`fn(borrow string) -> u32`). Named functions may use `=> expr` bodies.
   Anonymous functions are `fn(x: i32) -> i32 => ...` or with a block; with a
   known expected type, parameter and result types may be omitted.
+  For a generic callback, a matching expected result of the enclosing
+  call can supply missing parameter types. For example, a result of
+  `fn(i32) -> i32` can fix `T` in a callback of type `fn(T) -> T`.
+  Constraints and explicit arguments still have to agree.
 - An owned `fn` value can be stored, returned and moved, and captures by move.
   A `borrow fn` parameter accepts read-only callbacks, including closures
   that borrow captures. A `share fn` parameter also accepts closures that
@@ -1065,9 +1069,21 @@ Calls, casts, arithmetic, indexing and simple assignment values use this
 rule. Immutable paths, numeric, boolean and character literals and received
 replies can be carried forward. The task saves earlier mutable primitive
 reads and explicit primitive cast results before issuing a later request.
-For example, in `(next_key(n.share()) as u32) + (await n)` the call updates
-`n` before the request reads it. Bind other earlier calculations or calls
-explicitly. A mutable method receiver cannot span an argument suspension. Put conditional
+An earlier unqualified call can also save its result when it names a
+single unshadowed non-generic function declared in the same module with
+an explicit primitive return type. Declaration order is immaterial.
+The task calls it once, then carries the value in its state. In
+`next_key(n.share()) + (await n)` the call updates `n` before the request
+reads it. A stale reply does not repeat the call. Bind other earlier
+calculations or calls explicitly.
+
+For an eager compound update of a mutable numeric primitive local, the
+task saves the original left operand before evaluating the right operand.
+Thus `n += (await next_key(n.share()))` adds the reply to the original
+value. Saving an operand counts towards the stage and polling budgets.
+Bind replies separately for aliases and projected destinations. Use a
+branch for a conditional request instead of suspending inside `??=`.
+A mutable method receiver cannot span an argument suspension. Put conditional
 requests in separate branches. Short-circuit right operands, match arms
 and nested function bodies do not implicitly create suspension states.
 Write `return`, `break` and `continue` as task statements. An expression

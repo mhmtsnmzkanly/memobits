@@ -277,6 +277,16 @@ test fn generic_higher_order_helpers() {
     assert(fold3([1, 2, 3], false, fn(any, x) => any || x == 2));
 }
 
+// The expected result fixes T before the callback body is checked.
+// Without that context, use keep_step<i32> to supply the missing type.
+fn keep_step<T>(step: fn(T) -> T) -> fn(T) -> T { step }
+
+test fn callback_input_from_expected_result() {
+    let offset := 2;
+    let add: fn(i32) -> i32 = keep_step(fn(x) => x + offset);
+    assert(add(40) == 42);
+}
+
 // A generic function named where a function type is expected is specialized
 // from that type (several parameters work the same way).
 fn pair_of<A, B>(a: A, b: B) -> (A, B) { (a, b) }

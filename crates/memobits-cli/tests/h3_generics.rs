@@ -827,3 +827,45 @@ fn generic_patterns_require_the_same_owned_declaration() {
         "TE002", "cannot destructure a reference",
     );
 }
+
+#[test]
+fn expected_results_supply_generic_callback_inputs() {
+    single(
+        r#"
+fn keep<T>(step: fn(T) -> T) -> fn(T) -> T { step }
+fn identity<T>(value: T) -> T { value }
+interface Pipeline {
+    fn stage<T>(borrow self, step: fn(T) -> T) -> fn(T) -> T;
+}
+type Builder { enabled: bool }
+extend Builder of Pipeline {
+    fn stage<U>(borrow self, step: fn(U) -> U) -> fn(U) -> U { step }
+}
+fn main() -> i32 {
+    let offset := 1;
+    let add: fn(i32) -> i32 = keep(fn(x) => x + offset);
+    let builder := Builder { enabled: true };
+    let twice: fn(i32) -> i32 = builder.stage(fn(x) => x * 2) of Pipeline;
+    let same: fn(i32) -> i32 = keep(identity);
+    same(twice(add(20)))
+}
+"#,
+        0,
+        42,
+        "contextual callback inputs",
+    );
+}
+
+#[test]
+fn expected_results_do_not_guess_unrelated_callback_inputs() {
+    rejects(
+        "fn ignore<T, U>(f: fn(U) -> T, value: T) -> T { value }\nfn main() -> i32 { ignore(fn(x) => 1, 42) }",
+        "TE002",
+        "cannot infer the parameter types of this function literal",
+    );
+    rejects(
+        "fn keep<T>(f: fn(T) -> T) -> fn(T) -> T { f }\nfn main() -> i32 { let f: fn(i32) -> bool = keep(fn(x) => x); 42 }",
+        "TE002",
+        "cannot infer the parameter types of this function literal",
+    );
+}

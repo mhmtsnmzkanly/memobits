@@ -1053,8 +1053,33 @@ impl Checker {
                 let hint = (parameter.ty.path.len() == 1 && parameter.ty.arguments.is_empty())
                     .then(|| hints.types.get(&parameter.ty.path[0]).cloned())
                     .flatten();
-                let partial =
+                let mut partial =
                     self.resolve_partial(&template, &parameter.ty, &set, &bindings, &selected);
+                // An expected result such as fn(i32) -> i32 can fix the
+                // input of a callback declared fn(T) -> T. Only retry when
+                // inference would otherwise reject the missing input. Keep
+                // evidence-dependent projections on the ordinary path.
+                if literal
+                    && unbound
+                    && matches!(&partial, Some(Ty::Function(params, ..))
+                        if params.iter().any(|p| p.ty == Ty::Error))
+                    && !has_projection(&parameter.ty, &set)
+                {
+                    if let (Some(result), Some(expected)) = (&template.result, expected) {
+                        // Unify in isolation. A conflicting or partially
+                        // matched result must not commit new bindings.
+                        let mut contextual = bindings.clone();
+                        if self.unify(&template.module, result, expected, &set, &mut contextual) {
+                            partial = self.resolve_partial(
+                                &template,
+                                &parameter.ty,
+                                &set,
+                                &contextual,
+                                &selected,
+                            );
+                        }
+                    }
+                }
                 let (actual, unknown) = match partial {
                     Some(ty) if !unbound || literal => {
                         if literal {

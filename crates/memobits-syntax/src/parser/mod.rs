@@ -163,6 +163,7 @@ fn parse_items(
         }
         items.append(&mut p.pending);
     }
+    tasks::resolve_saved_calls(&mut items, &mut p.diagnostics);
     let module = Module { items };
     (
         ParseResult {

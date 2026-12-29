@@ -4,6 +4,7 @@
 use super::*;
 mod flow;
 use crate::ast::{Access, ExprKind, Parameter, StatementKind, Type, TypeDefinition};
+pub(super) use flow::resolve_saved_calls;
 use std::fmt::Write;
 
 impl Parser {

@@ -92,6 +92,9 @@ and [bounded-memory tests](../../crates/memobits-cli/tests/fw07_memory_stability
 
 ### Overlapping loans (BE005)
 
+For overlapping indexed loans, BE005 explains when the compiler cannot
+prove the indices select distinct elements. Separate the two loan lifetimes
+or use distinct constant positions when possible.
 For two dynamic List positions, [portable update_pair](../../crates/memobits-core/portable/README.md#3-checked-pair-access) checks indices before lending both elements.
 
 The compiler can distinguish `xs[i].a` from `xs[j].b` even if `i` and `j`
@@ -176,6 +179,8 @@ the next turn. [Structured tasks](rules.md#cooperative-control-flow)
 support `if await request`, `loop if await request` (boolean replies) and `return await request;`. Resume `Yielded` with `poll(None)`.
 Use `(await key)` in eager operands, `loop x in values` over an immutable
 owned primitive List, and `return await task countdown(n - 1);` for a
-self tail call. Before a later await, bind an earlier call separately
-or give its result an explicit numeric cast. Mutable primitive reads retain
-their original value. See [ordered_reads, survey, local_walk and countdown](../../examples/guide/src/functions.mb).
+self tail call. Before a later await, a direct call to a non-generic function
+in the same module can save an explicitly declared primitive result.
+For other calls, bind the result first or use a supported numeric cast.
+A numeric local's compound update reads its old value before the request.
+See [the suspended update](../../examples/guide/src/functions.mb). See [ordered_reads, survey, local_walk and countdown](../../examples/guide/src/functions.mb).

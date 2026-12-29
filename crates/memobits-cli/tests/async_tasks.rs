@@ -15,6 +15,17 @@ fn poll_cancel_and_stale_replies_on_one_page() {
         "src/main.mb",
         include_str!("../../../benchmarks/async-task/src/main.mb"),
     );
+    check_engines(&f);
+}
+
+#[test]
+fn eager_calls_and_compound_reads_precede_suspension() {
+    let f = fixture();
+    f.write("src/main.mb", include_str!("fixtures/async_order.mb"));
+    check_engines(&f);
+}
+
+fn check_engines(f: &Fixture) {
     let check = |args: &[&str]| {
         let run = f.run(args);
         assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
@@ -38,7 +49,16 @@ fn invalid_tasks_do_not_escape_ownership_checks() {
     for (source, code) in [
         (r#"async fn bad() -> string { let n := await 1u32; "{self}" } fn main() {}"#, "SE002"),
         (r#"async fn bad() -> string { if true { return await 1u32; } "{__taskHidden}" } fn main() {}"#, "SE002"),
-        ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
+        (r#"async fn bad() -> u32 { side() + (await 1u32) } fn side()->string { "s" } fn main() {}"#, "SE002"),
+        ("async fn bad() -> u32 { side(1u32) + (await 1u32) } fn side<T>(x:T)->u32 { 1u32 } fn main() {}", "SE002"),
+        ("async fn bad(side:u32) -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { let side: u32 = 4; side() + (await 1u32) } fn side()->u32 { 1u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { unknown() + (await 1u32) } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } fn side()->u32 { 2u32 } fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->u32 { 1u32 } use other::{value as side}; fn main() {}", "SE002"),
+        ("async fn bad() -> u32 { side() + (await 1u32) } fn side()->Alias { 1u32 } type Alias = u32; fn main() {}", "SE002"),
+        ("type Count = u32; async fn bad() -> u32 { var n: Count = 1; n += (await 2u32); n } fn main() {}", "SE002"),
+        ("type Maybe = u32?; async fn bad() -> u32 { var n: Maybe = None; n ??= (await 2u32); 1u32 } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { var xs: List<u32> = []; xs.push((await 1u32)); 0u32 } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { let x := await 1u32; { return badStep::Pending(2u32, x); 0u32 } } fn main() {}", "SE002"),
         ("async fn bad() -> u32 { let x := await 1u32; if ({ return badStep::Closed; true }) { return x; } 0u32 } fn main() {}", "SE002"),

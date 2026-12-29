@@ -292,3 +292,22 @@ fn be005_audit_matrix_for_list_box_and_closure_projections() {
         );
     }
 }
+
+#[test]
+fn explain_possible_index_aliasing_only_for_element_pairs() {
+    for (body, explain) in [
+        ("var i := 0; row2(g.rows[i].share(), g.rows[1].share());", true),
+        ("var i := 0; let r := g.rows[i].borrow(); g.rows[1][0] = 9; r[0];", true),
+        ("row2(g.rows[0].share(), g.rows[0].share());", false),
+        ("var i := 0; let r := g.rows[i].borrow(); g = Grid { rows: [[1, 2, 3], [4, 5, 6]], tag: 0 }; r[0];", false),
+    ] {
+        let source = format!("{DECLS} fn main() {{ {GRID}{body} }}");
+        let parsed = parse(SourceId(52), &source);
+        assert!(parsed.diagnostics.is_empty());
+        let program = lower_module(&parsed.module, "test", &["main".into()]).unwrap();
+        let errors = memobits_ownership::check_ownership(&program);
+        assert!(errors.iter().any(|e| e.code.to_string() == "BE005"));
+        assert_eq!(errors.iter().any(|e| e.help.as_deref()
+            .is_some_and(|h| h.contains("same element"))), explain, "{body}: {errors:?}");
+    }
+}
