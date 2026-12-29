@@ -136,3 +136,53 @@ The JSON report keeps `guide_tests` for the current run. Each entry in
 guide before compilation. The digest covers the sorted JSON mapping of
 relative paths to file hashes, excluding build targets. Record the chosen
 revision alongside the report.
+
+## Inventory Web upgrade rehearsal
+
+Use Node 20+, Playwright with its matching Chromium Headless Shell, and
+Python 3 for the Web builders. Make Playwright resolvable from the
+[platform directory](../../../crates/memobits-runner/platform/README.md)
+or through `NODE_PATH`. Supply two trusted release executables and their
+Web SDK directories. Each SDK must contain `host.mjs` and
+`platform/build.py`. Both tools must support `mb build --web` and the
+[current Inventory fixture](../../../crates/memobits-runner/platform/inventory).
+Set `previous` and `current` to the absolute installation directories
+containing `mb`. Run from the repository root.
+
+```sh
+report=$(mktemp)
+node benchmarks/development/verify/web-upgrade.cjs \
+  --previous-mb "$previous/mb" --previous-sdk "$previous/share/memobits/web" \
+  --current-mb "$current/mb" --current-sdk "$current/share/memobits/web" >"$report"
+```
+
+For two local release builds using the same checkout SDK, pass
+`"$PWD/crates/memobits-runner/web"` for both SDK arguments. The script copies
+each installation and the fixture into temporary directories, builds the
+two sites sequentially and serves only staged assets and a blank test page
+on an ephemeral IPv4 loopback port. It leaves the input installations and
+sources unchanged. Each case starts with a fresh Chromium storage context.
+
+The JSON report identifies the executable, builder, descriptor, policy,
+guest and published JavaScript module hashes. The two writers, two staged
+hosts and page and dedicated Worker execution give eight combinations.
+Each runs six checks.
+
+- A matching guest and descriptor must return 42, request stock once and
+  store the four input bytes at IndexedDB key 7.
+- Without the network grant, expect -1, no stock request and no database.
+  Without storage, expect -1 after one stock request and no database.
+- Exchange the two writers' descriptors. Different guest digests must
+  fail before the first turn. Byte-identical guests accept either matching
+  descriptor.
+- Corrupt the descriptor digest, then separately append a valid empty
+  Wasm custom section while retaining the original descriptor. Both must
+  fail the digest check without HTTP or storage effects.
+
+The driver checks the turn sequence, closed session, empty queue, released
+handles and terminated Worker where applicable. A failure exits nonzero.
+`identicalHosts: true` means both sets of published JavaScript modules
+had the same hashes. That run exercises one host implementation and cannot
+establish compatibility across distinct SDK versions. `identicalGuests`
+similarly distinguishes a repeated artifact from a guest upgrade. The
+rehearsal covers Inventory's Web session contract only.

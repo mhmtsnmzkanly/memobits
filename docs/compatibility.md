@@ -82,6 +82,8 @@ guide and extract the verified archive. `mb doctor` reports optional
 components. Compare the two tools with `--version --json`. A missing
 revision means that no valid revision was supplied at build time.
 See the [Beta checklist](development/beta.md) for the proposed support scope.
+The [ABI and Web assessment](development/abi-web-candidates.md) describes
+what a wider 1.x policy would require.
 
 
 These are the native compiler and runner targets in the

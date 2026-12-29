@@ -19,12 +19,14 @@ SESSIONS = ("task-group.mjs", "list-session.mjs", "worker-session.mjs", "state-w
 EXE = ".exe" if os.name == "nt" else ""
 
 
-def run(tool, cwd, *args):
+def run(tool, cwd, *args, stdin=None):
     env = os.environ.copy()
     for key in ("MEMOBITS_MB", "MEMOBITS_DESCRIPTOR"):
         env.pop(key, None)
     env["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), env.get("PATH", "")))
-    return subprocess.check_output([tool, *args], cwd=cwd, env=env, timeout=120).decode("utf-8")
+    options = {} if stdin is None else {"input": stdin}
+    return subprocess.check_output([tool, *args], cwd=cwd, env=env, timeout=120,
+                                   **options).decode("utf-8")
 
 
 def require(condition, reason):
@@ -56,6 +58,41 @@ def write_archive(path, binaries):
             info.compress_type = zipfile.ZIP_DEFLATED
             with source.open("rb") as src, archive.open(info, "w") as dest:
                 shutil.copyfileobj(src, dest)
+
+
+def verify_inspection(mb, work):
+    project = work / "inspection"
+    (project / "src").mkdir(parents=True)
+    (project / "project.toml").write_text(
+        "[package]\nname='inspect'\n[host.cli]\nentry='main::main'\n", encoding="utf-8")
+    (project / "src/main.mb").write_text("""fn next(n: i32) -> i32 {
+    if n < 0 {
+        return 0;
+    }
+    n + 1
+}
+fn main() -> i32 {
+    let n := 41;
+    next(n)
+}
+test fn positive() {
+    assert(next(41) == 42);
+}
+""", encoding="utf-8")
+    debug = run(mb, project, "debug", "--break", "main:8", stdin=b"s\nc\n")
+    require("Stopped main:8" in debug and "Stopped main:9" in debug and "Completed " in debug,
+            f"debugger did not step and resume: {debug}")
+    profile = json.loads(run(mb, project, "profile"))
+    require(profile["complete"] and profile["events"] > 0
+            and sum(row["hits"] for row in profile["lines"]) == profile["events"]
+            and any(row["line"] == 8 and row["hits"] > 0 for row in profile["lines"]),
+            f"entry profile lost events: {profile}")
+    coverage = json.loads(run(mb, project, "coverage"))
+    hits = {row["line"]: row["hits"] for row in coverage["lines"]}
+    require(coverage["complete"] and coverage["runs"][0]["name"] == "main::positive"
+            and hits.get(3) == 0 and hits.get(5, 0) > 0 and 8 not in hits,
+            f"coverage did not distinguish test and entry paths: {coverage}")
+    require(not (project / "target").exists(), "inspection published build output")
 
 
 def verify(path, work, args):
@@ -93,6 +130,7 @@ def verify(path, work, args):
         cwd=work, check=True, timeout=300,
     )
     require("key files present" in run(mb, work, "doctor"), "SDK discovery failed")
+    verify_inspection(mb, work)
     for name in SESSIONS:
         require((install / SDK / name).read_bytes() == (WEB / name).read_bytes(),
                 f"session SDK file changed during packaging: {name}")
@@ -127,6 +165,9 @@ def verify(path, work, args):
     run(mb, work, "init", "--web", "notebook")
     run(mb, work / "notebook", "check")
     require("1 passed" in run(mb, work / "notebook", "test"), "missing Web unit test")
+    pure = json.loads(run(mb, work, "coverage", "--project", "notebook"))
+    require(pure["complete"] and len(pure["runs"]) == 1 and pure["covered_lines"] > 0,
+            "the installed SDK could not instrument the pure Web test")
     run(mb, work / "notebook", "build", "--core", "--output", "../direct.wasm")
     run(mb, work / "notebook", "build", "--web", "--output", "../site")
     site = work / "site"

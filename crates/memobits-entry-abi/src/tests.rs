@@ -587,3 +587,38 @@ fn library_metadata_is_versioned_and_bound_to_exact_unique_aliases() {
     trailing.push(0);
     assert!(LibraryMetadata::decode_all(&trailing).is_none());
 }
+
+#[test]
+fn frozen_v12_option_i32_metadata() {
+    // Handwritten header, independent of the current version and enum tags.
+    const BYTES: [u8; 13] = [12, 3, 4, 4, 0, 8, 0, 0, 0, 0, 0, 0, 0];
+    let expected = Metadata {
+        family: Family::Option,
+        success: Scalar::I32,
+        payload_offset: 4,
+        inner_offset: 0,
+        size: 8,
+        error_id: 0,
+        error_name: "",
+        error_fields: "",
+    };
+    assert_eq!(Metadata::decode(&BYTES), Some(expected));
+    assert_eq!(expected.encode().unwrap(), BYTES);
+    for end in 0..BYTES.len() {
+        assert!(Metadata::decode(&BYTES[..end]).is_none());
+    }
+    for (index, byte) in [
+        (0, 11),
+        (0, 13),
+        (1, 0),
+        (2, 0),
+        (3, 2),
+        (4, 4),
+        (5, 7),
+        (9, 1),
+    ] {
+        let mut invalid = BYTES;
+        invalid[index] = byte;
+        assert!(Metadata::decode(&invalid).is_none(), "{invalid:?}");
+    }
+}

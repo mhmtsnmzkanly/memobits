@@ -5,6 +5,8 @@ with the first beta tooling candidate. For subsequent work see the
 [V4–V12 review](v4-v12.md), including the Linux installation rehearsal
 and current constraints. The [current compatibility contract](../compatibility.md)
 applies today. The owner has yet to approve a 1.x support policy or a stable ABI.
+The [ABI and Web evaluation](abi-web-candidates.md) separates potential
+first commitments from the remaining preview surfaces and approval gates.
 
 ## Proposed support boundaries
 

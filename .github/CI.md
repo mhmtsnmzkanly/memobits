@@ -25,12 +25,17 @@ temporary directory, checks the tool pair's JSON version reports against the
 expected target, revision and profile, and runs the [frozen source and CLI
 checks](../benchmarks/development/contracts/README.md) against the extracted
 executables. These cover both success and failure, including ownership,
-manual permission grants and refusal of unsupported engines. It also checks
+manual permission grants and refusal of unsupported engines. A separate
+[inspection](../docs/development/inspection.md) fixture steps and resumes
+at a breakpoint, checks profile totals, distinguishes an unvisited branch
+from an entry outside the test build and checks for accidental output.
+The package check also verifies
 the SDK, library starter, CLI starter test and its Core artifact. The extracted pair
 checks a local lock before an edit, after the edit and after restoring the
 source. It attributes the starter profile to its entry function. The ZIP
 includes the task group and all three session modules. The Web notebook checks
-include an import-free test, a byte comparison between the direct and
+include an import-free test, its coverage from the parent directory,
+a byte comparison between the direct and
 packaged Core builds and a descriptor digest comparison. This check does not
 run a browser.
 

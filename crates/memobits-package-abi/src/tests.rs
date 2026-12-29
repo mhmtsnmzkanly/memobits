@@ -1655,3 +1655,110 @@ fn rejected_borrowed_views_leave_both_caller_cells_untouched() {
         assert!(guest.1.released.is_empty());
     }
 }
+
+// Handwritten wire bytes. Do not derive this fixture from the encoder.
+const BATCH_V12: &str = concat!(
+    r#"{"format_version":12,"package":{"name":"batch","version":"1.0"},"exports":["#,
+    r#"{"alias":"send","target":"api::send","signature":{"parameters":["#,
+    r#"{"access":"owned","ty":{"record":{"module":"api","name":"Batch"}}}],"result":null}}],"#,
+    r#""types":[{"module":"api","name":"Batch","size":16,"align":4,"fields":["#,
+    r#"{"name":"id","public":true,"offset":0,"ty":"i32"},"#,
+    r#"{"name":"data","public":true,"offset":4,"ty":{"list":"u8"}}]}],"#,
+    r#""enums":[],"type_exports":[{"alias":"Batch","target":"api::Batch"}]}"#,
+);
+
+#[test]
+fn frozen_v12_owned_record_interface() {
+    let expected = PackageInterface::new_with_types(
+        PackageIdentity {
+            name: "batch".into(),
+            version: Some("1.0".into()),
+        },
+        vec![PackageExport {
+            alias: "send".into(),
+            target: "api::send".into(),
+            signature: FunctionSignature {
+                parameters: vec![Parameter {
+                    access: ParameterAccess::Owned,
+                    ty: ValueType::Record {
+                        module: "api".into(),
+                        name: "Batch".into(),
+                    },
+                }],
+                result: None,
+            },
+        }],
+        vec![PackageType {
+            module: "api".into(),
+            name: "Batch".into(),
+            size: 16,
+            align: 4,
+            fields: vec![
+                RecordField {
+                    name: "id".into(),
+                    public: true,
+                    offset: 0,
+                    ty: ValueType::I32,
+                },
+                RecordField {
+                    name: "data".into(),
+                    public: true,
+                    offset: 4,
+                    ty: ValueType::List(Box::new(ValueType::U8)),
+                },
+            ],
+        }],
+        vec![PackageTypeExport {
+            alias: "Batch".into(),
+            target: "api::Batch".into(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        PackageInterface::decode(BATCH_V12.as_bytes()).unwrap(),
+        expected
+    );
+    assert_eq!(expected.encode().unwrap(), BATCH_V12.as_bytes());
+    for end in 0..BATCH_V12.len() {
+        assert!(
+            PackageInterface::decode(&BATCH_V12.as_bytes()[..end]).is_err(),
+            "prefix {end}"
+        );
+    }
+    for (from, to) in [
+        ("version\":12", "version\":11"),
+        ("version\":12", "version\":13"),
+        ("owned", "dispose"),
+        ("offset\":4", "offset\":0"),
+        ("size\":16", "size\":12"),
+        ("align\":4", "align\":2"),
+        ("api::Batch", "api::Missing"),
+    ] {
+        let invalid = BATCH_V12.replacen(from, to, 1);
+        assert_ne!(invalid, BATCH_V12);
+        assert!(
+            PackageInterface::decode(invalid.as_bytes()).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn frozen_v12_record_release_validates_the_list_before_disposal() {
+    let interface = PackageInterface::decode(BATCH_V12.as_bytes()).unwrap();
+    let ty = &interface.exports[0].signature.parameters[0].ty;
+    let mut guest = Guest::new([vec![0; 128], vec![]]);
+    // Batch at 64, allocation at 16, two data bytes at 24.
+    for (offset, word) in [(64, 7u32), (68, 24), (72, 2), (76, 16), (16, 2)] {
+        guest.0[0][offset..offset + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    guest.0[0][16] = 1;
+    assert!(release_owned_value_with_types(&mut guest, 0, 64, (), ty, &interface.types).is_err());
+    assert!(guest.1.released.is_empty());
+    guest.0[0][16] = 2;
+    release_owned_value_with_types(&mut guest, 0, 64, (), ty, &interface.types).unwrap();
+    assert_eq!(guest.1.released, [(0, 16)]);
+    assert_eq!(&guest.0[0][64..80], &[0; 16]);
+    release_owned_value_with_types(&mut guest, 0, 64, (), ty, &interface.types).unwrap();
+    assert_eq!(guest.1.released, [(0, 16)]);
+}
