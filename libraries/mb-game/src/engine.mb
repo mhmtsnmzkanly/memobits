@@ -210,16 +210,14 @@ fn overlap(a: borrow Vec3, ah: borrow Vec3, b: borrow Vec3, bh: borrow Vec3) -> 
         .z
 }
 
-fn blocked(w: borrow World, index: u32, position: borrow Vec3) -> bool {
-    let half := w.entities[index].half.borrow();
-    loop j, other in w.entities {
-        if j != index
-            && (other.kind == 3 || other.kind == 7)
-            && overlap(position, half, other.position.borrow(), other.half.borrow()) {
-            return true;
+fn placement_clear(w: borrow World, position: borrow Vec3, half: borrow Vec3) -> bool {
+    loop e in w.entities {
+        if (e.kind == 1 || e.kind == 2 || e.kind == 3 || e.kind == 7)
+            && overlap(position, half, e.position.borrow(), e.half.borrow()) {
+            return false;
         }
     }
-    false
+    true
 }
 
 // Sweep the moving box along one axis, including thin obstacles.
@@ -398,8 +396,7 @@ pub fn step(w: share World, input: Action) -> bool {
             let target := Vec3 { x: p.x + 1000, y: 500, z: p.z };
             if valid_position(target.borrow()) {
                 let h := Vec3 { x: 250, y: 500, z: 250 };
-                if !blocked(w, index, target.borrow())
-                    && !overlap(target.borrow(), h.borrow(), p, w.entities[index].half.borrow()) {
+                if placement_clear(w, target.borrow(), h.borrow()) {
                     spawn(w.share(), Spawn { kind: 3, asset: 8, position: target, half: h });
                 }
             }
@@ -952,6 +949,11 @@ test fn placement_uses_visible_box_and_rejects_overlap() {
     spawn(wide.share(), Spawn { kind: 1, asset: 1, position: point(0, 200, 0), half: point(900, 200, 200) });
     step(wide.share(), Action { x: 0, z: 0, interact: false, jump: false, place: true });
     assert(wide.count() == 1);
+    var occupied := world(1);
+    spawn(occupied.share(), fixture(1, 0, 200, 0));
+    spawn(occupied.share(), fixture(2, 1000, 500, 0));
+    step(occupied.share(), Action { x: 0, z: 0, interact: false, jump: false, place: true });
+    assert(occupied.count() == 2);
 }
 
 test fn landing_and_vertical_reach() {

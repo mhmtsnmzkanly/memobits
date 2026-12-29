@@ -12,8 +12,10 @@ The renderer loads only the bundled `assets/` files next to the module, with
 size limits and image dimension checks. The 3D path validates mesh indices,
 coordinates and winding, uses bundled shader source, and batches instances by
 asset. It uses the player position and zoom from the frame for its view.
-Canvas 2D uses the guest's projected screen positions and draw order. The
-ground decoration, lighting, shadows and actor bob are presentation only.
+Canvas 2D uses the guest's projected screen positions and preserves draw order
+within each layer. Terrain assets 11, 14, 16 and 17 are drawn before raised
+objects so their flat surfaces cannot cover actors and scenery. The ground
+decoration, lighting, shadows and actor bob are presentation only.
 
 ## Frame and ownership
 

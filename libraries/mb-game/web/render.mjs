@@ -79,8 +79,12 @@ function iso(ctx, atlas) {
           ctx.fillStyle='#9abb82'; ctx.fillRect(sx-3,sy,2,2); ctx.fillRect(sx+1,sy-2,2,2);
         }
       }
-      for (let i=16;i<w.length;i+=10) {
+      // Flat terrain decals must stay beneath raised sprites even when their
+      // centers sort closer to the camera. Preserve guest order within layers.
+      for (let layer=0;layer<2;layer++) for (let i=16;i<w.length;i+=10) {
         const id=w[i], x=w[i+8]|0, y=w[i+9]|0;
+        const terrain = [11,14,16,17].includes(id);
+        if ((layer === 0) !== terrain) continue;
         const hx=w[i+4]/1000, hy=w[i+5]/1000, hz=w[i+6]/1000;
         const worldY=(w[i+2]|0)/1000;
         if (x < -300 || x > W+300 || y < -300 || y > H+300) continue;
@@ -144,22 +148,28 @@ void main() {
 const groundVS = `#version 300 es
 precision highp float;
 layout(location=0) in vec2 pos;
-uniform mat4 vp; uniform vec3 center;
+uniform mat4 vp; uniform vec3 center; uniform bool island;
 out vec3 world;
 void main() {
-  world=vec3(pos.x+center.x,-.015,pos.y+center.z);
+  world=vec3(pos.x+center.x,island?-.24:-.015,pos.y+center.z);
   gl_Position=vp*vec4(world,1.);
 }`;
 const groundFS = `#version 300 es
 precision highp float;
-in vec3 world; uniform vec3 eye; out vec4 color;
+in vec3 world; uniform vec3 eye; uniform bool island; out vec4 color;
 void main() {
   vec2 p=world.xz;
   float check=mod(floor(p.x)+floor(p.y),2.);
   float wave=sin(p.x*1.7)*cos(p.y*1.3)*.008;
   vec3 grass=mix(vec3(.64,.76,.53),vec3(.67,.78,.55),check)+wave;
+  // Authored tile meshes form the island above this surrounding water.
+  if (island) {
+    float ripples=sin(p.y*5.+sin(p.x*1.7))*sin(p.x*1.2+p.y*.4);
+    float glint=smoothstep(.78,.98,ripples)*.12;
+    grass=mix(vec3(.30,.64,.67),vec3(.37,.70,.71),.5+.5*sin(p.x*.7+p.y*.9))+glint;
+  }
   float fog=smoothstep(23.,65.,distance(world,eye));
-  color=vec4(mix(grass,vec3(.86,.89,.73),fog),1.);
+  color=vec4(mix(grass,island?vec3(.70,.84,.80):vec3(.86,.89,.73),fog),1.);
 }`;
 const shadowVS = `#version 300 es
 precision highp float;
@@ -213,7 +223,7 @@ function validateModels(data) {
   }
   return data.models;
 }
-function glRenderer(canvas, models, palette) {
+function glRenderer(canvas, models, palette, config) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:true});
   if(!gl) throw Error('WebGL 2 is unavailable');
   let resources=[], draws=0, closed=false, lost=false, batches=0;
@@ -278,7 +288,7 @@ function glRenderer(canvas, models, palette) {
     const loc=(p,n)=>gl.getUniformLocation(p,n);
     return {sky,mesh,ground,shadow,empty,inst,meshes,ga,sa,tex,
       mv:loc(mesh,'vp'),me:loc(mesh,'eye'),mp:loc(mesh,'palette'),
-      gv:loc(ground,'vp'),gc:loc(ground,'center'),ge:loc(ground,'eye'),sv:loc(shadow,'vp')};
+      gv:loc(ground,'vp'),gc:loc(ground,'center'),ge:loc(ground,'eye'),gi:loc(ground,'island'),sv:loc(shadow,'vp')};
   }
   function release() {
     for(const del of resources.reverse()) del();
@@ -308,6 +318,7 @@ function glRenderer(canvas, models, palette) {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(s.ground); gl.uniformMatrix4fv(s.gv,false,vp);
       gl.uniform3fv(s.gc,player); gl.uniform3fv(s.ge,eye);
+      gl.uniform1i(s.gi,config.ground === 'island' ? 1 : 0);
       gl.bindVertexArray(s.ga); gl.drawArrays(gl.TRIANGLES,0,6);
       for(const g of groups) g.length=0;
       shadows.length=0;
@@ -359,6 +370,6 @@ export async function createRenderer(canvas, config) {
   const raw=await bytes('models.json',6*1024*1024);
   const models=validateModels(JSON.parse(await raw.text()));
   const palette=await bitmap('palette.png',4096,256,1);
-  try { return glRenderer(canvas,models,palette); }
+  try { return glRenderer(canvas,models,palette,config); }
   catch(e) { palette.close(); throw e; }
 }

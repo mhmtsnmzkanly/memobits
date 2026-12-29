@@ -78,7 +78,7 @@ intervals. Gravity uses bounded vertical velocity. Interaction collects
 nearby collectibles and increments the score, or emits an interaction event
 for an NPC or goal. Reach is a three-dimensional distance of 1500 units
 between entity centers. Placement adds a visible crate (asset 8) ahead of the
-player when its actual box clears solids and the player. Downward motion
+player when its actual box clears solids, platforms, players and NPCs. Downward motion
 lands exactly on the ground or the highest crossed supporting surface.
 Consumers define objectives, timing, scene transitions and victory.
 

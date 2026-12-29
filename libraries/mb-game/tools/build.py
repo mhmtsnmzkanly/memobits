@@ -22,8 +22,16 @@ def config_check(path):
     config = json.loads(path.read_text(encoding="utf-8"))
     fields = {"version", "id", "title", "description", "objective", "action",
               "seed", "renderer", "grants"}
-    if not isinstance(config, dict) or set(config) != fields:
-        raise ValueError("game.json must contain exactly the documented fields")
+    if not isinstance(config, dict) or not fields <= set(config) or set(config) - fields - {"controls", "ground"}:
+        raise ValueError("game.json must contain the documented fields")
+    if ("ground" in config and config["ground"] not in ("grass", "island")) or (
+            config.get("ground") == "island" and config.get("renderer") != "gl"):
+        raise ValueError("Invalid ground appearance")
+    controls = config.get("controls", [])
+    if (not isinstance(controls, list) or any(not isinstance(c, str) or
+            c not in {"jump", "place", "interact", "zoom"} for c in controls)
+            or len(set(controls)) != len(controls)):
+        raise ValueError("Invalid game controls")
     if type(config["version"]) is not int or config["version"] != 1:
         raise ValueError("Unsupported game configuration version")
     if not isinstance(config["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", config["id"]):

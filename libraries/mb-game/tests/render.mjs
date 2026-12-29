@@ -46,6 +46,17 @@ try {
         w.set([id,x,y,z,hx,hy,hz,1,480+(x-z)*.04,300+(x+z)*.02-y*.04],i);
       });
       r.draw(w,0); r.draw(w,1);
+      let terrainLayerStable=true;
+      if(renderer==='iso') {
+        const ctx=canvas.getContext('2d');
+        const before=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        const reordered=w.slice();
+        reordered.set(w.subarray(36),16);
+        reordered.set(w.subarray(16,36),w.length-20);
+        r.draw(reordered,1);
+        const after=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        terrainLayerStable=before.every((v,i)=>v===after[i]);
+      }
       const sample=new OffscreenCanvas(96,60), sc=sample.getContext('2d');
       sc.drawImage(canvas,0,0,96,60);
       const pixels=sc.getImageData(0,0,96,60).data, colors=new Set();
@@ -55,9 +66,10 @@ try {
       const stats=r.stats();
       let denied=false;
       try {r.draw(new Uint32Array([1]));} catch {denied=true;}
-      return {stats,denied,colors:colors.size,glError};
+      return {stats,denied,colors:colors.size,glError,terrainLayerStable};
     },renderer);
-    assert.equal(result.stats.draws,2); assert.ok(result.denied);
+    assert.equal(result.stats.draws,renderer==='iso'?3:2); assert.ok(result.denied);
+    assert.ok(result.terrainLayerStable,'Terrain must remain behind raised objects');
     assert.ok(result.colors>20,'Scene must contain varied rendered colors');
     assert.equal(result.glError,0,'WebGL must report no errors');
     assert.ok(result.stats.handles>0);

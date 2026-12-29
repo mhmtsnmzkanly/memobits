@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5edda">
+<title>Memobits Playhouse</title>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./boot.mjs"></script>
+</head>
+<body>
+<header class="masthead"><div class="brand"><span class="seal" aria-hidden="true">✦</span> Memobits <i>Playhouse</i></div><button id="settings" type="button" aria-haspopup="dialog">Settings ⚙</button></header>
+<main>
+<div class="intro"><div class="eyebrow">✦ &nbsp; THE PLAYHOUSE COLLECTION</div><h1 id="title">Opening the playhouse</h1><p id="description">Preparing the scene…</p></div>
+<div class="layout">
+<section class="scene" aria-label="Game scene"><div class="frame"><canvas id="view" width="960" height="600" aria-label="Game view"></canvas><div id="scene-status" class="scene-status" role="status">Preparing the scene…</div></div>
+<div class="scene-bar"><span><i class="lamp"></i> <span id="scene-label">Loading</span></span><div class="zoom" aria-label="Camera zoom"><button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="Zoom in">+</button></div></div></section>
+<aside class="sidebar" aria-label="Game controls">
+<section class="mission"><div class="eyebrow">FIELD NOTE</div><h2>Your objective</h2><p id="objective">Loading…</p>
+<div class="progress"><span>Progress</span><strong id="score">—</strong></div>
+<div class="progress"><span>Time left</span><strong id="time">—</strong></div>
+<div class="progress"><span>Carrying</span><strong id="carried">—</strong></div></section>
+<section class="actions"><button class="primary" id="primary" disabled>Start game →</button>
+<div class="button-row"><button id="restart">Restart</button><button id="pause">Pause</button></div>
+<div class="button-row"><button id="save">Save</button><button id="load">Load</button></div><p id="notice" role="status" aria-live="polite"></p></section>
+</aside></div>
+<section class="controls" aria-label="How to play"><div><div class="eyebrow">PLAYING GUIDE</div><h2>At your fingertips</h2></div>
+<div class="keys"><span><kbd>W A S D</kbd> / <kbd>↑ ← ↓ →</kbd> Move</span><span><kbd>E</kbd> <span id="action-label">Interact</span></span><span id="special-hint"></span><span><kbd>Enter</kbd> Start</span><span><kbd>R</kbd> Restart</span><span><kbd>− / +</kbd> Zoom</span></div>
+<p id="action-tip"></p>
+<div class="touch" aria-label="Touch controls"><div class="pad"><button data-bit="4" aria-label="Move up">↑</button><button data-bit="1" aria-label="Move left">←</button><button data-bit="8" aria-label="Move down">↓</button><button data-bit="2" aria-label="Move right">→</button></div>
+<div class="touch-actions"><button data-bit="16" id="touch-action">Interact</button><button data-bit="32" id="touch-jump">Jump</button><button data-bit="64" id="touch-place">Place</button></div></div></section>
+</main>
+<footer>Memobits Playhouse <span>✦</span> Local play</footer>
+<dialog id="settings-dialog"><form method="dialog"><h2>Playhouse settings</h2><label class="check"><input id="sound" type="checkbox"> Sound effects</label><p id="sound-note">Sound is generated locally after you enable it.</p><button class="primary">Done</button></form></dialog>
+</body>
+</html>
