@@ -58,7 +58,10 @@ Open the directory containing `policy.json` and `src/main.mb` as the
 language server workspace. A physical manifest takes precedence and the Web
 packager will reject it. Web discovery never grants a host permission.
 Source unit tests on an implicit Web project must compile without imports.
-Use browser integration tests for calls into the host. Native manifest
+From the parent directory, use `mb check --project notebook`,
+`mb test --project notebook` or `mb coverage --project notebook`.
+Use [browser integration tests](../../benchmarks/development/dispatch-desk/README.md)
+for calls into the host. Native manifest
 requirements continue to apply to all ordinary projects.
 The editor checks Core record layouts and internal record call signatures
 for well-typed programs. Full code emission, stack frames and export adapters

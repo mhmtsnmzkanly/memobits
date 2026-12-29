@@ -1,0 +1,6 @@
+{
+  "title": "Dispatch Desk",
+  "pwa": true,
+  "grants": ["ui", "storage", "state"],
+  "storage": {"namespace": "dispatch-desk", "keys": [1]}
+}

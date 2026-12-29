@@ -81,6 +81,16 @@ pub(super) fn resolve(
     host: Option<&str>,
 ) -> Result<(Project, bool), Error> {
     let path = root.join(selected.unwrap_or(Path::new(DEFAULT_MANIFEST)));
+    // Mirror build --web's directory selection only for an implicit
+    // workspace. Keep explicit manifests and symlink errors authoritative.
+    let candidate = path.join(DEFAULT_MANIFEST);
+    let directory = selected.is_some()
+        && !path.ends_with(DEFAULT_MANIFEST)
+        && path.symlink_metadata().is_ok_and(|m| m.is_dir())
+        && matches!(candidate.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        && path.join("policy.json").is_file()
+        && path.join("src/main.mb").is_file();
+    let path = if directory { candidate } else { path };
     // Never replace a real manifest or a broken symlink with an implicit one.
     if !path.ends_with(DEFAULT_MANIFEST)
         || !matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)

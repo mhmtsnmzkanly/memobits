@@ -21,6 +21,10 @@ covers List append and Wasm code generation. Shipped language rules are unchange
 
 ## Work list
 
+The [source inspection workflow](development/inspection.md) covers debugging,
+profiling, unit-test coverage and package explanations. [Dispatch Desk](../benchmarks/development/dispatch-desk/README.md)
+exercises the manifest-free Web workflow from pure tests to an offline UI.
+
 See [Core Wasm assignment and search measurements](development/guest-performance.md) for paired RGB Studio and Gelgit V2 results.
 
 The [signature edit measurements](development/signature-edits.md) cover

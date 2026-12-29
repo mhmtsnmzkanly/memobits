@@ -79,6 +79,13 @@ instead copies the SDK and writes a temporary manifest for older compilers.
 A physical `project.toml` in the source project would select a different
 project in the editor and is rejected by the builder. Files outside the staged
 inputs are unavailable to compile-time embedding. Use `public/` for site assets.
+
+From outside a manifest-free app, use `mb check --project DIRECTORY`,
+`mb test --project DIRECTORY` and `mb coverage --project DIRECTORY`.
+The last command measures pure tests and rejects reachable browser imports.
+Run the UI in a browser. See [Dispatch Desk](../../../../benchmarks/development/dispatch-desk/README.md)
+for a complete offline example and separate browser test.
+
 Module names must be unique. Optional `public/` files may be PNG, JPEG, WebP,
 text, JSON, MP3, WAV, Ogg, MP4 or WebM assets with URL-safe names. Nested
 directories, symlinks, executable scripts and duplicate output names are

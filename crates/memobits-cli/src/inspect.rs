@@ -272,9 +272,14 @@ pub(super) fn command(
             )));
         }
     }
-    let (project, _) = crate::web_project::resolve(Path::new("."), selected.as_deref(), None)
+    let (project, web) = crate::web_project::resolve(Path::new("."), selected.as_deref(), None)
         .map_err(project_error)?;
-    super::permissions::Grants::default().resolve(Some(&project), None)?;
+    // Only implicit Web unit tests can omit the application grant. The
+    // private emitter rejects every reachable guest import, and the linker
+    // supplies only the compiler's trace hook.
+    if !web || mode != Mode::Coverage {
+        super::permissions::Grants::default().resolve(Some(&project), None)?;
+    }
     let graph = PreparedGraph::load(project, Some(false))?;
     let compilation = graph.compilation();
     if !compilation.binary_artifacts.is_empty() {

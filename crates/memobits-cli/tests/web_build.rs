@@ -104,3 +104,27 @@ fn web_unit_tests_are_import_free_and_initialization_preserves_existing_files() 
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("PE002"));
 }
+
+#[test]
+fn web_directory_selects_pure_tests_without_granting_browser_calls() {
+    let f = Fixture::new("web-coverage");
+    assert!(f.run(&["init", "--web", "desk"]).status.success());
+    for cmd in ["check", "test", "coverage"] {
+        let out = f.run(&[cmd, "--project", "desk"]);
+        assert!(out.status.success(), "{cmd}: {out:?}");
+    }
+    assert!(!f.run(&["profile", "--project", "desk"]).status.success());
+    f.write(
+        "desk/src/bad.mb",
+        "use ui; test fn call_host() { ui::padding(1, 2); }",
+    );
+    let denied = f.run(&["coverage", "--project", "desk"]);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("imports"),
+        "{denied:?}"
+    );
+    assert!(denied.stdout.is_empty());
+    f.write("desk/project.toml", "invalid manifest");
+    assert!(!f.run(&["check", "--project", "desk"]).status.success());
+}

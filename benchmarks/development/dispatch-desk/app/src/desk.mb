@@ -1,0 +1,129 @@
+use ui;
+use board;
+use board::Board;
+
+fn line(id: i32, parent: i32, label: borrow string, size: i32) {
+    ui::text(id, parent, label);
+    ui::style(id, 0, 0);
+    ui::style(id, 12, size);
+}
+
+fn picker(id: i32, label: borrow string) {
+    ui::select(id, 5);
+    ui::attribute(id, 4, 0, label);
+    ui::padding(id, 8);
+    ui::style(id, 12, 16);
+    ui::style(id, 13, 8);
+    ui::on_change(id);
+}
+
+pub fn busy(flag: i32) {
+    ui::attribute(6, 0, flag, "");
+    ui::attribute(7, 0, flag, "");
+    ui::attribute(8, 0, flag, "");
+}
+
+pub fn mount() {
+    ui::box(1, 0);
+    ui::padding(1, 20);
+    line(2, 1, "Dispatch Desk", 30);
+    line(3, 1, "Loading local records…", 16);
+    line(4, 1, "Choose an operation and a slot. New orders need an empty slot.", 15);
+    ui::box(5, 1);
+    ui::responsive_grid(5);
+    ui::gap(5, 10);
+    picker(6, "Operation");
+    ui::option(21, 6, 1, "Add northbound");
+    ui::option(22, 6, 2, "Add southbound");
+    ui::option(23, 6, 3, "Toggle priority");
+    ui::option(24, 6, 4, "Assign dock A");
+    ui::option(25, 6, 5, "Assign dock B");
+    ui::option(26, 6, 6, "Release");
+    ui::option(27, 6, 7, "Complete");
+    ui::option(28, 6, 8, "Cancel");
+    picker(7, "Slot");
+    loop n in 1..7 {
+        let label := "Slot {n}";
+        ui::option(30 + n, 7, n, label.borrow());
+    }
+    ui::button(8, 5, "Apply");
+    ui::attribute(8, 10, 1, "");
+    ui::on_click(8);
+    busy(1);
+    line(9, 1, "Please wait…", 16);
+    ui::attribute(9, 9, 1, "");
+    ui::padding(9, 10);
+    ui::box(10, 1);
+    ui::responsive_grid(10);
+    ui::gap(10, 12);
+    ui::style(10, 11, 9);
+    ui::style(10, 10, 2);
+    ui::style(10, 13, 10);
+    ui::padding(10, 14);
+    ui::text(11, 10, "Dock A");
+    ui::text(12, 10, "Dock B");
+    ui::text(13, 10, "Next");
+    loop i in 0..6 {
+        let row := 40 + i;
+        ui::box(row, 1);
+        ui::responsive_grid(row);
+        ui::padding(row, 10);
+        let name := "Slot {i + 1}";
+        ui::text(50 + i, row, name.borrow());
+        ui::text(60 + i, row, "");
+        ui::text(70 + i, row, "");
+        ui::text(80 + i, row, "");
+    }
+}
+
+pub fn status(message: borrow string, error: bool) {
+    ui::update(9, message);
+    ui::style(9, 10, if error { 8 } else { 4 });
+}
+
+fn dock_label(b: borrow Board, d: i32, name: borrow string) {
+    let ticket := b.occupant(d);
+    let label := if ticket == 0 { "Dock {name}   ·   Open" } else {
+        "Dock {name}   ·   #{ticket:04}"
+    };
+    ui::update(10 + d, label.borrow());
+}
+
+pub fn render(b: borrow Board) {
+    let active := b.active();
+    let summary := "{active} / 6 active     ·     {b.completed} completed     ·     {b.cancelled} cancelled";
+    ui::update(3, summary.borrow());
+    dock_label(b, 1, "A");
+    dock_label(b, 2, "B");
+    let next := b.next_waiting();
+    if next < 0 {
+        ui::update(13, "No orders waiting");
+    } else {
+        let hint := "Next up   ·   Slot {next + 1}";
+        ui::update(13, hint.borrow());
+    }
+    loop i in 0..6 {
+        let ticket := b.ticket[i];
+        ui::style(70 + i, 10, if b.rush[i] == 1 { 8 } else { 9 });
+        if ticket == 0 {
+            ui::update(60 + i, "Empty");
+            ui::update(70 + i, "");
+            ui::update(80 + i, "");
+        } else {
+            let label := if b.route[i] == 1 { "#{ticket:04}   North" } else {
+                "#{ticket:04}   South"
+            };
+            ui::update(60 + i, label.borrow());
+            if b.rush[i] == 1 {
+                ui::update(70 + i, "RUSH");
+            } else {
+                ui::update(70 + i, "Standard");
+            }
+            match b.dock[i] {
+                1 => { ui::update(80 + i, "Dock A"); }
+                2 => { ui::update(80 + i, "Dock B"); }
+                _ => { ui::update(80 + i, "Waiting"); }
+            }
+        }
+    }
+}

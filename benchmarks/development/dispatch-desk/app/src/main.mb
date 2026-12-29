@@ -1,0 +1,96 @@
+use wire;
+use services;
+use system;
+use board;
+use board::Board;
+use desk;
+
+// One locked button serializes operations. The request IDs carry the
+// operation and slot across turns. Refresh the view from committed data.
+fn main() -> i32 {
+    let kind := wire::kind();
+    let id := wire::id();
+    if kind == 0 {
+        desk::mount();
+        system::state_set(1, "1");
+        system::state_set(2, "1");
+        services::get(100, 1, 0);
+    }
+    if kind == 12 && (id == 6 || id == 7) {
+        system::state_set_event(id - 5);
+    }
+    if kind == 10 && id == 8 {
+        desk::busy(1);
+        desk::status("Checking order…", false);
+        system::state_get(200, 1);
+    }
+    if kind == 56 || kind == 3 || kind == 2 {
+        let code := wire::status();
+        if kind == 2 && code == 5 && (id == 100 || (id > 300 && id < 400)) {
+            process(id, Board {});
+            return 0;
+        }
+        if kind == 3 || code != 0 {
+            if id == 400 {
+                desk::status("Save failed. Check browser storage and retry.", true);
+                desk::busy(0);
+            } else {
+                desk::status("Unable to load data. Check browser storage and reload.", true);
+            }
+            return 0;
+        }
+        if kind == 56 {
+            if wire::len() != 1 {
+                desk::status("Invalid selection. Reload to retry.", true);
+                return 0;
+            }
+            let value := wire::byte(0) - 48;
+            if value < 1 || value > 8 || (id != 200 && value > 6) {
+                desk::status("Invalid selection. Reload to retry.", true);
+                return 0;
+            }
+            if id == 200 {
+                system::state_get(210 + value, 2);
+            } else if id > 210 && id <= 218 {
+                services::get(300 + 10 * (id - 210) + value, 1, 0);
+            }
+        }
+        if kind == 2 {
+            if id == 400 {
+                services::get(500, 1, 0);
+                return 0;
+            }
+            if let Ok(text) := wire::event_text() {
+                if let Some(b) := Board::decode(text.borrow()) {
+                    process(id, b);
+                    return 0;
+                }
+            }
+            desk::status("Invalid saved board. Editing disabled to protect the data.", true);
+        }
+    }
+    0
+}
+
+fn process(id: i32, data: Board) {
+    var b := data;
+    if id == 100 || id == 500 {
+        desk::render(b.borrow());
+        if id == 100 {
+            desk::status("Ready. Changes save in this browser.", false);
+        } else {
+            desk::status("Saved locally.", false);
+        }
+        desk::busy(0);
+        return;
+    }
+    let result := b.apply((id - 300) / 10, id % 10);
+    if result.len() != 0 {
+        desk::render(b.borrow());
+        desk::status(result.borrow(), true);
+        desk::busy(0);
+        return;
+    }
+    let text := b.encode();
+    services::put(400, 1, text.borrow());
+}

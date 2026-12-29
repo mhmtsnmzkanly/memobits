@@ -1,0 +1,221 @@
+// A slot is stable until its order leaves. Route 1 is north and 2 is south.
+// Dock 0 is waiting. A ticket number is never reused.
+pub type Board {
+    pub ticket: array<i32, 6> = [0; 6],
+    pub route: array<i32, 6> = [0; 6],
+    pub rush: array<i32, 6> = [0; 6],
+    pub dock: array<i32, 6> = [0; 6],
+    pub completed: i32 = 0,
+    pub cancelled: i32 = 0,
+}
+
+pub extend Board {
+    pub fn active(borrow self) -> i32 {
+        var n := 0;
+        loop i in 0..6 {
+            if self.ticket[i] != 0 { n++; }
+        }
+        n
+    }
+
+    fn issued(borrow self) -> i32 {
+        self.active() + self.completed + self.cancelled
+    }
+
+    // Return the slot index. Prefer rush, then the oldest ticket.
+    pub fn next_waiting(borrow self) -> i32 {
+        var best := -1;
+        loop i in 0..6 {
+            if self.ticket[i] == 0 || self.dock[i] != 0 { continue; }
+            if best < 0
+                || self
+                .rush[i] > self
+                .rush[best]
+                || (self.rush[i] == self.rush[best] && self.ticket[i] < self.ticket[best]) {
+                best = i;
+            }
+        }
+        best
+    }
+
+    pub fn occupant(borrow self, dock: i32) -> i32 {
+        loop i in 0..6 {
+            if self.dock[i] == dock { return self.ticket[i]; }
+        }
+        0
+    }
+
+    // Reject before changing any fields. Slot numbers in the UI start at one.
+    pub fn apply(share self, op: i32, slot: i32) -> string {
+        if slot < 1 || slot > 6 || op < 1 || op > 8 { return "Invalid selection"; }
+        let i := slot - 1;
+        let ticket := self.ticket[i];
+        if op <= 2 {
+            if self.active() == 6 { return "Board full. Complete or cancel an order first."; }
+            if ticket != 0 { return "Choose an empty slot."; }
+            let number := self.issued() + 1;
+            if number > 9999 { return "Ticket limit reached."; }
+            self.ticket[i] = number;
+            self.route[i] = op;
+            return "";
+        }
+        if ticket == 0 { return "Choose a slot with an order."; }
+        if op == 3 {
+            self.rush[i] = 1 - self.rush[i];
+        } else if op == 4 || op == 5 {
+            if self.dock[i] != 0 { return "Release this order before reassignment."; }
+            if self.occupant(op - 3) != 0 { return "Dock occupied. Choose another dock."; }
+            self.dock[i] = op - 3;
+        } else if op == 6 {
+            if self.dock[i] == 0 { return "This order is already waiting."; }
+            self.dock[i] = 0;
+        } else {
+            if op == 7 {
+                if self.dock[i] == 0 { return "Assign a dock before completion."; }
+                self.completed++;
+            } else {
+                if self.dock[i] != 0 { return "Release this order before cancellation."; }
+                self.cancelled++;
+            }
+            self.ticket[i] = 0;
+            self.route[i] = 0;
+            self.rush[i] = 0;
+            self.dock[i] = 0;
+        }
+        ""
+    }
+
+    // Version 1, two four-digit counters and six seven-digit slot records.
+    pub fn encode(borrow self) -> string {
+        var text := "1{self.completed:04}{self.cancelled:04}";
+        loop i in 0..6 {
+            let row := "{self.ticket[i]:04}{self.route[i]}{self.rush[i]}{self.dock[i]}";
+            text.push_str(row.borrow());
+        }
+        text
+    }
+
+    pub fn decode(text: borrow string) -> Board? {
+        if text.len() != 51 || digits(text, 0, 1) != 1 { return None; }
+        var b := Board {};
+        b.completed = digits(text, 1, 4);
+        b.cancelled = digits(text, 5, 4);
+        if b.completed < 0 || b.cancelled < 0 { return None; }
+        loop i in 0..6 {
+            let p := 9 + 7 * i;
+            let t := digits(text, p, 4);
+            let r := digits(text, p + 4, 1);
+            let priority := digits(text, p + 5, 1);
+            let d := digits(text, p + 6, 1);
+            if t < 0 || r < 0 || r > 2 || priority < 0 || priority > 1 || d < 0 || d > 2 {
+                return None;
+            }
+            if t == 0 {
+                if r != 0 || priority != 0 || d != 0 { return None; }
+                continue;
+            }
+            if r == 0 || (d != 0 && b.occupant(d) != 0) { return None; }
+            loop j in 0..i {
+                if b.ticket[j] == t { return None; }
+            }
+            b.ticket[i] = t;
+            b.route[i] = r;
+            b.rush[i] = priority;
+            b.dock[i] = d;
+        }
+        let last := b.issued();
+        if last > 9999 { return None; }
+        loop i in 0..6 {
+            if b.ticket[i] > last { return None; }
+        }
+        Some(b)
+    }
+}
+
+fn digits(text: borrow string, offset: i32, count: i32) -> i32 {
+    var n := 0;
+    loop i in 0..count {
+        let b := text.byte_at((offset + i) as u32) ?? 0u8;
+        if b < 48 || b > 57 { return -1; }
+        n = 10 * n + (b as i32) - 48;
+    }
+    n
+}
+
+test fn priority_then_age() {
+    var b := Board {};
+    assert(b.apply(1, 6).len() == 0);
+    assert(b.apply(2, 1).len() == 0);
+    assert(b.next_waiting() == 5);
+    assert(b.apply(3, 1).len() == 0);
+    assert(b.next_waiting() == 0);
+    assert(b.apply(4, 1).len() == 0);
+    assert(b.next_waiting() == 5);
+    assert(b.apply(6, 1).len() == 0);
+    assert(b.next_waiting() == 0);
+}
+
+test fn reject_conflicts_without_mutation() {
+    var b := Board {};
+    assert(b.apply(2, 1).len() == 0);
+    assert(b.apply(1, 2).len() == 0);
+    assert(b.apply(5, 1).len() == 0);
+    let before := b.encode();
+    assert(b.apply(5, 2).len() != 0);
+    assert(b.apply(4, 1).len() != 0);
+    assert(b.apply(8, 1).len() != 0);
+    assert(b.apply(7, 2).len() != 0);
+    assert(b.apply(1, 2).len() != 0);
+    assert(b.apply(6, 3).len() != 0);
+    assert(b.apply(1, 0).len() != 0);
+    assert(b.apply(1, 7).len() != 0);
+    assert(b.apply(9, 1).len() != 0);
+    assert(b.encode().starts_with(before.borrow()));
+}
+
+test fn capacity_and_restore() {
+    var b := Board {};
+    loop slot in 1..7 { assert(b.apply(1, slot).len() == 0); }
+    assert(b.apply(1, 3).len() != 0);
+    assert(b.apply(4, 2).len() == 0);
+    assert(b.apply(7, 2).len() == 0);
+    assert(b.apply(8, 4).len() == 0);
+    assert(b.apply(2, 2).len() == 0);
+    assert(b.apply(3, 2).len() == 0);
+    assert(b.apply(5, 2).len() == 0);
+    let text := b.encode();
+    assert(text.len() == 51);
+    let Some(copy_board) := Board::decode(text.borrow()) else { assert(false); return; };
+    assert(copy_board.occupant(2) == 7);
+    assert(copy_board.completed == 1);
+    assert(copy_board.cancelled == 1);
+    assert(copy_board.encode().starts_with(text.borrow()));
+}
+
+test fn invalid_snapshots() {
+    var b := Board {};
+    assert(Board::decode("").is_none());
+    assert(Board::decode("10000000000000000000000000000000000000000000000000X").is_none());
+    b.ticket[0] = 1;
+    b.route[0] = 1;
+    b.dock[0] = 1;
+    b.ticket[1] = 2;
+    b.route[1] = 2;
+    b.dock[1] = 1;
+    assert(Board::decode(b.encode().borrow()).is_none());
+    b.dock[1] = 2;
+    b.ticket[1] = 1;
+    assert(Board::decode(b.encode().borrow()).is_none());
+    b.ticket[1] = 3;
+    assert(Board::decode(b.encode().borrow()).is_none());
+}
+
+test fn ticket_limit_does_not_wrap() {
+    var b := Board {};
+    b.completed = 9998;
+    assert(b.apply(1, 1).len() == 0);
+    assert(b.ticket[0] == 9999);
+    assert(b.apply(2, 2).len() != 0);
+    assert(b.active() == 1);
+    assert(Board::decode(b.encode().borrow()).is_some());
+}

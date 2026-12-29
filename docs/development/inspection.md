@@ -4,7 +4,7 @@ Use a default or light installation. From a checkout, put
 `target/debug` on PATH after building the CLI.
 
 ```sh
-printf 'stats\nstep\ncontinue\n' | mb debug --project examples/topics/numeric/project.toml --break main:4
+printf 'stats\nstep\nclear\ncontinue\n' | mb debug --project examples/topics/numeric/project.toml --break main:4
 mb profile --project examples/topics/numeric/project.toml
 mb coverage --project examples/apps/event-replay/project.toml
 mb deps --why portable --project examples/apps/reading-parser/project.toml
@@ -72,6 +72,12 @@ host imports, binary dependencies, isolated packages and prebuilt modules
 are outside the inspection path. An empty grant set is enforced. The private
 module can call only the probe hook. No trace imports or inspection memory
 exports enter normal builds, packages or the disk cache.
+
+For a manifest-free Web application, `mb coverage --project DIRECTORY`
+accepts unit tests whose reachable code uses no browser imports. The
+generated Web manifest describes the rest of the application. Its grants
+are never installed in Wasmi. Exercise event handlers separately in a
+browser as in [Dispatch Desk](../../benchmarks/development/dispatch-desk/README.md).
 
 The Wasmi store limits linear memory to 64 MiB. Each invocation allows
 100 million fuel by default, reducible with `--fuel N`. The compiler caps
