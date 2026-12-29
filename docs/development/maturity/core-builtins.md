@@ -12,14 +12,14 @@ restrictions and diagnostics. All operations use guest memory and need no host.
 | Operation | Cost and outcome |
 | --- | --- |
 | `List::with_capacity(n: u32) -> List<T>` | Allocates capacity, may trap on refusal. |
-| `len(borrow self) -> u32`, `capacity(borrow self) -> u32` | O(1), no allocation. |
+| `len(borrow self) -> u32`, `capacity(borrow self) -> u32` | O(1), no allocation. For zero-width elements capacity follows length. |
 | `get(borrow self, index: u32) -> T?` | O(1), copies primitive elements only, None outside bounds. |
 | `contains(borrow self, value: T) -> bool`, `index_of(borrow self, value: T) -> u32?` | O(n), primitive elements only. First match for index_of. |
 | `push(share self, value: T)`, `try_push(share self, value: T) -> T?` | Append in amortized O(1), O(n) on growth. push may trap. try_push returns the original owner on refusal and None on success. |
 | `reserve(share self, additional: u32)`, `try_reserve(share self, additional: u32) -> bool` | O(n) on growth. reserve may trap. try_reserve leaves the List unchanged on refusal. |
 | `pop(share self) -> T?` | O(1) plus ownership transfer, None when empty. |
 | `insert(share self, index: u32, value: T)`, `remove(share self, index: u32) -> T` | O(n) shifts. Invalid indices trap. Insert may also trap on growth. |
-| `clear(share self)`, `shrink(share self)` | clear drops elements and retains capacity. shrink may move storage and releases unused capacity. |
+| `clear(share self)`, `shrink(share self)` | clear drops elements and retains allocated storage. Zero-width capacity follows length. shrink may move storage and releases unused capacity. |
 | `xs[i]` | O(1), checked indexing. Primitive reads copy; other values are places. Out-of-bounds access traps. |
 
 [Guide tests](../../../examples/guide/src/collections.mb) and

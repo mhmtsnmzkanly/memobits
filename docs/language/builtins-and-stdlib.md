@@ -134,7 +134,7 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | `[]` / `[a, b, c]` | — | `core` | Contextual construction when `List<T>` is expected; elements evaluate in written order and owners move in. |
 | `List::with_capacity(n)` | — | `core` | Constructs an empty List with capacity for at least `n` elements. The result needs an expected `List<T>` type (usually an annotated binding); allocation failure traps and leaves no partially initialized List. |
 | `len() -> u32` | `borrow self` | `core` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct, indirect or block-wrapped call results. |
-| `capacity() -> u32` | `borrow self` | `core` | Current element capacity. Supports local Lists, places rooted in a local, direct and indirect calls and block results. Reading capacity leaves a named List intact. |
+| `capacity() -> u32` | `borrow self` | `core` | Current element capacity. For zero-width elements, capacity follows length. Supports local Lists, places rooted in a local, direct and indirect calls and block results. Reading capacity leaves a named List intact. |
 | `reserve(additional: u32) -> Unit` | `share self` | `core` | Ensures capacity for at least `len() + additional` elements; does not change length or shrink existing capacity. |
 | `try_reserve(additional: u32) -> bool` | `share self` | `core` | Returns `true` when capacity is available, including when no allocation is needed. Returns `false` if the allocator refuses; on failure the List's length, capacity, and elements are unchanged. |
 | `shrink() -> Unit` | `share self` | `core` | Releases unused capacity while retaining elements. An empty List releases its backing allocation and has capacity `0`. |
@@ -146,7 +146,7 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | `pop() -> T?` | `share self` | `core` | Removes and returns the last element (`Some(v)` or `None`), retaining capacity. |
 | `insert(index: u32, value: T) -> Unit` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index > len()` before growing; shifts `[index .. len)` right and moves `value` in. |
 | `remove(index: u32) -> T` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |
-| `clear() -> Unit` | `share self` | `core` | Releases all elements and sets length to `0`, retaining capacity. |
+| `clear() -> Unit` | `share self` | `core` | Releases all elements and sets length to `0`, retaining allocated storage. For zero-width elements, capacity follows length and becomes `0`. |
 | `xs[i]` / `xs[i] = v` | — | `core` | Bounds-checked `u32` indexing (`RE007` if `i >= len()`). Primitives copy on read; non-copyable elements are places (`borrow`/`share`/projections/`match`/`replace`/`swap`; moving out directly is `TE022`; overwriting releases the previous owner). |
 | `loop i, x in xs` | `borrow` | `core` | Adds a zero-based `u32` index. The same binding works in List comprehensions. |
 | `loop x in xs` | `borrow` | `core` | Binds immutable copies for primitive elements and immutable `borrow T` loans for non-copyable elements. Active loan blocks mutation/moves of `xs` (`BE005`). |

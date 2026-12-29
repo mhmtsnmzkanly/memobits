@@ -29,7 +29,7 @@ of a world unit. The renderer accepts at most 256 objects and zoom 80–140.
 Asset IDs 1–20 follow the art pack. The game owns the packet and may reuse it
 after `draw` returns.
 
-The shell owns gameplay and scheduling. Rendering does not update game state,
+The guest owns gameplay. The shell owns scheduling and presentation. Rendering does not update game state,
 perform collision checks or interpret input. Invalid packets and unavailable
 graphics contexts raise errors. Closing releases bitmap and GL resources and
 is idempotent. `stats()` reports draws, live resource handles and context-loss

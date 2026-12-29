@@ -1,6 +1,6 @@
 # Playhouse browser checks
 
-Run from the repository root with a matching packaged SDK, Node, Playwright
+Run from the repository root with the default tool package (including Wasmtime), its matching SDK, Node, Playwright
 and its Chromium installation available. The output directory must be fresh.
 
 ```sh

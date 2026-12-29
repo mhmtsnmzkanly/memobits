@@ -40,7 +40,7 @@ source. They are separate from the compiler tool archive.
 
 - [Native services](../../../benchmarks/maturity/services.md) report GET
   latencies, request rate, response size, process CPU and high-water RSS.
-  Protected shutdown is checked separately. Concurrent clients share a
+  Graceful shutdown is checked separately. Concurrent clients share a
   listener. No sustained external network load or production TLS is tested.
 - [Typed Worker transfers](../../../crates/memobits-runner/web/state-session.md)
   compare logical payload sizes and browser time. A projection owns a copy.

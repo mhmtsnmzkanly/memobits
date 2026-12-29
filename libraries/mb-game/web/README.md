@@ -77,6 +77,7 @@ The renderer's exported `validateFrame(words)` checks the header, item count,
 zoom, asset IDs and extents. WebGL close unbinds the current program before
 releasing its resources.
 
-Renderer statistics include `draws` (completed packets) and `calls` (Canvas
-fills and sprite draws or WebGL draw commands). These are command counts,
+Renderer statistics include `draws` (completed packets) and `calls` (a subset
+of Canvas path fills and sprite draws, excluding background and decorative
+fillRect calls, or WebGL draw commands). These are command counts,
 not GPU completion timings. Frame byte counts are cumulative for the page.

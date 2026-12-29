@@ -90,8 +90,10 @@ The build script makes `use http_host;` available. In a fresh dedicated
 session, call `http_host::start(route)` on startup. On subsequent turns,
 match `http_host::poll()` against `Idle`, `Ready(handle, request)`,
 `Failed(status)` and `Closed`. A ready request must be answered exactly once
-with `http_host::respond(handle, response.borrow(), request_id)` or
-`http_host::respond_binary(handle, status, bytes.borrow(), request_id)`.
+with a complete response, a single SSE frame, or a bounded stream. Use
+`http_host::respond(handle, response.borrow(), request_id)`,
+`http_host::respond_binary(handle, status, bytes.borrow(), request_id)`,
+or the streaming operations below.
 A positive request ID is emitted as the response header. Call
 `http_host::stop()` to release the listener. Host shutdown is separate.
 
@@ -110,8 +112,9 @@ expansion of byte arrays. Exceeding that limit closes the connection on the
 native read path, so the guest cannot send a response. Once delivered, the
 adapter caps the envelope copy at 16 KiB and responds with 413 for larger
 envelopes and 400 for malformed envelopes. Responses
-are subject to the host's 64 KiB command limit. A failed host operation is
-surfaced to the application for shutdown or recovery. The native host controls
+are subject to the host's 64 KiB command limit. Failed read and response
+completions release the request and rearm acceptance, returning Idle. Other
+failures can return Failed(status) for application recovery. The native host controls
 socket timeouts, authorization and connection closure. The adapter does not
 support TLS, chunked requests, pipelining, WebSocket or
 arbitrary response headers. Use a trusted reverse proxy for production TLS
@@ -176,9 +179,10 @@ reports `StartFailed(handle, status)`. Cancellation reports `Cancelled(handle)`
 or `CancelFailed(handle, status)`. Other failed operations report
 `Failed(handle, status)`. A false return means the
 arguments were rejected locally and no command was sent.
-If begin fails with status 4 because the stream quota is full, the request
-remains open. Respond with a bounded error and let response completion rearm
-acceptance.
+On StartRejected, the request can still receive an ordinary error response,
+which rearms acceptance on completion. On StartFailed, cancel the handle and
+call `http_host::resume()` to rearm acceptance separately, as in the
+[board](../../applications/board/src/main.mb).
 
 Each chunk must contain 1–16,384 bytes. The host allows eight concurrent
 streams, 256 chunks and 1 MiB per stream, with a ten-second connection lifetime

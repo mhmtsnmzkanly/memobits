@@ -107,7 +107,8 @@ values and return an optional `Projection` with pixel coordinates and depth.
 `draw_list(w: borrow World, camera: Camera) -> List<DrawItem>` returns
 conservatively culled items in stable far-to-near order. Perspective culling
 tests the bounding box against the view frustum, including near-plane crossings.
-For centers behind the near plane, projected depth is clamped to 100. Each item contains
+For centers behind the near plane, the screen projection denominator is
+clamped to 100. The stored signed depth remains the actual depth for sorting. Each item contains
 world position, half-extents, asset, animation frame and screen position.
 A renderer maps asset IDs to its own resources and manages their lifetime.
 Animation frames advance every six ticks in a four-frame cycle.
@@ -134,7 +135,8 @@ The host is responsible for persistence and handling storage errors.
 
 See the [shell and controls](web/README.md) and [renderer contract](web/rendering.md).
 Each application exports the following names in its project manifest. The
-trusted shell invokes them through the state Worker SDK. State arguments are
+trusted shell uses the state Worker SDK. The `digest` export is available to
+callers and tests and is not invoked by the shell. State arguments are
 supplied by the SDK as shown in the application source.
 
 | Export | Memobits arguments | Result |

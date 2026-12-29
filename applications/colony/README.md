@@ -66,9 +66,9 @@ Browser measurements report host counters over a two-second interval. The
 distance-field rebuild on construction and the frame projection loops are
 likely hotspots. The measurements depend on the machine and browser.
 
-## Measured example
+## Historical measured example
 
-On the local Linux workspace with the release compiler, three complete source
+In an earlier local Linux run with the release compiler, three complete source
 replays took 52.42–55.01 ms (12 crews), 47.77–49.42 ms (36 crews), and
 48.48–49.26 ms (72 crews). These include process startup and compilation.
 The Chromium sample ran for two seconds per tier after the first cottage.
