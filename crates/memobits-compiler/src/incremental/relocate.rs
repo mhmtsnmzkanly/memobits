@@ -11,7 +11,12 @@ struct Moves {
 }
 
 impl Moves {
-    fn between(previous: &Resolution, current: &Resolution, program: &Program) -> Option<Self> {
+    fn between(
+        previous: &Resolution,
+        current: &Resolution,
+        program: &Program,
+        failed_local: &mut bool,
+    ) -> Option<Self> {
         let Resolution {
             package,
             module_packages,
@@ -84,7 +89,13 @@ impl Moves {
                         by_span
                     });
                     let function = index.get(&x).copied().flatten()?;
-                    let rebuilt = memobits_analysis::relower_shifted_local(a, b, function)?;
+                    let Some(rebuilt) = memobits_analysis::relower_shifted_local(a, b, function)
+                    else {
+                        // A changed header can still leave independent bodies usable.
+                        // An isolated lowering error needs the normal diagnostic path.
+                        *failed_local = memobits_analysis::shifted_local_eligible(a, b);
+                        return None;
+                    };
                     if moves.replacements.insert(x, rebuilt).is_some() {
                         return None;
                     }
@@ -150,25 +161,19 @@ impl Moves {
         span.end = start.checked_add(span.end - old.start)?;
         Some(())
     }
-
-    fn optional(&self, span: &mut Option<Span>) -> Option<()> {
-        if let Some(value) = span {
-            self.apply(value)?;
-        }
-        Some(())
-    }
 }
 
 pub(super) fn program(
     previous: &Resolution,
     current: &Resolution,
     old: &Program,
+    failed_local: &mut bool,
 ) -> Option<(Program, usize, usize)> {
     // Generated helpers can share an origin and depend on registration order.
     if old.functions.iter().any(|f| f.path.name.contains('$')) {
         return None;
     }
-    let mut moves = Moves::between(previous, current, old)?;
+    let mut moves = Moves::between(previous, current, old, failed_local)?;
     let mut next = old.clone();
     for ty in &mut next.types {
         moves.apply(&mut ty.span)?;
@@ -181,24 +186,12 @@ pub(super) fn program(
             continue;
         }
         let original = function.span;
-        moves.apply(&mut function.span)?;
-        count += usize::from(original != function.span);
-        for local in &mut function.locals {
-            moves.apply(&mut local.span)?;
-        }
-        for block in &mut function.blocks {
-            let mut valid = Some(());
-            let mut translate = |operand: &mut memobits_ir::Operand| {
-                valid = valid.and(moves.optional(&mut operand.span));
-            };
-            for instruction in &mut block.instructions {
-                moves.optional(&mut instruction.span)?;
-                instruction.kind.for_each_operand_mut(&mut translate);
-            }
-            moves.optional(&mut block.terminator.span)?;
-            block.terminator.kind.for_each_operand_mut(translate);
-            valid?;
-        }
+        let mut destination = original;
+        moves.apply(&mut destination)?;
+        count += usize::from(original != destination);
+        // Most positions belong to this exact item. Reuse its verified
+        // translation instead of searching the module again per operand.
+        function.try_relocate(destination, |span| moves.apply(span))?;
     }
     Some((next, count, reused))
 }

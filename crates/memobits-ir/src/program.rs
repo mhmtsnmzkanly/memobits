@@ -129,6 +129,65 @@ impl<'a> ValidatedProgram<'a> {
 }
 
 impl Function {
+    /// Translate all source locations in a candidate function, including
+    /// operands on outgoing edges. Discard the candidate on failure.
+    /// The caller must prove source identity and supply a separate
+    /// translation for any location outside the function.
+    pub fn try_relocate(
+        &mut self,
+        destination: Span,
+        mut outside: impl FnMut(&mut Span) -> Option<()>,
+    ) -> Option<()> {
+        let original = self.span;
+        if original.source != destination.source
+            || original.start >= original.end
+            || original.end - original.start != destination.end.checked_sub(destination.start)?
+        {
+            return None;
+        }
+        let mut map = |span: &mut Span| {
+            if span.start >= span.end {
+                return None;
+            }
+            if span.source != original.source
+                || span.start < original.start
+                || span.end > original.end
+            {
+                return outside(span);
+            }
+            // Both ranges have the same checked length.
+            span.start = destination.start + (span.start - original.start);
+            span.end = destination.start + (span.end - original.start);
+            Some(())
+        };
+        self.span = destination;
+        for local in &mut self.locals {
+            map(&mut local.span)?;
+        }
+        for block in &mut self.blocks {
+            for instruction in &mut block.instructions {
+                if let Some(span) = &mut instruction.span {
+                    map(span)?;
+                }
+            }
+            if let Some(span) = &mut block.terminator.span {
+                map(span)?;
+            }
+            let mut valid = Some(());
+            let mut translate = |operand: &mut crate::Operand| {
+                if let Some(span) = &mut operand.span {
+                    valid = valid.and_then(|()| map(span));
+                }
+            };
+            for instruction in &mut block.instructions {
+                instruction.kind.for_each_operand_mut(&mut translate);
+            }
+            block.terminator.kind.for_each_operand_mut(translate);
+            valid?;
+        }
+        Some(())
+    }
+
     /// The immediately preceding definition must supply the exact SSA
     /// index. A fixed array's length cannot change through an alias.
     pub fn fixed_index_in_bounds(&self, block: &Block, at: usize) -> bool {

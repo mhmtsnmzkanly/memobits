@@ -165,8 +165,12 @@ The session tries the following paths when the resolved revision changes.
    and terminators for references to generated functions.
    `reuse.body_edit` records this path.
 4. On broader edits the session checks declarations again. It skips typing
-   and lowering unchanged local computations only when the entire item,
-   spans and current signature match. It borrows from the previous verified
+   and lowering unchanged local computations only when the entire resolved
+   item and current signature match. If a signature change moves a different
+   function, a self-contained scalar computation can keep its body. The
+   item bytes must match and each nested location must translate by the same
+   offset. A span from another source or outside this body rejects that copy.
+   Functions with calls still need checking. The session borrows from the previous verified
    revision and rejects duplicate spans or a changed package, module or path.
    Only selected IR functions are cloned into the new program. No syntax
    addresses survive a check. The standalone `BodyCache` owns its entries.
@@ -190,6 +194,8 @@ translating nested operands and trap locations. It reports moved, retained
 functions in `reuse.relocated_functions` and
 invalidates the artifact. Generated helpers, shifted extension names,
 nonliteral parameter defaults and ambiguous ranges require broader checking.
+When an eligible isolated edit fails lowering, the session goes directly to
+ordinary error recovery. Only the full checker supplies the diagnostics.
 
 Run `cargo test --locked -p memobits-compiler --test snapshot measure_repeated_edits -- --nocapture`.
 With 256 unchanged numeric functions and 21 edits to the caller, three

@@ -413,3 +413,106 @@ fn shifted_signature_default_or_dependency_changes_refuse_the_whole_relocation()
         }
     }
 }
+
+#[test]
+fn a_changed_signature_rechecks_callers_and_keeps_only_closed_scalar_bodies() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let graph = PackageGraph::declared_with_overrides(
+        project,
+        BTreeMap::from([(path.clone(), String::new())]),
+    )
+    .unwrap();
+    let compilation = graph.compilation();
+    let mut session = Session::default();
+    for (prefix, ty, call, hits, invalid) in [
+        ("", "i32", "producer()", 0, false),
+        ("// 📦\r\n", "i64", "producer()", 0, true),
+        ("// 📦\r\n", "i64", "producer() as i32", 1, false),
+        ("fn added()->bool { true } ", "i32", "producer()", 1, false),
+        ("", "i32", "producer()", 2, false),
+    ] {
+        let text = format!("{prefix}fn producer()->{ty} {{ 2 }} fn per_item(n:i32)->i32 {{ if n < 0 {{ 0 }} else {{ 84 / n }} }} fn main()->i32 {{ per_item({call}) }}");
+        let sources = BTreeMap::from([(path.clone(), text.clone())]);
+        let request = || Request {
+            compilation: &compilation,
+            target: Target::Application,
+            sources: &sources,
+        };
+        let cold = request().check();
+        let warm = session.check(request());
+        assert!(warm.resolution() == &cold.resolution);
+        assert_eq!(warm.program(), cold.program.as_ref().map_err(Vec::as_slice));
+        assert_eq!(warm.editor_diagnostics(), cold.editor_diagnostics());
+        assert_eq!(cold.program.is_err(), invalid);
+        assert_eq!(session.reuse.relocated_functions, hits);
+        assert_eq!(session.reuse.checked_bodies, hits);
+        if let Ok(program) = &cold.program {
+            let entry = program
+                .functions
+                .iter()
+                .position(|f| f.path.name == "main")
+                .unwrap();
+            let output = || Output::Application(FunctionId(entry as u32));
+            for component in [false, true] {
+                let options = memobits_wasm::CompileOptions::default();
+                let expected = emit(program, output(), &options, component).unwrap();
+                let actual = session
+                    .compile(request(), output(), options, component)
+                    .unwrap();
+                assert_eq!(actual, &expected);
+                assert!(actual
+                    .trap_sites
+                    .iter()
+                    .any(|site| text.get(site.start..site.end) == Some("84 / n")));
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_translation_rejects_a_foreign_or_empty_operand_at_a_valid_offset() {
+    let project = project();
+    let path = project.modules[0].path.clone();
+    let sources = BTreeMap::from([(
+        path.clone(),
+        "fn main()->i32 { let n := 2; 84 / n }".to_owned(),
+    )]);
+    let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
+    let compilation = graph.compilation();
+    let cold = Request {
+        compilation: &compilation,
+        target: Target::Application,
+        sources: &sources,
+    }
+    .check();
+    let original = &cold.program.as_ref().unwrap().functions[0];
+    let mut dest = original.span;
+    dest.start += 7;
+    dest.end += 7;
+    for foreign in [true, false] {
+        let mut candidate = original.clone();
+        let mut changed = false;
+        for block in &mut candidate.blocks {
+            for inst in &mut block.instructions {
+                inst.kind.for_each_operand_mut(|operand| {
+                    if let Some(span) = &mut operand.span {
+                        if !changed {
+                            assert!(
+                                original.span.start <= span.start && span.end <= original.span.end
+                            );
+                            if foreign {
+                                span.source.0 += 1;
+                            } else {
+                                span.end = span.start;
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            }
+        }
+        assert!(changed);
+        assert!(candidate.try_relocate(dest, |_| None).is_none());
+    }
+}

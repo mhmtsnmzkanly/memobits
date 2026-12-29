@@ -120,6 +120,19 @@ pub fn relower_independent_bodies(
     current: &Resolution,
     program: &Program,
 ) -> Option<(Program, usize)> {
+    let (next, count, _) = relower_independent_edits(project, previous, current, program)?;
+    next.validate().ok()?;
+    Some((next, count))
+}
+
+/// Build a candidate and count reused and moved functions. The caller
+/// must run structural and ownership checks before accepting the result.
+pub fn relower_independent_edits(
+    project: &Project,
+    previous: &Resolution,
+    current: &Resolution,
+    program: &Program,
+) -> Option<(Program, usize, usize)> {
     if previous.package != current.package
         || !previous.diagnostics.is_empty()
         || !current.diagnostics.is_empty()
@@ -128,35 +141,64 @@ pub fn relower_independent_bodies(
     }
     let mut before = items_by_span(previous);
     let mut after = items_by_span(current);
-    let functions = unique_spans(program.functions.iter().map(|f| (f.span, f)));
+    // Compare the two syntax trees in declaration order. Walking the hash
+    // table instead scatters the reads across both trees on large edits.
+    let ordered = program.functions.windows(2).all(|pair| {
+        let (a, b) = (pair[0].span, pair[1].span);
+        (a.source.0, a.start) < (b.source.0, b.start)
+    });
+    let unique = (!ordered).then(|| unique_spans(program.functions.iter().map(|f| (f.span, ()))));
     let mut candidates = HashMap::new();
-    for (span, function) in functions {
-        let (Some(function), Some(Some((module, a))), Some(Some((name, b)))) =
-            (function, before.remove(&span), after.remove(&span))
-        else {
+    for function in &program.functions {
+        let span = function.span;
+        if unique.as_ref().is_some_and(|index| index[&span].is_none()) {
+            continue;
+        }
+        let Some(Some((module, a))) = before.remove(&span) else {
             continue;
         };
-        if module != name || a != b || !eligible(a) || !scalar_function(a, function) {
+        if !eligible(a) || !scalar_function(a, function) {
+            continue;
+        }
+        let name = &function.path.name;
+        let (Some(old_symbol), Some(new_symbol)) = (
+            previous.symbols.lookup_symbol(module, name),
+            current.symbols.lookup_symbol(module, name),
+        ) else {
+            continue;
+        };
+        let Some(Some((new_module, b))) = after.remove(&new_symbol.span) else {
+            continue;
+        };
+        if module != new_module
+            || old_symbol.span != span
+            || old_symbol.canonical_module != new_symbol.canonical_module
+            || !function
+                .path
+                .module
+                .iter()
+                .map(String::as_str)
+                .eq(old_symbol.canonical_module.split("::"))
+        {
             continue;
         }
         let old = &previous.modules[module];
         let new = &current.modules[module];
-        let Some(symbol) = previous.symbols.lookup_symbol(module, &function.path.name) else {
-            continue;
-        };
         if old.id != span.source
             || new.id != old.id
             || old.path != new.path
             || previous.module_namespaces.get(module) != current.module_namespaces.get(module)
             || previous.package_for_module(module) != current.package_for_module(module)
             || function.path.package != current.package_for_module(module)
-            || symbol.span != span
-            || !function
-                .path
-                .module
-                .iter()
-                .map(String::as_str)
-                .eq(symbol.canonical_module.split("::"))
+        {
+            continue;
+        }
+        if a.span == b.span {
+            if a != b {
+                continue;
+            }
+        } else if old.text.get(span.start..span.end)? != new.text.get(b.span.start..b.span.end)?
+            || !a.matches_shifted(b)
         {
             continue;
         }
@@ -167,9 +209,19 @@ pub fn relower_independent_bodies(
     if candidates.is_empty() {
         return None;
     }
-    relower_trusted_bodies(project, current, |item, _| {
-        candidates.remove(&std::ptr::from_ref(item))
-    })
+    let mut moved = 0;
+    let mut offered = 0;
+    let (next, count) = trusted_body_candidate(project, current, |item, _| {
+        let mut function = candidates.remove(&std::ptr::from_ref(item))?.clone();
+        if item.span != function.span {
+            // Never translate a foreign location using this body's offset.
+            function.try_relocate(item.span, |_| None)?;
+            moved += 1;
+        }
+        offered += 1;
+        Some(function)
+    })?;
+    (count == offered).then_some((next, count, moved))
 }
 
 fn scalar(ty: &memobits_syntax::Type) -> bool {
@@ -369,15 +421,21 @@ fn shifted_header(item: &Item) -> Option<Item> {
     Some(result)
 }
 
+/// An edit eligible for isolated lowering. If lowering such a body
+/// fails, the editor can go straight to full diagnostic recovery.
+pub fn shifted_local_eligible(before: &Item, after: &Item) -> bool {
+    eligible(before)
+        && eligible(after)
+        && shifted_header(before)
+            .zip(shifted_header(after))
+            .is_some_and(|(a, b)| a.matches_shifted(&b))
+}
+
 /// Rebuild one self-contained scalar function when a body edit changed its
 /// length. The caller must certify the surrounding declaration environment
 /// and relocate all other functions before verifying the complete program.
 pub fn relower_shifted_local(before: &Item, after: &Item, old: &Function) -> Option<Function> {
-    if old.span != before.span
-        || !eligible(before)
-        || !eligible(after)
-        || !shifted_header(before)?.matches_shifted(&shifted_header(after)?)
-    {
+    if old.span != before.span || !shifted_local_eligible(before, after) {
         return None;
     }
     let mut replacement = lower_module(

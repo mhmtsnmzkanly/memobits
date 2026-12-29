@@ -109,6 +109,7 @@ impl Session {
                 .filter(|r| r.target == target && r.project == *project);
             let old = baseline.and_then(|r| r.checked.as_ref().ok());
             let checked = if resolution.diagnostics.is_empty() {
+                let mut failed_local = false;
                 let edits = baseline.and_then(|r| {
                     let program = r.program().ok()?;
                     memobits_analysis::check_body_edits(
@@ -119,8 +120,12 @@ impl Session {
                         |program| CheckedRevision::check(program, old).ok(),
                     )
                     .or_else(|| {
-                        let (next, moved, reused) =
-                            relocate::program(&r.resolution, &resolution, program)?;
+                        let (next, moved, reused) = relocate::program(
+                            &r.resolution,
+                            &resolution,
+                            program,
+                            &mut failed_local,
+                        )?;
                         let checked = CheckedRevision::check(next, old).ok()?;
                         self.reuse.relocated_functions = moved;
                         Some(BodyEdit::Ordinary(checked, reused))
@@ -150,15 +155,17 @@ impl Session {
                         Ok(checked)
                     }
                     None => {
-                        let reused = baseline.and_then(|r| {
-                            let (program, count) = memobits_analysis::relower_independent_bodies(
-                                project,
-                                &r.resolution,
-                                &resolution,
-                                r.program().ok()?,
-                            )?;
+                        let reused = baseline.filter(|_| !failed_local).and_then(|r| {
+                            let (program, count, moved) =
+                                memobits_analysis::relower_independent_edits(
+                                    project,
+                                    &r.resolution,
+                                    &resolution,
+                                    r.program().ok()?,
+                                )?;
                             let checked = CheckedRevision::check(program, old).ok()?;
                             self.reuse.checked_bodies = count;
+                            self.reuse.relocated_functions = moved;
                             Some(checked)
                         });
                         match reused {

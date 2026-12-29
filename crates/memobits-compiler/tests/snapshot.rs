@@ -394,7 +394,7 @@ fn changed_bodies_reuse_only_independent_checked_ir() {
     let graph = PackageGraph::declared_with_overrides(project, sources.clone()).unwrap();
     let compilation = graph.compilation();
     let mut session = memobits_compiler::incremental::Session::default();
-    let mut check = |source: String, expected: usize, valid: bool| {
+    let mut check = |source: String, expected: usize, moved: usize, valid: bool| {
         sources.insert(path.clone(), source);
         let request = || Request {
             compilation: &compilation,
@@ -410,6 +410,7 @@ fn changed_bodies_reuse_only_independent_checked_ir() {
         assert_eq!(revision.editor_diagnostics(), cold.editor_diagnostics());
         assert_eq!(revision.program().is_ok(), valid);
         assert_eq!(session.reuse.checked_bodies, expected);
+        assert_eq!(session.reuse.relocated_functions, moved);
         if let Ok(program) = cold.program {
             let entry = program
                 .functions
@@ -429,25 +430,58 @@ fn changed_bodies_reuse_only_independent_checked_ir() {
     };
     let prefix =
         "fn sum(n: i32) -> i32 { var i := 0; var s := 0; loop if i < n { s += i; i += 1; } s }";
-    check(format!("{prefix} fn main() -> i32 {{ sum(8) }}"), 0, true);
-    check(format!("{prefix} fn main() -> i32 {{ sum(10) }}"), 1, true);
+    check(
+        format!("{prefix} fn main() -> i32 {{ sum(8) }}"),
+        0,
+        0,
+        true,
+    );
+    check(
+        format!("{prefix} fn main() -> i32 {{ sum(10) }}"),
+        1,
+        0,
+        true,
+    );
     check(
         format!("{prefix} fn main() -> i32 {{ sum(true) }}"),
         0,
+        0,
         false,
     );
-    check(format!("{prefix} fn main() -> i32 {{ sum(11) }}"), 1, true);
-    check(format!(" {prefix} fn main() -> i32 {{ sum(11) }}"), 2, true);
-    check(format!("{prefix} fn main() -> i32 {{ sum(12) }}"), 0, true);
+    check(
+        format!("{prefix} fn main() -> i32 {{ sum(11) }}"),
+        1,
+        0,
+        true,
+    );
+    check(
+        format!(" {prefix} fn main() -> i32 {{ sum(11) }}"),
+        2,
+        2,
+        true,
+    );
+    // Removing the leading space moves sum. The changed caller needs typing.
+    check(
+        format!("{prefix} fn main() -> i32 {{ sum(12) }}"),
+        1,
+        1,
+        true,
+    );
     check(
         format!(
             "{} fn main() -> i32 {{ sum(12) }}",
             prefix.replace("s += i", "s -= i")
         ),
         1,
+        0,
         true,
     );
-    check(format!("{prefix} fn main() -> i32 {{ 1 / 0 }}"), 0, false);
+    check(
+        format!("{prefix} fn main() -> i32 {{ 1 / 0 }}"),
+        0,
+        0,
+        false,
+    );
 }
 
 #[test]

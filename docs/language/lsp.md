@@ -86,8 +86,10 @@ the editor follows public and private scalar signature and record field
 edits across modules, including inferred uses and expressions after an
 early return. Declarations with nonliteral parameter defaults and calls
 that expand those defaults receive fresh checks. Declaration reuse needs
-stable locations and a matching resolution environment. Unsupported cases
-return to broader analysis. After an error, a repair can use the previous
+stable locations and a matching resolution environment. Broader analysis
+can still retain an independent scalar computation at a new position when
+its identity, source bytes, resolved syntax and signature match. The
+compiler checks dependent callers again. After an error, a repair can use the previous
 successful revision when the inputs still qualify.
 Previously validated functions can reuse move and loan results when their
 IR and dependencies match. Removed roots lose their sessions. A disk change alone does not
