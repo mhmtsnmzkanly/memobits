@@ -13,7 +13,7 @@ The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
 track readiness for a first stable release and the current compiler checks.
 The [Wasm size measurements](size.md) cover code selection, runtime helpers
 and detached locations.
-The [developer alpha plan](alpha-plan.md) proposes the next trials.
+The [local developer alpha rehearsal](alpha.md) tracks the [acceptance plan](alpha-plan.md).
 
 Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
 These changes leave the language, public artifact versions, default memory

@@ -25,8 +25,8 @@ The [M0–M7 numeric review](development/numerics.md) covers independent
 reference checks, decimal conversion, portable math and application costs.
 The [Wasm size measurements](development/size.md) cover code selection, runtime helpers
 and detached locations.
-The proposed [developer alpha](development/alpha-plan.md) defines a narrow
-installation and recovery trial before the next beta decision.
+The [developer alpha rehearsal](development/alpha.md) tracks installation,
+behavior, recovery and authoring against the [plan](development/alpha-plan.md).
 
 The [five-phase application review](development/application-readiness.md)
 connects the guest measurements, language fixes, developer tools and

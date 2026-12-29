@@ -7,8 +7,8 @@ and current constraints. The [current compatibility contract](../compatibility.m
 applies today. The owner has yet to approve a 1.x support policy or a stable ABI.
 The [ABI and Web evaluation](abi-web-candidates.md) separates potential
 first commitments from the remaining preview surfaces and approval gates.
-The [developer alpha plan](alpha-plan.md) proposes a small installation,
-authoring and recovery trial before a beta decision.
+The [developer alpha rehearsal](alpha.md) records the installation,
+authoring and recovery evidence for the [acceptance plan](alpha-plan.md).
 
 ## Proposed support boundaries
 

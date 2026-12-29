@@ -69,6 +69,7 @@ async function check(mb, site) {
         });
         await page.goto(origin);
         await ready();
+        assert.deepEqual(page.workers().map(w => w.url()), [origin + "worker.mjs"]);
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
         await act(1, 1, "Save failed. Check browser storage and retry.", false);
         assert.equal(await page.evaluate(() => sessionStorage.getItem("dispatch-save-aborted")), "1");

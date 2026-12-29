@@ -1,4 +1,6 @@
-# Proposed next milestone after the numeric review
+# Developer alpha acceptance plan
+
+See the [local rehearsal results](alpha.md) for the status of each phase.
 
 Run a **developer alpha** with a deliberately small support matrix. The
 [beta checklist](beta.md) records tooling work and open policy questions.
@@ -15,8 +17,9 @@ Collect language design requests from the trials.
 
 ## Work in order
 
-Each row produces evidence for the next review. Numbers in this table
-are proposed acceptance criteria. They do not describe completed trials.
+Each row produces evidence for the next review. The table gives the
+acceptance criteria. The linked results distinguish automated checks from
+remaining human or policy decisions.
 
 | Stage | Work and artifact | Exit condition |
 | --- | --- | --- |
