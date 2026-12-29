@@ -2087,3 +2087,79 @@ fn versioned_rename_uses_each_open_draft_and_null_for_closed_files() {
         assert_eq!(file(&lib)["edits"][0]["newText"], "compute");
     }
 }
+
+#[test]
+fn diagnostics_follow_cli_through_incremental_edit_and_undo() {
+    let f = Fixture::new("memobits-editor-parity");
+    f.write(
+        "project.toml",
+        "[package]\nname='parity'\n[host.cli]\nentry='main::main'\n",
+    );
+    let good = "fn main() -> i32 { 42 }\n";
+    f.write("src/main.mb", good);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let cases = [
+        ("fn main() -> i32 { true }\n", "TE002"),
+        ("fn main() -> i32 { }\n", "TE002"),
+        ("fn main( -> i32 { 42 }\n", "SE002"),
+        ("const A: u8 = 255 + 1;\nfn main() -> i32 { 0 }\n", "LE001"),
+        ("type A { x: i32 }\nfn own(a: A) {}\nfn main() -> i32 { var p := A { x: 1 }; let b := p.borrow(); own(p); b.x + 0 }\n", "BE005"),
+    ];
+    for (bad, code) in cases {
+        // CLI sees the same source snapshot as the editor overlay.
+        f.write("src/main.mb", bad);
+        let cli = f.run(&["check"]);
+        assert_eq!(cli.status.code(), Some(1), "{cli:?}");
+        let stderr = String::from_utf8(cli.stderr).unwrap();
+        assert!(stderr.contains(&format!("error[{code}]")), "{stderr}");
+        let last_line = good.trim_end().encode_utf16().count();
+        let messages = session(
+            &f,
+            vec![
+                json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":good}}}),
+                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":bad}]}}),
+                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{
+                    "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":""
+                }]}}),
+                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":4},"contentChanges":[{"text":good}]}}),
+                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":5},"contentChanges":[{
+                    "range":{"start":{"line":0,"character":0},"end":{"line":0,"character":last_line}},"text":bad.trim_end()
+                }]}}),
+                json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":6},"contentChanges":[{"text":good}]}}),
+            ],
+        );
+        let reports: Vec<_> = messages
+            .iter()
+            .filter(|m| {
+                m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri
+            })
+            .map(|m| &m["params"])
+            .collect();
+        for version in [2, 3, 5] {
+            let report = reports.iter().find(|p| p["version"] == version).unwrap();
+            let diagnostic = report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["code"] == code)
+                .unwrap_or_else(|| panic!("{bad}: {report:?}"));
+            let start = &diagnostic["range"]["start"];
+            let line = start["line"].as_u64().unwrap() + 1;
+            let column = start["character"].as_u64().unwrap() + 1;
+            assert!(
+                stderr.contains(&format!("main.mb:{line}:{column}")),
+                "{stderr} {diagnostic}"
+            );
+        }
+        for version in [4, 6] {
+            assert!(
+                reports
+                    .iter()
+                    .any(|p| p["version"] == version && p["diagnostics"] == json!([])),
+                "{reports:?}"
+            );
+        }
+    }
+}

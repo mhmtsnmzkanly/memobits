@@ -504,3 +504,54 @@ fn main() { let s := "x".concat("y"); take(s); take(s); }"#,
     assert_eq!(error_codes(&text), ["TE017", "TE002", "BE001"], "{text}");
     assert!(text.contains("main.mb:4:"), "{text}");
 }
+
+#[test]
+fn export_boundary_rejects_tuple_after_successful_source_check() {
+    let f = fixture("fn main() {}\npub fn check(p: (i32, i32)) -> i32 { p.0 }\n");
+    f.write("project.toml", "[package]\nname='checked'\n[host.cli]\nentry='main::main'\n[exports]\ncheck='main::check'\n");
+    let checked = f.run(&["check"]);
+    assert!(checked.status.success(), "{checked:?}");
+    let built = f.run(&["build", "--core", "--lib", "--output", "rejected.wasm"]);
+    assert_eq!(built.status.code(), Some(1), "{built:?}");
+    let message = String::from_utf8_lossy(&built.stderr);
+    assert!(message.contains("LE900"), "{message}");
+    assert!(
+        message.contains("exported signatures cannot take structs"),
+        "{message}"
+    );
+    assert!(!f.0.join("rejected.wasm").exists());
+}
+
+#[test]
+fn checked_control_flow_and_aggregate_execute_in_all_modes() {
+    let f = fixture(
+        r#"
+type Pair { left: i32, right: i32 }
+fn choose(flag: bool) -> Pair {
+    if flag { Pair { left: 20, right: 22 } }
+    else { Pair { left: 1, right: 2 } }
+}
+fn main() -> i32 {
+    let p := choose(true);
+    p.left + p.right
+}
+test fn chosen() {
+    let p := choose(true);
+    assert(p.left + p.right == 42);
+}
+"#,
+    );
+    for args in [
+        &["check"][..],
+        &["test"][..],
+        &["run"][..],
+        &["build", "--core", "--output", "out.wasm"][..],
+        &["run", "out.wasm"][..],
+    ] {
+        let output = f.run(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        if args[0] == "run" {
+            assert_eq!(output.stdout, b"Result: i32(42)\n");
+        }
+    }
+}
