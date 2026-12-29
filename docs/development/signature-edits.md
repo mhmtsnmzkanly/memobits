@@ -181,6 +181,37 @@ and ownership each rejected 63 entry files in both tools when checked
 outside their projects. The two 433-test guide modules were byte-identical
 with SHA-256 `aba8ac3f6058f9bb14707e91653fec2fbb836dbdb07051259410baa489e139a9`.
 
+### Local verification
+
+The [workspace and light commands](../compiler/verification.md#local-and-ci-checks)
+passed 3,066 and 1,678 tests respectively. The two suites overlap.
+Each skipped two explicit workloads. Both `extended_fixed_workloads` and
+`measurement::fixed_scalar_pair` passed separately under each profile.
+The latter used identical stripped packet applications. Each file had
+2,796 bytes and 1,317 instructions. The instrumented copies retained 18
+pages and returned 42. Default-engine fuel stayed at 6,362,002 in Wasmi
+and 4,857,956 in Wasmtime on the first call.
+
+Formatting, workspace check, Clippy with warnings denied, editor timing
+features and syntax-cache tests passed. The 50 snapshot cases passed in
+debug and release and with a symlinked temporary directory. The
+[syntax matrix](../compiler/tools/syntax_matrix.sh) covered 408 checks.
+Across 547 [standalone inputs](../compiler/refactor/ownership_parity.py)
+analysis accepted 199 and rejected 348. Ownership accepted 181 and
+rejected 366. Both comparisons matched the baseline exactly.
+
+The [portable workloads](../compiler/tools/v3-matrix.sh) and
+[ownership workloads](../compiler/tools/owner-matrix.sh) covered eight
+and seven cases respectively. Extracted default and light Linux packages
+passed the frozen contracts. The [release browser check](../../.github/scripts/release-browser.sh)
+used Chromium 161.0.8219.4, including page and Worker sessions, the
+installed notebook and persisted UTF-8 data after reload.
+All 57 [host matrix commands](../compiler/tools/host-matrix.sh) passed
+with the extracted default tools and the corresponding descriptor helper.
+The 100 MiB guest stream used chunks of at most 65,536 bytes. Browser
+GPU and media checks used SwiftShader and simulated devices. Physical
+hardware and cross-platform CI were outside this local run.
+
 ## Reproduce
 
 Use Linux, GNU time, Node with Playwright and Chromium. Build one
