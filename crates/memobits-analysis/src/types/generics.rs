@@ -1883,7 +1883,7 @@ mod identity_tests {
             generic_target: None,
             generic_parameters: Vec::new(),
             generic_methods: Default::default(),
-            declaration_imports: HashMap::new(),
+            declaration_imports: Default::default(),
             substitution: HashMap::new(),
             const_substitution: HashMap::new(),
             evidence: Vec::new(),

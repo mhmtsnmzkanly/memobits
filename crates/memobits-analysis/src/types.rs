@@ -85,7 +85,7 @@ struct ExtensionCandidate {
     generic_target: Option<Type>,
     generic_parameters: Vec<GenericParameter>,
     generic_methods: Rc<[memobits_syntax::InterfaceMethod]>,
-    declaration_imports: HashMap<String, String>,
+    declaration_imports: Rc<HashMap<String, String>>,
     /// The type and const arguments of a specialized generic receiver; the
     /// methods' own parameters are added to these.
     substitution: HashMap<String, Ty>,
@@ -1364,7 +1364,7 @@ impl Checker {
             generic_types: substitution.clone(),
             generic_consts: const_substitution.clone(),
             generic_evidence: type_evidence.clone(),
-            imports: Rc::new(candidate.declaration_imports.clone()),
+            imports: Rc::clone(&candidate.declaration_imports),
             ..checker()
         };
         let mut specialized = candidate.clone();
@@ -10976,29 +10976,12 @@ fn extension_candidates_for(
         let Some(source) = resolution.modules.get(declaration_module) else {
             continue;
         };
-        let mut imports = HashMap::new();
-        for item in &source.syntax.items {
-            if let ItemKind::Use { path, alias, .. } = &item.kind {
-                if path.len() == 1 && project.modules.iter().any(|module| module.name == path[0]) {
-                    continue;
-                }
-                if let Some(local) = alias.as_ref().or(path.last()) {
-                    imports.insert(local.clone(), resolved_use_target(resolution, path));
-                }
-            }
-        }
-        for (alias, path) in resolution
-            .module_preludes
-            .get(declaration_module)
-            .unwrap_or(&project.manifest.prelude)
-        {
-            imports.entry(alias.clone()).or_insert_with(|| path.clone());
-        }
+        let imports = table.shared_imports(declaration_module);
         let mut checker = Checker {
             alloc: project.manifest.alloc(),
             module: declaration_module.to_owned(),
             table: Rc::clone(table),
-            imports: Rc::new(imports.clone()),
+            imports: Rc::clone(&imports),
             ..checker()
         };
         let target = if generic_target.is_some() {
@@ -11591,12 +11574,12 @@ fn install_function_environment(
     checker: &mut Checker,
     module_name: &str,
     syntax: &Module,
-    project: &Project,
     resolution: &Resolution,
     generic_templates: &HashMap<String, GenericFunctionTemplate>,
     signatures: &HashMap<String, Ty>,
     ids: &HashMap<String, FunctionId>,
 ) {
+    checker.imports = checker.table.shared_imports(module_name);
     checker.qualified_overrides =
         Rc::new(resolution.modules[module_name].qualified_overrides.clone());
     for item in &syntax.items {
@@ -11621,34 +11604,13 @@ fn install_function_environment(
                     Rc::make_mut(&mut checker.function_ids).insert(name.clone(), ids[&key]);
                 }
             }
-            ItemKind::Use { path, alias, .. } => {
-                let module_only = path.len() == 1
-                    && project
-                        .modules
-                        .iter()
-                        .any(|candidate| candidate.name == path[0]);
-                if !module_only {
-                    if let Some(local) = alias.as_ref().or(path.last()) {
-                        Rc::make_mut(&mut checker.imports)
-                            .insert(local.clone(), resolved_use_target(resolution, path));
-                    }
-                }
-            }
-            ItemKind::Type { .. }
+            ItemKind::Use { .. }
+            | ItemKind::Type { .. }
             | ItemKind::Const { .. }
             | ItemKind::Interface { .. }
             | ItemKind::Extension { .. }
             | ItemKind::InherentExtension { .. } => {}
         }
-    }
-    for (alias, path) in resolution
-        .module_preludes
-        .get(module_name)
-        .unwrap_or(&project.manifest.prelude)
-    {
-        Rc::make_mut(&mut checker.imports)
-            .entry(alias.clone())
-            .or_insert_with(|| path.clone());
     }
     for (alias, path) in checker.imports.iter() {
         let key = path.strip_prefix("self::").unwrap_or(path);
@@ -12079,7 +12041,6 @@ fn check_resolved_mode_once(
             &mut c,
             module_name,
             &source.syntax,
-            project,
             resolution,
             &generic_templates,
             &signatures,
@@ -12507,7 +12468,6 @@ fn check_resolved_mode_once(
             &mut c,
             module_name,
             syntax,
-            project,
             resolution,
             &generic_templates,
             &signatures,

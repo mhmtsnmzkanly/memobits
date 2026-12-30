@@ -77,7 +77,7 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
         generic_target: Some(target.clone()),
         generic_parameters: generic_parameters.clone(),
         generic_methods: methods.clone().into(),
-        declaration_imports: HashMap::new(),
+        declaration_imports: Default::default(),
         substitution: HashMap::new(),
         const_substitution: HashMap::new(),
         evidence: Vec::new(),

@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use memobits_diagnostics::{Diagnostic, Span};
 use memobits_ir::{ErrorAncestry, TypeId};
@@ -118,7 +119,7 @@ pub(super) struct TypeTable {
     instance_lookup: RefCell<HashMap<u64, usize>>,
     defs: HashMap<String, Def>,
     error_parents: HashMap<u32, u32>,
-    imports: HashMap<String, HashMap<String, String>>,
+    imports: HashMap<String, Rc<HashMap<String, String>>>,
     aliases: RefCell<HashMap<String, AliasState>>,
     generic_in_progress: RefCell<HashSet<String>>,
     /// Already-resolved types spliced into written types as `\0ty` paths while
@@ -1047,7 +1048,7 @@ impl TypeTable {
                 bounds,
                 ..
             } if !bounds.is_empty() => {
-                let imports = self.imports.get(module).cloned().unwrap_or_default();
+                let imports = self.shared_imports(module);
                 Some((
                     module.clone(),
                     name.clone(),
@@ -1108,7 +1109,11 @@ impl TypeTable {
     }
 
     pub(super) fn module_imports(&self, module: &str) -> Option<&HashMap<String, String>> {
-        self.imports.get(module)
+        self.imports.get(module).map(Rc::as_ref)
+    }
+
+    pub(super) fn shared_imports(&self, module: &str) -> Rc<HashMap<String, String>> {
+        self.imports.get(module).cloned().unwrap_or_default()
     }
 
     /// Importing a different enum with the same variant names must not
@@ -1169,7 +1174,10 @@ impl TypeTable {
         imports: HashMap<String, HashMap<String, String>>,
     ) -> (Self, Vec<Diagnostic>) {
         let mut table = Self {
-            imports,
+            imports: imports
+                .into_iter()
+                .map(|(name, map)| (name, Rc::new(map)))
+                .collect(),
             ..Self::empty()
         };
         let mut diagnostics = Vec::new();
