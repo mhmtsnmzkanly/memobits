@@ -359,8 +359,35 @@ fn binding_destination(
         )
         | InstructionKind::Unary { .. }
         | InstructionKind::Cast { .. } => Some(target),
-        // Wide overflow checks and power loops can read the inputs after
-        // writing the output. Keep distinct locals for those updates.
+        // Narrow arithmetic consumes both inputs before storing the result.
+        // Keep the u32 carry/borrow fast path, which rereads the left input.
+        // Wide overflow checks and power loops also need distinct locals.
+        InstructionKind::Binary { op, left, .. }
+            if matches!(
+                op,
+                BinaryOp::Add
+                    | BinaryOp::Subtract
+                    | BinaryOp::Multiply
+                    | BinaryOp::Divide
+                    | BinaryOp::Remainder
+            ) && matches!(
+                function.locals[target.0 as usize].ty,
+                Type::Primitive(
+                    Primitive::I8
+                        | Primitive::U8
+                        | Primitive::I16
+                        | Primitive::U16
+                        | Primitive::I32
+                        | Primitive::U32
+                        | Primitive::F32
+                        | Primitive::F64
+                )
+            ) && !(matches!(op, BinaryOp::Add | BinaryOp::Subtract)
+                && function.locals[target.0 as usize].ty == Type::Primitive(Primitive::U32)
+                && left.source == Source::Local(target)) =>
+        {
+            Some(target)
+        }
         InstructionKind::Binary { op, left, right }
             if !numerics::is_checked(*op)
                 && left.source != Source::Local(target)

@@ -1261,6 +1261,45 @@ fn scalar_assignments_skip_single_use_temporaries_by_default() {
 }
 
 #[test]
+fn scalar_updates_use_the_binding_after_consuming_inputs() {
+    for (kind, start, op, expected) in [
+        ("i32", "21", "x + x", Some(42)),
+        ("i32", "6", "48 - x", Some(42)),
+        ("i8", "127", "x + 1", None),
+        ("i16", "-32768", "x / -1", None),
+        ("u32", "4294967295", "x + 1", None),
+        ("u32", "6", "x * 7", Some(42)),
+        ("u32", "0", "x - 1", None),
+    ] {
+        let program = lower(&format!(
+            "fn main() -> {kind} {{ var x: {kind} = {start}; x = {op}; x }}"
+        ));
+        let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+        if kind == "i32" {
+            let function = &program.functions[0];
+            let temp = function.blocks[0]
+                .instructions
+                .iter()
+                .find(|i| matches!(i.kind, InstructionKind::Binary { .. }))
+                .unwrap()
+                .output
+                .unwrap();
+            let index = function.locals.len() as u32 + temp.0;
+            for instruction in first_body(&wasm).get_operators_reader().unwrap() {
+                if let wasmparser::Operator::LocalSet { local_index }
+                | wasmparser::Operator::LocalTee { local_index } = instruction.unwrap()
+                {
+                    assert_ne!(local_index, index);
+                }
+            }
+        }
+        let (_, mut store, instance) = instantiate(&wasm);
+        let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+        assert_eq!(main.call(&mut store, ()).ok(), expected, "{kind} {op}");
+    }
+}
+
+#[test]
 fn scalar_updates_preserve_wide_overflow_inputs() {
     for (start, overflow) in [(41_i64, false), (i64::MAX, true)] {
         let program = lower(&format!(
