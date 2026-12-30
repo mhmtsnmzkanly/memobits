@@ -149,3 +149,84 @@ fn main() -> i32 {
         "borrow",
     );
 }
+
+#[test]
+fn replacing_one_view_retains_the_sibling_and_incoming_loans() {
+    let f = app_fixture("update-view-array", "update");
+    let source = |binding: &str, init: &str, write: &str, index: u32| {
+        format!(
+            r#"
+fn make(a: borrow string) -> array<(borrow string)?, 2> from a {{
+    [a.view(0, 1), a.view(0, 1)]
+}}
+fn main() -> i32 {{
+    var a := "a";
+    {binding} b := "b";
+    var r := {init};
+    let old := replace(r[0], b.view(0, 1));
+    {write}
+    match r[{index}] {{ Some(v) => v.len() as i32, None => 0 }}
+}}
+"#
+        )
+    };
+    for init in ["make(a.borrow())", "[a.view(0, 1), a.view(0, 1)]"] {
+        for binding in ["let", "var"] {
+            f.rejects(
+                &source(binding, init, r#"a.push_str("!");"#, 1),
+                "BE005",
+                "borrow",
+            );
+        }
+        f.rejects(
+            &source("var", init, r#"b.push_str("!");"#, 0),
+            "BE005",
+            "borrow",
+        );
+        assert_eq!(f.result(&source("let", init, "", 0)), "Result: i32(1)");
+        let dynamic =
+            source("let", init, r#"a.push_str("!");"#, 1).replace("r[0]", "r[a.len() - 1]");
+        f.rejects(&dynamic, "BE005", "borrow");
+    }
+    for (target, field) in [("a", "right"), ("b", "left")] {
+        f.rejects(
+            &format!(
+                r#"
+type R {{ left: (borrow string)?, right: (borrow string)? }}
+fn main() -> i32 {{
+    var a := "a";
+    var b := "b";
+    let r := R {{ left: a.view(0, 1), right: a.view(0, 1) }};
+    let t := R {{ left: b.view(0, 1), ..r }};
+    {target}.push_str("!");
+    match t.{field} {{ Some(v) => v.len() as i32, None => 0 }}
+}}
+"#
+            ),
+            "BE005",
+            "borrow",
+        );
+    }
+}
+
+#[test]
+fn update_lends_an_immutable_byte_buffer_without_writing_it() {
+    let f = app_fixture("update-view-bytes", "update");
+    let source = r#"
+type R { view: (borrow string)? }
+fn main() -> i32 {
+    let bytes: array<u8, 1> = [97];
+    let r := R { view: None };
+    let t := R { view: bytes.view_str(0, 1), ..r };
+    match t.view { Some(v) => v.len() as i32, None => 0 }
+}
+"#;
+    assert_eq!(f.result(source), "Result: i32(1)");
+    f.rejects(
+        &source
+            .replace("let bytes", "var bytes")
+            .replace("match t.view", "bytes[0] = 98; match t.view"),
+        "BE005",
+        "borrow",
+    );
+}

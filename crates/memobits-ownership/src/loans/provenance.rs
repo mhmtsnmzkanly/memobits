@@ -1,9 +1,12 @@
 use super::check::function_signature;
-use super::liveness::{is_borrow_option, is_function, is_reference, slot, slot_count, type_at};
+use super::liveness::{
+    borrow_option_count, is_borrow_option, is_function, is_reference, slot, slot_count, type_at,
+};
 use super::place::{LoanKey, Place, Root, Step};
 use memobits_diagnostics::Span;
 use memobits_ir::{
-    Access, Constant, Function, Instruction, InstructionKind, LoanId, Operand, Program, Source,
+    Access, ArrayInit, Constant, Function, Instruction, InstructionKind, LoanId, Operand, Program,
+    Source,
 };
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -284,6 +287,7 @@ pub(super) enum Update {
     None,
     Replace(usize, Option<Rc<Provenance>>),
     Swap(usize, usize),
+    PartialSwap(Box<[Update; 2]>),
 }
 
 impl Update {
@@ -300,6 +304,11 @@ impl Update {
                     Some(next) => state.insert(*index, next),
                     None => state.remove(index),
                 };
+            }
+            Self::PartialSwap(pair) => {
+                for update in pair.iter_mut() {
+                    update.exchange(state);
+                }
             }
             Self::Swap(left, right) => {
                 let a = state.remove(left);
@@ -326,6 +335,11 @@ pub(super) fn transfer_provenance(
     plan_update(program, function, instruction, state, infos, consts).exchange(state);
 }
 
+pub(super) struct ViewHolder {
+    slot: usize,
+    partial: bool,
+}
+
 /// A swap writes the two containers, while the borrowed strings follow
 /// their contents. Use the same destinations for checking and transfer.
 pub(super) fn view_swap_owners(
@@ -334,7 +348,7 @@ pub(super) fn view_swap_owners(
     state: &State,
     left: &Operand,
     right: &Operand,
-) -> Option<(usize, usize)> {
+) -> Option<(ViewHolder, ViewHolder)> {
     let owner = |operand: &Operand| {
         let memobits_ir::Type::Reference { inner, .. } = type_at(function, operand.source)? else {
             return None;
@@ -350,7 +364,15 @@ pub(super) fn view_swap_owners(
                 return None;
             };
             let local = function.locals.get(id as usize)?;
-            is_borrow_option(program, &local.ty).then_some(id as usize)
+            let fields = borrow_option_count(program, &local.ty);
+            (fields > 0).then(|| ViewHolder {
+                slot: id as usize,
+                partial: (!place.path.is_empty() && fields > 1)
+                    || place
+                        .path
+                        .iter()
+                        .any(|step| matches!(step, Step::Const(_) | Step::Dynamic)),
+            })
         });
         let holder = holders.next()?;
         holders.next().is_none().then_some(holder)
@@ -367,12 +389,32 @@ pub(super) fn plan_update(
     consts: &[Option<u128>],
 ) -> Update {
     let Some(output) = instruction.output else {
-        // A record update exchanges a field with a staging local. If the
-        // field carries the record's one borrowed Option, its source loan
-        // follows the contents, not the addresses used for the exchange.
+        // Record updates and replace exchange a place with a staging
+        // local. Each view loan follows the contents of its container.
         if let InstructionKind::SwapPlaces { left, right } = &instruction.kind {
             if let Some((a, b)) = view_swap_owners(program, function, state, left, right) {
-                return Update::Swap(a, b);
+                if a.slot == b.slot {
+                    return Update::None;
+                }
+                if !a.partial && !b.partial {
+                    return Update::Swap(a.slot, b.slot);
+                }
+                // All elements share one provenance slot. A partial write
+                // cannot release loans held by untouched siblings. Read
+                // both incoming states before changing either destination.
+                let incoming = |dst: &ViewHolder, src: &ViewHolder| {
+                    let mut value = state.get(&src.slot).cloned();
+                    if dst.partial {
+                        if let Some(old) = state.get(&dst.slot) {
+                            let merged = Rc::make_mut(value.get_or_insert_with(Default::default));
+                            merged.roots.extend(old.roots.iter().cloned());
+                            merged.loans.extend(old.loans.iter().copied());
+                            merged.own.extend(old.own.iter().copied());
+                        }
+                    }
+                    Update::Replace(dst.slot, value)
+                };
+                return Update::PartialSwap(Box::new([incoming(&a, &b), incoming(&b, &a)]));
             }
         }
         if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
@@ -436,8 +478,11 @@ pub(super) fn plan_update(
         InstructionKind::Copy { source } if is_function(&function.values[output.0 as usize]) => {
             operand_provenance(function, state, source)
         }
-        // A wrapper struct holds the loans of the second-class closure in it.
-        InstructionKind::StructNew { fields, .. } => {
+        // Aggregate values retain all loans carried by their elements.
+        InstructionKind::StructNew { fields, .. }
+        | InstructionKind::ArrayNew {
+            init: ArrayInit::Elements(fields),
+        } => {
             let mut held = Provenance::default();
             for field in fields {
                 let provenance = operand_provenance(function, state, field);
@@ -459,7 +504,7 @@ pub(super) fn plan_update(
             held
         }
         // Borrowed Option payloads carry the source loan through nested
-        // Option chains and records that contain one such payload.
+        // Option chains and aggregates that contain these payloads.
         InstructionKind::EnumNew { payload, .. } => {
             let mut held = Provenance::default();
             for operand in payload {
@@ -660,6 +705,10 @@ mod tests {
             Update::None,
             Update::replace(1, Provenance::default()),
             Update::Swap(2, 2),
+            Update::PartialSwap(Box::new([
+                Update::replace(1, owner(7)),
+                Update::replace(2, owner(8)),
+            ])),
             Update::Swap(1, 2),
             Update::Swap(2, 0),
             Update::replace(0, owner(3)),
@@ -671,6 +720,10 @@ mod tests {
                     expected[*index] = value.as_deref().cloned().unwrap_or_default()
                 }
                 Update::Swap(a, b) => expected.swap(*a, *b),
+                Update::PartialSwap(_) => {
+                    expected[1] = owner(7);
+                    expected[2] = owner(8);
+                }
             }
             update.exchange(&mut state);
             let after = state.clone();

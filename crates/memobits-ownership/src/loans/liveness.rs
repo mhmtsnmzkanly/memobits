@@ -50,6 +50,12 @@ pub(super) fn is_reference(ty: &Type) -> bool {
 }
 
 pub(super) fn is_borrow_option(program: &Program, ty: &Type) -> bool {
+    borrow_option_count(program, ty) != 0
+}
+
+/// Count view-bearing fields, saturating at two. Indexing is tracked by
+/// the projection path, so an array here counts as one field.
+pub(super) fn borrow_option_count(program: &Program, ty: &Type) -> usize {
     fn count(program: &Program, ty: &Type, active: &mut BTreeSet<u32>) -> usize {
         match ty {
             Type::Struct(id) => {
@@ -64,7 +70,7 @@ pub(super) fn is_borrow_option(program: &Program, ty: &Type) -> bool {
                             fields
                                 .iter()
                                 .map(|field| count(program, &field.ty, active))
-                                .sum(),
+                                .fold(0, |n, fields| (n + fields).min(2)),
                         ),
                         _ => None,
                     })
@@ -104,7 +110,7 @@ pub(super) fn is_borrow_option(program: &Program, ty: &Type) -> bool {
         }
     }
 
-    count(program, ty, &mut BTreeSet::new()) == 1
+    count(program, ty, &mut BTreeSet::new())
 }
 
 /// A function value may be a closure that holds loans on its captures. Its

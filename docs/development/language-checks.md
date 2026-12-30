@@ -12,13 +12,28 @@ at the field initializer. Making the text mutable hid the error.
 The update exchanges two containers. The ownership checker included the
 borrowed string among the destinations of the exchange. When it identifies
 both containers for the borrowed Option, it now excludes a direct local
-string from those write checks. The loan itself remains live. Ambiguous
-containers and projected roots retain their previous checks.
+string or byte buffer from those write checks. The loan itself remains
+live. Projected source roots still undergo the original write checks.
 
 The [guide](../../examples/guide/src/text.mb) updates a view and then
 appends to its old source. The [record tests](../../crates/memobits-cli/tests/record_update.rs)
 also require BE005 when the program mutates a new or inherited source
 before the updated view's last use.
+
+### Arrays and records with multiple views
+
+A direct array literal previously dropped its element loans. A second gap
+appeared when replacing one element of a returned array. The checker
+transferred the entire array's loans to the replaced value, so discarding
+it could permit a write to text still used by a sibling. A record with
+two view fields could also lose the incoming loan on a field update.
+
+Array construction now collects the loans of its elements. Indexed writes
+and field updates in records with multiple views keep the union of the old
+and incoming loans for the affected aggregate. This is conservative. Even
+a source used only by a replaced element may remain borrowed until the
+aggregate's last use. Replacing the only view in a record still releases its
+old source when the replaced value dies.
 
 ## P2 · Child tickets and owned arguments
 
