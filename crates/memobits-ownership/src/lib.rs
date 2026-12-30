@@ -606,6 +606,15 @@ impl CheckedRevision {
         let program = revision.program();
         // Indirect calls use the signature in local IR. Neither ownership
         // pass consults heap summaries or the set of address-taken targets.
+        if previous.is_none() {
+            if let Some(diagnostics) = parallel::check(program) {
+                return if diagnostics.is_empty() {
+                    Ok((Self(revision), 0))
+                } else {
+                    Err(diagnostics)
+                };
+            }
+        }
         let mut reused = 0;
         let diagnostics = check_changed(program, |index| {
             let unchanged = revision.unchanged_inputs(index);

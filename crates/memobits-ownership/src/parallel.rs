@@ -1,17 +1,10 @@
 //! Only immutable, structurally validated functions may be partitioned.
 use super::{check_function, loans, Diagnostic, Function, Program};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::thread;
 
 const MIN_CHUNK: usize = 128;
-static BUSY: AtomicBool = AtomicBool::new(false);
-
-struct Permit;
-impl Drop for Permit {
-    fn drop(&mut self) {
-        BUSY.store(false, Ordering::Relaxed);
-    }
-}
+static ACTIVE: Mutex<()> = Mutex::new(());
 
 fn workers(count: usize, available: usize) -> usize {
     (count / MIN_CHUNK).min(available).clamp(1, 3)
@@ -25,10 +18,10 @@ pub(super) fn check(program: &Program) -> Option<Vec<Diagnostic>> {
     let n = workers(count, thread::available_parallelism().ok()?.get());
     // Concurrent clients retain their calling threads. Only one check may
     // start extra workers. The permit protects no shared data.
-    if n == 1 || BUSY.swap(true, Ordering::Relaxed) {
+    if n == 1 {
         return None;
     }
-    let _permit = Permit;
+    let _permit = ACTIVE.try_lock().ok()?;
     Some(partition(program, n))
 }
 

@@ -179,6 +179,11 @@ fn large_checks_preserve_move_then_loan_order_and_secondary_labels() {
     let diagnostics = check_loans(&program);
     assert_eq!(diagnostics.len(), 389);
     assert!(diagnostics.iter().all(|d| !d.labels.is_empty()));
+    let expected = memobits_ownership::check_ownership(&program);
+    let actual = memobits_ownership::CheckedRevision::check(program, None)
+        .err()
+        .unwrap();
+    assert_eq!(actual, expected);
 }
 
 #[test]
