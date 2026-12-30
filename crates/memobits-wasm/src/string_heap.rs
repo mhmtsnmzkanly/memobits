@@ -48,16 +48,17 @@ fn emit_class(body: &mut Function, len: u32, size: Option<u32>, class: u32, shif
         .if_(BlockType::Empty)
         .local_get(class)
         .i32_const(2)
-        .i32_shr_u()
-        .local_set(class);
+        .i32_shr_u();
     if let Some(size) = size {
         body.instructions()
-            .local_get(class)
+            .local_tee(class)
             .i32_const(1)
             .i32_add()
             .i32_const(2)
             .i32_shl()
             .local_set(size);
+    } else {
+        body.instructions().local_set(class);
     }
     // For larger sizes q = last >> shift is in 4..=7. The first
     // octave starts at index 8 with shift 3, so index = 4*(shift-2)+q.
@@ -69,16 +70,17 @@ fn emit_class(body: &mut Function, len: u32, size: Option<u32>, class: u32, shif
         .i32_clz()
         .i32_sub()
         .local_tee(shift)
-        .i32_shr_u()
-        .local_set(class);
+        .i32_shr_u();
     if let Some(size) = size {
         body.instructions()
-            .local_get(class)
+            .local_tee(class)
             .i32_const(1)
             .i32_add()
             .local_get(shift)
             .i32_shl()
             .local_set(size);
+    } else {
+        body.instructions().local_set(class);
     }
     body.instructions()
         .local_get(shift)
@@ -193,7 +195,8 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .local_get(PREVIOUS)
         .i32_eqz()
         .if_(BlockType::Empty)
-        // The class became empty: clear its bitmap bit.
+        // ctz selected a set bit and no call intervened. Toggle only that
+        // bit, preserving smaller classes excluded by the search mask.
         .i32_const(table as i32)
         .i32_const(table as i32)
         .i64_load(bitmap_arg())
@@ -201,9 +204,7 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .local_get(CLASS)
         .i64_extend_i32_u()
         .i64_shl()
-        .i64_const(-1)
         .i64_xor()
-        .i64_and()
         .i64_store(bitmap_arg())
         .end()
         .end()
@@ -697,4 +698,68 @@ fn emitted_size_classes_match_every_request_and_its_release() {
         );
     }
     assert_eq!(index + 1, CLASS_COUNT);
+}
+
+#[test]
+fn mixed_free_classes_preserve_smaller_heads_and_refusal_is_atomic() {
+    use wasm_encoder::{
+        CodeSection, ConstExpr, ExportKind, ExportSection, FunctionSection, GlobalSection,
+        GlobalType, MemorySection, MemoryType, Module, TypeSection,
+    };
+    let mut module = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    types.ty().function([ValType::I32], []);
+    module.section(&types);
+    module.section(FunctionSection::new().function(0).function(1));
+    module.section(MemorySection::new().memory(MemoryType {
+        minimum: 3,
+        maximum: Some(3),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    }));
+    let mut globals = GlobalSection::new();
+    for index in 0..=FREE_GLOBAL {
+        let value = if index == CURSOR_GLOBAL { 1024 } else { 0 };
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(value),
+        );
+    }
+    module.section(&globals);
+    module.section(
+        ExportSection::new()
+            .export("alloc", ExportKind::Func, 0)
+            .export("free", ExportKind::Func, 1),
+    );
+    module.section(
+        CodeSection::new()
+            .function(&reserve(0, true))
+            .function(&releaser(0)),
+    );
+    let engine = wasmi::Engine::default();
+    let wasm = wasmi::Module::new(&engine, &module.finish()[..]).unwrap();
+    let mut store = wasmi::Store::new(&engine, ());
+    let instance = wasmi::Linker::new(&engine)
+        .instantiate_and_start(&mut store, &wasm)
+        .unwrap();
+    let alloc = instance
+        .get_typed_func::<u32, u32>(&store, "alloc")
+        .unwrap();
+    let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+    let [a, b, c, d, e] = [4, 12, 12, 65536, 70000].map(|n| alloc.call(&mut store, n).unwrap());
+    assert!(a > 0 && a < b && b < c && c < d && d < e);
+    for ptr in [a, b, c, d, e] {
+        free.call(&mut store, ptr).unwrap();
+    }
+    assert_eq!(alloc.call(&mut store, u32::MAX).unwrap(), 0);
+    for (request, expected) in [(9, c), (65536, d), (12, b), (1, a), (70000, e)] {
+        assert_eq!(alloc.call(&mut store, request).unwrap(), expected);
+    }
+    assert_eq!(alloc.call(&mut store, 65536).unwrap(), 0);
 }
