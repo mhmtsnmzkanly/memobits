@@ -1081,7 +1081,7 @@ fn string_package_bridge(
                 .ok_or_else(|| WasmiError::new("caller is missing its package release export"))?;
             let mut target_parameters = parameters.to_vec();
             let mut transfer = transfer::Transfer::new(
-                string_parameters.len() + 1,
+                string_parameters.len(),
                 list_parameters.len() + record_parameters.len() + reference_parameters.len(),
             );
             let release_value =
@@ -1163,7 +1163,7 @@ fn string_package_bridge(
                         release_package(&mut caller, release, block)?;
                         return Err(WasmiError::new(error));
                     }
-                    transfer.input(descriptor, block, list_type.clone(), true);
+                    transfer.input(descriptor, block, list_type, true);
                     {
                         let mut access = WasmiPackageAccess {
                             caller: &mut caller,
@@ -1221,7 +1221,7 @@ fn string_package_bridge(
                         release_package(&mut caller, release, block)?;
                         return Err(WasmiError::new(error));
                     }
-                    transfer.input(pointer, block, record_type.clone(), true);
+                    transfer.input(pointer, block, record_type, true);
                     {
                         let mut access = WasmiPackageAccess {
                             caller: &mut caller,
@@ -1285,7 +1285,7 @@ fn string_package_bridge(
                         return Err(WasmiError::new(error));
                     }
                     target_parameters[*index] = Val::I32(pointer as i32);
-                    transfer.input(pointer, block, reference_type.clone(), false);
+                    transfer.input(pointer, block, reference_type, false);
                 }
 
                 let result_cell = if let Some(result_type) = owned_result.as_ref() {

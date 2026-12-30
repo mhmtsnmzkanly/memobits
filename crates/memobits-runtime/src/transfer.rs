@@ -6,16 +6,16 @@ pub(super) enum Release<'a> {
     Contents(u32, &'a ValueType),
 }
 
-struct Input {
+struct Input<'a> {
     descriptor: u32,
     block: u32,
-    ty: ValueType,
+    ty: &'a ValueType,
     transferred: bool,
 }
 
-pub(super) struct Transfer {
+pub(super) struct Transfer<'a> {
     strings: Vec<(u32, u32)>,
-    inputs: Vec<Input>,
+    inputs: Vec<Input<'a>>,
 }
 
 pub(super) struct ResultCell {
@@ -40,7 +40,7 @@ pub(super) fn view_source(ty: &ValueType) -> Option<usize> {
         .map(|source| source as usize)
 }
 
-impl Transfer {
+impl<'a> Transfer<'a> {
     pub fn new(strings: usize, inputs: usize) -> Self {
         Self {
             strings: Vec::with_capacity(strings),
@@ -52,7 +52,7 @@ impl Transfer {
         self.strings.push((data, cell));
     }
 
-    pub fn input(&mut self, descriptor: u32, block: u32, ty: ValueType, transferred: bool) {
+    pub fn input(&mut self, descriptor: u32, block: u32, ty: &'a ValueType, transferred: bool) {
         self.inputs.push(Input {
             descriptor,
             block,
@@ -80,7 +80,7 @@ impl Transfer {
     fn rollback<E>(self, mut release: impl FnMut(Release<'_>) -> Result<(), E>) -> Result<(), E> {
         for input in self.inputs {
             if input.ty.is_owned_aggregate() {
-                let _ = release(Release::Contents(input.descriptor, &input.ty));
+                let _ = release(Release::Contents(input.descriptor, input.ty));
             }
             release(Release::Block(input.block))?;
         }
@@ -97,7 +97,7 @@ impl Transfer {
     ) -> Result<(), E> {
         for input in self.inputs.drain(..) {
             let contents = if !input.transferred && input.ty.is_owned_aggregate() {
-                release(Release::Contents(input.descriptor, &input.ty))
+                release(Release::Contents(input.descriptor, input.ty))
             } else {
                 Ok(())
             };
@@ -170,13 +170,14 @@ impl Transfer {
 mod tests {
     use super::*;
 
-    fn pending() -> Transfer {
+    fn pending() -> Transfer<'static> {
         let mut transfer = Transfer::new(2, 2);
         transfer.string(1, 2);
         transfer.string(3, 4);
-        let nested = ValueType::List(Box::new(ValueType::String));
-        transfer.input(13, 5, nested.clone(), true);
-        transfer.input(14, 6, nested, false);
+        static NESTED: std::sync::LazyLock<ValueType> =
+            std::sync::LazyLock::new(|| ValueType::List(Box::new(ValueType::String)));
+        transfer.input(13, 5, &NESTED, true);
+        transfer.input(14, 6, &NESTED, false);
         transfer
     }
 
