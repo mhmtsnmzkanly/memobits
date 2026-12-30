@@ -396,15 +396,16 @@ pub(super) fn compile(
             list_descriptor::load_address(body);
             body.instructions().local_get(power_count);
             scale_index(body, width);
-            body.instructions().i32_add().local_set(slot);
+            body.instructions().i32_add();
             match element.as_ref() {
                 Type::Primitive(kind) => {
-                    body.instructions().local_get(slot);
+                    body.instructions().local_tee(slot);
                     emit_load(body, *kind);
                     body.instructions()
                         .local_set(output.ok_or("List remove lacks an output")?);
                 }
                 _ => {
+                    body.instructions().local_set(slot);
                     let frame = frame.ok_or("List remove requires a frame")?;
                     let value = instruction.output.ok_or("List remove lacks an output")?;
                     let cell = array_cell_of(layout, Slot::Value(value.0))?;
@@ -484,7 +485,8 @@ pub(super) fn compile(
                 .local_get(slot)
                 .local_get(tail)
                 .i32_sub()
-                .local_set(slot)
+                // Keep the insertion address below the optional tail copy.
+                .local_tee(slot)
                 .local_get(tail)
                 .if_(BlockType::Empty)
                 .local_get(slot)
@@ -493,8 +495,7 @@ pub(super) fn compile(
                 .local_get(slot)
                 .local_get(tail)
                 .memory_copy(0, 0)
-                .end()
-                .local_get(slot);
+                .end();
             emit_operand(body, function, param_count, value, layout, frame)?;
             match element.as_ref() {
                 Type::Primitive(kind) => emit_store(body, *kind),
