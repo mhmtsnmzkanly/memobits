@@ -7,6 +7,18 @@ existing package ABI. It adds no language feature, compiler switch, import
 or platform grant. The generated web platform already keeps a Worker alive
 between events. It does not automatically use this adapter.
 
+## Call overhead
+
+Each call validates scalar arguments and the export signature before
+transferring ownership. Calls with both list descriptors and zero through
+three leading scalars pass addresses directly. Other arities use the
+general argument array. The adapter writes the two adjacent scratch
+cells through one temporary view and clears the result cell before a
+list return. It reads the returned descriptor and capacity from a fresh
+view after the call, including when guest memory grew. It never retains
+a JS view for a later call. Invalid arguments preserve the current list.
+A trap or invalid result after entry retires the session.
+
 ## Choosing a boundary
 
 A state update takes ownership of the last argument and returns the same

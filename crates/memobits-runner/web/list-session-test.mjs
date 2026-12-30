@@ -79,6 +79,25 @@ function checkClosed(session) {
     checkClosed(s);
 }
 
+// Alternate empty and nonempty result descriptors between owned steps.
+// Rejected scalars must leave the active owner and counters untouched.
+{
+    const s = await open();
+    s.start("start", 2);
+    for (let i = 1; i <= 128; i++) {
+        s.step("step", 1);
+        const before = s.stats();
+        assert.throws(() => s.step("step", -1), TypeError);
+        assert.deepEqual(s.stats(), before);
+        assert.deepEqual(s.query("preview", i % 2), i % 2 ? Uint32Array.of(i) : new Uint32Array(0));
+        assert.equal(s.query("peek", 1), i + 1);
+    }
+    assert.equal(s.stats().calls, 385);
+    assert.equal(s.stats().bytesWritten, 0);
+    assert.equal(s.stats().bytesRead, 256);
+    s.close();
+}
+
 // The session copies only the selected input range and owns its storage.
 {
     const s = await open();

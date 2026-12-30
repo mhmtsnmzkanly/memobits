@@ -16,6 +16,29 @@ function accepts(type, value) {
     return type === "u32" && value >= 0 && value <= 4294967295;
 }
 
+function acceptsScalars(params, args) {
+    for (let i = 0; i < args.length; i++) {
+        if (params[i].access !== "owned" || !accepts(params[i].ty, args[i])) return false;
+    }
+    return true;
+}
+
+// Avoid growing the rest array for the common scalar arities. The validated
+// trailing descriptor addresses are internal to this synchronous invocation.
+function invokeList(fn, args, input, output) {
+    if (input && output) {
+        switch (args.length) {
+            case 0: return fn(input, output);
+            case 1: return fn(args[0], input, output);
+            case 2: return fn(args[0], args[1], input, output);
+            case 3: return fn(args[0], args[1], args[2], input, output);
+        }
+    }
+    if (input) args.push(input);
+    if (output) args.push(output);
+    return fn(...args);
+}
+
 function signatures(module, dispose) {
     if (WebAssembly.Module.imports(module).length) throw Error("Expected a standalone library");
     const sections = WebAssembly.Module.customSections(module, "memobits.package.interface");
@@ -171,10 +194,10 @@ function bind(w, types, maxBytes, root) {
 
     // Capacity is measured in bytes. Even f64 payloads only require 4-byte
     // alignment. Do not retain views across reserve, release or guest calls.
-    function allocation(header, bytes) {
+    function allocation(header, bytes, view = new DataView(memory.buffer)) {
         const ptr = header + headerSize;
         if (!header || header % 4 || ptr > memory.buffer.byteLength) throw Error("Invalid allocation");
-        const end = ptr + new DataView(memory.buffer).getUint32(header, true);
+        const end = ptr + view.getUint32(header, true);
         if (ptr + bytes > end || end > 0xffffffff || end > memory.buffer.byteLength) {
             throw Error("Invalid allocation capacity");
         }
@@ -196,15 +219,18 @@ function bind(w, types, maxBytes, root) {
     const scratch = reserve(2 * descriptorSize + stateBytes);
     const input = scratch.ptr, output = input + descriptorSize;
     function readResult(Type, borrowed) {
-        const [ptr, length, header] = new Uint32Array(memory.buffer, output, 3);
+        const view = new DataView(memory.buffer);
+        const ptr = view.getUint32(output, true);
+        const length = view.getUint32(output + 4, true);
+        const header = view.getUint32(output + 8, true);
         const size = length * Type.BYTES_PER_ELEMENT;
         if (size > maxBytes) throw RangeError("List result exceeds payload limit");
         if (!header && !ptr && !length) return {Type, ptr, length, header};
-        const block = allocation(header, size);
+        const block = allocation(header, size, view);
         if (ptr !== block.ptr) throw Error("Invalid list address");
         distinct(block, scratch);
         if (borrowed) distinct(block, current);
-        return {...block, Type, length};
+        return {header, ptr, end:block.end, Type, length};
     }
     function read(list, offset, bytes) {
         const ptr = list.ptr + offset * list.Type.BYTES_PER_ELEMENT;
@@ -245,7 +271,7 @@ function bind(w, types, maxBytes, root) {
         const Type = arrays.get(result?.list);
         const last = params?.at(-1);
         if (!params || params.length !== args.length + Number(!init) ||
-            args.some((arg, i) => params[i].access !== "owned" || !accepts(params[i].ty, arg)) ||
+            !acceptsScalars(params, args) ||
             (!init && (last.access !== (borrowed ? "borrow" : "owned") ||
                 arrays.get(last.ty?.list) !== current.Type)) ||
             (!Type && !(borrowed && scalars.has(result))) ||
@@ -255,19 +281,18 @@ function bind(w, types, maxBytes, root) {
             throw TypeError("Unexpected export signature or argument");
         }
         return execute(() => {
+            const cells = new Uint32Array(memory.buffer, input, 6);
             if (!init) {
-                new Uint32Array(memory.buffer, input, 3).set([current.ptr, current.length, current.header]);
-                args.push(input);
+                cells[0] = current.ptr;
+                cells[1] = current.length;
+                cells[2] = current.header;
             }
-            if (Type) {
-                new Uint32Array(memory.buffer, output, 3).fill(0);
-                args.push(output);
-            }
+            if (Type) cells[3] = cells[4] = cells[5] = 0;
             // An owned transition consumes the old allocation on entry. The
             // new owner may have the very same address, or a different one.
             if (!borrowed) current = null;
             calls++;
-            const scalar = w[name](...args);
+            const scalar = invokeList(w[name], args, init ? 0 : input, Type ? output : 0);
             if (!Type) return result === "u32" ? scalar >>> 0 : scalar;
             const next = readResult(Type, borrowed);
             if (!borrowed) {
@@ -386,7 +411,7 @@ function bind(w, types, maxBytes, root) {
             const Type = arrays.get(result?.list);
             const access = query ? "borrow" : kind === "update" ? "share" : "owned";
             if (!params || params.length !== args.length + Number(kind !== "start") ||
-                args.some((v, i) => params[i].access !== "owned" || !accepts(params[i].ty, v)) ||
+                !acceptsScalars(params, args) ||
                 (last && kind !== "start" && (last.access !== access ||
                     (load ? arrays.get(last.ty?.list) !== view.Type : !root.same(last.ty)))) ||
                 (transition ? !root.same(result) :
@@ -444,7 +469,7 @@ function bind(w, types, maxBytes, root) {
             const state = params?.at(-2), dest = params?.at(-1);
             const array = dest?.ty?.array;
             if (!live || signature?.result !== "u32" || params?.length !== args.length + 2 ||
-                args.some((v, i) => params[i].access !== "owned" || !accepts(params[i].ty, v)) ||
+                !acceptsScalars(params, args) ||
                 state?.access !== "borrow" || !root.same(state.ty) || dest?.access !== "share" ||
                 !array || arrays.get(array.element) !== view.Type ||
                 !Number.isSafeInteger(array.length) || array.length < 1 ||
