@@ -116,7 +116,7 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
         metrics::record(|m| m.cloned_state_entries += inputs[block_index].len());
         let mut state = inputs[block_index].clone();
         let mut before = if block.instructions.is_empty() {
-            HashMap::new()
+            Default::default()
         } else {
             active_loans(&state, &boundaries[0], &infos)
         };

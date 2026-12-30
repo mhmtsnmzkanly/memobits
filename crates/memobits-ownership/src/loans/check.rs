@@ -5,8 +5,8 @@ use super::diagnostics::{
 use super::liveness::{is_borrow_option, is_reference, type_at};
 use super::place::{places_may_overlap, LoanKey, Place, Root, Step};
 use super::provenance::{
-    active_loans, address_provenance, operand_provenance, roots_for_owner, LoanInfo, Provenance,
-    State,
+    active_loans, address_provenance, operand_provenance, roots_for_owner, ActiveLoans, LoanInfo,
+    Provenance, State,
 };
 use memobits_diagnostics::{Label, Span};
 use memobits_ir::{
@@ -108,7 +108,7 @@ fn check_transport(
     function: &Function,
     state: &State,
     operand: &Operand,
-    active: &HashMap<LoanKey, LoanInfo>,
+    active: &ActiveLoans<'_>,
     infos: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
 ) {
@@ -140,10 +140,17 @@ fn parent_closure(
     roots: &BTreeSet<LoanKey>,
     infos: &HashMap<LoanKey, LoanInfo>,
 ) -> BTreeSet<LoanKey> {
+    parent_closure_by(roots, |key| infos.get(key))
+}
+
+fn parent_closure_by<'a>(
+    roots: &BTreeSet<LoanKey>,
+    lookup: impl Fn(&LoanKey) -> Option<&'a LoanInfo>,
+) -> BTreeSet<LoanKey> {
     let mut result = roots.clone();
     let mut queue = VecDeque::from_iter(roots.iter().copied());
     while let Some(key) = queue.pop_front() {
-        if let Some(info) = infos.get(&key) {
+        if let Some(info) = lookup(&key) {
             for parent in &info.parents {
                 if result.insert(*parent) {
                     queue.push_back(*parent);
@@ -170,15 +177,16 @@ fn immutable_root(function: &Function, roots: &BTreeSet<Place>) -> bool {
 fn active_conflict(
     roots: &BTreeSet<Place>,
     access: Access,
-    active: &HashMap<LoanKey, LoanInfo>,
+    active: &ActiveLoans<'_>,
     exempt: &BTreeSet<LoanKey>,
 ) -> Option<Conflict> {
     active
         .iter()
-        .filter(|(key, info)| {
-            info.direct && !exempt.contains(key) && loan_conflicts(access, info.access)
+        .filter(|(key, loan)| {
+            loan.direct && !exempt.contains(key) && loan_conflicts(access, loan.info.access)
         })
-        .filter_map(|(key, info)| {
+        .find_map(|(key, loan)| {
+            let info = loan.info;
             roots.iter().find_map(|a| {
                 info.roots
                     .iter()
@@ -192,7 +200,6 @@ fn active_conflict(
                     })
             })
         })
-        .min_by_key(|conflict| conflict.key)
 }
 
 /// A pair of overlapping places from two root sets, for call-argument conflicts.
@@ -223,7 +230,7 @@ fn check_reference_read(
     state: &State,
     reference: &Operand,
     span: Option<Span>,
-    active_before: &HashMap<LoanKey, LoanInfo>,
+    active_before: &ActiveLoans<'_>,
     infos: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
 ) {
@@ -247,7 +254,7 @@ fn check_write_reference(
     instruction: &Instruction,
     reference: &Operand,
     state: &State,
-    active_before: &HashMap<LoanKey, LoanInfo>,
+    active_before: &ActiveLoans<'_>,
     infos: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
 ) {
@@ -293,8 +300,8 @@ pub(super) fn check_instruction(
     context: &InstructionContext<'_>,
     instruction: &Instruction,
     state: &State,
-    active_before: &HashMap<LoanKey, LoanInfo>,
-    active_after: &HashMap<LoanKey, LoanInfo>,
+    active_before: &ActiveLoans<'_>,
+    active_after: &ActiveLoans<'_>,
     diagnostics: &mut Vec<Pending>,
 ) {
     let InstructionContext {
@@ -761,18 +768,15 @@ pub(super) fn check_instruction(
     }
 }
 
-pub(super) fn function_signature(
-    program: &Program,
-    function: &Function,
+pub(super) fn function_signature<'a>(
+    program: &'a Program,
+    function: &'a Function,
     callee: &Operand,
-) -> Option<memobits_ir::Signature> {
+) -> Option<&'a memobits_ir::Signature> {
     match callee.source {
-        Source::Function(id) => program
-            .functions
-            .get(id.0 as usize)
-            .map(|f| f.signature.clone()),
+        Source::Function(id) => program.functions.get(id.0 as usize).map(|f| &f.signature),
         Source::Local(_) | Source::Value(_) => match type_at(function, callee.source) {
-            Some(Type::Function(signature)) => Some(signature.clone()),
+            Some(Type::Function(signature)) => Some(signature),
             _ => None,
         },
     }
@@ -785,7 +789,7 @@ fn check_call(
     callee: &Operand,
     arguments: &[Operand],
     state: &State,
-    active: &HashMap<LoanKey, LoanInfo>,
+    active: &ActiveLoans<'_>,
     instruction: &Instruction,
     diagnostics: &mut Vec<Pending>,
 ) {
@@ -826,7 +830,9 @@ fn check_call(
     // Conflicts between the arguments themselves are reported pairwise below.
     let mut own = BTreeSet::new();
     for (_, _, other) in &call_loans {
-        own.extend(parent_closure(&other.loans, active));
+        own.extend(parent_closure_by(&other.loans, |key| {
+            active.get(key).map(|loan| loan.info)
+        }));
     }
     for index in 0..call_loans.len() {
         let (argument, access, provenance) = &call_loans[index];

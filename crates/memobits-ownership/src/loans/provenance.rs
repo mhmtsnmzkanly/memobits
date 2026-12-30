@@ -8,7 +8,7 @@ use memobits_ir::{
     Access, ArrayInit, Constant, Function, Instruction, InstructionKind, LoanId, Operand, Program,
     Source,
 };
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,9 +28,6 @@ pub(super) struct LoanInfo {
     pub(super) roots: BTreeSet<Place>,
     pub(super) parents: BTreeSet<LoanKey>,
     pub(super) access: Access,
-    /// Only set on entries of the active set: a live reference holds this loan
-    /// itself rather than through a descendant.
-    pub(super) direct: bool,
     /// Where the loan began: the borrowing instruction, or a parameter's
     /// declaration. Used only to explain conflicts.
     pub(super) origin: Option<Span>,
@@ -466,7 +463,6 @@ pub(super) fn plan_update(
                         roots: owner_provenance.roots.clone(),
                         parents: owner_provenance.loans.clone(),
                         access,
-                        direct: false,
                         origin: instruction.span,
                     },
                 );
@@ -623,7 +619,6 @@ pub(super) fn provenance(
                 roots: BTreeSet::from([Place::whole(Root::Parameter(local.0))]),
                 parents: BTreeSet::new(),
                 access: parameter.access,
-                direct: false,
                 origin: Some(function.locals[local.0 as usize].span),
             };
             merge_info(&mut infos, key, info);
@@ -699,31 +694,52 @@ pub(super) fn provenance(
     (inputs, infos)
 }
 
-pub(super) fn active_loans(
+// Loan metadata is immutable after convergence. Only membership and
+// directness vary between instruction boundaries. Keep identity order so
+// conflict reporting can stop at the first overlapping loan.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ActiveLoan<'a> {
+    pub(super) info: &'a LoanInfo,
+    pub(super) direct: bool,
+}
+
+pub(super) type ActiveLoans<'a> = BTreeMap<LoanKey, ActiveLoan<'a>>;
+
+pub(super) fn active_loans<'a>(
     state: &State,
     live: &[bool],
-    infos: &HashMap<LoanKey, LoanInfo>,
-) -> HashMap<LoanKey, LoanInfo> {
+    infos: &'a HashMap<LoanKey, LoanInfo>,
+) -> ActiveLoans<'a> {
     #[cfg(test)]
     super::metrics::record(|m| m.active_scan_slots += state.len());
-    let mut active = HashMap::new();
-    let mut queue = VecDeque::new();
-    let mut direct = BTreeSet::new();
+    let mut active = ActiveLoans::new();
+    let mut pending = Vec::new();
     for (&index, provenance) in state {
         if live.get(index).copied().unwrap_or(false) {
-            queue.extend(provenance.loans.iter().copied());
-            direct.extend(provenance.own.iter().copied());
+            for &key in &provenance.loans {
+                let Some(info) = infos.get(&key) else {
+                    continue;
+                };
+                let loan = active.entry(key).or_insert_with(|| {
+                    pending.extend(info.parents.iter().copied());
+                    ActiveLoan {
+                        info,
+                        direct: false,
+                    }
+                });
+                loan.direct |= provenance.own.contains(&key);
+            }
         }
     }
-    while let Some(key) = queue.pop_front() {
-        if active.contains_key(&key) {
-            continue;
-        }
-        if let Some(info) = infos.get(&key) {
-            queue.extend(info.parents.iter().copied());
-            let mut info = info.clone();
-            info.direct = direct.contains(&key);
-            active.insert(key, info);
+    while let Some(key) = pending.pop() {
+        if let Entry::Vacant(entry) = active.entry(key) {
+            if let Some(info) = infos.get(&key) {
+                pending.extend(info.parents.iter().copied());
+                entry.insert(ActiveLoan {
+                    info,
+                    direct: false,
+                });
+            }
         }
     }
     active
@@ -734,6 +750,42 @@ mod tests {
     use super::*;
     use memobits_diagnostics::{SourceId, Span};
     use memobits_ir::*;
+
+    #[test]
+    fn active_loans_share_metadata_and_order_direct_conflicts_by_identity() {
+        let first = LoanKey::Site(1);
+        let last = LoanKey::Site(8);
+        let ancestor = LoanKey::Parameter(2);
+        let info = |parents| LoanInfo {
+            roots: BTreeSet::from([Place::whole(Root::Local(0))]),
+            parents,
+            access: Access::Borrow,
+            origin: None,
+        };
+        let infos = HashMap::from([
+            (last, info(BTreeSet::from([ancestor]))),
+            (ancestor, info(BTreeSet::new())),
+            (first, info(BTreeSet::new())),
+        ]);
+        let slot = |key| {
+            Rc::new(Provenance {
+                loans: BTreeSet::from([key]),
+                own: BTreeSet::from([key]),
+                ..Default::default()
+            })
+        };
+        let state = State::from([(0, slot(last)), (1, slot(first)), (2, slot(ancestor))]);
+        let active = active_loans(&state, &[true, true, false], &infos);
+        assert_eq!(
+            active.keys().copied().collect::<Vec<_>>(),
+            [first, last, ancestor]
+        );
+        assert!(active[&first].direct && active[&last].direct);
+        assert!(!active[&ancestor].direct);
+        assert!(std::ptr::eq(active[&last].info, &infos[&last]));
+        assert!(active_loans(&state, &[true; 3], &infos)[&ancestor].direct);
+        assert!(active_loans(&state, &[false; 3], &infos).is_empty());
+    }
 
     #[test]
     fn reversible_updates_match_cloned_instruction_boundaries() {
@@ -967,7 +1019,6 @@ mod tests {
             assert!(info.parents.is_empty());
             assert_eq!(info.access, Access::Borrow);
             assert_eq!(info.origin, instruction.span);
-            assert!(!info.direct);
             expected.insert(
                 function.locals.len() + index,
                 Rc::new(Provenance {

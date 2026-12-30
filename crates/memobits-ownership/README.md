@@ -117,7 +117,10 @@ It materializes the current block's instruction boundaries during replay.
 A block with N instructions has N + 1 boundaries. The last boundary includes
 terminator operands even in an empty block. The next instruction uses the
 preceding instruction's outgoing active loans while the older provenance
-remains available for the current diagnostic.
+remains available for the current diagnostic. Active entries borrow the
+converged loan metadata. They track direct reachability separately from
+ancestor membership and visit conflicts in loan identity order. The first
+overlap wins regardless of hash seeding or insertion order.
 
 Each edge reads all arguments from the unchanged predecessor. Validated
 block parameters have distinct destinations and can arrive in any slot
