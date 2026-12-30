@@ -1,0 +1,26 @@
+type Row { title: string, values: List<i32> }
+fn load(fail: bool, value: i32) -> Row ! Error {
+    if fail { return Err(Error { code: 7 }); }
+    Ok(Row { title: "old".concat(" item"), values: [value] })
+}
+fn rebuild(fail: bool, value: i32) -> Row ! Error {
+    Ok(Row { title: "new".concat(" item"), ..load(fail, value)? })
+}
+fn run() -> i32 ! Error {
+    var rows: IntMap<Row> = IntMap::new();
+    loop i in 0..2048u32 {
+        assert(rebuild(true, 0).is_err());
+        rows.put(1, rebuild(false, i as i32)?);
+        rows.put(2, rebuild(false, 42)?);
+        let Some(first) := rows.take(1) else { return Ok(0); };
+        assert(first.title.starts_with("new"));
+        assert(first.values[0] == i as i32);
+        assert(rows.len() == 1);
+    }
+    let Some(last) := rows.take(2) else { return Ok(0); };
+    Ok(last.values[0])
+}
+
+fn main() -> i32 {
+    try run() else { return -1; }
+}

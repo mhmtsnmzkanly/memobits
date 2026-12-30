@@ -89,3 +89,10 @@ fn invalid_tasks_do_not_escape_ownership_checks() {
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(code),"{source} {out:?}");
     }
 }
+
+#[test]
+fn stale_child_ticket_after_tail_transfer_and_redelegation() {
+    let f = fixture();
+    f.write("src/main.mb", include_str!("fixtures/async_rotate.mb"));
+    check_engines(&f);
+}

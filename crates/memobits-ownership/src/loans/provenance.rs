@@ -326,6 +326,38 @@ pub(super) fn transfer_provenance(
     plan_update(program, function, instruction, state, infos, consts).exchange(state);
 }
 
+/// A swap writes the two containers, while the borrowed strings follow
+/// their contents. Use the same destinations for checking and transfer.
+pub(super) fn view_swap_owners(
+    program: &Program,
+    function: &Function,
+    state: &State,
+    left: &Operand,
+    right: &Operand,
+) -> Option<(usize, usize)> {
+    let owner = |operand: &Operand| {
+        let memobits_ir::Type::Reference { inner, .. } = type_at(function, operand.source)? else {
+            return None;
+        };
+        if !is_borrow_option(program, inner) {
+            return None;
+        }
+        let roots = &state.get(&slot(operand.source, function)?)?.roots;
+        // Borrow also carries the underlying string's roots.
+        // Only the container itself is a destination of the swap.
+        let mut holders = roots.iter().filter_map(|place| {
+            let Root::Local(id) = place.root else {
+                return None;
+            };
+            let local = function.locals.get(id as usize)?;
+            is_borrow_option(program, &local.ty).then_some(id as usize)
+        });
+        let holder = holders.next()?;
+        holders.next().is_none().then_some(holder)
+    };
+    Some((owner(left)?, owner(right)?))
+}
+
 pub(super) fn plan_update(
     program: &Program,
     function: &Function,
@@ -339,28 +371,7 @@ pub(super) fn plan_update(
         // field carries the record's one borrowed Option, its source loan
         // follows the contents, not the addresses used for the exchange.
         if let InstructionKind::SwapPlaces { left, right } = &instruction.kind {
-            let owner = |operand: &Operand| {
-                let memobits_ir::Type::Reference { inner, .. } = type_at(function, operand.source)?
-                else {
-                    return None;
-                };
-                if !is_borrow_option(program, inner) {
-                    return None;
-                }
-                let roots = &state.get(&slot(operand.source, function)?)?.roots;
-                // Borrow also carries the underlying string's roots.
-                // Only the container itself is a destination of the swap.
-                let mut holders = roots.iter().filter_map(|place| {
-                    let Root::Local(id) = place.root else {
-                        return None;
-                    };
-                    let local = function.locals.get(id as usize)?;
-                    is_borrow_option(program, &local.ty).then_some(id as usize)
-                });
-                let holder = holders.next()?;
-                holders.next().is_none().then_some(holder)
-            };
-            if let (Some(a), Some(b)) = (owner(left), owner(right)) {
+            if let Some((a, b)) = view_swap_owners(program, function, state, left, right) {
                 return Update::Swap(a, b);
             }
         }

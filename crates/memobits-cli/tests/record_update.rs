@@ -114,3 +114,38 @@ fn omitted_private_fields_still_require_construction_visibility() {
         "private",
     );
 }
+
+#[test]
+fn updating_a_view_writes_the_record_and_releases_only_the_replaced_loan() {
+    let f = app_fixture("update-view-holder", "update");
+    assert_eq!(
+        f.result(
+            r#"
+type R { view: (borrow string)?, tag: i32 }
+fn main() -> i32 {
+    var old := "old";
+    let r := R { view: old.view(0, 1), tag: 40 };
+    let text := "xy";
+    let t := R { view: text.view(0, 2), ..r };
+    old.push_str("!");
+    match t.view { Some(v) => t.tag + v.len() as i32, None => 0 }
+}
+"#
+        ),
+        "Result: i32(42)"
+    );
+    f.rejects(
+        r#"
+type R { view: (borrow string)?, tag: i32 }
+fn main() -> i32 {
+    var text := "xy";
+    let r := R { view: text.view(0, 2), tag: 40 };
+    let t := R { tag: 41, ..r };
+    text.push_str("!");
+    match t.view { Some(v) => v.len() as i32, None => 0 }
+}
+"#,
+        "BE005",
+        "borrow",
+    );
+}

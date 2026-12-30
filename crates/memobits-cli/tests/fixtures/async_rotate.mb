@@ -1,0 +1,38 @@
+async fn rotate(a: string, b: string, n: u32) -> u32 using(u32, string) {
+    let text := await a.len();
+    if n == 0 { return text.len() + b.len(); }
+    return await task rotate(b, a, n - 1);
+}
+async fn pair() -> u32 using(u32, string) {
+    let first: u32 = await task rotate("ab".concat("c"), "d".concat("e"), 1);
+    let second: u32 = await task rotate("xy".concat(""), "a".concat(""), 0);
+    first * 10 + second
+}
+fn main() -> i32 ! Error {
+    loop i in 0..1024u32 {
+        var job := pair();
+        match job.poll(None) {
+            pairStep::Pending(id, key) => { assert(id == 1); assert(key == 3); }
+            _ => assert(false),
+        }
+        match job.poll(Some((1, "u".concat("v")))) {
+            pairStep::Pending(id, key) => { assert(id == 2); assert(key == 2); }
+            _ => assert(false),
+        }
+        match job.poll(Some((2, "a".concat("")))) {
+            pairStep::Pending(id, key) => { assert(id == 3); assert(key == 2); }
+            _ => assert(false),
+        }
+        match job.poll(Some((1, "too".concat(" late")))) {
+            pairStep::Waiting(id) => assert(id == 3),
+            _ => assert(false),
+        }
+        if i % 2 == 0 { job.cancel(); continue; }
+        match job.poll(Some((3, "x".concat("")))) {
+            pairStep::Ready(n) => assert(n == 42),
+            _ => assert(false),
+        }
+        job.cancel();
+    }
+    Ok(42)
+}

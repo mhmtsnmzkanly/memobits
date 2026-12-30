@@ -211,3 +211,13 @@ fn main() {{
         assert!(!f.0.join("denied.wasm").exists());
     }
 }
+
+#[test]
+fn map_take_and_replacement_keep_distinct_nested_owners_after_failed_updates() {
+    for fixed in [true, false] {
+        compare(
+            include_str!("fixtures/owner_composition/map_updates.mb"),
+            fixed,
+        );
+    }
+}

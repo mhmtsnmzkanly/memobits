@@ -768,6 +768,20 @@ test fn returned_string_view_in_record() {
     });
 }
 
+// Updating the view lets us change the old text while the new view is live.
+test fn update_view_from_immutable_text() {
+    var old := "old";
+    let record := ViewRecord { view: old.view(0, 1) };
+    let text := "new";
+    let updated := ViewRecord { view: text.view(0, 2), ..record };
+    old.push_str("!");
+    assert(old.len() == 4);
+    assert(match updated.view {
+        Some(part) => part.starts_with("ne"),
+        None => false,
+    });
+}
+
 test fn nested_returned_string_views() {
     let text := "name";
     let full := nested_returned_view(text.borrow(), true, text.len());
