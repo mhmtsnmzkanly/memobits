@@ -238,6 +238,8 @@ pub(crate) fn compile_function(
             }
             Ok(())
         };
+        // Reset at every block entry, including each loop iteration.
+        let mut bounds = CheckedIndex::default();
         let mut instructions = block.instructions.iter().peekable();
         while let Some(instruction) = instructions.next() {
             probe(body, instruction.span)?;
@@ -255,9 +257,12 @@ pub(crate) fn compile_function(
             if destination.is_some() {
                 instructions.next();
             }
+            let redundant =
+                uses.is_some() && bounds.observe(&instruction.kind, destination, function, &layout);
             compile_instruction(
                 body,
                 instruction,
+                redundant,
                 destination,
                 function,
                 param_count,
@@ -418,4 +423,56 @@ fn emit_probe(body: &mut WasmFunction, sites: &mut Vec<Span>, span: Span) -> Res
     body.instruction(&WasmInstruction::I32Const(index));
     body.instruction(&WasmInstruction::Call(0));
     Ok(())
+}
+
+// A successful unsigned check against N proves the same register is
+// in range for every fixed array of length >= N. Never infer anything
+// about a list descriptor, a memory-backed index or another block.
+#[derive(Default)]
+pub(crate) struct CheckedIndex(Option<(LocalId, u32)>);
+
+impl CheckedIndex {
+    pub(crate) fn observe(
+        &mut self,
+        kind: &InstructionKind,
+        destination: Option<LocalId>,
+        function: &Function,
+        layout: &FrameLayout,
+    ) -> bool {
+        use InstructionKind as I;
+        if destination.is_some() {
+            self.0 = None;
+            return false;
+        }
+        match kind {
+            I::ElementAddr {
+                base,
+                index,
+                bounds_proven: false,
+                ..
+            } => {
+                if let (Source::Local(id), Ok(ty)) = (index.source, value_type(function, base)) {
+                    if let Type::Array { len, .. } = receiver_type(ty) {
+                        if !layout.slots.contains_key(&id.0) {
+                            if self.0.is_some_and(|(old, n)| old == id && n <= *len) {
+                                return true;
+                            }
+                            self.0 = Some((id, *len));
+                            return false;
+                        }
+                    }
+                }
+                self.0 = None;
+            }
+            I::Load { .. }
+            | I::Copy { .. }
+            | I::Capture(_)
+            | I::Constant(_)
+            | I::Binary { .. }
+            | I::Unary { .. } => {}
+            // Includes assignment, alias creation, stores, and calls.
+            _ => self.0 = None,
+        }
+        false
+    }
 }

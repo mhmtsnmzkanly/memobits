@@ -33,6 +33,7 @@ pub(super) struct EmitCtx<'a> {
 pub(crate) fn compile_instruction(
     body: &mut wasm_encoder::Function,
     instruction: &Instruction,
+    redundant_index_check: bool,
     destination: Option<LocalId>,
     function: &Function,
     param_count: u32,
@@ -138,7 +139,9 @@ pub(crate) fn compile_instruction(
         | InstructionKind::ReplaceStringField { .. }
         | InstructionKind::SwapPlaces { .. }
         | InstructionKind::Store { .. }
-        | InstructionKind::Assign { .. } => places::compile(&mut ctx, instruction, output),
+        | InstructionKind::Assign { .. } => {
+            places::compile(&mut ctx, instruction, output, redundant_index_check)
+        }
 
         InstructionKind::Call { .. } => calls::compile(&mut ctx, instruction, output),
     }

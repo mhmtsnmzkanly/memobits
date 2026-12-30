@@ -38,6 +38,47 @@ mod frame_layout_tests {
         );
     }
 
+    #[test]
+    fn bounds_facts_require_an_unchanged_register_and_sufficient_length() {
+        let scalar = Type::Primitive(Primitive::I32);
+        let array = |len| Type::Array {
+            element: Box::new(scalar.clone()),
+            len,
+        };
+        let types = vec![scalar.clone(), array(2), array(8), scalar.clone()];
+        let f = fixture(types.clone(), vec![]);
+        let layout = FrameLayout::for_function(&f).unwrap();
+        let op = |n| Operand {
+            source: Source::Local(LocalId(n)),
+            mode: memobits_ir::UseMode::Borrow,
+            span: None,
+        };
+        let addr = |a, i| InstructionKind::ElementAddr {
+            base: op(a),
+            index: op(i),
+            bounds_proven: false,
+            loan: LoanId(0),
+            access: memobits_ir::Access::Borrow,
+        };
+        let mut proof = CheckedIndex::default();
+        assert!(!proof.observe(&addr(2, 0), None, &f, &layout));
+        assert!(!proof.observe(&addr(1, 0), None, &f, &layout));
+        assert!(proof.observe(&addr(2, 0), None, &f, &layout));
+        assert!(!proof.observe(&addr(1, 3), None, &f, &layout));
+        let assign = InstructionKind::Assign {
+            target: LocalId(3),
+            value: op(0),
+            initialize: false,
+        };
+        assert!(!proof.observe(&assign, None, &f, &layout));
+        assert!(!proof.observe(&addr(1, 3), None, &f, &layout));
+        assert!(!proof.observe(&addr(1, 3), Some(LocalId(3)), &f, &layout));
+        assert!(!proof.observe(&addr(1, 3), None, &f, &layout));
+        let borrowed = fixture(types, vec![Source::Local(LocalId(3))]);
+        let slots = FrameLayout::for_function(&borrowed).unwrap();
+        assert!(!proof.observe(&addr(1, 3), None, &borrowed, &slots));
+    }
+
     fn fixture(local_types: Vec<Type>, owners: Vec<Source>) -> Function {
         let span = Span {
             source: memobits_diagnostics::SourceId(7),

@@ -6,6 +6,7 @@ pub(super) fn compile(
     ctx: &mut EmitCtx<'_>,
     instruction: &Instruction,
     output: Option<u32>,
+    redundant_index_check: bool,
 ) -> Result<(), String> {
     let EmitCtx {
         body,
@@ -444,7 +445,10 @@ pub(super) fn compile(
                 value_type(function, index)?,
                 Type::Primitive(Primitive::I64 | Primitive::U64)
             );
-            if !bounds_proven {
+            if redundant_index_check {
+                // Preserve site numbering for cached bodies and later traps.
+                traps.site(instruction.span);
+            } else if !bounds_proven {
                 let site = traps.site(instruction.span);
                 // The unsigned comparison also rejects negative indices. The index
                 // operand is read-only, so it is re-read for the address computation.
