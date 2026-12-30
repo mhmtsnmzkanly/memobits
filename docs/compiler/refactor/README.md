@@ -1,5 +1,55 @@
 # Compiler and runtime measurements
 
+## Adaptive planning
+
+Release CLI, `321e8bcd` → `27f5e5da`, Linux x86-64, four available
+CPUs, Rust 1.99.0. Median wall time in ms including process startup and
+GNU time, three warmups per version and six BAAB plus six ABBA rounds
+(24 samples per version). The last column is median peak RSS in KiB
+for the default command. All 14 Core artifacts had identical SHA-256
+digests across revisions within each mode.
+
+| Workload | Default | With `--optimize` | RSS |
+| --- | ---: | ---: | ---: |
+| Guide check | 221.72 → 223.21 | — | 72,898 → 72,872 |
+| Guide build | 15.44 → 15.32 | 18.49 → 18.83 | 18,300 → 18,296 |
+| Reading Parser | 19.47 → 13.70 | 20.26 → 14.91 | 17,708 → 20,402 |
+| Stock Ledger | 10.52 → 10.71 | 10.93 → 11.05 | 16,640 → 16,768 |
+| Event Replay | 10.39 → 10.59 | 10.83 → 10.83 | 16,768 → 16,640 |
+| Collection Report | 23.23 → 18.49 | 24.84 → 19.93 | 17,840 → 21,884 |
+| RGB Studio art | 16.07 → 16.13 | 17.18 → 17.10 | 18,248 → 18,244 |
+| Gelgit V2 game | 41.94 → 42.26 | 42.49 → 41.99 | 25,396 → 25,524 |
+
+Use the commands below, adding `--lib --strip` for the local libraries.
+The [loader](../../../crates/memobits-project/README.md) trades CPU and
+memory for latency on uncached, broad selections. In a separate 40-sample
+run without GNU time, Reading Parser used 19.33 → 21.99 ms of process CPU
+and Collection Report 24.01 → 28.90 ms. Their wall times fell in both
+runs. To isolate graph loading from resolution, `mb lock --check` on
+Reading Parser without a lock reached the same expected missing-lock
+diagnostic in 17.65 → 11.42 ms (15.27 → 18.57 ms CPU). Small independent
+apps showed no consistent end-to-end gain. Machine load varied substantially,
+including a 553 → 601 ms guide check in the separate run (524 → 528 ms
+CPU). Keep large-program verification thresholds unchanged. Intercepted
+allocation requests fell from 2,421,700 to 2,408,787 for the guide check
+and from 171,698 to 162,294 for the Reading Parser build.
+
+For the [compact planner](../optimization-planner.md#compact-input-planning),
+both versions of `passes::optimize` ran on identical lowered IR in one
+optimized process pinned to one CPU. Median time per call over 12 ABBA
+rounds, 1,000 calls per sample (100 for 32 getters), including verification,
+was 2.77 → 2.57 µs for a constant and 29.74 → 26.01 µs for 32 constant
+getters. Folding, fixed indexing and a loop differed by less than 2%.
+All five probes matched decisions and rewritten IR. The 4,096-unit cutoff
+bounds the extra scan and remains a tuning choice.
+
+Linux checks pinned both dependent builds to one CPU, then separately
+refused both extra thread spawns with `pthread_create` returning `EAGAIN`.
+Optimized Wasm and explanations matched the unrestricted run. Chromium
+161 matched all nine local artifact hashes across versions. Gelgit V2
+completed 38,436 ticks and 768 checks at 17 pages. No guest speedup is
+claimed for identical Wasm.
+
 ## Release comparison
 
 Linux x86-64, four available CPUs, Rust 1.99.0. Release CLI at
