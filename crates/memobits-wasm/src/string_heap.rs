@@ -29,63 +29,64 @@ const SIZE: u32 = 5;
 const CLASS: u32 = 6;
 const SHIFT: u32 = 7;
 
-/// Round the byte count in `len_local` (at most [`CLASS_LIMIT`]) up to its
-/// class size, stored in `size`, and store the class index in `class`.
-fn emit_class(body: &mut Function, len_local: u32, size: u32, class: u32, shift: u32) {
+/// Compute the class of a request or a released capacity. Release only
+/// needs the index. All boundaries are multiples of four, so classifying
+/// the last requested byte directly avoids a preliminary alignment pass.
+fn emit_class(body: &mut Function, len: u32, size: Option<u32>, class: u32, shift: u32) {
+    body.instructions().local_get(len);
+    if size.is_some() {
+        // A zero-byte request still occupies the first class. Every released
+        // block already has positive capacity.
+        body.instructions().local_get(len).i32_eqz().i32_add();
+    }
     body.instructions()
-        .local_get(len_local)
-        .i32_const(3)
-        .i32_add()
-        .i32_const(-4)
-        .i32_and()
-        .local_tee(size)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .i32_const(4)
-        .local_set(size)
-        .end();
-    body.instructions()
-        .local_get(size)
+        .i32_const(1)
+        .i32_sub()
+        .local_tee(class)
         .i32_const(32)
-        .i32_le_u()
+        .i32_lt_u()
         .if_(BlockType::Empty)
-        .local_get(size)
+        .local_get(class)
         .i32_const(2)
         .i32_shr_u()
-        .i32_const(1)
-        .i32_sub()
-        .local_set(class)
+        .local_set(class);
+    if let Some(size) = size {
+        body.instructions()
+            .local_get(class)
+            .i32_const(1)
+            .i32_add()
+            .i32_const(2)
+            .i32_shl()
+            .local_set(size);
+    }
+    // For larger sizes q = last >> shift is in 4..=7. The first
+    // octave starts at index 8 with shift 3, so index = 4*(shift-2)+q.
+    body.instructions()
         .else_()
-        // shift = floor(log2(size - 1)) - 2: four classes per octave.
+        .local_get(class)
         .i32_const(29)
-        .local_get(size)
-        .i32_const(1)
-        .i32_sub()
+        .local_get(class)
         .i32_clz()
         .i32_sub()
-        .local_set(shift)
-        .local_get(size)
-        .i32_const(1)
-        .i32_sub()
-        .local_get(shift)
+        .local_tee(shift)
         .i32_shr_u()
-        .local_set(class)
-        .local_get(class)
-        .i32_const(1)
-        .i32_add()
+        .local_set(class);
+    if let Some(size) = size {
+        body.instructions()
+            .local_get(class)
+            .i32_const(1)
+            .i32_add()
+            .local_get(shift)
+            .i32_shl()
+            .local_set(size);
+    }
+    body.instructions()
         .local_get(shift)
-        .i32_shl()
-        .local_set(size)
-        .i32_const(8)
-        .local_get(shift)
-        .i32_const(3)
+        .i32_const(2)
         .i32_sub()
         .i32_const(2)
         .i32_shl()
-        .i32_add()
         .local_get(class)
-        .i32_const(3)
-        .i32_and()
         .i32_add()
         .local_set(class)
         .end();
@@ -146,7 +147,7 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
     body.instruction(&I::Else);
 
     // Small: first non-empty class at or above the request's class.
-    emit_class(&mut body, LEN, SIZE, CLASS, SHIFT);
+    emit_class(&mut body, LEN, Some(SIZE), CLASS, SHIFT);
     body.instructions()
         .i32_const(table as i32)
         .i64_load(bitmap_arg())
@@ -530,8 +531,8 @@ fn failure_if(body: &mut Function) {
 /// Return a block to its size class (or the large list). Zero denotes an
 /// empty or static owner.
 pub(super) fn releaser(table: u32) -> Function {
-    // Locals: 0 block, 1 capacity, 2 size, 3 class, 4 shift, 5 slot.
-    let mut body = Function::new([(5, ValType::I32)]);
+    // Locals: 0 block, 1 capacity, 2 slot, 3 class, 4 shift.
+    let mut body = Function::new([(4, ValType::I32)]);
     body.instructions()
         .local_get(0)
         .if_(BlockType::Empty)
@@ -548,19 +549,19 @@ pub(super) fn releaser(table: u32) -> Function {
         .global_set(FREE_GLOBAL)
         .else_();
     // A small block's capacity is always an exact class size.
-    emit_class(&mut body, 1, 2, 3, 4);
+    emit_class(&mut body, 1, None, 3, 4);
     body.instructions()
         .local_get(3)
         .i32_const(2)
         .i32_shl()
         .i32_const(table as i32 + HEADS_OFFSET)
         .i32_add()
-        .local_set(5)
+        .local_set(2)
         .local_get(0)
-        .local_get(5)
+        .local_get(2)
         .i32_load(header_field(0))
         .i32_store(header_field(NEXT_OFFSET))
-        .local_get(5)
+        .local_get(2)
         .local_get(0)
         .i32_store(header_field(0))
         .i32_const(table as i32)
@@ -650,4 +651,50 @@ pub(super) fn extend_list_tail(body: &mut Function, old: u32, required: u32, end
         .i32_const(1)
         .return_()
         .end();
+}
+
+#[test]
+fn emitted_size_classes_match_every_request_and_its_release() {
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, FunctionSection, Module, TypeSection,
+    };
+    let mut module = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32; 3]);
+    module.section(&types);
+    module.section(FunctionSection::new().function(0));
+    module.section(ExportSection::new().export("class", ExportKind::Func, 0));
+    let mut body = Function::new([(4, ValType::I32)]);
+    emit_class(&mut body, 0, Some(1), 2, 3);
+    emit_class(&mut body, 1, None, 4, 3);
+    body.instructions()
+        .local_get(1)
+        .local_get(2)
+        .local_get(4)
+        .end();
+    module.section(CodeSection::new().function(&body));
+    let engine = wasmi::Engine::default();
+    let wasm = wasmi::Module::new(&engine, &module.finish()[..]).unwrap();
+    let mut store = wasmi::Store::new(&engine, ());
+    let instance = wasmi::Linker::new(&engine)
+        .instantiate_and_start(&mut store, &wasm)
+        .unwrap();
+    let class = instance
+        .get_typed_func::<u32, (u32, u32, u32)>(&store, "class")
+        .unwrap();
+    let mut index = 0;
+    let mut last = 4;
+    for n in 0..=CLASS_LIMIT as u32 {
+        let capacity = super::allocator_block_size(u64::from(n)).unwrap();
+        if last != capacity {
+            index += 1;
+            last = capacity;
+        }
+        assert_eq!(
+            class.call(&mut store, n).unwrap(),
+            (capacity, index, index),
+            "request {n}"
+        );
+    }
+    assert_eq!(index + 1, CLASS_COUNT);
 }
