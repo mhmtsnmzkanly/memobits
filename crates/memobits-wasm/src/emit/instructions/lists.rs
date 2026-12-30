@@ -648,67 +648,70 @@ pub(super) fn compile(
             } else {
                 None
             };
-            // A primitive search cannot call out or mutate the list. Snapshot
-            // its descriptor once, using the two existing i32 scratch locals.
-            let list_len = power_count;
-            let list_data = cleanup_base;
-            if length.is_none() {
-                emit_operand(body, function, param_count, source, layout, frame)?;
-                body.instructions().local_tee(list_data);
-                list_descriptor::load_length(body);
-                body.instructions().local_set(list_len).local_get(list_data);
-                list_descriptor::load_address(body);
-                body.instructions().local_set(list_data);
-            }
-            // Use the result local as the index. The loop returns a Bool or
-            // an Option tag (0 for Some, 1 for None).
-            body.instructions()
-                .i32_const(0)
-                .local_set(output)
-                .block(BlockType::Result(ValType::I32))
-                .loop_(BlockType::Empty)
-                .local_get(output);
+            // Primitive comparisons cannot change the initialized extent.
+            // Walk it by byte address, converting back to an index only on
+            // a hit. An exclusive end at 2^32 wraps to zero, so compare for
+            // equality before loading, including for an empty collection.
+            let base = cleanup_base;
+            let end = power_count;
+            let cursor = output;
+            emit_operand(body, function, param_count, source, layout, frame)?;
             if let Some(length) = length {
-                body.instructions().i32_const(length as i32);
+                body.instructions()
+                    .local_tee(base)
+                    .i32_const(length.wrapping_mul(width) as i32);
             } else {
-                body.instructions().local_get(list_len);
+                body.instructions().local_tee(base);
+                list_descriptor::load_length(body);
+                scale_index(body, width);
+                body.instructions().local_get(base);
+                list_descriptor::load_address(body);
+                body.instructions().local_tee(base);
             }
             body.instructions()
-                .i32_ge_u()
+                .i32_add()
+                .local_set(end)
+                .local_get(base)
+                .local_set(cursor)
+                .block(BlockType::Result(ValType::I32))
+                .local_get(cursor)
+                .local_get(end)
+                .i32_ne()
                 .if_(BlockType::Empty)
-                .i32_const(i32::from(*return_index))
-                .br(2)
-                .end();
-
-            // Only indices below the initialized length reach a payload load.
-            if length.is_none() {
-                body.instructions().local_get(list_data);
-            } else {
-                emit_operand(body, function, param_count, source, layout, frame)?;
-            }
-            body.instructions().local_get(output);
-            scale_index(body, width);
-            body.instructions().i32_add();
+                .loop_(BlockType::Empty)
+                .local_get(cursor);
             emit_load(body, element);
             emit_operand(body, function, param_count, value, layout, frame)?;
             body.instruction(&primitive_eq(element));
             body.instructions().if_(BlockType::Empty);
             if let Some((frame, payload)) = option {
                 emit_address(body, frame, payload);
-                body.instructions().local_get(output);
+                body.instructions()
+                    .local_get(cursor)
+                    .local_get(base)
+                    .i32_sub();
+                if width != 1 {
+                    debug_assert!(width.is_power_of_two());
+                    body.instructions()
+                        .i32_const(width.trailing_zeros() as i32)
+                        .i32_shr_u();
+                }
                 emit_store(body, Primitive::U32);
             }
             body.instructions()
                 .i32_const(i32::from(!*return_index))
-                .br(2)
+                .br(3)
                 .end()
-                .local_get(output)
-                .i32_const(1)
+                .local_get(cursor)
+                .i32_const(width as i32)
                 .i32_add()
-                .local_set(output)
-                .br(0)
+                .local_tee(cursor)
+                .local_get(end)
+                .i32_ne()
+                .br_if(0)
                 .end()
-                .unreachable()
+                .end()
+                .i32_const(i32::from(*return_index))
                 .end();
             if *return_index {
                 emit_store(body, Primitive::U8);
