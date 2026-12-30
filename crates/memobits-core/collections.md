@@ -240,7 +240,7 @@ Growth retains the doubled request and exact-size fallback. It moves live
 elements before releasing the previous allocation. Failed growth leaves
 the descriptor intact. Empty zero-width slots retain their existing address
 convention.
-See the [storage measurements](../../docs/compiler/refactor/phase-8.md).
+See the [storage measurements](../../docs/compiler/refactor/README.md#storage).
 
 - `Queue<T>` removes the oldest item and shifts remaining items. See [Queue measurements](../../docs/compiler/queue-measurements.md) for
   the cost of shifting and the storage decision. A refused

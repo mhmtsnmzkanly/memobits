@@ -1,6 +1,6 @@
 # Language behavior checks
 
-These checks cover the first four phases of the [pre-release work plan](readiness.md).
+These regression cases support the [release review](readiness.md).
 They exercise existing [language rules](../language/rules.md) on small programs.
 
 ## P0 and P1 · Replacing a borrowed view

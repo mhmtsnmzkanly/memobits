@@ -1,25 +1,8 @@
-# Pre-release work plan
+# Release readiness
 
-Start at commit `9f5c05b9`. Check each area against its current contract
-before changing it. Independent work may overlap. Run heavy checks serially.
-Require a separate review of the integrated result before closing the work.
-
-| Phase | Work | Exit evidence |
-| --- | --- | --- |
-| P0 | Inspect gaps in observable behavior and verification | Record the baseline or explain which existing behavior lacks a test |
-| P1 | Ownership and diagnostics | Check accepted use and rejected reuse without weakening loan rules |
-| P2 | Cooperative tasks | Exercise suspension, resumption or cancellation at an ownership boundary |
-| P3 | Core | Exercise a real collection or data operation with boundary inputs |
-| P4 | CLI and Web | Run service and browser applications with the tools intended for installation |
-| P5 | Local libraries | Build consumers through their relocated dependencies |
-| P6 | Editor | Compare saved and unsaved project behavior |
-| P7 | Portability | Put repeatable checks on the appropriate CI paths and identify unrun targets |
-| P8 | Compatibility | Check candidate tool identity and exercise installation, upgrade and rollback |
-| P9 | Developer alpha | Prepare isolated assignment materials and retain two independent human results |
-| P10 | Release review | Record remaining release decisions and review evidence by target |
-
-The [compatibility contract](../compatibility.md) applies. Any new language
-rule, supported target or stability promise requires a separate owner decision.
+Use the [compatibility contract](../compatibility.md) and
+[beta gates](beta.md) to evaluate a candidate. Local evidence applies
+only to the revisions and workloads listed below.
 
 ## Review findings and boundaries
 

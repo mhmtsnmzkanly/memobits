@@ -27,7 +27,7 @@ When a lock applies, the CLI checks it against the declared graph before
 building isolated dependencies. A graph with only internal source or
 binary dependencies can be reused directly. Isolated source packages
 need a second graph with their compiled interfaces. See the
-[measurements and regressions](../development/source-loading.md).
+[measurements and regressions](../development/syntax-reuse.md#source-loading).
 
 ## Dependency memory
 
@@ -128,7 +128,7 @@ block against memory after the allocator returns. If preparation fails,
 the runtime attempts to release valid pending copies. The callee entry
 does not run. A rejected allocation address is never passed to release
 as a new block. The allocator must still provide fresh, disjoint storage.
-See [allocator checks and rollback](../compiler/refactor/phase-5-1.md)
+See [allocator checks and rollback](../compiler/refactor/README.md#package-transfers)
 for failure ordering and limits.
 
 On Core, Wasmi and Wasmtime retain caller ownership for reference

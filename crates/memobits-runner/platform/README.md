@@ -58,8 +58,8 @@ The [CSV replay](csv-check.cjs) drives the compiled guest at precise
 split positions and checks pulls, closing, row limits and read counts.
 The loopback suite separately runs real transfers, including malformed
 input, partial records and missing stream permissions. The guest reads
-the event length once per turn. See the [native measurements](../../../docs/compiler/refactor/phase-3.md)
-for the packed-read alternatives and per-engine costs.
+the event length once per turn. See the [native measurements](../../../docs/compiler/refactor/README.md#host-transfers)
+for the loopback timings on both engines.
 
 ## What runs where
 
@@ -100,7 +100,7 @@ it on Wasmi and Wasmtime and passes its SHA-256 to the [Chromium check](verify.c
 for page and Worker execution. The digest covers the guest bytes. Rebuild
 the descriptor whenever the module changes. See the [local acceptance
 record](../../../docs/development/README.md#local-acceptance-record) for
-the typed inventory and UI digests. Older [Phase 3 measurements](../../../docs/compiler/refactor/phase-3.md)
+the typed inventory and UI digests. Older [Phase 3 measurements](../../../docs/compiler/refactor/README.md#host-transfers)
 refer to the source revision used in that experiment.
 
 | Guest | Expected result across the four executions |

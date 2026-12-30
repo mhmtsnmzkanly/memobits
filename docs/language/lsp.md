@@ -87,10 +87,10 @@ relocate spans within unchanged items. It can also rebuild several independent
 scalar bodies in one revision even when their edits move later declarations.
 It checks unchanged signatures, item identity, resolved references and nested
 source locations before accepting this path. Navigation uses the current text.
-See the [revision checks](../development/revision-reuse.md).
+See the [revision checks](../development/syntax-reuse.md#editor-revisions).
 [Function body reuse](../../crates/memobits-compiler/README.md#function-body-reuse)
 can skip repeated typing and lowering of independent computations and
-unchanged ordinary callers. For [eligible declaration edits](../development/declaration-reuse.md)
+unchanged ordinary callers. For [eligible declaration edits](../development/syntax-reuse.md#editor-revisions)
 the editor follows public and private scalar signature and record field
 edits across modules, including inferred uses and expressions after an
 early return. Declarations with nonliteral parameter defaults and calls
@@ -101,7 +101,7 @@ its identity, source bytes, resolved syntax and signature match. The
 compiler checks dependent callers again. After an error, a repair can use the previous
 successful revision when the inputs still qualify.
 Previously validated functions can reuse move and loan results when their
-IR and dependencies match. This includes a [uniform move](../development/signature-edits.md)
+IR and dependencies match. This includes a [uniform move](../development/syntax-reuse.md#editor-revisions)
 of all source sites in a function at the same slot. Diagnostics, labels and
 trap locations still refer to the current text. Removed roots lose their
 sessions. A disk change alone does not

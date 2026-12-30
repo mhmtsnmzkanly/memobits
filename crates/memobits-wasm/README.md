@@ -25,7 +25,7 @@ Functions with edges keep the dispatcher loop, including a one-block
 self-loop. Functions with 8 through 256 blocks dispatch through a bounded
 `br_table` and jump directly to later blocks. Other graphs compare the
 program counter against block indices. Both paths stage edge arguments
-before copying block parameters. See the [measurements](../../docs/compiler/refactor/rgb-performance.md).
+before copying block parameters. See the [measurements](../../docs/compiler/refactor/README.md#release-comparison).
 Adjacent Wasm locals with equal types share one declaration group. Frame
 addresses at offset zero use the base directly. Integer arithmetic checks overflow, division
 by zero, and signed minimum divided by negative one. Floating operations use

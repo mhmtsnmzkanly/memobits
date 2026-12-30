@@ -1,44 +1,16 @@
-# Local development review after R9
+# Development and verification
 
-The [application maturity review](maturity/README.md) collects the newer
-Core, compiler, host and source-library evidence. The records below retain
-their original measurement boundaries.
-
-The subsequent [Beta tooling review](beta.md), [V2 ownership review](owners.md),
-[V3 Core review](core.md), [source loading measurements](source-loading.md),
-[cross-build syntax measurements](syntax-reuse.md),
-[revision reuse comparison](revision-reuse.md),
-[declaration edits and CLI costs](declaration-reuse.md),
-[V4–V12 measurements and release evidence](v4-v12.md),
-[later edits and upgrade checks](verified-upgrades.md),
-[signature edit measurements](signature-edits.md),
-[application and release readiness](application-readiness.md) and
-[numeric accuracy checks](numerics.md)
-track readiness for a first stable release and the current compiler checks.
-The [Wasm size measurements](size.md) cover code selection, runtime helpers
-and detached locations.
-The [local developer alpha rehearsal](alpha.md) covers A0–A5.
-
-Start with the [R9 evidence](../compiler/remediation.md) at `69c04d41`.
-These changes leave the language, public artifact versions, default memory
-policy and default optimizer selection unchanged. This report records local checks only.
-[Full CI](../../.github/CI.md) runs separately on pushes to main. A passing
-workflow does not publish a release or verify physical devices.
-
-| Work | Implementation and verification |
+| Task | Reference |
 | --- | --- |
-| D0 | [Host boundaries](hosts.md) and [installation runner](../../benchmarks/development/verify/README.md) |
-| D1 | [Typed timer, request, stream and chunk outcomes](../../crates/memobits-runner/web/platform/web.md) and [negative probes](../../crates/memobits-runner/platform/typed-check.py) |
-| D2 | [Stock by aisle](application.md), shared decoder, offline UI and loopback backend |
-| D3 | [Owned tasks](tasks.md), deterministic reference, late replies and Worker termination |
-| D4 | [Editor replay](editor.md), declaration indexing and cache cost |
-| D5 | [Bounded import](data.md), explicit normalization and heap inspection |
-| D6 | [Planner explanations](../compiler/optimization-planner.md#reading-a-decision-trace) and [isolated dispatch](../../benchmarks/development/dispatch/README.md) |
-| D7 | [Upgrade and rollback rehearsal](../../benchmarks/development/verify/README.md#compatibility-rehearsal) and [compatibility policy](../compatibility.md) |
+| Build, inspect and profile | [CLI](../../crates/memobits-cli/README.md), [inspection](inspection.md), [performance](../compiler/refactor/README.md) |
+| Diagnose an edit | [Cache and incremental checks](syntax-reuse.md), [editor](editor.md), [dependency diagnostics](editor-checks.md) |
+| Verify behavior | [Ownership](owners.md), [view and task regressions](language-checks.md), [numeric checks](numerics.md), [Wasm size](size.md) |
+| Run applications | [Core](core.md), [hosts](hosts.md), [offline inventory](application.md), [tasks](tasks.md), [bounded import](data.md), [games and services](maturity/README.md) |
+| Review a release | [Current gates](readiness.md), [compatibility](../compatibility.md), [alpha trial](alpha.md), [beta](beta.md) |
 
 ## Reproduce the local gates
 
-Use the commands in [R9](../compiler/remediation.md) for formatting,
+Use the commands in [the verification contract](../compiler/verification.md) for formatting,
 strict Clippy, workspace tests, both native profiles, extended fixed
 workloads and smoke tests. Run the installation runner for each profile
 before replacing the binaries. The [host matrix](../compiler/tools/host-matrix.sh)

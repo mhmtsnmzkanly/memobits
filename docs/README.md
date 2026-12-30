@@ -40,13 +40,12 @@ Start with the [application matrix](development/maturity/README.md),
 [application catalog](../examples/README.md#host-examples) covers services and games
 that need additional setup beyond the standalone examples.
 
-The [D0–D7 review](development/README.md) links the [editor measurements](development/editor.md),
+See the [development guide](development/README.md), [editor measurements](development/editor.md),
 [bounded imports and heap inspection](development/data.md) and
 [isolated dispatch comparisons](../benchmarks/development/dispatch/README.md).
-It separates local Chromium evidence from hosted CI and physical device testing.
 
 Use the [Core inventory](compiler/core.md) to select host-independent operations.
 The [embedded host checks](compiler/embedded-hosts.md#reproduce) compare the
 same Core artifact across hosts. Component builds have a separate contract.
-See the [storage and code generation results](compiler/refactor/phase-8.md)
+See the [storage and code generation results](compiler/refactor/README.md#storage)
 for the earlier workload measurements and the limits of those comparisons.

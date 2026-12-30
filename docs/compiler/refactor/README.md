@@ -1,61 +1,87 @@
-# Compiler and host refactor results
+# Compiler and runtime measurements
 
-Phases 0 through 8 are complete. The [verification contract](../verification.md)
-sets the acceptance criteria for subsequent changes. Historical source links
-point to the audited revision so their line numbers remain reproducible.
+## Release comparison
 
-Phases 0 and 1 cover measurement and independent review of `fb71d178`.
-[Phase 2 results](phase-2.md) cover the first two experiments on top of
-`a287c3ec`. The runner reuses validated binary input. Each invocation
-needs fresh Wasmi translation state to preserve fuel accounting. [Phase 3](phase-3.md) covers
-native transfer and allocation costs. [Phase 4](phase-4.md) covers semantic
-analysis and lowering. [Phase 5](phase-5.md) covers package transfer cleanup
-and outcome enum classification. [Phase 5.1](phase-5-1.md) covers invalid
-allocator replies and pre-entry rollback. [Phase 6](phase-6.md) covers
-browser payload allocation and Worker transfer. [Phase 7](phase-7.md) covers
-editor revisions, validated IR and conditional function erasure. [Phase 8](phase-8.md)
-covers List append, Queue and map measurements, Wasm encoding and optional
-passes. The [RGB Studio follow-up](rgb-performance.md) measures bounded
-dispatch, checked arithmetic, List operations and browser transfers.
+Linux x86-64, baseline `6badcb8c`, candidate `ba9382f3`, same Cargo release
+profile and input files. Each process sample includes startup. After three
+warmups per side, six rounds in candidate, baseline, baseline, candidate
+order gave 12 samples per side. Times include GNU time. Memory is the
+median process peak RSS in KiB. Small differences may be noise.
 
-The [baseline](baseline.md) records the original build flags, workloads
-and suite timings. Use the [application review](../../development/maturity/README.md)
-for later compiler, collection and host comparisons.
+| Operation | Median ms before → after | RSS before → after |
+| --- | ---: | ---: |
+| Guide Core build | 18.10 → 17.17 | 17,788 → 17,788 |
+| Stock Ledger Core build | 12.14 → 11.66 | 16,256 → 16,256 |
+| Event Replay Core build | 11.69 → 11.29 | 16,128 → 16,128 |
+| Reading Parser Core build | 21.15 → 20.97 | 17,204 → 17,266 |
+| Search on Wasmi | 103.22 → 52.48 | 8,320 → 8,192 |
+| Search on Wasmtime | 8.95 → 9.01 | 13,952 → 13,952 |
 
-## Completed experiments
+Run `mb build --core --project PATH/project.toml --output OUT.wasm` with
+each compiler at the same source path. All four projects produced identical
+Core bytes across both versions and repeats. The separate guide `mb check`
+probe includes test bodies and took 539.6 → 302.5 ms in one alternating
+run and 535.6 → 311.5 ms with the frame change before the search rewrite.
+Those probes used one warmup and 12 samples per side without GNU time.
 
-Each row is a separate experiment. The first two ran independently
-with a single measurement queue. Start with counters and a reversible
-prototype. Assign priority by measured cost, correctness exposure and the
-number of clients affected. Risk refers to changing existing semantics.
+The emitter borrows the module type layouts instead of copying every
+struct and variant for each frame. The [ownership checker](../../../crates/memobits-ownership/README.md#loan-dataflow)
+borrows converged loan metadata and checks conflicts in identity order.
+The [parity driver](ownership_parity.py) matched status, stdout and stderr
+for 181 accepted and 366 rejected CLI inputs.
 
-| Experiment | Risk | Implemented scope | Decision and rollback criteria |
-| --- | --- | --- | --- |
-| 1 | High | Ownership. Implemented block-local liveness boundaries, adjacent active-loan reuse and monotone provenance joins. Packed bits remain a separate experiment. | Compare 10, 30 and 100 moved-string blocks, simple helpers and guide tests. Require lower peak memory or time with identical move/loan diagnostics. Stop on any alias, drop, control-flow or diagnostic divergence. |
-| 2 | Medium | Test runner. Implemented one root validation per test command. Create a fresh engine, module, store and instance for every selected export. | Compare one artifact with zero, one, thirteen and all tests. Check traps, fuel reset, initialization, grants, memory, ordering and filters. Reject state leakage or a material small-selection regression. |
-| 3 | Low to medium | Native wire. Implemented checked fixed arities, typed integer callbacks and one length read per CSV chunk. Packed reads remain available for binary fields. | Compare bytes per second, allocation requests and call counts in both engines. Test 0–3 byte tails, split records, malformed input, fixed budgets and denied capabilities. Preserve the scalar ABI. |
-| 4 | Medium | Semantic data. Implemented borrowed module facts, local identity indexes, shared environments and a separately measured type instance index. | Verify the same IDs, order, specialization bounds, shadowing, default results and diagnostics in type-only, full and editor paths. No syntax addresses may survive their snapshot. |
-| 5 | High | Runtime and packaging. Shared the release order for package transfers, retaining engine handles and memory access in adapters. Added a shared enum classifier and Core and Component acceptance matrix. | Exercise nested owners, borrowed results, refusal, invalid descriptors, early return, partial transfer and post-return cleanup. Require identical bytes for pure extraction. Keep separate predicates for intentional ABI differences. |
-| 6 | Medium | Browser. Implemented lazy turn storage, a single broker snapshot and transfer of exact private binary buffers. | Compare page and Worker separately. Check sender detachment, cancellation, closed sessions, queue overflow, memory growth, stale handles and ID reuse. Never transfer guest memory or retained caller storage. |
-| 7 | High | Editor and compiler. Implemented immutable document revisions, fresh project checks, borrowed structural validation and a no-erasure fast path. | Compare edits, bursts, recovery, cancellation and multiple roots against fresh checks. Invalidate on source, dependency, resource, feature or target changes. Retain validation at public boundaries and after transformations. |
-| 8 | High | Core storage and codegen. Optimized append with spare capacity and Wasm encoding. Measured queues, maps, collisions, owners, fragmentation and optional passes. Retained storage layouts and pass defaults. | Require FIFO, stable order, rollback, fixed-page fit, live-block cleanup and actual speed or size benefit. Keep current storage and flags until these gates pass. |
+The search workload fills a `List<u32>` with 0 through 8,191. For each
+`j` in 0 through 1,023, require `contains(8192 + j)` to miss and sum the
+first positions of `8191 - j`. Both engines returned 7,863,808 with the
+baseline runner and `--no-fuel-limit`. The artifact grew from 2,179 to
+2,181 bytes. The [loop](../../../crates/memobits-wasm/src/emit/instructions/lists.rs)
+walks initialized bytes by element width and computes a position only on
+a hit. The [generated cases](../../../crates/memobits-wasm/tests/list_search.rs)
+check both layouts and all widths. This workload favors long scans. It
+establishes no general Wasmtime improvement or fuel equivalence.
 
-## Architectural limits
+## Package transfers
 
-* Keep syntax, semantic decisions, lowering and verification distinct. Extract
-  a focused operation when its evidence and contracts are clear. Avoid a
-  rewrite that combines independent type checking and lowering changes.
-* Keep the portable Core free of host dependencies. Compare a shared table
-  of wire signatures, opcodes, status codes, grants, ownership transitions
-  and limits with both implementations before proposing code generation.
-  Preserve supported differences such as native SQLite and browser IndexedDB.
-* A new host needs explicit capabilities, ownership, cleanup, budgets and
-  conformance tests. No generic JavaScript escape hatch, unbounded guest
-  view, blocking browser import or cross-tenant instance cache is needed.
-* Separate compile-time cost, engine preparation, repeated execution, and
-  end-to-end application time. The results do not establish a universally
-  faster engine. Treat heap requests, live allocations, reserved pages and
-  process RSS as separate quantities.
+[Wasmi](../../../crates/memobits-runtime/src/lib.rs) and
+[Wasmtime](../../../crates/memobits-runtime/src/wasmtime_engine.rs) used
+separate release sequences at 15 rollback sites per engine, after guest
+entry and after result copying. The private [transfer helper](../../../crates/memobits-runtime/src/transfer.rs)
+now tracks strings and aggregate inputs in insertion order. It requests
+block or nested contents release through a callback. Each adapter retains
+its handles, engine error type, memory checks, copy and view translation.
+There is no global state or cross-call reuse.
+
+| Path | Order and ownership |
+| --- | --- |
+| Rollback before entry | For each pending aggregate, attempt nested cleanup when owned, then release the block. Release string cells before their data. Ignore nested errors here and stop on a block failure. |
+| After entry | Release string cells. Transferred payloads now belong to the callee. Release input blocks and, for borrowed aggregates, their copied contents first. Attempt the block even after a contents error, reporting the contents error first. |
+| Trap | After inputs, release the result block and then its optional view. A cleanup failure takes precedence over the trap. |
+| Ordinary aggregate result | Copy, attempt contents cleanup, then release the result block. Report a block failure first, then a copy failure, then a contents failure. |
+| Borrowed result | Defer input cleanup. Attempt to redirect the view to caller storage. When applicable, attempt aggregate contents cleanup. Release result block, view block, then inputs. A failure in this last sequence precedes copy, redirection and contents errors. |
+
+Validate every reservation against current memory after possible growth.
+Check alignment, header and payload extents, and owned storage capacity.
+Enroll a complete copy before releasing its source. Only enter the callee
+after preparation succeeds. The [failure tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs)
+cover refusal and cleanup. See the [package contract](../../language/package-dependencies.md).
+
+## Host transfers
+
+The [native probe](host-measure.py) streams 1,120,000 bytes into the CSV
+guest. Against `7a3921a6`, fixed arguments, typed callbacks and a cached
+length reduced median time from 532 to 446 ms on Wasmi and 149 to 65 ms
+on Wasmtime. [Packed wire checks](packed-wire.cjs) compare one-, two- and three-byte host writes.
+The [browser probe](browser-turns.cjs) measures payload storage separately
+from latency. A 64 KiB event and forward dropped from five nonempty
+buffers to two. Transfer only exact private snapshots across Workers.
+
+## Storage
+
+A 20,000-item Queue retained nine pages under the fixed policy and two
+under growable memory in the earlier append comparison. Faster append
+did not change the linear dequeue cost. The [queue trials](../queue-measurements.md)
+compare alternative layouts and the [storage study](../segmented-storage.md)
+covers refusal and cleanup. Retain FIFO order and failure ownership.
 
 ## Acceptance for future changes
 

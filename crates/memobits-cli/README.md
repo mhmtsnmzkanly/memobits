@@ -222,7 +222,7 @@ and their individual function indices. A changed helper index invalidates
 the shared generation, including otherwise unchanged bodies.
 
 Even an exact hit validates the current dependency exports, applicable
-lock and resources. The [source loader](../../docs/development/source-loading.md)
+lock and resources. The [source loader](../../docs/development/syntax-reuse.md#source-loading)
 shares declaration visibility across exports and aliases during one graph
 load, even without a cache. With `--cache-dir` an identical full text digest
 also permits reuse between builds. If an earlier file changes a module's

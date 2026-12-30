@@ -16,6 +16,13 @@ Core settings. Each case is checked against its own expected result, and
 the entry returns a negative seed identifier on failure. The suite runs
 Wasmi and also Wasmtime when the CLI's `wasmtime` feature is enabled.
 
+Each CLI build is repeated in a fresh process after deleting the Wasm
+and JSON outputs. Both files must match byte for byte. Separate programs
+with 2, 5 and 11 live views exercise conflict selection across processes.
+Their exit status and both diagnostic streams must match.
+The [search tests](../../crates/memobits-wasm/tests/list_search.rs) check
+first matches, misses and repeatable emission for lists and arrays.
+
 Run the targeted suites with
 
 ```sh

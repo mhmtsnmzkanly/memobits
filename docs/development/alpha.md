@@ -100,84 +100,9 @@ bounds. Correct rounding over an entire domain remains unproven.
 
 ## A2. Cost of ordinary builds and execution
 
-See the [reproduction instructions](../../benchmarks/development/alpha/stages.md).
-These application builds use the default compiler settings. See the
-[separate optimized measurements](size.md#linux-release-comparison) for
-`--optimize` and detached maps. Three runs each used three warmups and ten
-alternating pairs. The entries below are pooled medians. Native execution
-includes launch and startup of the same candidate reader for both writers.
-Browser times cover the guest entry and callbacks only. Each published
-Core hash was checked again on both the page and Worker. All three
-applications matched the frozen README output. Independent grids for
-sine, cosine and sigmoid retained their sampled accuracy.
-
-| Application | Core bytes | Component bytes | Build ms | Build peak RSS KiB | Wasmi ms | Wasmtime ms | Page ms | Worker ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| PID Robot | 42,108 → 41,533 | 42,885 → 42,310 | 16.27 → 16.48 | 17,664 → 17,536 | 19.52 → 19.21 | 34.89 → 34.84 | 0.760 → 0.742 | 0.730 → 0.742 |
-| XOR MLP | 14,618 → 14,508 | 14,984 → 14,874 | 13.09 → 12.84 | 16,896 → 16,896 | 53.49 → 54.31 | 37.55 → 37.22 | 6.970 → 6.973 | 6.957 → 6.970 |
-| Stream Report | 87,077 → 86,967 | 87,134 → 87,024 | 89.41 → 87.55 | 24,284 → 24,228 | 5.66 → 5.59 | 64.82 → 63.33 | 0.065 → 0.062 | 0.0425 → 0.045 |
-
-PID and XOR declare 17 initial pages and a 65,535-page maximum. Stream
-Report declares 18 fixed pages. None changed. Stream Report keeps memory
-private, so its browser page counters are unavailable. The 19-page
-ring-reserve test also held its page count over repeated calls and returned
-42. It changed from 7,002 to 6,892 bytes and 3,409 to 3,360 instructions.
-
-The Stream Report Worker exceeded the 5% threshold in the first two short
-runs (45 → 50 µs each). The third was 40 → 40 µs. A separate 200-pair
-trial per ordering with 20 warmups found 25 → 25 and 20 → 20 µs for a
-single call. With 64 calls per instance, both orders yielded 12.27 → 12.34
-µs per call. One 5 µs step is large relative to a single short sample.
-The larger trial did not reproduce the original gap. The first PID Wasmi
-increase of 5.2% also disappeared on both repeats.
-
-### Inside a source run
-
-Three measurement runs used the same two instrumented binaries built from
-the reference and `dd51892d` snapshots with separate Cargo targets. The candidate
-snapshot contains the same production sources as `a9ff85ce`. Each run
-used three warmups and ten pairs per engine. Pooled medians in ms follow.
-A first PID Wasmtime package-load increase of 10.2% reversed on repeat.
-None of the four displayed intervals rose 5% in the pooled samples.
-
-| Application and engine | Package loading | Source compilation | Engine startup | Guest call |
-| --- | ---: | ---: | ---: | ---: |
-| PID Robot, Wasmi | 1.108 → 1.081 | 11.124 → 10.994 | 0.881 → 0.864 | 14.847 → 14.887 |
-| PID Robot, Wasmtime | 1.124 → 1.072 | 11.260 → 11.120 | 28.739 → 28.065 | 1.829 → 1.845 |
-| XOR MLP, Wasmi | 1.382 → 1.342 | 7.896 → 8.030 | 0.717 → 0.736 | 46.609 → 46.868 |
-| XOR MLP, Wasmtime | 1.392 → 1.360 | 7.925 → 8.007 | 10.025 → 9.703 | 22.763 → 22.250 |
-| Stream Report, Wasmi | 13.013 → 13.195 | 65.447 → 65.325 | 1.064 → 1.068 | 1.401 → 1.392 |
-| Stream Report, Wasmtime | 13.339 → 13.173 | 67.195 → 65.929 | 55.546 → 55.140 | 0.100 → 0.104 |
-
-Some small startup intervals crossed 5%. XOR Wasmi export lookup rose
-551 → 611 ns across the first two runs. It reversed on the third run.
-Across all three, XOR Wasmi linking rose 17.84 → 18.99 µs. Wasmtime lookup
-rose 1.95 → 2.24 µs for XOR and 2.17 → 2.56 µs for Stream Report.
-Stream Report bundle inspection rose 12.36 → 13.04 µs on Wasmtime.
-The host implementation of these operations did not change. The samples
-do not isolate the cause. We accept the measured subinterval costs for
-the smaller modules on these workloads. The largest aggregate startup
-increase was 2.6% and neither memory limits nor accuracy changed.
-
-### Local application fixtures
-
-Two full [guest comparisons](guest-performance.md#measurements) used four
-pairs per RGB pattern per run. The eight stripped libraries totalled
-220,919 → 220,039 bytes. Across seven patterns the generation medians
-varied by −4.6% to +3.4%. The page counts stayed identical per pattern
-(1,038 to 2,092). The Mirror tiles renderer delta increased 5.6% in one run
-and fell 7.0% on repeat. Renderer memory includes browser allocations.
-
-Gelgit V2 shrank from 135,649 to 135,539 bytes at 17 pages. In each order,
-38,436 steps and 768 batch boundaries matched. Single-step medians stayed
-between 3.415 and 3.480 ms per 100 ticks. The first build comparison
-(55.48 → 62.45 ms) had individual samples spanning 44 to 138 ms. The
-repeat gave 43.77 → 43.92 ms. A further 48 alternating build pairs after
-four warmups, with per-child Linux wait4 counters and each compiler
-reproducing its own recorded artifact hash, measured 44.84 → 44.10 ms elapsed, 44.12 → 43.51 ms CPU and
-25,272 → 25,400 KiB peak RSS. RGB art took 16.66 → 17.06 ms elapsed,
-16.28 → 16.58 ms CPU and 18,304 KiB on both builds. The reliable benefit
-here is the smaller artifact. Timings do not support a general speedup.
+Repeat the [release compiler comparison](../compiler/refactor/README.md)
+and [guest workloads](guest-performance.md) for the candidate and its
+parent. Record engine, memory policy and artifact digest with each result.
 
 ## A3. Clean installation and rollback
 
@@ -312,31 +237,3 @@ migration on a concrete program, then obtain the owner's decision.
 The [beta checklist](beta.md) and [ABI and Web candidates](abi-web-candidates.md)
 remain proposals. A public beta decision is premature. No public tag,
 push, deployment or external CI was part of this rehearsal.
-
-### Verification record
-
-The production compiler and runner code under test is `a9ff85ce`.
-The subsequent commits contain review tools, fixtures and documentation.
-All native tests here ran on Linux with one build or heavy test group at
-a time. Local debug test builds used three Cargo jobs, no incremental
-compilation and disabled debug symbols. Counts overlap across profiles.
-
-| Check | Result |
-| --- | --- |
-| Locked workspace, default features | 3,125 passed, 0 failed, 2 ignored during the normal run |
-| Locked CLI and runner, no default features | 1,714 passed, 0 failed, 2 ignored during the normal run |
-| Explicit fixed scalar pair and extended fixed workloads | Both passed separately in each profile |
-| Editor timings feature, CLI unit tests | 67 passed |
-| Documented projects | 68 projects and 1,085 tests, matching source and standalone Core results on both engines |
-| Format, workspace checks, Clippy and CLI smoke tests | Passed on the local [verification paths](../compiler/verification.md#local-and-ci-checks) |
-| [V3](../compiler/tools/v3-matrix.sh) and [ownership](../compiler/tools/owner-matrix.sh) matrices | Passed |
-| [Host matrix](../compiler/tools/host-matrix.sh) | 57 commands passed, including Chromium, isolated Workers, offline storage and device simulations |
-
-The ignored scalar test needs a trusted, private-memory `i32` entry.
-An initial outcome-returning sample exposed its memory and was rejected
-by the harness. The [ring-reserve fixture](../../benchmarks/development/ring-reserve/README.md)
-met the documented precondition on both builds. Use a separate filename
-for size reports. During a guide check a redirected
-report overwrote a temporary locator, which the reader rejected. Rebuilding
-with a separate [report path](size.md) restored both standalone runs.
-No physical hardware or cross-platform CI results are claimed.

@@ -6,10 +6,10 @@ Helper scripts used while developing the compiler. They are not part of the
 | Script | Purpose |
 | --- | --- |
 | [web-sdk-matrix.sh](web-sdk-matrix.sh) | Run the [Web SDK discovery checks](../verification.md#web-sdk-discovery) on Cargo 1.99.0 and 1.101.0 with both CLI profiles. |
-| [v3-matrix.sh](v3-matrix.sh) | Verify seven [portable workloads](../../development/v4-v12.md) across source, Wasmi, Wasmtime, Component and Chromium page and Worker. Set `MBBIN` to choose a default-profile compiler. |
-| [source_load.py](source_load.py) | Measure [source dependency loading](../../development/source-loading.md) with two release CLIs. Requires Linux, Python and GNU time. Checks exact cache hits, Wasm equality and accompanying JSON digests. |
+| [v3-matrix.sh](v3-matrix.sh) | Verify seven [portable workloads](../../development/core.md) across source, Wasmi, Wasmtime, Component and Chromium page and Worker. Set `MBBIN` to choose a default-profile compiler. |
+| [source_load.py](source_load.py) | Measure [source dependency loading](../../development/syntax-reuse.md#source-loading) with two release CLIs. Requires Linux, Python and GNU time. Checks exact cache hits, Wasm equality and accompanying JSON digests. |
 | [syntax_reuse.py](syntax_reuse.py) | Compare [parse reuse](../../development/syntax-reuse.md) in fresh processes with the cache off, during population, on hits and after a single-file edit. |
-| [revision_reuse.py](revision_reuse.py) | Measure [source ID changes and checked body reuse](../../development/revision-reuse.md) with two release CLIs, GNU time and cold output checks. Use `--reference-rebinds` when [both builds rebind trees](../../development/declaration-reuse.md). Use `--modes hit retained --trials 120` to compare fresh destinations and intact outputs on exact hits. |
+| [revision_reuse.py](revision_reuse.py) | Measure [source ID changes and checked body reuse](../../development/syntax-reuse.md#editor-revisions) with two release CLIs, GNU time and cold output checks. Use `--reference-rebinds` when [both builds rebind trees](../../development/syntax-reuse.md#editor-revisions). Use `--modes hit retained --trials 120` to compare fresh destinations and intact outputs on exact hits. |
 | [syntax_matrix.sh](syntax_matrix.sh) | Compare cached Core and Component outputs of each example with an uncached reference tool. Append `--renumber` to insert an earlier module in temporary copies and compare the rebuilt artifacts again. |
 | `editor_projects.py` | [Project publication and navigation replay](../../development/editor.md) with ordered diagnostics, timing counters and Linux memory samples. |
 | `owner-matrix.sh` | [Mixed-owner examples](../../development/owners.md) on source, both Core engines, Component, Chromium page and Worker. Requires the default CLI, Node and Playwright. |
@@ -138,8 +138,7 @@ bytes and artifact hashes. Repeated commands must have identical output.
 Compare hashes only at identical source paths. The fixtures cover arithmetic,
 arrays, generic operators, a fixed List, Core text, CSV and regex compilation.
 The current regex fixture builds both Core and Component artifacts. The
-older PE006 result in the research table is historical. See the [pinned
-baseline](../refactor/baseline.md) for updated measurements.
+older PE006 result in the research table is historical. See the [measurement procedure](../refactor/README.md) for comparisons.
 
 The final step runs the [repeated map test](../verification.md#repeated-map-measurements)
 with a release build. It reports Core and component bytes, Core function

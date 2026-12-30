@@ -2,7 +2,7 @@
 
 This report preserves historical measurements. For current support use the
 [Core inventory](core.md), [host contracts](embedded-hosts.md) and
-[Phase 8 comparisons](refactor/phase-8.md). Core operations stay independent
+[storage measurements](refactor/README.md#storage). Core operations stay independent
 of platform services. Programs need matching imports and explicit grants
 when moving the same Wasm artifact between hosts.
 

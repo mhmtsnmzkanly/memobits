@@ -1,7 +1,7 @@
 # V3 · Portable Core applications
 
 The measurements and export counts below describe the original V3 build.
-The [later review](v4-v12.md) adds two named portable exports for 99 total,
+The [portable package](../../crates/memobits-core/portable/project.toml) subsequently added two named portable exports for 99 total,
 validated JSON skipping and key selection, and shorter queue moves. Its
 seven standalone cases include [pointer projection](../../benchmarks/development/projection/README.md)
 and [ring growth](../../benchmarks/development/ring-reserve/README.md).
@@ -255,7 +255,7 @@ not require the old compiler to understand the new built-in.
 ### Compile cost
 
 These historical figures explain the follow-up
-[source loading optimization](source-loading.md). The larger source
+[source loading optimization](syntax-reuse.md#source-loading). The larger source
 package increased the cost for existing clients at `3d6febaf`.
 Each row below uses an unchanged V2 project. Run the two optimized
 compiler and source-package pairs from separate directories with the
@@ -282,10 +282,8 @@ explain most of the change in this sample. A full body-cache hit still
 includes package resolution. The cache is opt-in and some timings were
 noisy, especially Collection Report. This is compilation overhead, separate
 from [guest hash performance](hash-table.md#verification-and-measurements).
-The [graph loading study](source-loading.md) separates dependency
-validation from test body costs and exercises invalid unused declarations
-on warm builds. The [next comparison](syntax-reuse.md) measures the effect
-of reusing successful parses between processes.
+The [source loading checks](syntax-reuse.md#source-loading) cover invalid
+unused declarations on warm builds. The [syntax cache](syntax-reuse.md) also reuses successful parses between processes.
 
 ## Current API inventory
 

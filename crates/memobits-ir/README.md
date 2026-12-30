@@ -121,7 +121,7 @@ becomes evidence for another revision.
 
 This proof only replaces the local equality test. It cannot validate
 a changed caller against a stale signature, retain old trap positions
-or authorize reuse of emitted bytes. See the [signature edit results](../../docs/development/signature-edits.md).
+or authorize reuse of emitted bytes. See the [signature edit checks](../../docs/development/syntax-reuse.md#editor-revisions).
 
 On a global edit, an identical function can still reuse local checks when
 its referenced types (including transitive definitions), heap facts and

@@ -206,7 +206,7 @@ composition tests are the reproducible acceptance cases.
 The [measurement tool](../compiler/tools/owner_graphs.py) launches a new
 release CLI process for each sample. For each compiler and depth it makes
 three warmups, then ten measured runs in alternating ABBA groups. Pass
-`--samples` with a new CSV path to retain [the individual trials](owner-graphs.csv).
+`--samples` with a new CSV path to retain the individual trials.
 Elapsed time includes process startup, GNU time and file I/O. Peak RSS is the
 largest compiler process high-water mark in KiB. The range after each median
 is the minimum and maximum in milliseconds. These are local observations.
