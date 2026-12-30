@@ -40,49 +40,78 @@ pub(crate) fn borrowed_result_calls(
         .collect()
 }
 
-// A forward edge exits directly to an enclosing label. Only entry,
-// self-loops and backward edges can set the dispatcher local. With entry
-// zero and at most one other destination, a boolean test suffices.
-fn single_restart(function: &Function) -> Option<u32> {
-    if function.entry.0 != 0 {
-        return None;
-    }
-    let mut restart = 0;
+const MAX_LABELS: usize = 512;
+
+// Only entry, self-loops and backward edges can set the dispatcher
+// local. Count incoming edges in the same pass, including switch defaults.
+fn routing(function: &Function, incoming: &mut [u8]) -> Option<u32> {
+    let mut restart = (function.entry.0 == 0).then_some(0);
     for (i, block) in function.blocks.iter().enumerate() {
         let mut record = |edge: &memobits_ir::Edge| {
             let target = edge.target.0;
+            let count = &mut incoming[target as usize];
+            *count = count.saturating_add(1);
             if target != 0 && target <= i as u32 {
-                if restart != 0 && restart != target {
-                    return None;
-                }
-                restart = target;
+                restart = restart.filter(|&n| n == 0 || n == target).map(|_| target);
             }
-            Some(())
         };
         match &block.terminator.kind {
-            TerminatorKind::Goto(edge) => record(edge)?,
+            TerminatorKind::Goto(edge) => record(edge),
             TerminatorKind::Branch {
                 then_edge,
                 else_edge,
                 ..
             } => {
-                record(then_edge)?;
-                record(else_edge)?;
+                record(then_edge);
+                record(else_edge);
             }
             TerminatorKind::Switch {
                 targets, default, ..
             } => {
                 for (_, edge) in targets {
-                    record(edge)?;
+                    record(edge);
                 }
                 if let Some(edge) = default {
-                    record(edge)?;
+                    record(edge);
                 }
             }
             TerminatorKind::Return(_) | TerminatorKind::Unreachable => {}
         }
     }
-    Some(restart)
+    restart
+}
+
+// Fold a header followed by its sole-entry body into one native loop.
+// The body label stays outside the loop, so no other edge may enter it.
+// A forward exit skips that label and the extra loop label.
+fn loop_header<'a>(
+    function: &'a Function,
+    i: usize,
+    incoming: &[u8],
+) -> Option<(&'a Operand, u32)> {
+    let TerminatorKind::Branch {
+        condition,
+        then_edge,
+        else_edge,
+    } = &function.blocks[i].terminator.kind
+    else {
+        return None;
+    };
+    let next = i + 1;
+    if then_edge.target.0 as usize != next
+        || else_edge.target.0 as usize <= next
+        || !then_edge.arguments.is_empty()
+        || !else_edge.arguments.is_empty()
+        || function.entry.0 as usize == next
+        || incoming[next] != 1
+    {
+        return None;
+    }
+    let TerminatorKind::Goto(edge) = &function.blocks[next].terminator.kind else {
+        return None;
+    };
+    (edge.target.0 as usize == i && edge.arguments.is_empty())
+        .then_some((condition, else_edge.target.0 - i as u32))
 }
 
 pub(crate) fn compile_function(
@@ -241,7 +270,8 @@ pub(crate) fn compile_function(
     // Bound structured nesting for large generated functions. In the table
     // path, exiting label i enters block i. The extra outer label traps
     // invalid PCs instead of selecting a valid block.
-    let table = (2..=512).contains(&function.blocks.len());
+    let table = (2..=MAX_LABELS).contains(&function.blocks.len());
+    let mut incoming = [0u8; MAX_LABELS];
     if !direct {
         // The dedicated dispatcher local starts at zero on every call.
         if function.entry.0 != 0 {
@@ -255,7 +285,7 @@ pub(crate) fn compile_function(
         for _ in 0..=count {
             body.instruction(&WasmInstruction::Block(BlockType::Empty));
         }
-        match single_restart(function) {
+        match routing(function, &mut incoming) {
             Some(0) => {}
             Some(target) => {
                 body.instructions().local_get(pc).br_if(target);
@@ -270,9 +300,20 @@ pub(crate) fn compile_function(
         }
     }
     let uses = debug_sites.is_none().then(|| use_counts(function));
+    let mut in_loop_body = false;
     for (block_id, block) in function.blocks.iter().enumerate() {
+        let header = if table && !in_loop_body {
+            loop_header(function, block_id, &incoming)
+        } else {
+            None
+        };
         if table {
-            body.instruction(&WasmInstruction::End);
+            if !in_loop_body {
+                body.instruction(&WasmInstruction::End);
+            }
+            if header.is_some() {
+                body.instruction(&WasmInstruction::Loop(BlockType::Empty));
+            }
         } else if !direct {
             body.instruction(&WasmInstruction::LocalGet(pc));
             body.instruction(&WasmInstruction::I32Const(block_id as i32));
@@ -342,6 +383,19 @@ pub(crate) fn compile_function(
             )?;
         }
         probe(body, block.terminator.span)?;
+        if let Some((condition, exit_depth)) = header {
+            emit_operand(body, function, param_count, condition, &layout, frame)?;
+            body.instructions().i32_eqz().br_if(exit_depth);
+            in_loop_body = true;
+            continue;
+        }
+        if in_loop_body {
+            // The backedge takes no arguments. Close the loop and the
+            // body's original block label, restoring the dispatch depths.
+            body.instructions().br(0).end().end();
+            in_loop_body = false;
+            continue;
+        }
         compile_terminator(
             body,
             &block.terminator.kind,

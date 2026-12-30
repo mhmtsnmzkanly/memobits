@@ -43,6 +43,22 @@ nonzero label. If there is at most one such label, dispatch needs at most
 one conditional branch. Multiple nonzero targets or nonzero entry retain
 the general table. See [control flow](architecture.md#control-flow-and-values).
 
+## Single-entry loops
+
+A structured header can branch to the immediately following body on
+true and exit forward past it on false. If the body jumps straight back
+to the header, all three edges carry no arguments and the header is the
+only way into the body, emit a Wasm `loop`. The body cannot be the
+function entry. Count incoming edges from all blocks, including switch
+defaults and unreachable blocks. Saturation preserves the distinction
+between one and multiple predecessors.
+
+Keep the body label outside the loop. The false branch exits at depth
+j − i to account for the loop label. The backedge uses `br 0` without
+writing the program counter. All other shapes retain ordinary routing.
+The backend test `native_loop_requires_exclusive_body_entry_and_preserves_the_exit_label`
+checks a nonadjacent exit, entry through the body and a second incoming edge.
+
 ## Checks
 
 The `dense_dispatch` tests in `memobits-wasm` exercise switch eligibility,

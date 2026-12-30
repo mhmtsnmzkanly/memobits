@@ -25,7 +25,8 @@ Functions with edges keep the dispatcher loop, including a one-block
 self-loop. Functions with 2 through 512 blocks jump directly to later
 blocks. With entry zero and at most one nonzero restart target, dispatch
 uses at most one conditional branch. Other structured graphs use
-`br_table`. Larger functions compare the program counter against block
+`br_table`. Simple [single-entry loops](../../docs/compiler/optimizer-dispatch.md#single-entry-loops)
+branch back directly. Larger functions compare the program counter against block
 indices. All paths stage edge arguments
 before copying block parameters. See the [measurements](../../docs/compiler/refactor/README.md#release-comparison).
 Adjacent Wasm locals with equal types share one declaration group. Frame

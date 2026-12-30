@@ -351,6 +351,9 @@ such targets, dispatch always starts at zero. With one such target,
 `br_if` distinguishes it from zero. Other structured graphs use
 `br_table` with a trapping default. Larger graphs retain a comparison
 chain to bound nesting.
+A [single-entry loop](optimizer-dispatch.md#single-entry-loops) with
+an adjacent body and argument-free edges can branch back directly
+without entering the dispatcher on each iteration.
 Short-circuit expressions retain their existing branches. Scalar edge
 arguments are staged on the operand stack before updating target block
 parameters. Sequential copies would corrupt swaps and some loop backedges.

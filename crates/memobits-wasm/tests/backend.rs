@@ -1438,3 +1438,68 @@ fn debug_trace_rejects_only_reachable_imports_and_disallows_sessions() {
         .iter()
         .any(|d| d.message.contains("reachable guest imports")));
 }
+
+#[test]
+fn native_loop_requires_exclusive_body_entry_and_preserves_the_exit_label() {
+    let edge = |target| Edge {
+        target: BlockId(target),
+        arguments: vec![],
+    };
+    for (entry, extra, expected_loops) in [(0, false, 2), (1, false, 1), (0, true, 1)] {
+        let mut program = lower("fn main() -> i32 { 42 }");
+        let f = &mut program.functions[0];
+        let exit = f.blocks.pop().unwrap();
+        let condition = ValueId(f.values.len() as u32);
+        f.values.push(Type::Primitive(Primitive::Bool));
+        f.entry = BlockId(entry);
+        f.blocks.push(Block {
+            parameters: vec![],
+            instructions: vec![Instruction {
+                span: None,
+                output: Some(condition),
+                kind: InstructionKind::Constant(Constant::Bool(false)),
+            }],
+            terminator: Terminator {
+                span: None,
+                kind: TerminatorKind::Branch {
+                    condition: Operand {
+                        source: Source::Value(condition),
+                        span: None,
+                        mode: UseMode::Read,
+                    },
+                    then_edge: edge(1),
+                    else_edge: edge(3),
+                },
+            },
+        });
+        for next in [0, if extra { 1 } else { 3 }] {
+            f.blocks.push(Block {
+                parameters: vec![],
+                instructions: vec![],
+                terminator: Terminator {
+                    span: None,
+                    kind: TerminatorKind::Goto(edge(next)),
+                },
+            });
+        }
+        f.blocks.push(exit);
+        let bytes = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+        wasmparser::validate(&bytes).unwrap();
+        let loops = first_body(&bytes)
+            .get_operators_reader()
+            .unwrap()
+            .into_iter()
+            .filter(|op| matches!(op, Ok(wasmparser::Operator::Loop { .. })))
+            .count();
+        assert_eq!(loops, expected_loops);
+        let (_, mut store, instance) = instantiate(&bytes);
+        assert_eq!(
+            instance
+                .get_typed_func::<(), i32>(&store, "main")
+                .unwrap()
+                .call(&mut store, ())
+                .unwrap(),
+            42
+        );
+    }
+}
