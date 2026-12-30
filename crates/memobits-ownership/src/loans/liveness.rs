@@ -161,11 +161,7 @@ fn kill_instruction_def(function: &Function, instruction: &Instruction, live: &m
     }
 }
 
-fn map_edge_liveness(function: &Function, edge: &Edge, entry_live: &[Vec<bool>]) -> Vec<bool> {
-    let mut live = entry_live
-        .get(edge.target.0 as usize)
-        .cloned()
-        .unwrap_or_else(|| vec![false; slot_count(function)]);
+fn map_edge_liveness(function: &Function, edge: &Edge, live: &mut [bool]) {
     if let Some(target) = function.blocks.get(edge.target.0 as usize) {
         for (argument, parameter) in edge.arguments.iter().zip(&target.parameters) {
             let parameter_slot = function.locals.len() + parameter.0 as usize;
@@ -174,44 +170,59 @@ fn map_edge_liveness(function: &Function, edge: &Edge, entry_live: &[Vec<bool>])
                 *slot = false;
             }
             if needed {
-                mark_operand(&mut live, function, argument);
+                mark_operand(live, function, argument);
             }
         }
     }
-    live
 }
 
-fn compute_block_entry(function: &Function, block: &Block, mut live: Vec<bool>) -> Vec<bool> {
+fn compute_block_entry(function: &Function, block: &Block, live: &mut [bool]) {
     block
         .terminator
         .kind
-        .for_each_operand(|operand| mark_operand(&mut live, function, operand));
+        .for_each_operand(|operand| mark_operand(live, function, operand));
     for instruction in block.instructions.iter().rev() {
-        kill_instruction_def(function, instruction, &mut live);
-        mark_instruction_uses(&mut live, function, &instruction.kind);
+        kill_instruction_def(function, instruction, live);
+        mark_instruction_uses(live, function, &instruction.kind);
     }
-    live
 }
 
 pub(super) fn liveness(function: &Function, reachable: &[bool]) -> Liveness {
     let slots = slot_count(function);
     let mut entries = vec![vec![false; slots]; function.blocks.len()];
     let mut outs = vec![vec![false; slots]; function.blocks.len()];
+    // Reuse a single row for mapped edges and the backward transfer.
+    let mut scratch = vec![false; slots];
     loop {
         let mut changed = false;
         for (index, block) in function.blocks.iter().enumerate().rev() {
             if !reachable[index] {
                 continue;
             }
-            let mut out = vec![false; slots];
+            let out = &mut outs[index];
+            let mut first = true;
             for edge in block.terminator.kind.edges() {
-                let incoming = map_edge_liveness(function, edge, &entries);
-                union_bits(&mut out, &incoming);
+                let Some(successor) = entries.get(edge.target.0 as usize) else {
+                    continue;
+                };
+                if first {
+                    out.copy_from_slice(successor);
+                    map_edge_liveness(function, edge, out);
+                    first = false;
+                } else {
+                    scratch.copy_from_slice(successor);
+                    map_edge_liveness(function, edge, &mut scratch);
+                    for (slot, incoming) in out.iter_mut().zip(&scratch) {
+                        *slot |= *incoming;
+                    }
+                }
             }
-            let entry = compute_block_entry(function, block, out.clone());
-            if entry != entries[index] || out != outs[index] {
-                entries[index] = entry;
-                outs[index] = out;
+            // Blocks without successors retain their initial empty out set.
+            // Only entries feed other blocks, including a self edge.
+            scratch.copy_from_slice(out);
+            compute_block_entry(function, block, &mut scratch);
+            if scratch != entries[index] {
+                std::mem::swap(&mut entries[index], &mut scratch);
                 changed = true;
             }
         }
@@ -246,15 +257,4 @@ pub(super) fn block_liveness(
         boundaries[instruction_index] = live.clone();
     }
     boundaries
-}
-
-pub(super) fn union_bits(target: &mut [bool], source: &[bool]) -> bool {
-    let mut changed = false;
-    for (target, source) in target.iter_mut().zip(source) {
-        if *source && !*target {
-            *target = true;
-            changed = true;
-        }
-    }
-    changed
 }
