@@ -538,6 +538,27 @@ increment and byte offset fit the existing block. Missing and full
 blocks still go through the regular append helper, including its
 allocation failure path. Aggregate moves and cleanup remain unchanged.
 
+A non-debug [single-entry loop](optimizer-dispatch.md#single-entry-loops)
+can prefill a numeric List when the header compares two plain `u32`
+locals with `<` and the body only binds the range variable, increments
+the cursor by one and pushes an invariant value. The emitter matches
+the exact captures and assignments. An indexed value, an address-taken
+cursor, another effect or a different control flow retains scalar code.
+
+For a nonempty range the candidate prefix has `end - cursor - 1`
+elements. Compare the current length plus this count in `i64` with
+whole-element capacity. On success, initialize only the spare suffix,
+publish its length and set the cursor to `end - 1`. The last scalar
+iteration defines the final locals and values. An empty prefix or a
+failed guard leaves the original loop and its allocation sites intact.
+
+The fast path uses `memory.fill` for literal zero and invariant byte
+values. Invariant 16-bit and 32-bit integer locals use a counted store
+loop with the capacity check outside it, preserving every byte of each
+value. Signed and unsigned elements use the same storage widths.
+The allocation policy, descriptor layout and disposal rules are unchanged.
+Instruction fuel costs may differ with the emitted code.
+
 ### Guest allocator
 
 [`string_heap.rs`](../../crates/memobits-wasm/src/string_heap.rs) holds the private allocator shared by String,

@@ -312,6 +312,21 @@ pub(crate) fn compile_function(
                 body.instruction(&WasmInstruction::End);
             }
             if header.is_some() {
+                if let (Some((condition, _)), Some(frame), None) =
+                    (header, frame, debug_sites.as_ref())
+                {
+                    bulk::emit(
+                        body,
+                        function,
+                        block_id,
+                        condition,
+                        &layout,
+                        frame,
+                        param_count,
+                        power_count,
+                        cleanup_base,
+                    );
+                }
                 body.instruction(&WasmInstruction::Loop(BlockType::Empty));
             }
         } else if !direct {

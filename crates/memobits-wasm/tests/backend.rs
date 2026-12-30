@@ -1503,3 +1503,73 @@ fn native_loop_requires_exclusive_body_entry_and_preserves_the_exit_label() {
         );
     }
 }
+
+#[test]
+fn bulk_append_preserves_ranges_growth_and_nonuniform_values() {
+    for (item, expected) in [("0", 0), ("bg", 0x12345678u32), ("i", 7)] {
+        let program = lower(&format!(
+            "fn main(n: u32, bg: u32, cap: u32) -> u32 {{
+          var out: List<u32> = List::with_capacity(cap);
+          out.push(37);
+          loop i in 3u32..n {{ out.push({item}); }}
+          assert(out[0] == 37);
+          if n <= 3 {{ return out.len(); }}
+          assert(out.len() == n - 2);
+          out[5]
+        }}"
+        ));
+        let bytes = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+        wasmparser::validate(&bytes).unwrap();
+        let ops = first_body(&bytes)
+            .get_operators_reader()
+            .unwrap()
+            .into_iter()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ops.iter()
+                .any(|op| matches!(op, wasmparser::Operator::I64GeU)),
+            item != "i"
+        );
+        let fills = ops
+            .iter()
+            .filter(|op| matches!(op, wasmparser::Operator::MemoryFill { .. }))
+            .count();
+        assert_eq!(fills, 2 + usize::from(item == "0"));
+        let (_, mut store, instance) = instantiate(&bytes);
+        let run = instance
+            .get_typed_func::<(u32, u32, u32), u32>(&store, "main")
+            .unwrap();
+        for (n, cap, want) in [
+            (3, 1, 1),
+            (0, 16, 1),
+            (1024, 1024, expected),
+            (128, 1, expected),
+        ] {
+            assert_eq!(run.call(&mut store, (n, 0x12345678, cap)).unwrap(), want);
+        }
+    }
+}
+
+#[test]
+fn bulk_append_handles_byte_patterns_near_the_unsigned_limit() {
+    let program = lower(
+        "fn main(start: u32, end: u32, byte: u8) -> u32 {
+        var out: List<u8> = List::with_capacity(64);
+        loop i in start..end { out.push(byte); }
+        loop j in 0u32..out.len() { assert(out[j] == byte); }
+        out.len()
+    }",
+    );
+    let bytes = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+    let (_, mut store, instance) = instantiate(&bytes);
+    let run = instance
+        .get_typed_func::<(u32, u32, u32), u32>(&store, "main")
+        .unwrap();
+    for start in [u32::MAX, u32::MAX - 1, u32::MAX - 64, u32::MAX - 65] {
+        assert_eq!(
+            run.call(&mut store, (start, u32::MAX, 0xe3)).unwrap(),
+            u32::MAX - start
+        );
+    }
+}

@@ -2,6 +2,7 @@
 use super::*;
 
 mod arithmetic;
+mod bulk;
 mod cleanup;
 mod control;
 mod function;
