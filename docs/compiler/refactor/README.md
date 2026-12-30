@@ -1,5 +1,89 @@
 # Compiler and runtime measurements
 
+## Bulk numeric append and trusted list calls
+
+Release builds `974507dc` → `3629bb01`, Linux x86-64, Chromium 161.
+The [prefill guard](../architecture.md#fixed-array-checks-and-cell-transfers)
+applies only to an invariant integer append in a recognized counted loop.
+The [list session adapter](../../../crates/memobits-runner/web/list-session.md#call-overhead)
+is measured separately because the application fixtures use their own JS.
+
+### Application measurements
+
+Run [guest pairs](../../../benchmarks/development/guest-pairs/run.py)
+with `taskset -c 1,2` and six pairs in each compiler order. Each RGB
+row gives median Worker time from 12 fresh launches and 12 samples on
+a reused page per side. The latter used a fresh Worker per sample and
+three ABBA then three BAAB groups after warmup. RSS is the fresh-launch
+peak renderer increase in MiB. Guest pages are 64 KiB. SHA-256 matched
+for each of the seven 4096 × 4096 RGBA buffers.
+
+| Pattern | Fresh ms | Reused page ms | Pages both | Renderer MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential | 299.5 → 268 | 347.5 → 377.5 | 1,073 | 143.5 → 147.5 |
+| Mirror tiles | 283 → 258 | 340.5 → 328.5 | 1,073 | 143.5 → 144.5 |
+| Random grid lines | 161 → 133 | 152.5 → 115.5 | 1,052 | 140.5 → 145.5 |
+| Photo grid lines | 197 → 173.5 | 177.5 → 155.5 | 2,092 | 225 → 225 |
+| Truchet halftone | 749.5 → 741 | 1,076 → 1,028.5 | 2,050 | 221 → 222 |
+| Quadtree mosaic | 271.5 → 272.5 | 420 → 435.5 | 1,038 | 282.5 → 279 |
+| AllRGB photo | 814.5 → 776.5 | 866 → 729 | 2,069 | 222 → 222 |
+
+Sequential changed direction across launch modes. Quadtree showed
+no consistent gain. All eight RGB modules together grew from 217,784
+to 218,977 bytes. Gelgit grew from 125,596 to 125,702 bytes. Both
+Gelgit versions used 17 pages and agreed over 38,436 ticks and 768
+checks. On the candidate page with the original fixture adapter, 100
+single ticks took 1.465 → 1.485 and 1.475 → 1.555 ms. A 100-tick
+batch took 0.040 ms on both sides. The compiler alone showed no
+clear simulation speedup.
+
+With CPU affinity set to core 2, 40 stripped Core builds per side after
+four warmups took 14.90 → 14.98 ms for art and 39.10 → 38.19 ms for
+Gelgit. Median peak RSS was 19,072 → 19,072 and 25,276 → 25,404 KiB.
+
+### Operations and adapter controls
+
+In separate untimed Chromium runs with named functions and temporary
+64-bit counters, one Random Grid Lines frame executed 67,108,866 → 12
+`i32.load` and 33,554,432 → 16,777,218 `i32.store` instructions inside
+`main::blank`. In AllRGB Photo, `rank::zeros` executed 16,843,014 → 9
+`br_if`, 33,686,016 → 9 `i32.store` and 9 → 12 `memory.fill`.
+These counts exclude work internal to a bulk instruction.
+
+The two SDKs ran the same baseline Gelgit Core binary
+(`a9958d7c843ea417ad96d2e0ce8a7e5238bfba93871c64c837c2dc40142bd781`)
+through `openListSession` on a Chromium page. Each trial used eight
+warmups and 32 samples per side, alternating order. Restore and full
+snapshot comparison were outside the timed interval. Each run checked
+all 2,048 words, 4,006 guest calls, 335,872 bytes read, 327,680 bytes
+written and 17 pages per side. Median times for 100 individual ticks
+were 0.95 → 0.90 and 1.00 → 1.00 ms. The [single-element control](../../../benchmarks/state-session/src/main.mb)
+used 50,000 `step` calls per sample. Their total took 12.50 → 7.80 and
+12.25 → 7.50 ms. The control emphasizes adapter overhead. A simulation
+doing substantial guest work should expect a smaller effect.
+
+### Synchronous render
+
+A page timed only the Wasm `render` export through the fixture adapter,
+with verification and image consumption disabled. Each column used
+three warmups and 12 samples per side. The second trial reversed the
+order. The first two patterns used 1,041 pages on each side here.
+The other five matched the Worker page counts.
+
+| Pattern | Trial 1 ms | Trial 2 ms |
+| --- | ---: | ---: |
+| Sequential | 58.85 → 60.10 | 78.65 → 81.80 |
+| Mirror tiles | 40.85 → 40.40 | 40.85 → 40.05 |
+| Random grid lines | 49.25 → 40.55 | 48.10 → 39.35 |
+| Photo grid lines | 67.55 → 61.90 | 67.60 → 59.75 |
+| Truchet halftone | 530.25 → 554.00 | 373.65 → 375.70 |
+| Quadtree mosaic | 30.10 → 30.35 | 29.90 → 29.25 |
+| AllRGB photo | 503.30 → 538.00 | 334.45 → 332.30 |
+
+Both grids improved in each trial. Sequential and Truchet were slower
+here. Quadtree and AllRGB changed direction. The instruction savings
+in initialization alone cannot predict end-to-end duration.
+
 ## Function and operation profiles
 
 Release `4c63ee22` → `632f0ba4`, Linux x86-64, Chromium 161. The
