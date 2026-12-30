@@ -1,5 +1,54 @@
 # Compiler and runtime measurements
 
+## Guest execution and memory
+
+Release `59879d2e` → `d11b6583`, Linux x86-64 and Chromium 161.
+Run [guest pairs](../../../benchmarks/development/guest-pairs/run.py)
+with the two release CLIs and `--pairs 6`, repeat in reverse order,
+then repeat the first order under `taskset -c 1,2`. The fixtures are
+local. The table shows medians for that last run at 4096 × 4096.
+Worker time includes setup. Generation is measured inside the Worker.
+Renderer RSS is the sampled increase over the initial renderer total,
+including browser overhead, sampled every 10 ms. Guest pages are 64 KiB.
+
+| RGB Studio | Worker ms | Generation ms | Pages both | Renderer MiB |
+| --- | ---: | ---: | ---: | ---: |
+| sequential | 353.5 → 280 | 140 → 141.5 | 1,073 | 144.5 → 146.5 |
+| mirror_tiles | 348.5 → 280 | 143 → 139.5 | 1,073 | 145 → 141.5 |
+| random_grid_lines | 215.5 → 184 | 173 → 151.5 | 1,052 | 143.5 → 150 |
+| photo_grid_lines | 216.5 → 230.5 | 185 → 187.5 | 2,092 | 225 → 224.5 |
+| truchet_halftone | 1,024 → 783 | 974 → 752.5 | 2,050 | 222.5 → 223 |
+| quadtree_mosaic | 270 → 261.5 | 229.5 → 225.5 | 1,038 | 281 → 276.5 |
+| allrgb_photo | 956.5 → 959.5 | 827.5 → 828 | 2,069 | 221.5 → 223 |
+
+All seven output buffers matched SHA-256 in a separate run. The eight
+RGB modules totalled 219,527 → 218,606 bytes. Gelgit V2 fell from 135,476
+to 134,953 bytes. Its state matched over 38,436 ticks and 768 checks
+at 17 pages per instance. In the same page (candidate as current),
+single-step delivery took 3.905 → 3.765 ms per 100 ticks. On the other
+page (baseline as current) it took 3.430 → 3.440 ms. Across pages the
+10-tick batches took 0.360 → 0.375 ms and 100-tick batches 0.070 → 0.070.
+The first two unrestricted runs also varied. For example, truchet
+generation took 1,234.5 → 823 and 809 → 791 ms. A same-binary control
+also varied, so the data support smaller artifacts and unchanged guest
+pages, without establishing a general speedup or RSS reduction.
+
+With both CLIs pinned to CPU 2, 40 interleaved builds per side after
+four warmups each gave median wall times of 15.34 → 15.16 ms for art
+and 39.55 → 39.86 ms for Gelgit. Median peak RSS stayed at 19,072 and
+25,280 KiB respectively. A separate 3,000-round List of String workload
+(780,000 items, same baseline runner, 16 samples per side including
+process startup) took 179.06 → 163.60 ms with Wasmi and 60.81 → 59.99 ms
+with Wasmtime. Peak RSS changed from 8,128 to 8,320 KiB and stayed at
+14,080 KiB respectively. Neither browser app measures native package
+bridge allocation costs.
+
+The [allocator tests](../../../crates/memobits-wasm/src/string_heap.rs)
+exercise every small class, 256 small-block reuse cycles and 4,096
+non-head large-block reuse cycles with refusal in three fixed pages.
+The allocator still uses whole blocks. Fragmentation can cause refusal
+even when the sum of free bytes would cover the request.
+
 ## Dependency-free startup and fault reporting
 
 Release `46d299d6` → `da6802ec`, Linux x86-64, Rust 1.99.0. Pin each
@@ -218,7 +267,9 @@ one immutable pair of record and enum tables across the memory bridges
 of each linked package. Scalar-only dependencies need no shared layout
 allocation. The [transfer helper](../../../crates/memobits-runtime/src/transfer.rs)
 classifies parameters in one pass while keeping original indices and
-group order. Each call still copies guest-owned data between isolated
+group order. Each bridge invocation copies up to four engine argument slots
+(including hidden result pointers) into a private inline array. Longer
+argument lists use a vector. Each call still copies guest-owned data between isolated
 memories. Each adapter owns its handles, error type, memory checks,
 copy and view translation. Parameter types stay alive through cleanup.
 The string release list reserves one pair per string input and allocates

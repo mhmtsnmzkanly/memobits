@@ -498,11 +498,29 @@ options). Frames grow upward, 16-byte aligned, with the stack pointer in
 global 0. There is no per-function frame limit: a frame larger than the
 configured stack is an LE900 diagnostic naming the frame size and the stack
 size, with a hint to raise `stack_size`; layout arithmetic is checked.
-At run time, entering a frame that does not fit sets the exported flag global
+The prologue compares the unsigned base with the last valid base computed
+from the limit and frame size before adding the size. A fresh dispatcher
+local already holds zero, so only a nonzero entry needs initialization.
+Entering a frame that does not fit sets the exported flag global
 `__mb_stack_overflow` and traps with `unreachable` before the stack pointer is
 touched; `memobits-runtime` reports that as `RunError::StackOverflow`
 (`RE008`). Storage placement is a backend decision; language rules, IR and
 ownership do not depend on it. Memory, flag and layout remain experimental ABI.
+
+### Fixed array checks and cell transfers
+
+Within a single basic block, the Wasm emitter can reuse a successful
+unsigned array check on the same register for an equal or longer array.
+It keeps the first check on every loop iteration and retains trap site
+numbering. Assignments (including fused destinations), calls, stores and
+unrecognized operations discard the fact. Debug probes, memory-backed
+indices and dynamic List lengths do not use this shortcut.
+
+For inline array copies, incoming array cells and aggregate List element
+moves, widths of 1, 2, 4 and 8 bytes use one unaligned load followed by
+one store. This reads the full source before any write, including on
+overlap. Other widths and variable-length shifts retain `memory.copy`.
+The lifetime of an element and the cleanup of its contents are unchanged.
 
 ### Guest allocator
 
@@ -529,8 +547,10 @@ remaining memory cannot satisfy the request, growth is attempted only in
 growable mode. A failed reservation returns zero. Fallible operations such
 as `try_reserve` report refusal to the caller. Infallible operations such
 as `push` trap if the reservation fails.
-Programs that never use the heap emit no allocator (byte-identical Wasm); heap
-programs grow by about 450 bytes of code plus the 216-byte table.
+Heap extension combines the header and alignment bias in 64-bit arithmetic
+before checking the end address. Fixed mode never grows memory.
+Programs that never use the heap emit no allocator. Heap programs include
+the 216-byte table and allocator code.
 
 ### Host import wrappers
 
