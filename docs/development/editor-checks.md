@@ -10,6 +10,10 @@ The [language server](../language/lsp.md) now checks the workspace on
 `initialized` and sends the project error at the start of `project.toml`.
 It skips empty startup reports for clean files. Opening a manifest or Web
 policy leaves validation to the project loader, which reads both from disk.
+Diagnostics use the selected name, such as `project.toml`, even if a symlink
+points at another filename. While that input is open the server uses the
+client's URI spelling and clears diagnostics at the previous URI. Closing
+it restores the workspace URI if the disk error remains.
 To repair the example, restore the relative layout or change the dependency
 path in the saved manifest to point at the portable library.
 
@@ -48,6 +52,10 @@ cargo test --locked -p memobits-cli --test lsp
 - `relocated_example_reports_the_cli_dependency_error_before_opening_source`
   compares the CLI error message with startup and manifest-open reports.
   The temporary path exercises URI escaping without a hardcoded OS error string.
+- `project_input_diagnostics_follow_client_aliases_and_clear_previous_uris`
+  checks URI changes for both manifest and Web policy errors.
+- `symlinked_manifest_keeps_its_logical_uri_and_disk_diagnostic` checks
+  a Unix manifest link whose target has a different filename.
 - `dependency_overlays_recheck_aliased_calls_and_report_invalid_bodies`
   checks two aliases, both memory modes, a file notification during an
   unsaved signature change, an invalid body, repair and close.

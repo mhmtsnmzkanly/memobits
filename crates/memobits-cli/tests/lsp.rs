@@ -1131,6 +1131,76 @@ fn relocated_example_reports_the_cli_dependency_error_before_opening_source() {
     }
 }
 
+fn check_project_input_alias(f: &Fixture, name: &str, code: &str) {
+    let root = path_to_uri(&f.0).unwrap();
+    let logical = format!("{root}/{name}");
+    let client = logical
+        .replacen("file:///", "file://localhost/", 1)
+        .replace(&format!("/{name}"), &format!("/%70{}", &name[1..]));
+    let replies = session(
+        f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"initialized","params":{}}),
+            // This draft must never reach either the source parser or the disk loader.
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                "uri":client,"version":1,"text":"("
+            }}}),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":logical}}}),
+        ],
+    );
+    let reports: Vec<_> = replies
+        .iter()
+        .filter(|p| {
+            p["method"] == "textDocument/publishDiagnostics"
+                && p["params"]["uri"] != format!("{root}/src/main.mb")
+        })
+        .map(|p| &p["params"])
+        .collect();
+    assert_eq!(reports.len(), 5, "{replies:?}");
+    for (report, expected) in reports
+        .iter()
+        .zip([&logical, &logical, &client, &client, &logical])
+    {
+        assert_eq!(report["uri"], *expected);
+        assert!(report.get("version").is_none());
+    }
+    let errors = reports[0]["diagnostics"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{reports:?}");
+    assert_eq!(errors[0]["code"], code);
+    assert_eq!(reports[1]["diagnostics"], json!([]));
+    assert_eq!(reports[2]["diagnostics"], reports[0]["diagnostics"]);
+    assert_eq!(reports[3]["diagnostics"], json!([]));
+    assert_eq!(reports[4], reports[0]);
+}
+
+#[test]
+fn project_input_diagnostics_follow_client_aliases_and_clear_previous_uris() {
+    for (name, contents, code) in [
+        ("project.toml", "[package", "PE002"),
+        ("policy.json", "{", "PE003"),
+    ] {
+        let f = Fixture::new("mb-input-alias");
+        f.write("src/main.mb", "");
+        f.write(name, contents);
+        check_project_input_alias(&f, name, code);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_manifest_keeps_its_logical_uri_and_disk_diagnostic() {
+    let f = Fixture::new("mb-linked-manifest");
+    f.write("src/main.mb", "");
+    f.write(
+        "other.toml",
+        include_str!("../../../examples/apps/reading-parser/project.toml")
+            .replace("../../../crates/memobits-core/portable", "missing"),
+    );
+    std::os::unix::fs::symlink("other.toml", f.0.join("project.toml")).unwrap();
+    check_project_input_alias(&f, "project.toml", "PE001");
+}
+
 #[test]
 fn dependency_overlays_recheck_aliased_calls_and_report_invalid_bodies() {
     for memory in ["internal", "isolated"] {

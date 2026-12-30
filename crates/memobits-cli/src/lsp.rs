@@ -687,9 +687,21 @@ fn project_input(uri: &str) -> bool {
     uri.ends_with("/project.toml") || uri.ends_with("/policy.json")
 }
 
+// A project's diagnostic belongs to the name the loader selected. Resolve
+// aliases of its directory, but keep the last component even for a symlink.
+fn project_input_uri(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    if !matches!(name, "project.toml" | "policy.json") {
+        return None;
+    }
+    let parent = path_to_uri(path.parent()?).ok()?;
+    let directory = parent.strip_suffix('/').unwrap_or(&parent);
+    Some(format!("{directory}/{name}"))
+}
+
 fn document_key(uri: &str) -> String {
     uri_to_path(uri)
-        .and_then(|path| path_to_uri(&path).ok())
+        .and_then(|path| project_input_uri(&path).or_else(|| path_to_uri(&path).ok()))
         .unwrap_or_else(|| uri.to_owned())
 }
 
@@ -869,12 +881,12 @@ impl Server {
             return;
         };
         let key = document_key(uri);
+        self.open_documents.insert(key.clone(), uri.to_owned());
         // These inputs are loaded from disk by the project loader. Parsing
         // their drafts as Memobits would add unrelated syntax diagnostics.
         if project_input(&key) {
             return;
         }
-        self.open_documents.insert(key.clone(), uri.to_owned());
         if let Some(previous) = self.documents.insert(
             key,
             Document::new(
@@ -1041,22 +1053,13 @@ impl Server {
             let client = self.client_uri(uri).to_owned();
             let mut seen = BTreeSet::new();
             diagnostics.retain(|d| seen.insert(d.to_string()));
-            if let Some(old) = self.published.remove(uri).filter(|old| old != &client) {
-                write_message(
-                    output,
-                    &json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":old,"diagnostics":[]}}),
-                )?;
-            }
-            if !diagnostics.is_empty() {
-                self.published.insert(uri.clone(), client.clone());
-            }
-            let mut params = json!({ "uri": client, "diagnostics": diagnostics });
-            if let Some(version) = document.version {
-                params["version"] = json!(version);
-            }
-            write_message(
+            publish_document(
                 output,
-                &json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params }),
+                &mut self.published,
+                uri,
+                client,
+                diagnostics,
+                document.version,
             )?;
         }
         // Manifests are outside the source inventory. Clear errors even
@@ -1070,18 +1073,8 @@ impl Server {
             .collect::<BTreeSet<_>>();
         for uri in manifests {
             let diagnostics = semantic.remove(&uri).unwrap_or_default();
-            if diagnostics.is_empty() {
-                self.published.remove(&uri);
-            } else {
-                self.published.insert(uri.clone(), uri.clone());
-            }
-            write_message(
-                output,
-                &json!({
-                    "jsonrpc":"2.0", "method":"textDocument/publishDiagnostics",
-                    "params":{"uri":uri,"diagnostics":diagnostics}
-                }),
-            )?;
+            let client = self.client_uri(&uri).to_owned();
+            publish_document(output, &mut self.published, &uri, client, diagnostics, None)?;
         }
         #[cfg(feature = "editor-timings")]
         if std::env::var_os("MEMOBITS_EDITOR_TIMINGS").is_some() {
@@ -1122,7 +1115,8 @@ impl Server {
         let mut project = match loaded {
             Ok(project) => project,
             Err(error)
-                if root.join("project.toml").is_file() || root.join("policy.json").is_file() =>
+                if root.join("project.toml").symlink_metadata().is_ok()
+                    || root.join("policy.json").is_file() =>
             {
                 return project_diagnostic(root, CliError::project(error));
             }
@@ -2422,15 +2416,42 @@ fn write_message(output: &mut impl Write, value: &Value) -> io::Result<()> {
     output.flush()
 }
 
+fn publish_document(
+    output: &mut impl Write,
+    published: &mut BTreeMap<String, String>,
+    key: &str,
+    client: String,
+    diagnostics: Vec<Value>,
+    version: Option<i64>,
+) -> io::Result<()> {
+    if let Some(old) = published.remove(key).filter(|old| old != &client) {
+        write_message(
+            output,
+            &json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":old,"diagnostics":[]}}),
+        )?;
+    }
+    if !diagnostics.is_empty() {
+        published.insert(key.to_owned(), client.clone());
+    }
+    let mut params = json!({ "uri": client, "diagnostics": diagnostics });
+    if let Some(version) = version {
+        params["version"] = json!(version);
+    }
+    write_message(
+        output,
+        &json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params }),
+    )
+}
+
 fn project_diagnostic(root: &Path, error: CliError) -> BTreeMap<String, Vec<Value>> {
     let CliError::Project { kind, message } = error else {
         return BTreeMap::new();
     };
     let mut manifest = root.join("project.toml");
-    if !manifest.exists() && root.join("policy.json").is_file() {
+    if manifest.symlink_metadata().is_err() && root.join("policy.json").is_file() {
         manifest = root.join("policy.json");
     }
-    let Ok(uri) = path_to_uri(&manifest) else {
+    let Some(uri) = project_input_uri(&manifest) else {
         return BTreeMap::new();
     };
     // Graph errors have no source span. Anchor at the manifest start.
