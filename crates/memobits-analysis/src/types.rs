@@ -69,6 +69,8 @@ struct ExtensionIdentity {
     span: Span,
 }
 
+type MethodTable = HashMap<String, (Access, Vec<FunctionParameter>, Ty, Span, FunctionId)>;
+
 #[derive(Clone)]
 struct ExtensionCandidate {
     constructor: Option<String>,
@@ -80,7 +82,7 @@ struct ExtensionCandidate {
     target: Ty,
     interface: Option<String>,
     associated_types: HashMap<String, Ty>,
-    methods: HashMap<String, (Access, Vec<FunctionParameter>, Ty, Span, FunctionId)>,
+    methods: Rc<MethodTable>,
     public_methods: HashSet<String>,
     generic_target: Option<Type>,
     generic_parameters: Vec<GenericParameter>,
@@ -1370,7 +1372,7 @@ impl Checker {
         let mut specialized = candidate.clone();
         specialized.target = receiver.clone();
         specialized.generic_target = None;
-        specialized.methods.clear();
+        let mut methods = MethodTable::with_capacity(candidate.generic_methods.len());
         specialized.substitution = substitution.clone();
         specialized.const_substitution = const_substitution.clone();
         specialized.evidence = type_evidence.clone();
@@ -1378,7 +1380,7 @@ impl Checker {
             if !method.generic_parameters.is_empty() {
                 // Specialized per call, once its own parameters are inferred.
                 let base_id = candidate.methods.get(&method.name).map(|entry| entry.4)?;
-                specialized.methods.insert(
+                methods.insert(
                     method.name.clone(),
                     (method.receiver, Vec::new(), Ty::Error, method.span, base_id),
                 );
@@ -1399,7 +1401,7 @@ impl Checker {
                 .map(|ty| type_checker.type_path(ty))
                 .unwrap_or(UNIT);
             let base_id = candidate.methods.get(&method.name).map(|entry| entry.4)?;
-            specialized.methods.insert(
+            methods.insert(
                 method.name.clone(),
                 (method.receiver, parameters, result, method.span, base_id),
             );
@@ -1407,6 +1409,7 @@ impl Checker {
         for error in type_checker.diagnostics {
             self.diagnostics.push(error);
         }
+        specialized.methods = Rc::new(methods);
         Some(specialized)
     }
 
@@ -10868,6 +10871,9 @@ pub fn check_typed_module(module: &Module) -> Result<TypedModule, Vec<Diagnostic
 // One dense declaration arena per checked revision. The AST owns the
 // bodies. Only methods needed later for specialization need retained syntax.
 struct ExtensionDecl<'a> {
+    // The declaration module resolves signatures once per check. Visibility
+    // and receiver substitutions still belong to each caller.
+    signatures: std::cell::OnceCell<Rc<MethodTable>>,
     module: &'a str,
     item: &'a memobits_syntax::Item,
     retained: Rc<[memobits_syntax::InterfaceMethod]>,
@@ -10893,6 +10899,7 @@ fn extension_declarations(resolution: &Resolution) -> Vec<ExtensionDecl<'_>> {
                 .cloned()
                 .collect();
             output.push(ExtensionDecl {
+                signatures: Default::default(),
                 module,
                 item,
                 retained,
@@ -11002,53 +11009,57 @@ fn extension_candidates_for(
                 .map(|method| method.name.clone())
                 .collect()
         };
-        let methods = declaration_methods
-            .iter()
-            .map(|method| {
-                if generic_target.is_some() || !method.generic_parameters.is_empty() {
-                    return (
-                        method.name.clone(),
-                        (
-                            method.receiver,
-                            Vec::new(),
-                            Ty::Error,
-                            method.span,
-                            extension_ids
-                                .get(&(identity.clone(), method.name.clone()))
-                                .copied()
-                                .unwrap_or(FunctionId(0)),
-                        ),
-                    );
-                }
-                let parameters = method
-                    .parameters
+        let methods = Rc::clone(declaration.signatures.get_or_init(|| {
+            Rc::new(
+                declaration_methods
                     .iter()
-                    .map(|parameter| FunctionParameter {
-                        access: ir_access(parameter.access),
-                        reassignable: false,
-                        ty: checker.type_path(&parameter.ty),
+                    .map(|method| {
+                        if generic_target.is_some() || !method.generic_parameters.is_empty() {
+                            return (
+                                method.name.clone(),
+                                (
+                                    method.receiver,
+                                    Vec::new(),
+                                    Ty::Error,
+                                    method.span,
+                                    extension_ids
+                                        .get(&(identity.clone(), method.name.clone()))
+                                        .copied()
+                                        .unwrap_or(FunctionId(0)),
+                                ),
+                            );
+                        }
+                        let parameters = method
+                            .parameters
+                            .iter()
+                            .map(|parameter| FunctionParameter {
+                                access: ir_access(parameter.access),
+                                reassignable: false,
+                                ty: checker.type_path(&parameter.ty),
+                            })
+                            .collect();
+                        let result = method
+                            .result
+                            .as_ref()
+                            .map(|ty| checker.type_path(ty))
+                            .unwrap_or(UNIT);
+                        (
+                            method.name.clone(),
+                            (
+                                method.receiver,
+                                parameters,
+                                result,
+                                method.span,
+                                extension_ids
+                                    .get(&(identity.clone(), method.name.clone()))
+                                    .copied()
+                                    .unwrap_or(FunctionId(0)),
+                            ),
+                        )
                     })
-                    .collect();
-                let result = method
-                    .result
-                    .as_ref()
-                    .map(|ty| checker.type_path(ty))
-                    .unwrap_or(UNIT);
-                (
-                    method.name.clone(),
-                    (
-                        method.receiver,
-                        parameters,
-                        result,
-                        method.span,
-                        extension_ids
-                            .get(&(identity.clone(), method.name.clone()))
-                            .copied()
-                            .unwrap_or(FunctionId(0)),
-                    ),
-                )
-            })
-            .collect();
+                    .collect(),
+            )
+        }));
         let associated_types = declaration_associated_types
             .iter()
             .filter_map(|binding| {

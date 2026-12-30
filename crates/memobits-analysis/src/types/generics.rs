@@ -1878,7 +1878,7 @@ mod identity_tests {
             target: Ty::Primitive("i32"),
             interface: Some("I".into()),
             associated_types: HashMap::new(),
-            methods: HashMap::new(),
+            methods: Default::default(),
             public_methods: HashSet::new(),
             generic_target: None,
             generic_parameters: Vec::new(),

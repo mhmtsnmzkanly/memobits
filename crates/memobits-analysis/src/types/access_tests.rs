@@ -72,7 +72,8 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
                 method.span,
                 FunctionId(0),
             ),
-        )]),
+        )])
+        .into(),
         public_methods: HashSet::new(),
         generic_target: Some(target.clone()),
         generic_parameters: generic_parameters.clone(),
@@ -154,16 +155,27 @@ fn resolver_candidates_keep_package_in_method_lookup() {
             };
             let method = methods[0].name.clone();
             let ids = HashMap::from([((identity.clone(), method.clone()), function)]);
+            let index = extension_declarations(&resolution);
             let candidates = extension_candidates_for(
                 module,
                 &compilation.project,
                 &resolution,
                 &table,
                 &ids,
-                &extension_declarations(&resolution),
+                &index,
             );
             let found = candidates.iter().find(|c| c.identity == identity).unwrap();
             assert_eq!(found.methods[&method].4, function);
+            let again = extension_candidates_for(
+                module,
+                &compilation.project,
+                &resolution,
+                &table,
+                &ids,
+                &index,
+            );
+            let next = again.iter().find(|c| c.identity == identity).unwrap();
+            assert!(Rc::ptr_eq(&found.methods, &next.methods));
             results.push(found.identity.clone());
         }
         assert_eq!(results[0].module, results[1].module);
