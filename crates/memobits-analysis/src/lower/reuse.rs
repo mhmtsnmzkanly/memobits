@@ -469,15 +469,46 @@ fn header(item: &Item) -> Option<impl PartialEq + '_> {
 // Keep all header fields and their relative locations, including the
 // opening brace. Only the body contents and end offset may differ.
 fn shifted_header(item: &Item) -> Option<Item> {
-    let mut result = item.clone();
-    let ItemKind::Function { body, .. } = &mut result.kind else {
+    // Copy only the header. A large edited body is never compared here.
+    let ItemKind::Function {
+        public,
+        constant,
+        external,
+        test,
+        name,
+        generic_parameters,
+        bounds,
+        parameters,
+        result,
+        return_source,
+        default_result,
+        body,
+    } = &item.kind
+    else {
         return None;
     };
-    body.statements.clear();
-    body.tail = None;
-    body.span.end = body.span.start;
-    result.span.end = body.span.start;
-    Some(result)
+    let end = body.span.start;
+    Some(Item {
+        span: Span { end, ..item.span },
+        kind: ItemKind::Function {
+            public: *public,
+            constant: *constant,
+            external: *external,
+            test: *test,
+            name: name.clone(),
+            generic_parameters: generic_parameters.clone(),
+            bounds: bounds.clone(),
+            parameters: parameters.clone(),
+            result: result.clone(),
+            return_source: return_source.clone(),
+            default_result: default_result.clone(),
+            body: memobits_syntax::Block {
+                span: Span { end, ..body.span },
+                statements: Vec::new(),
+                tail: None,
+            },
+        },
+    })
 }
 
 /// An edit eligible for isolated lowering. If lowering such a body

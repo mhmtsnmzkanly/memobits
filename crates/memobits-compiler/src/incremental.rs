@@ -215,18 +215,28 @@ impl Session {
         component: bool,
     ) -> Result<&Compiled, Vec<Diagnostic>> {
         self.check(request);
-        let key = Emission {
-            exports: match output {
-                Output::Application(id) => Exports::Application(id),
-                Output::Library(names) => Exports::Library(names.clone()),
-                Output::Session(names) => Exports::Session(names.clone()),
-            },
-            options,
-            component,
-        };
-        if self.artifact.as_ref().is_some_and(|(old, _)| old == &key) {
+        // Compare borrowed exports before allocating an owned key.
+        if self.artifact.as_ref().is_some_and(|(old, _)| {
+            old.options == options
+                && old.component == component
+                && match (&old.exports, &output) {
+                    (Exports::Application(a), Output::Application(b)) => a == b,
+                    (Exports::Library(a), Output::Library(b))
+                    | (Exports::Session(a), Output::Session(b)) => a == *b,
+                    _ => false,
+                }
+        }) {
             self.reuse.artifact = true;
         } else {
+            let key = Emission {
+                exports: match output {
+                    Output::Application(id) => Exports::Application(id),
+                    Output::Library(names) => Exports::Library(names.clone()),
+                    Output::Session(names) => Exports::Session(names.clone()),
+                },
+                options,
+                component,
+            };
             let program = self
                 .last
                 .as_ref()
