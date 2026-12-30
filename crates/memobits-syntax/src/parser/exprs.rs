@@ -29,8 +29,8 @@ impl Parser {
         .iter()
         .any(|s| self.at(s))
         {
-            if let TokenKind::Symbol(s) = self.bump().kind {
-                return Some(s);
+            if let TokenKind::Symbol(s) = &self.bump().kind {
+                return Some(s.clone());
             }
         }
         None
@@ -297,8 +297,8 @@ impl Parser {
                             ) =>
                     {
                         let name = name.clone();
-                        p.bump();
-                        p.bump();
+                        p.advance();
+                        p.advance();
                         has_named = true;
                         Some(name)
                     }
@@ -449,8 +449,8 @@ impl Parser {
             return self.fail("a range needs a lower bound");
         }
         let mut left = if self.at("-") || self.at("!") || self.at("+") || self.at("~") {
-            let operator = match self.bump().kind {
-                TokenKind::Symbol(s) => s,
+            let operator = match &self.bump().kind {
+                TokenKind::Symbol(s) => s.clone(),
                 _ => unreachable!(),
             };
             let operand = Box::new(self.expr(13)?);

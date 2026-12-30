@@ -142,7 +142,7 @@ fn parse_items(
             }
             Err(()) => {
                 if p.pos == before {
-                    p.bump();
+                    p.advance();
                 }
                 while !p.eof()
                     && !["pub", "fn", "use", "type", "interface", "extend"]
@@ -150,7 +150,7 @@ fn parse_items(
                         .any(|s| p.at(s))
                     && !(p.at("test") && p.next_at("fn"))
                 {
-                    p.bump();
+                    p.advance();
                 }
                 event(
                     Span {
@@ -334,10 +334,10 @@ impl Parser {
             self.pos += 1;
         }
     }
-    pub(crate) fn bump(&mut self) -> Token {
-        let t = self.current().clone();
+    pub(crate) fn bump(&mut self) -> &Token {
+        let pos = self.pos;
         self.advance();
-        t
+        &self.tokens[pos]
     }
     pub(crate) fn eat(&mut self, s: &str) -> bool {
         if self.at(s) {

@@ -110,18 +110,9 @@ pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult 
                 literals::lex_number(source, text, start, projection, &mut diagnostics);
             i = end;
             TokenKind::Number(number)
-        } else if let Some(op) = [
-            "..=", "..", "::", ":=", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=",
-            "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "?.",
-        ]
-        .into_iter()
-        .find(|op| text[i..].starts_with(op))
-        {
-            i += op.len();
-            TokenKind::Symbol(op.into())
         } else if "(){}[],:;=+-*/%!<>&|^.?~@".contains(c) {
-            i += 1;
-            TokenKind::Symbol(c.to_string())
+            i += symbol_width(&text.as_bytes()[i..]);
+            TokenKind::Symbol(text[start..i].into())
         } else {
             i += c.len_utf8();
             diagnostics.push(diagnostic(
@@ -158,6 +149,22 @@ pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult 
     LexResult {
         tokens,
         diagnostics,
+    }
+}
+
+// Called only for ASCII punctuation. Keep bare shifts split for nested
+// type arguments and let the parser distinguish optional assignments.
+fn symbol_width(rest: &[u8]) -> usize {
+    match rest {
+        [b'.', b'.', b'=', ..] | [b'<', b'<', b'=', ..] | [b'>', b'>', b'=', ..] => 3,
+        [b'.' | b'?', b'.', ..]
+        | [b':', b':', ..]
+        | [b'-' | b'=', b'>', ..]
+        | [b'&', b'&', ..]
+        | [b'|', b'|', ..]
+        | [b':' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|'
+        | b'^', b'=', ..] => 2,
+        _ => 1,
     }
 }
 
@@ -322,4 +329,24 @@ fn lex_raw_string(
         "unterminated raw string literal",
     ));
     (text.len(), TokenKind::RawStringLiteral(body))
+}
+
+#[test]
+fn punctuation_preserves_longest_matches_and_split_shifts() {
+    let ops = [
+        "..=", "..", "::", ":=", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=",
+        "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "?.",
+    ];
+    for a in "(){}[],:;=+-*/%!<>&|^.?~@".chars() {
+        for b in "(){}[],:;=+-*/%!<>&|^.?~@".chars() {
+            for tail in ["", "=", "λ"] {
+                let input = format!("{a}{b}{tail}");
+                let expected = ops
+                    .iter()
+                    .find(|op| input.starts_with(**op))
+                    .map_or(1, |op| op.len());
+                assert_eq!(symbol_width(input.as_bytes()), expected, "{input}");
+            }
+        }
+    }
 }
