@@ -13,7 +13,16 @@ console has a false permission query and trapping I/O stubs.
 A single [Core declaration](../memobits-core/src/host.rs) may require
 multiple physical calls. For `read_line`, each execution shares one
 `PendingLine` between its length and copy callbacks. The copy consumes
-the pending bytes even on failure. Input and output streams remain the
+the pending bytes even on failure. Starting a replacement read discards
+the previous line, including when the replacement fails UTF-8 validation.
+`read_line_into` checks complete buffered lines before copying directly.
+Fragmented lines use fallible temporary storage with room for a split CRLF.
+An oversized line is consumed without modifying the destination. A read
+returns at the first EOF. Console input can block while waiting for data
+or draining a line. The signed byte count limits representable input
+without imposing a short timeout or a small per-line quota.
+
+Input and output streams remain the
 process's stdin, stdout and stderr. Terminal detection checks each stream
 independently. Text output validates the entire slice before writing.
 Raw output preserves byte values and can be buffered. Use redirected

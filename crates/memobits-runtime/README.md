@@ -51,13 +51,17 @@ metering at all. `run` uses `RunOptions::default()`, which is metered with
 
 Errors distinguish invalid modules, unsupported imports, instantiation failures,
 missing exports, unsupported signatures, traps, fuel exhaustion, and stack
-overflow. A checked failure (integer overflow, division by zero, array bounds)
-is `RunError::Checked` with a `TrapReason` and, when the module carries the
-`memobits.traps` custom section, a `SourceLocation`; `TrapTable` and
-`with_trap_table` write and read that section. Modules without it keep the
-generic `RunError::Trap`. This is a small execution
-API for the compiler pipeline; it does not claim a complete sandbox or host
-ABI.
+overflow. A recognized checked failure with a valid `memobits.traps` table
+returns `RunError::Checked` with a `TrapReason` and an optional source
+location. The engine adapters validate the full UTF-8 payload and header,
+then decode only the requested one-based record. Unreadable records still
+occupy a slot. Missing or blank slots keep the reason without a location.
+Missing tables, invalid headers and invalid UTF-8 keep the generic trap.
+
+Lookup time scales with payload size. Only the selected file name and
+line text need owned storage, and either can still be large. Debug-file
+validation retains full-table decoding. This API provides no general
+sandbox guarantee.
 
 Run tests with `cargo test --offline -p memobits-runtime`.
 

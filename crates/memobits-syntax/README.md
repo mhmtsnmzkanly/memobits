@@ -4,6 +4,14 @@ Source-spanned lexer and parser for Memobits source.
 `parse(SourceId, text)` returns a module and diagnostics. A nonempty diagnostic
 list means the recovered AST must not be treated as successfully compiled code.
 
+The lexer caps the initial token reservation at 16,384 entries and grows
+on demand. ASCII identifier runs and whitespace keep byte offsets, with
+Unicode classification for non-ASCII scalars. Complete source parses
+can skip the type substitution walk when both `Self` and `Box` are absent.
+Fragments and reused prefixes keep the full walk. Positional calls leave
+the argument name vector empty. The first named argument backfills the
+preceding positional slots.
+
 The optional `syntax-cache` feature lets the
 [resolver](../memobits-resolve/README.md#parse-reuse) serialize successful
 parser output for a matching compiler build. The private encoding preserves

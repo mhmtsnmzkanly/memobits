@@ -20,6 +20,9 @@ The light build can produce Components but cannot run them.
 For local execution in that installation, use `mb build --core` and run
 the resulting Core module. Install the default pair to run a Component.
 
+Top-level `mb --help`, `mb -h` and `mb --version` run on the initial
+thread. Compiler commands retain their dedicated stack for recursive work.
+
 `mb --version` and `mb-runtime --version` report the tool version, native
 target triple, installed profile, enabled engines and supported artifact,
 package and provider versions. Append `--json` to either command to obtain

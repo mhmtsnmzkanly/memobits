@@ -1,5 +1,48 @@
 # Compiler and runtime measurements
 
+## Dependency-free startup and fault reporting
+
+Release `46d299d6` → `da6802ec`, Linux x86-64, Rust 1.99.0. Pin each
+CLI pair to one CPU, warm three times per side and run 12 ABBA plus 12
+BAAB rounds. The table gives medians in ms for 48 processes per side
+(20 for Gelgit V2). CPU includes user and system time. The last column
+counts glibc allocation requests in separate runs. Use the Core build
+commands below, `mb syntax examples/apps/stock-ledger/src/main.mb`, and
+top-level help and version. All seven build pairs matched SHA-256.
+
+| Operation | Wall ms | CPU ms | Requests |
+| --- | ---: | ---: | ---: |
+| Version | 1.384 → 1.286 | 1.187 → 1.104 | 28 → 16 |
+| Help | 1.350 → 1.221 | 1.186 → 1.083 | 27 → 15 |
+| Stock syntax | 1.957 → 1.912 | 1.788 → 1.743 | 2,409 → 2,348 |
+| Numeric | 2.795 → 2.794 | 2.586 → 2.587 | 1,802 → 1,772 |
+| Basics | 3.572 → 3.509 | 3.399 → 3.336 | 8,249 → 8,038 |
+| Stock Ledger | 9.676 → 9.637 | 9.349 → 9.298 | 65,279 → 64,940 |
+| Event Replay | 10.456 → 10.504 | 10.026 → 10.065 | 67,756 → 67,453 |
+| Guide | 14.692 → 14.214 | 14.224 → 13.690 | 100,899 → 99,407 |
+| RGB Studio art | 15.553 → 15.270 | 15.111 → 14.853 | 76,246 → 76,062 |
+| Gelgit V2 | 43.707 → 44.042 | 43.190 → 43.284 | 293,376 → 293,164 |
+
+The [parser](../../../crates/memobits-syntax/README.md) probe used each
+main module in memory in a single optimized process, 10 BAAB rounds.
+Median lex/parse times in µs were 1.68/5.22 → 1.65/4.70 for Numeric,
+35.32/101.63 → 35.17/98.09 for Stock Ledger, 32.25/81.56 → 30.23/69.79
+for Event Replay and 35.31/94.44 → 34.23/84.46 for Gelgit V2. Parse
+includes lexing. All four trees and diagnostics matched. Faster parsing
+did not consistently improve whole builds. Guide check on four CPUs
+used 2,408,787 → 2,373,600 requests and 72,904 → 69,516 KiB median peak
+RSS over five memory samples. Wall times varied with load.
+
+The [runtime](../../../crates/memobits-runtime/README.md) probe used
+10 BAAB rounds in one optimized process. Resolving the last checked
+location among 10,000 records took 663 → 75 µs, encoding them took
+1,259 → 484 µs. The [console](../../../crates/memobits-host/README.md)
+copied a complete buffered line in 18 → 5 ns for 16 bytes and 257 →
+189 ns for 4 KiB. The initial byte-by-byte scan regressed on long lines
+and was replaced with a standard buffered delimiter scan. These measure
+in-memory operations only. Engine startup, guest execution, terminal
+latency and fragmented reads are outside these timings.
+
 ## Adaptive planning
 
 Release CLI, `321e8bcd` → `27f5e5da`, Linux x86-64, four available
