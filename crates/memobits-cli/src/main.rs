@@ -261,19 +261,18 @@ pub(crate) const COMPILER_STACK_SIZE: usize = 256 << 20;
 
 fn main() -> ExitCode {
     // Help and version never enter the recursive compiler pipeline.
-    let mut args = std::env::args_os().skip(1);
-    let Some(command) = args.next() else {
-        return presentation::emit(dispatch(std::iter::empty()));
-    };
-    if is_help(&command) || command == "--version" {
-        return presentation::emit(dispatch(std::iter::once(command).chain(args)));
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_none_or(|command| is_help(command) || command == "--version")
+    {
+        return presentation::emit(dispatch(args));
     }
-    let rest: Vec<_> = args.collect();
 
     match std::thread::Builder::new()
         .name("mb".into())
         .stack_size(COMPILER_STACK_SIZE)
-        .spawn(move || run(command, rest))
+        .spawn(move || run(args))
     {
         // A panic was already reported by the panic hook; use Rust's
         // conventional panic exit status.
@@ -285,8 +284,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: OsString, args: Vec<OsString>) -> ExitCode {
-    if command == "lsp" {
+fn run(mut args: Vec<OsString>) -> ExitCode {
+    if args.first().is_some_and(|command| command == "lsp") {
+        args.remove(0);
         if args.len() == 1 && is_help(&args[0]) {
             println!("{}", help());
             return ExitCode::SUCCESS;
@@ -299,7 +299,7 @@ fn run(command: OsString, args: Vec<OsString>) -> ExitCode {
             }
         };
     }
-    presentation::emit(dispatch(std::iter::once(command).chain(args)))
+    presentation::emit(dispatch(args))
 }
 
 #[cfg(test)]

@@ -424,3 +424,19 @@ fn measure_snapshot_paths() {
     times.sort_unstable();
     println!("{mode} p50={} p95={} ns", times[49], times[94]);
 }
+
+#[test]
+fn complete_source_shortcuts_match_full_type_resolution() {
+    for text in [
+        include_str!("../../../../examples/topics/numeric/src/main.mb"),
+        include_str!("../../../../examples/apps/stock-ledger/src/main.mb"),
+        include_str!("../../../../examples/guide/src/collections.mb"),
+        include_str!("../../../../examples/guide/src/generics.mb"),
+    ] {
+        let id = SourceId(9);
+        let (parsed, tokens) = parse_with_tokens(id, text);
+        let (full, _, original) = parse_tokens(lex(id, text), true, true, |_, _| {});
+        compare(&parsed, &full);
+        assert_eq!(tokens, original);
+    }
+}
