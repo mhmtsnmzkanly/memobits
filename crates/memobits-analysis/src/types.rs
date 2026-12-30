@@ -84,7 +84,7 @@ struct ExtensionCandidate {
     public_methods: HashSet<String>,
     generic_target: Option<Type>,
     generic_parameters: Vec<GenericParameter>,
-    generic_methods: Vec<memobits_syntax::InterfaceMethod>,
+    generic_methods: Rc<[memobits_syntax::InterfaceMethod]>,
     declaration_imports: HashMap<String, String>,
     /// The type and const arguments of a specialized generic receiver; the
     /// methods' own parameters are added to these.
@@ -1374,7 +1374,7 @@ impl Checker {
         specialized.substitution = substitution.clone();
         specialized.const_substitution = const_substitution.clone();
         specialized.evidence = type_evidence.clone();
-        for method in &candidate.generic_methods {
+        for method in candidate.generic_methods.iter() {
             if !method.generic_parameters.is_empty() {
                 // Specialized per call, once its own parameters are inferred.
                 let base_id = candidate.methods.get(&method.name).map(|entry| entry.4)?;
@@ -10865,80 +10865,115 @@ pub fn check_typed_module(module: &Module) -> Result<TypedModule, Vec<Diagnostic
     }
 }
 
+// One dense declaration arena per checked revision. The AST owns the
+// bodies. Only methods needed later for specialization need retained syntax.
+struct ExtensionDecl<'a> {
+    module: &'a str,
+    item: &'a memobits_syntax::Item,
+    retained: Rc<[memobits_syntax::InterfaceMethod]>,
+}
+
+fn extension_declarations(resolution: &Resolution) -> Vec<ExtensionDecl<'_>> {
+    let mut interfaces = Vec::new();
+    let mut inherent = Vec::new();
+    for (module, source) in &resolution.modules {
+        for item in &source.syntax.items {
+            let (output, methods, generic) = match &item.kind {
+                ItemKind::Extension { methods, .. } => (&mut interfaces, methods, false),
+                ItemKind::InherentExtension {
+                    methods,
+                    generic_parameters,
+                    ..
+                } => (&mut inherent, methods, !generic_parameters.is_empty()),
+                _ => continue,
+            };
+            let retained = methods
+                .iter()
+                .filter(|m| generic || !m.generic_parameters.is_empty())
+                .cloned()
+                .collect();
+            output.push(ExtensionDecl {
+                module,
+                item,
+                retained,
+            });
+        }
+    }
+    // Preserve the resolver's interface-first order and method IDs.
+    interfaces.extend(inherent);
+    interfaces
+}
+
 fn extension_candidates_for(
     caller: &str,
     project: &Project,
     resolution: &Resolution,
     table: &Rc<TypeTable>,
     extension_ids: &HashMap<(ExtensionIdentity, String), FunctionId>,
+    declarations: &[ExtensionDecl<'_>],
 ) -> Vec<ExtensionCandidate> {
     let mut candidates = Vec::new();
     let direct_imports = resolution.module_imports.get(caller);
-    let interface_declarations =
-        resolution
-            .all_extension_candidates()
-            .into_iter()
-            .map(|candidate| {
-                (
-                    candidate.package,
-                    candidate.module,
-                    candidate.public,
-                    candidate.span,
-                    candidate.target,
-                    Some(candidate.interface),
-                    candidate.associated_types,
-                    candidate.methods,
-                    Vec::new(),
-                    None,
-                )
-            });
-    let inherent_declarations = resolution
-        .all_inherent_extension_candidates()
-        .into_iter()
-        .map(|candidate| {
-            let generic_target =
-                (!candidate.generic_parameters.is_empty()).then(|| candidate.target.clone());
-            (
-                candidate.package,
-                candidate.module,
-                candidate.public,
-                candidate.span,
-                candidate.target,
+    for declaration in declarations {
+        let declaration_module = declaration.module;
+        let declaration_span = declaration.item.span;
+        let (
+            public,
+            declaration_target,
+            declaration_interface,
+            declaration_associated_types,
+            declaration_methods,
+            generic_parameters,
+        ) = match &declaration.item.kind {
+            ItemKind::Extension {
+                public,
+                target,
+                interface,
+                associated_types,
+                methods,
+            } => (
+                *public,
+                target,
+                Some(interface),
+                associated_types.as_slice(),
+                methods,
+                &[][..],
+            ),
+            ItemKind::InherentExtension {
+                public,
+                target,
+                generic_parameters,
+                methods,
+            } => (
+                *public,
+                target,
                 None,
-                Vec::new(),
-                candidate.methods,
-                candidate.generic_parameters,
-                generic_target,
-            )
-        });
-    for (
-        declaration_package,
-        declaration_module,
-        public,
-        declaration_span,
-        declaration_target,
-        declaration_interface,
-        declaration_associated_types,
-        declaration_methods,
-        generic_parameters,
-        generic_target,
-    ) in interface_declarations.chain(inherent_declarations)
-    {
-        let identity = ExtensionIdentity {
-            package: declaration_package,
-            module: declaration_module.clone(),
-            span: declaration_span,
+                &[][..],
+                methods,
+                generic_parameters.as_slice(),
+            ),
+            _ => unreachable!("indexed extension"),
         };
         let local = declaration_module == caller;
         let direct = if declaration_interface.is_none() {
-            resolution.inherent_scope(caller, &declaration_module)
+            resolution.inherent_scope(caller, declaration_module)
         } else {
-            direct_imports.is_some_and(|imports| imports.contains(&declaration_module))
+            direct_imports.is_some_and(|imports| imports.contains(declaration_module))
         };
         if !local && !direct {
             continue;
         }
-        let Some(source) = resolution.modules.get(&declaration_module) else {
+        let identity = ExtensionIdentity {
+            package: resolution
+                .module_packages
+                .get(declaration_module)
+                .unwrap_or(&resolution.package)
+                .clone(),
+            module: declaration_module.to_owned(),
+            span: declaration_span,
+        };
+        let generic_target = (!generic_parameters.is_empty()).then(|| declaration_target.clone());
+        let Some(source) = resolution.modules.get(declaration_module) else {
             continue;
         };
         let mut imports = HashMap::new();
@@ -10954,14 +10989,14 @@ fn extension_candidates_for(
         }
         for (alias, path) in resolution
             .module_preludes
-            .get(&declaration_module)
+            .get(declaration_module)
             .unwrap_or(&project.manifest.prelude)
         {
             imports.entry(alias.clone()).or_insert_with(|| path.clone());
         }
         let mut checker = Checker {
             alloc: project.manifest.alloc(),
-            module: declaration_module.clone(),
+            module: declaration_module.to_owned(),
             table: Rc::clone(table),
             imports: Rc::new(imports.clone()),
             ..checker()
@@ -10969,11 +11004,9 @@ fn extension_candidates_for(
         let target = if generic_target.is_some() {
             Ty::Error
         } else {
-            checker.type_path(&declaration_target)
+            checker.type_path(declaration_target)
         };
-        let interface = declaration_interface
-            .as_ref()
-            .map(|ty| checker.selected_interface_key(ty));
+        let interface = declaration_interface.map(|ty| checker.selected_interface_key(ty));
         let public_methods = if interface.is_some() {
             declaration_methods
                 .iter()
@@ -11072,7 +11105,7 @@ fn extension_candidates_for(
         candidates.push(ExtensionCandidate {
             constructor,
             identity,
-            module: declaration_module,
+            module: declaration_module.to_owned(),
             span: declaration_span,
             visible: local || public,
             local,
@@ -11082,8 +11115,8 @@ fn extension_candidates_for(
             methods,
             public_methods,
             generic_target,
-            generic_parameters,
-            generic_methods: declaration_methods,
+            generic_parameters: generic_parameters.to_vec(),
+            generic_methods: Rc::clone(&declaration.retained),
             declaration_imports: imports,
             substitution: HashMap::new(),
             const_substitution: HashMap::new(),
@@ -12017,6 +12050,7 @@ fn check_resolved_mode_once(
     let generic_templates = Rc::new(generic_templates);
     let signatures = Rc::new(signatures);
     let ids = Rc::new(ids);
+    let declarations = extension_declarations(resolution);
     let mut all_facts = Vec::with_capacity(next_id as usize);
     for (module_name, source) in &resolution.modules {
         let mut c = Checker {
@@ -12035,6 +12069,7 @@ fn check_resolved_mode_once(
                 resolution,
                 &table,
                 &extension_ids,
+                &declarations,
             )),
             qualified_functions: Rc::clone(&signatures),
             qualified_function_ids: Rc::clone(&ids),
@@ -12462,6 +12497,7 @@ fn check_resolved_mode_once(
                 resolution,
                 &table,
                 &extension_ids,
+                &declarations,
             )),
             qualified_functions: Rc::clone(&signatures),
             qualified_function_ids: Rc::clone(&ids),

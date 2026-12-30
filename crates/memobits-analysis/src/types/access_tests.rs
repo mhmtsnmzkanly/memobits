@@ -76,7 +76,7 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
         public_methods: HashSet::new(),
         generic_target: Some(target.clone()),
         generic_parameters: generic_parameters.clone(),
-        generic_methods: methods.clone(),
+        generic_methods: methods.clone().into(),
         declaration_imports: HashMap::new(),
         substitution: HashMap::new(),
         const_substitution: HashMap::new(),
@@ -154,8 +154,14 @@ fn resolver_candidates_keep_package_in_method_lookup() {
             };
             let method = methods[0].name.clone();
             let ids = HashMap::from([((identity.clone(), method.clone()), function)]);
-            let candidates =
-                extension_candidates_for(module, &compilation.project, &resolution, &table, &ids);
+            let candidates = extension_candidates_for(
+                module,
+                &compilation.project,
+                &resolution,
+                &table,
+                &ids,
+                &extension_declarations(&resolution),
+            );
             let found = candidates.iter().find(|c| c.identity == identity).unwrap();
             assert_eq!(found.methods[&method].4, function);
             results.push(found.identity.clone());
