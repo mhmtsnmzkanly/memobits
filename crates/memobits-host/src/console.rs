@@ -335,6 +335,7 @@ fn read_buffered_line(target: &mut [u8], mut input: impl BufRead) -> std::io::Re
     // A complete buffered line can be validated before the only guest
     // write. Never retain a reference across consume or another fill.
     let buffered = match input.fill_buf() {
+        Ok([]) => return Ok(-1),
         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => None,
         result => Some(result?),
     };
@@ -363,6 +364,26 @@ fn read_buffered_line(target: &mut [u8], mut input: impl BufRead) -> std::io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_eof_does_not_read_again() {
+        #[derive(Default)]
+        struct Eof(usize);
+        impl Read for Eof {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                self.0 += 1;
+                Ok(0)
+            }
+        }
+        let mut input = Eof::default();
+        let mut target = [7];
+        assert_eq!(
+            read_buffered_line(&mut target, std::io::BufReader::new(&mut input)).unwrap(),
+            -1
+        );
+        assert_eq!(input.0, 1);
+        assert_eq!(target, [7]);
+    }
 
     #[test]
     fn fragmented_lines_match_direct_reads_and_keep_output_atomic() {
