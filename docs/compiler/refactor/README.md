@@ -1,5 +1,116 @@
 # Compiler and runtime measurements
 
+## Function and operation profiles
+
+Release `4c63ee22` → `632f0ba4`, Linux x86-64, Chromium 161. The
+intermediate compiler `aa4dc457` changes [dispatch](../optimizer-dispatch.md)
+only. Revision `35049857` specializes [primitive List pushes](../architecture.md#fixed-array-checks-and-cell-transfers).
+The final revision emits [native loops](../optimizer-dispatch.md#single-entry-loops). The fixtures are unchanged.
+
+Diagnostic builds used `--function-names` and Chromium's CPU profiler
+with a requested 100 µs interval. Counts below are leaf sample shares
+including JS and idle samples. The RGB profile called the SDK renderer
+on a page for three frames per pattern. The Gelgit profile ran 200 groups
+of 100 single ticks. Shares describe where time went within one recording.
+Use separate, uninstrumented comparisons for elapsed time.
+
+| Workload | Function | Before | After |
+| --- | --- | ---: | ---: |
+| Gelgit single ticks | ocean::valid | 52.5% | 7.4% |
+| Gelgit single ticks | ledger::valid | 14.2% | 26.0% |
+| Gelgit single ticks | ledger::checksum | 6.3% | 11.1% |
+| Gelgit single ticks | JS call adapter | 17.2% | 39.1% |
+| Sequential | metrics::unique | 33.1% | 48.3% |
+| Random grid lines | main::blank | 45.5% | 41.5% |
+| Truchet halftone | main::luminance_plane | 29.5% | 23.9% |
+| Truchet halftone | main::clip | 12.3% | 6.2% |
+| Quadtree mosaic | main::pyramid | 35.1% | 25.6% |
+| AllRGB photo | rank::scatter | 30.3% | 21.2% |
+
+A second run added 64-bit counters to selected Wasm instructions in
+temporary copies. Counts cover one RGB frame or the complete Gelgit
+comparison including its timing loops. The previous comparison chain
+for `ocean::valid` exceeded the old 256-block threshold. Routing its
+forward edges directly avoids most equality tests. The inline append
+still checks whole-element capacity on each iteration.
+
+| Function | Dynamic operation | Before | After |
+| --- | --- | ---: | ---: |
+| ocean::valid | i32.eq | 10,541,008,656 | 2,310,490 |
+| ocean::valid | i32.load | 168,240,078 | 168,240,078 |
+| ledger::checksum | i32.eq | 1,380,211,920 | 0 |
+| ledger::checksum | i32.ge_u | 275,853,720 | 275,853,720 |
+| main::clip | i32.eq | 563,744,151 | 0 |
+| main::blank | direct calls | 16,777,219 | 3 |
+| rank::zeros | direct calls | 16,843,017 | 9 |
+| main::pyramid | br_table | 17,367,300 | 568,240 |
+
+### Runtime and memory
+
+Run [guest pairs](../../../benchmarks/development/guest-pairs/run.py)
+with `taskset -c 1,2` and `--pairs 6` in each compiler order. Both
+runs verified Gelgit V2 over 38,436 ticks and 768 checks at 17 pages.
+With both binaries on the candidate page, 100 single ticks took
+3.380 → 1.430 and 3.495 → 1.450 ms. Across pages, 10-tick batches
+took 0.350 → 0.150 and 0.360 → 0.160 ms per 100 ticks. The 100-tick
+batch took 0.070 → 0.040 ms in both runs. Gelgit shrank from 135,210
+to 125,596 bytes.
+
+All seven 4096 × 4096 RGB frames matched SHA-256 separately. Each row
+uses 12 Worker samples per side with fresh Chromium launches, plus
+12 per side on a reused page with a new Worker each time, three ABBA
+then three BAAB groups after warmup. RSS is the sampled peak renderer
+increase in MiB for fresh launches. Guest pages are 64 KiB.
+
+| Pattern | Fresh launch ms | Reused page ms | Pages both | Renderer MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential | 440.5 → 417 | 393 → 382 | 1,073 | 147 → 143 |
+| Mirror tiles | 399.5 → 368 | 344 → 330.5 | 1,073 | 143 → 143 |
+| Random grid lines | 252 → 205.5 | 276 → 246 | 1,052 | 144 → 145 |
+| Photo grid lines | 300 → 314.5 | 370.5 → 255 | 2,092 | 223.5 → 223 |
+| Truchet halftone | 1,110 → 1,112 | 915 → 688 | 2,050 | 221 → 221 |
+| Quadtree mosaic | 489.5 → 479.5 | 341.5 → 328 | 1,038 | 282.5 → 278 |
+| AllRGB photo | 1,404 → 1,212 | 1,301 → 1,051.5 | 2,069 | 221 → 221 |
+
+Photo grid lines and Truchet had slower fresh-launch medians. Worker
+times include setup and transfers. Timing differences of a few ms are
+small compared with the observed variation between launches.
+
+The eight RGB modules totalled 220,662 → 217,784 bytes. Three grew
+(glass +40, vector +186 and metrics +36 bytes). On CPU 2, 40 release
+builds per side after four warmups gave median wall times of
+14.95 → 14.96 ms for art and 39.48 → 40.22 ms for Gelgit. Peak RSS
+medians were 19,328 → 19,328 and 25,342 → 25,276 KiB respectively.
+
+### Isolated render and engine controls
+
+A separate page timed only the synchronous Wasm `render` call inside
+the SDK adapter. Each compiler had three warmups and 12 samples per
+pattern in all six compiler orders, repeated twice. This run disabled
+image verification and consumption. The first two workloads therefore
+used 1,041 pages on both sides. Timings exclude the JS copy and Worker
+setup. The intermediate compiler had regressed Quadtree in an earlier
+trial (52.7 → 82.25 ms). The baseline varied between trials, so compare
+columns within this run only.
+
+| Median ms | 4c63ee22 | 35049857 | 632f0ba4 |
+| --- | ---: | ---: | ---: |
+| Sequential | 84.50 | 66.25 | 58.65 |
+| Mirror tiles | 70.30 | 54.35 | 42.00 |
+| Random grid lines | 77.35 | 57.20 | 48.75 |
+| Photo grid lines | 100.30 | 79.60 | 67.65 |
+| Truchet halftone | 497.20 | 409.00 | 386.20 |
+| Quadtree mosaic | 86.00 | 80.55 | 30.05 |
+| AllRGB photo | 522.70 | 510.80 | 337.40 |
+
+An independent 780,000-item String workload used the same baseline
+runner for both binaries. The unpinned Wasmtime median rose from 68.65
+to 87.49 ms. Individual times ranged from 57 to 196 ms. On CPU 2 with
+40 samples per side, Wasmtime took 59.29 → 59.16 ms and Wasmi took
+207.13 → 198.41 ms including startup. Median peak RSS held at 14,336 KiB
+and 8,448 KiB respectively. This control gives no reliable evidence of
+a Wasmtime speedup.
+
 ## Large block release
 
 Release `e3ad4c1d` → `2fc1176f`, Linux x86-64. The
