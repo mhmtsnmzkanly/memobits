@@ -40,7 +40,17 @@ impl Program {
         // then emit errors at the original position even for reused rows.
         static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let permit = (count >= 512
-            && (reused.is_empty() || reused.iter().filter(|&&x| !x).take(512).count() == 512)
+            && self
+                .functions
+                .iter()
+                .enumerate()
+                .filter(|(i, f)| {
+                    reused.get(*i) != Some(&true)
+                        && f.values.len() + f.locals.len() + f.blocks.len() >= 5
+                })
+                .take(128)
+                .count()
+                == 128
             && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1))
         .then(|| ACTIVE.try_lock().ok())
         .flatten();

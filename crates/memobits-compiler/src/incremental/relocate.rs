@@ -60,7 +60,7 @@ impl Moves {
             {
                 return None;
             }
-            let mut ranges = Vec::new();
+            let mut ranges = Vec::with_capacity(old.syntax.items.len());
             let mut ends = (0, 0);
             for (a, b) in old.syntax.items.iter().zip(&new.syntax.items) {
                 let (x, y) = (a.span, b.span);
@@ -134,13 +134,33 @@ impl Moves {
             return None;
         }
         for (a, b) in symbols.symbols().iter().zip(current.symbols.symbols()) {
-            let mut translated = a.clone();
-            if let Some(function) = moves.replacements.get(&a.span) {
-                translated.span = function.span;
+            // Compare all declaration metadata by reference. Destructuring
+            // forces new Symbol fields to be accounted for here.
+            let memobits_resolve::Symbol {
+                id,
+                kind,
+                package,
+                module,
+                canonical_module,
+                name,
+                span,
+                public,
+            } = a;
+            let mut translated = *span;
+            if let Some(function) = moves.replacements.get(span) {
+                translated = function.span;
             } else {
-                moves.apply(&mut translated.span)?;
+                moves.apply(&mut translated)?;
             }
-            if &translated != b {
+            if translated != b.span
+                || *id != b.id
+                || *kind != b.kind
+                || *public != b.public
+                || *package != b.package
+                || *module != b.module
+                || *canonical_module != b.canonical_module
+                || *name != b.name
+            {
                 return None;
             }
         }

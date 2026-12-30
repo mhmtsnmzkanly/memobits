@@ -406,6 +406,13 @@ fn global_paths_and_local_errors_keep_source_order_across_batches() {
     for i in 0..515 {
         let mut f = function();
         f.path.name = format!("f{i}");
+        for value in 1..4 {
+            f.values.push(i32_ty());
+            f.blocks[0].instructions.push(ins(
+                Some(value),
+                InstructionKind::Constant(Constant::Integer("7".into())),
+            ));
+        }
         p.functions.push(f);
     }
     p.functions[1].entry = BlockId(1);

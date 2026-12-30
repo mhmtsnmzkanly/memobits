@@ -15,6 +15,17 @@ pub(super) fn check(program: &Program) -> Option<Vec<Diagnostic>> {
     if count < MIN_CHUNK * 2 {
         return None;
     }
+    // A large generated module can be mostly constant getters plus one
+    // expensive entry point. Extra threads cannot divide that entry point.
+    let substantial = program
+        .functions
+        .iter()
+        .filter(|f| f.values.len() + f.locals.len() + f.blocks.len() >= 5)
+        .take(MIN_CHUNK)
+        .count();
+    if substantial < MIN_CHUNK {
+        return None;
+    }
     let n = workers(count, thread::available_parallelism().ok()?.get());
     // Concurrent clients retain their calling threads. Only one check may
     // start extra workers. The permit protects no shared data.
