@@ -9,7 +9,10 @@ The in-process incremental checker resolves the graph on every request.
 It shares immutable project metadata only for an equal project and target.
 After an error it checks the selected repair baseline again. Relocation
 copies retained functions and inserts rebuilt functions in their original
-positions. This sharing does not cross processes or change disk cache keys.
+positions. It compares every symbol field by reference after translating
+the span. An extension declaration resolves its method signatures once
+within a check. Visibility and generic receiver substitutions are still
+computed for each use. Neither optimization changes disk cache keys.
 
 ## Try it
 

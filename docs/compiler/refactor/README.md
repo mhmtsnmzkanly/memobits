@@ -2,114 +2,132 @@
 
 ## Release comparison
 
-Linux x86-64, release CLI at `0c39d272` → `c2d3e68c`. Each row includes
-process startup and GNU time. Three warmups per version preceded four
-BAAB and four ABBA rounds (16 samples per version). Small differences
-can reflect noise. RSS is median peak resident memory in KiB.
+Linux x86-64, four available CPUs, Rust 1.99.0. Release CLI at
+`6412b876` → `2093cd05`. Each row includes process startup and GNU time.
+Three warmups per version preceded four BAAB and four ABBA rounds (16
+samples per version). RSS is median peak resident memory in KiB. A
+same-binary control gave a 3.3% spread between Collection Report medians.
 
 | Operation | Median ms before → after | RSS before → after |
 | --- | ---: | ---: |
-| Guide check | 303.55 → 246.26 | 73,010 → 72,506 |
-| Guide Core build | 15.70 → 15.35 | 17,932 → 17,928 |
-| Reading Parser | 19.00 → 19.08 | 17,328 → 17,324 |
-| Stock Ledger | 11.70 → 10.77 | 16,384 → 16,512 |
-| Event Replay | 12.05 → 10.92 | 16,256 → 16,448 |
-| Collection Report | 24.23 → 25.07 | 17,588 → 17,696 |
-| List shifts on Wasmi | 12.06 → 12.28 | 8,192 → 8,256 |
-| List shifts on Wasmtime | 8.70 → 8.45 | 13,952 → 14,080 |
-| Class reuse on Wasmi | 118.31 → 113.50 | 8,256 → 8,320 |
-| Class reuse on Wasmtime | 58.40 → 58.08 | 14,208 → 14,208 |
+| Guide check | 231.20 → 216.22 | 71,900 → 72,048 |
+| Guide Core build | 14.20 → 14.35 | 17,416 → 17,672 |
+| Reading Parser | 18.05 → 18.57 | 16,812 → 17,068 |
+| Stock Ledger | 9.69 → 9.62 | 15,872 → 16,000 |
+| Event Replay | 10.51 → 10.12 | 15,744 → 16,000 |
+| Collection Report | 22.37 → 22.56 | 17,072 → 17,326 |
+| List shifts on Wasmi | 11.49 → 11.54 | 8,064 → 8,192 |
+| List shifts on Wasmtime | 8.26 → 8.40 | 13,952 → 13,952 |
+| Class reuse on Wasmi | 113.67 → 115.13 | 8,320 → 8,192 |
+| Class reuse on Wasmtime | 57.20 → 56.62 | 14,080 → 14,080 |
 
 Run `mb check --project examples/guide/project.toml` (includes test
 bodies) and `mb build --core --project PATH/project.toml --output OUT.wasm`.
-Both guest workloads used the baseline runner with `--no-fuel-limit`
-and a fixed two-page heap. For List shifts, start with u32 values 0–31,
-insert and remove at `i % 33` for 160,000 iterations, verify each original
-element and sum the removed values (2,559,864). The [class reuse workload](../../../crates/memobits-cli/tests/fixtures/bk1_allocator/cross_class_reuse.mb)
-cycles through owned strings of three sizes (780,000 items).
+An untimed guide check with glibc counters recorded 2,477,683 → 2,421,700
+allocation requests (including realloc), 290,261,934 → 285,448,144 requested
+bytes and 155,192,548 → 152,599,433 bytes in intercepted memcpy calls.
+These exclude inlined copies and do not measure live memory.
+A second balanced run with 24 samples per side measured the guide
+check at 261.26 → 241.06 ms. Separate release probes on resolved input
+(40 samples per version) gave type checking at 41.69 → 42.96 ms and
+lowering at 89.99 → 90.20 ms. The end-to-end gain does not imply
+a speedup in every stage. Reading Parser took 19.62 → 20.72 ms in the repeat.
+With 96 samples per version pinned to one CPU it took 19.23 → 19.34 ms,
+produced identical bytes and used 171,803 → 171,698 allocation requests.
 
-**R0–R3.** CPU sampling highlighted allocation, syntax cloning, extension
-lookup and validation. Guide check went from 3,387,308 to
-2,477,683 allocation requests, 390,179,825 to 290,261,934 requested bytes
-and 279,851,165 to 155,192,548 copied bytes. The release probe
-`semantic_cost time examples/guide` measured median type checking at
-81.57 → 39.45 ms and lowering at 130.85 → 81.44 ms.
-The counters intercept glibc allocation requests (including realloc)
-and memcpy in separate untimed runs. They exclude inlined copies and
-do not measure live memory. Module lookup now indexes existing symbol
-IDs. In isolation, 20 guide resolutions with symbol lookups saved 52,040
-requests, with little change in elapsed time. A dense revision-local
-extension index borrows declarations and shares specialization syntax.
-No global interner or general AST arena is needed. The release
-`semantic_cost ir examples/guide` probe at R1 → R2 recorded 2,451,304 →
-1,649,841 requests and 258,978,883 → 137,024,585 copied bytes with identical
-IR. Methods and functions now share resolved imports per module.
+**Parallelism and determinism.** [Ownership checks](../../../crates/memobits-ownership/README.md)
+split immutable functions into at most three ranges. [IR validation](../../../crates/memobits-ir/README.md)
+uses at most two. The caller participates and each stage has a separate
+nonblocking process-wide permit. A failed thread launch runs its range
+locally. A panic still propagates. Each stage merges in the original
+order. A 389-function test compares move errors, loan conflicts and labels
+with the two serial APIs. Another test crosses the split with a duplicate
+path and reversed span. With CPU affinity set to one, two and four CPUs,
+`mb build --tests --project examples/guide/project.toml --output threads.wasm`
+produced identical Wasm and JSON digests for 441 tests. The two error tests
+also passed with all three affinity masks. A Linux fault-injection run
+allowed the CLI compiler thread and returned EAGAIN on all four subsequent
+thread creation attempts. The two digests still matched. The CLI still
+requires its initial compiler thread to start.
 
-**R4–R5.** Validation seeds load provenance while checking dense IR
-definitions. The fixed point still runs separately. The [incremental checker](../../development/syntax-reuse.md)
-shares project metadata and skips copying replaced functions.
-The [edit matrix](../../../benchmarks/optimizer/edit_matrix.py) used
-100 functions and 16 iterations in two process pairs. Mean live check
-medians in µs were 395.8 → 389.0 for shifts, 183.9 → 177.7 for exact
-hits, 322.8 → 312.2 for signature changes and 300.2 → 310.9 for final
-body edits. The last case regressed in this sample.
+During development, 20 guide trials after five warmups took 20.93 /
+12.46 / 9.93 ms for validated ownership with one, two and three workers.
+On four CPUs the IR partition changed validation from 9.77 to 7.15 ms
+(40 samples per side). Two simultaneous ownership clients also completed
+without diagnostics. These stage measurements precede the final work
+threshold. Thread budgets are per stage and process, without a global
+limit across processes.
 
-**R6–R7.** [Scalar updates](../../development/guest-performance.md)
-can consume both inputs before writing the binding. Small allocations
-select the size class by the last requested byte. Release skips redundant
-size calculations. Tests compare all sizes from zero through 65,536 with
-the estimator and check release classes. The reuse policy, block layout
-and fragmentation bounds are unchanged.
+**Serial dependencies.** Specialization requests still assign function IDs
+in traversal order. The checker shares each declaration's method signatures
+within a revision, keeping visibility and generic substitutions local.
+The guide IR probe matched byte for byte. Wasm body emission retains
+ordered trap offsets, profile counters, debug sites and cache replay.
+It reuses the computed struct layouts and borrows indirect call signatures.
 
-**R8 feasibility only.** A temporary scoped-thread prototype partitioned
-functions and merged diagnostics in function order, moves before loans.
-Median ownership time in ms on four CPUs (20 rotations after four warmups)
-for one, two and three workers was 22.76 / 12.20 / 9.58 on the guide,
-0.93 / 0.76 / 0.54 on Stock Ledger and 1.26 / 0.83 / 0.71 on Event Replay.
-These valid inputs matched serial diagnostics. Production stays serial
-pending invalid-input parity, peak memory, concurrent build measurements
-and thread creation failure handling.
+**Editor.** A count-only split increased the 1,000-function final edit
+from 2.90 to 3.63 ms in a generated workload with many trivial getters.
+Both stages now require at least 128 eligible functions with five or more
+combined values, blocks and locals. Relocation compares symbol fields
+without cloning names. In the [edit matrix](../../../benchmarks/optimizer/edit_matrix.py)
+live-only repeat (six alternating process pairs, 40 samples after three
+warmups, CPUs 1–3), means of process medians in ms were 3.79 → 3.80 for
+shifts, 2.92 → 2.93 for final edits, 1.84 → 1.83 for exact reuse and
+3.13 → 3.05 for signatures. No general editor speedup is established.
 
-**R9.** The runner shares wasmparser 0.263 with the package ABI.
-`cargo build --offline --locked -j3 -p memobits-runner --no-default-features`
-with fresh target directories, cached sources, dev debug info and
-incremental compilation disabled, dropped three dependencies. One cold
-pair took 76.68 → 57.34 s with peak RSS 686,708 → 716,156 KiB. Warm
-builds took 0.26 → 0.25 s. Executable size fell from 35,147,504 to
-34,847,976 bytes. The full Wasmtime build still uses the older parser
-transitively. One pair cannot establish a stable speedup.
+**Guest execution.** Both workloads used the baseline runner with
+`--no-fuel-limit` and a fixed two-page heap. For List shifts, start with
+u32 values 0–31, insert and remove at `i % 33` for 160,000 iterations,
+verify each original element and sum the removed values (2,559,864).
+The [reuse workload](../../../crates/memobits-cli/tests/fixtures/bk1_allocator/cross_class_reuse.mb)
+cycles through owned strings of three sizes (780,000 items). Chromium
+161 page and Worker returned both expected results. Warm List calls
+took 1.25 → 1.20 ms (24 fresh instances per side, excluding instantiation).
+List code shrank from 2,425 to 2,414 bytes and reuse from 4,091 to 4,084.
+No consistent engine speedup was measured. Shorter bitmap and slot
+operations preserve whole-block reuse, class rounding and fragmentation
+behavior. Tests exercise all 65,537 small requests and mixed free lists
+including a failed oversized request.
 
-**R10 verification.** The [equivalence script](../tools/equivalence.sh)
-covered 68 projects. Checks, builds, tests, source and standalone runs
-passed. Without project resolution the single-file analysis and ownership
-probes each rejected the same 63 entry files on both sides. After normalizing reported byte counts,
-only the hash list differed. Of 136 artifacts, 91 changed. Application
-bytes went from 2,168,719 to 2,166,255 and test bytes from 3,646,948 to
-3,644,316. Repeated test builds matched within each revision. The
-[parity driver](ownership_parity.py) matched output and status on 181
-accepted and 366 rejected ownership inputs and 199 accepted and 348
-rejected analysis inputs.
+**Build dependencies.** For standalone
+`cargo build --locked --offline -j3 -p memobits-core --features wasm-encoder`,
+only the std encoder feature is needed. With fresh target directories,
+dev debug info and incremental compilation disabled, two pairs in opposite
+orders took 1.04 / 0.91 → 0.98 / 0.83 s. The encoder rlib shrank from
+3,215,172 to 2,501,876 bytes. The Wasm backend still requires Component
+types for its ABI and enables them in full builds.
 
-Chromium 161 page and Worker returned both expected guest results.
-List shifts took 1.25 → 1.20 ms per warm page call (24 fresh instances
-per side, excluding instantiation). The [application pair](../../../benchmarks/development/guest-pairs/run.py)
-used eight pairs. RGB Studio art built in 17.95 → 18.18 ms and Gelgit V2
-in 46.07 → 46.90 ms. All nine artifacts shrank by 56–60 bytes. Guest
-page counts matched across seven RGB patterns and Gelgit used 17 pages.
-Gelgit replayed 38,436 ticks with 768 checks. Single-step delivery took
-4.46 → 3.39 ms per 100 ticks, but the control also moved from 4.95 to
-3.47 ms. This run cannot establish a game speedup.
+**Equivalence.** The [example comparison](../tools/equivalence.sh)
+covered 68 projects. Builds, checks, source and standalone runs and tests
+passed. Single-file ownership and analysis each rejected the same 63
+entry files without project resolution. Only hashes and byte counts
+changed. Of 136 artifacts, 91 changed. Application bytes went from
+2,166,255 to 2,165,886 and test bytes from 3,644,316 to 3,643,859.
+Repeated test builds matched. The [parity driver](ownership_parity.py)
+matched output and exit status on 181 accepted and 366 rejected ownership
+inputs and 199 accepted and 348 rejected analysis inputs.
+
+**[Local applications](../../../benchmarks/development/guest-pairs/run.py).**
+Two Chromium 161 runs used eight pairs each, reversing compiler order in
+the second. RGB Studio art built in 15.97 → 16.22 and 22.98 → 22.43 ms.
+Gelgit V2 built in 43.17 → 40.62 and 111.79 → 89.54 ms. All nine artifacts
+shrank by seven bytes each. RGB guest pages matched across seven patterns.
+Mirror tiles Worker time changed from 281 → 357 and 443 → 273 ms.
+Gelgit replayed 38,436 ticks with 768 checks and 17 pages. Single-step
+delivery took 3.91 → 3.40 and 3.38 → 3.56 ms per 100 ticks. Runtime
+differences were sensitive to run order.
 
 ## Package transfers
 
 [Wasmi](../../../crates/memobits-runtime/src/lib.rs) and
-[Wasmtime](../../../crates/memobits-runtime/src/wasmtime_engine.rs) used
-separate release sequences at 15 rollback sites per engine, after guest
-entry and after result copying. The private [transfer helper](../../../crates/memobits-runtime/src/transfer.rs)
-now tracks strings and aggregate inputs in insertion order. It requests
-block or nested contents release through a callback. Each adapter retains
-its handles, engine error type, memory checks, copy and view translation.
-Each call borrows the adapter's immutable parameter types through cleanup.
+[Wasmtime](../../../crates/memobits-runtime/src/wasmtime_engine.rs) share
+one immutable pair of record and enum tables across the memory bridges
+of each linked package. Scalar-only dependencies need no shared layout
+allocation. The [transfer helper](../../../crates/memobits-runtime/src/transfer.rs)
+classifies parameters in one pass while keeping original indices and
+group order. Each call still copies guest-owned data between isolated
+memories. Each adapter owns its handles, error type, memory checks,
+copy and view translation. Parameter types stay alive through cleanup.
 The string release list reserves one pair per string input and allocates
 nothing for zero strings. There is no global state or cross-call reuse.
 

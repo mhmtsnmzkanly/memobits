@@ -19,6 +19,12 @@ separate temporaries when the destination aliases an operand.
 This adds an operand scan to baseline generation. The planner, optimization
 defaults and public interfaces are unchanged.
 
+List insertion keeps the destination address on the Wasm operand stack
+across the optional tail copy. Primitive removal uses the slot address
+directly for the load and retains it for the shift. Aggregate removal
+still copies into owned frame storage first. See the [current comparison](../compiler/refactor/README.md#release-comparison)
+for the mixed-size reuse and List workloads.
+
 For primitive List searches, `items.index_of(key)` and `items.contains(key)`
 now read length and data address once into existing scratch locals.
 The loop cannot call user code or change the descriptor. An empty list

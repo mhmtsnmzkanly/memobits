@@ -1,5 +1,14 @@
 # memobits-ownership
 
+The combined check and a fresh editor revision can [split validated
+functions](src/parallel.rs) into contiguous ranges. At least 256 functions
+and 128 with five or more total locals, values and blocks are required.
+The caller participates, with at most two extra workers and at most one
+parallel ownership check per process. Partial editor revisions and the
+individual move and loan APIs remain serial. When a worker cannot start,
+the caller checks its range. A worker panic propagates. Merge by function
+order, with all move diagnostics before any loan diagnostics.
+
 `check_moves(&Program)` performs a first-stage availability check over a valid
 typed IR control-flow graph. Each parameter, including a reference handle, begins available. Other
 locals become available after assignment or initialization. A `Consume` makes

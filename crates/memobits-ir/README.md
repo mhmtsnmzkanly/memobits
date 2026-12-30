@@ -131,6 +131,14 @@ parameter mappings and heap facts. Indirect calls compare the ordered
 targets matching the call signature after removing capture parameters.
 Adding an unrelated function need not invalidate existing callers.
 
+[Structural validation](src/validate/mod.rs) checks types first. For
+512 or more functions, at least 128 unchecked functions with five or more
+combined locals, values and blocks can justify a second thread. Path
+uniqueness is decided across the full program, including reused functions.
+Each range reports duplicate paths in place and the caller joins ranges
+in function order. Only one such split may be active per process. A
+single available CPU, a busy validator or a failed spawn keeps work local.
+
 Keep [function dependencies](src/program/dependencies.rs) and
 [type dependencies](src/type_dependencies.rs) synchronized with new
 cross-function and type queries. `VerifiedRevision::unchanged_inputs`
