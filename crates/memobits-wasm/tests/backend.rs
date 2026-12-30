@@ -1192,7 +1192,7 @@ fn owner_operand_snapshots_preserve_source_evaluation_order() {
 
 #[test]
 fn dispatch_boundaries_preserve_forward_edges_and_nonzero_entry() {
-    for count in [7, 8, 256, 257] {
+    for count in [2, 7, 8, 256, 257, 512, 513] {
         let mut program = lower("fn main() -> i32 { 42 }");
         let function = &mut program.functions[0];
         let exit = function.blocks.pop().unwrap();
@@ -1223,7 +1223,7 @@ fn dispatch_boundaries_preserve_forward_edges_and_nonzero_entry() {
             .unwrap()
             .into_iter()
             .any(|op| matches!(op.unwrap(), wasmparser::Operator::BrTable { .. }));
-        assert_eq!(has_table, (8..=256).contains(&count));
+        assert_eq!(has_table, (2..=512).contains(&count));
         let (_, mut store, instance) = instantiate(&wasm);
         let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
         assert_eq!(main.call(&mut store, ()).unwrap(), 42);

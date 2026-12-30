@@ -56,7 +56,7 @@ pub(crate) fn compile_terminator(
         };
         // Ending the innermost block enters its immediate successor.
         // A nested conditional or dispatcher loop still needs the branch.
-        if !(optimize_dispatch && table_block.is_some() && nested == 0 && depth == 0) {
+        if !(table_block.is_some() && nested == 0 && depth == 0) {
             body.instruction(&WasmInstruction::Br(depth + nested));
         }
         Ok(())
@@ -71,6 +71,21 @@ pub(crate) fn compile_terminator(
             else_edge,
         } => {
             emit_operand(body, function, param_count, condition, layout, frame)?;
+            // Branch directly when the taken path has no edge assignments.
+            // Keep the other path's moves after br_if so they remain conditional.
+            if let Some(i) = table_block {
+                let direct = |edge: &Edge| edge.target.0 > i && edge.arguments.is_empty();
+                if direct(else_edge) && (!direct(then_edge) || then_edge.target.0 == i + 1) {
+                    body.instructions()
+                        .i32_eqz()
+                        .br_if(else_edge.target.0 - i - 1);
+                    return jump(body, then_edge.target, &then_edge.arguments, 0);
+                }
+                if direct(then_edge) {
+                    body.instructions().br_if(then_edge.target.0 - i - 1);
+                    return jump(body, else_edge.target, &else_edge.arguments, 0);
+                }
+            }
             body.instruction(&WasmInstruction::If(BlockType::Empty));
             jump(body, then_edge.target, &then_edge.arguments, 1)?;
             body.instruction(&WasmInstruction::Else);

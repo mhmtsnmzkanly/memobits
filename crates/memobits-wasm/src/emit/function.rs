@@ -40,6 +40,51 @@ pub(crate) fn borrowed_result_calls(
         .collect()
 }
 
+// A forward edge exits directly to an enclosing label. Only entry,
+// self-loops and backward edges can set the dispatcher local. With entry
+// zero and at most one other destination, a boolean test suffices.
+fn single_restart(function: &Function) -> Option<u32> {
+    if function.entry.0 != 0 {
+        return None;
+    }
+    let mut restart = 0;
+    for (i, block) in function.blocks.iter().enumerate() {
+        let mut record = |edge: &memobits_ir::Edge| {
+            let target = edge.target.0;
+            if target != 0 && target <= i as u32 {
+                if restart != 0 && restart != target {
+                    return None;
+                }
+                restart = target;
+            }
+            Some(())
+        };
+        match &block.terminator.kind {
+            TerminatorKind::Goto(edge) => record(edge)?,
+            TerminatorKind::Branch {
+                then_edge,
+                else_edge,
+                ..
+            } => {
+                record(then_edge)?;
+                record(else_edge)?;
+            }
+            TerminatorKind::Switch {
+                targets, default, ..
+            } => {
+                for (_, edge) in targets {
+                    record(edge)?;
+                }
+                if let Some(edge) = default {
+                    record(edge)?;
+                }
+            }
+            TerminatorKind::Return(_) | TerminatorKind::Unreachable => {}
+        }
+    }
+    Some(restart)
+}
+
 pub(crate) fn compile_function(
     program: &Program,
     function: &Function,
@@ -196,7 +241,7 @@ pub(crate) fn compile_function(
     // Bound structured nesting for large generated functions. In the table
     // path, exiting label i enters block i. The extra outer label traps
     // invalid PCs instead of selecting a valid block.
-    let table = (8..=256).contains(&function.blocks.len());
+    let table = (2..=512).contains(&function.blocks.len());
     if !direct {
         // The dedicated dispatcher local starts at zero on every call.
         if function.entry.0 != 0 {
@@ -210,11 +255,19 @@ pub(crate) fn compile_function(
         for _ in 0..=count {
             body.instruction(&WasmInstruction::Block(BlockType::Empty));
         }
-        body.instruction(&WasmInstruction::LocalGet(pc));
-        body.instruction(&WasmInstruction::BrTable(
-            std::borrow::Cow::Owned((0..count).collect()),
-            count,
-        ));
+        match single_restart(function) {
+            Some(0) => {}
+            Some(target) => {
+                body.instructions().local_get(pc).br_if(target);
+            }
+            None => {
+                body.instruction(&WasmInstruction::LocalGet(pc));
+                body.instruction(&WasmInstruction::BrTable(
+                    std::borrow::Cow::Owned((0..count).collect()),
+                    count,
+                ));
+            }
+        }
     }
     let uses = debug_sites.is_none().then(|| use_counts(function));
     for (block_id, block) in function.blocks.iter().enumerate() {
