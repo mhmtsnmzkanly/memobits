@@ -66,6 +66,21 @@ impl<'a> FrameLayout<'a> {
         function: &Function,
         stack_size: u32,
     ) -> Result<Self, FrameLayoutError> {
+        // Most scalar functions never present an alias candidate.
+        let mut counts = None;
+        let aliases = construction_aliases(function, |index| {
+            counts.get_or_insert_with(|| value_use_counts(function))[index]
+        });
+        Self::with_aliases(types, structs, function, stack_size, &aliases)
+    }
+
+    pub(super) fn with_aliases(
+        types: &[TypeDef],
+        structs: &'a [StructLayout],
+        function: &Function,
+        stack_size: u32,
+        aliases: &BTreeMap<u32, u32>,
+    ) -> Result<Self, FrameLayoutError> {
         let mut owners = BTreeSet::new();
         for block in &function.blocks {
             for instruction in &block.instructions {
@@ -164,7 +179,6 @@ impl<'a> FrameLayout<'a> {
                     .enumerate()
                     .map(|(index, ty)| (Slot::Value(index as u32), ty, None)),
             );
-        let aliases = construction_aliases(function, &value_use_counts(function));
         let mut arrays = BTreeMap::new();
         for (slot, ty, span) in array_types {
             if !is_aggregate(ty) {
@@ -218,7 +232,7 @@ impl<'a> FrameLayout<'a> {
             );
             offset = end;
         }
-        for (value, local) in aliases {
+        for (&value, &local) in aliases {
             if let Some(cell) = arrays.get(&Slot::Local(local)).copied() {
                 arrays.insert(Slot::Value(value), cell);
             }
@@ -558,7 +572,10 @@ pub(super) fn value_use_counts(function: &Function) -> Vec<u32> {
 /// whose output is consumed only by the very next instruction, an `Assign` to
 /// a distinct array local. Element operands are scalars, so constructing into
 /// the destination cannot read the cell being written.
-pub(super) fn construction_aliases(function: &Function, uses: &[u32]) -> BTreeMap<u32, u32> {
+pub(super) fn construction_aliases(
+    function: &Function,
+    mut uses: impl FnMut(usize) -> u32,
+) -> BTreeMap<u32, u32> {
     let mut aliases = BTreeMap::new();
     for block in &function.blocks {
         for (position, producer) in block.instructions.iter().enumerate() {
@@ -622,7 +639,6 @@ pub(super) fn construction_aliases(function: &Function, uses: &[u32]) -> BTreeMa
                 )
             };
             if *assigned == output
-                && uses[output.0 as usize] == 1
                 && matches!(
                     producer.kind,
                     InstructionKind::EmptyList
@@ -635,6 +651,7 @@ pub(super) fn construction_aliases(function: &Function, uses: &[u32]) -> BTreeMa
                 && function.values.get(output.0 as usize)
                     == function.locals.get(target.0 as usize).map(|l| &l.ty)
                 && !source_is_target
+                && uses(output.0 as usize) == 1
             {
                 aliases.insert(output.0, target.0);
             }

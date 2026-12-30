@@ -1151,12 +1151,12 @@ fn compile_with_dispatch(
         }
         let uses = value_use_counts(function);
         validate_string_struct_borrows(program, function, &structs, &uses, &mut errors);
+        let aliases = construction_aliases(function, |index| uses[index]);
         if let Err(error) =
-            FrameLayout::for_function_in(&program.types, &structs, function, stack_size)
+            FrameLayout::with_aliases(&program.types, &structs, function, stack_size, &aliases)
         {
             errors.push(diagnostic(error.message, error.span));
         }
-        let aliases = construction_aliases(function, &uses);
         let swapped_places: HashSet<memobits_ir::ValueId> = function
             .blocks
             .iter()
