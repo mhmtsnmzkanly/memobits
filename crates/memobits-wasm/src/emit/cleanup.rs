@@ -523,7 +523,7 @@ pub(crate) fn clear_moved_heap_source(
                 emit_local_string_storage_cleanup(
                     body,
                     types,
-                    &layout.structs,
+                    layout.structs,
                     &function.locals[source.0 as usize].ty,
                     frame.ok_or("aggregate local requires a frame")?,
                     cell.offset,

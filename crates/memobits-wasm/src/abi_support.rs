@@ -402,7 +402,7 @@ pub(super) fn borrowed_string_option_paths(
         active: &mut HashSet<u32>,
     ) -> Result<Vec<StringOptionPath>, String> {
         if let Type::Array { element, len } = ty {
-            let (stride, _) = layout::aggregate_layout(&layout.structs, element)?;
+            let (stride, _) = layout::aggregate_layout(layout.structs, element)?;
             let mut paths = Vec::new();
             for index in 0..*len {
                 let offset = index.checked_mul(stride).ok_or(STRUCT_LAYOUT_OVERFLOW)?;

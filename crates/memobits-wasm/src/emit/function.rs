@@ -178,7 +178,7 @@ pub(crate) fn compile_function(
                 emit_string_storage_cleanup(
                     body,
                     &program.types,
-                    &layout.structs,
+                    layout.structs,
                     &function.locals[local.0 as usize].ty,
                     index as u32,
                     0,

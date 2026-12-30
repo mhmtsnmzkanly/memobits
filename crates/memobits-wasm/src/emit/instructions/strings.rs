@@ -181,7 +181,7 @@ pub(super) fn compile(
             utf8::write_outcome(
                 body,
                 program,
-                &layout.structs,
+                layout.structs,
                 (frame, cell.offset),
                 (&function.values[result.0 as usize], &success),
                 scratch64,

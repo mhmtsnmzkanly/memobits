@@ -1493,16 +1493,15 @@ mod struct_layout_tests {
         let program = lower(MIXED);
         let exports = BTreeMap::from([("main".to_string(), FunctionId(0))]);
         let structs = struct_layouts(&program.types).unwrap();
-        let sizes = vec![
-            FrameLayout::for_function_in(
-                &program.types,
-                &structs,
-                &program.functions[0],
-                DEFAULT_STACK_SIZE,
-            )
-            .unwrap()
-            .size,
-        ];
+        let frame = FrameLayout::for_function_in(
+            &program.types,
+            &structs,
+            &program.functions[0],
+            DEFAULT_STACK_SIZE,
+        )
+        .unwrap();
+        assert!(std::ptr::eq(frame.structs, structs.as_slice()));
+        let sizes = vec![frame.size];
         let wasm = encode_with_frame_sizes(&program, &exports, &sizes, DEFAULT_STACK_SIZE).unwrap();
         wasmparser::validate(&wasm).unwrap();
         let engine = Engine::default();

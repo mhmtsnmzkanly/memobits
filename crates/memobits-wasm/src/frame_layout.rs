@@ -19,12 +19,12 @@ pub(super) struct ArrayCell {
 /// Address-taken primitive owners have one authoritative cell per activation.
 /// Reference locals and values carry the cell address rather than own a cell.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FrameLayout {
+pub(super) struct FrameLayout<'a> {
     pub(super) slots: BTreeMap<u32, FrameSlot>,
     /// Every array- or struct-typed local and value owns one inline cell.
     pub(super) arrays: BTreeMap<Slot, ArrayCell>,
     /// Layout of each struct type, indexed by `TypeId`.
-    pub(super) structs: Vec<StructLayout>,
+    pub(super) structs: &'a [StructLayout],
     /// Environment record of each closure value (by output value): one 32-bit
     /// capture address per capture.
     pub(super) closures: BTreeMap<u32, u32>,
@@ -50,7 +50,7 @@ pub(super) struct FrameLayoutError {
     pub(super) span: Option<Span>,
 }
 
-impl FrameLayout {
+impl<'a> FrameLayout<'a> {
     /// Layout for a function that uses no struct types.
     #[cfg(test)]
     pub(super) fn for_function(function: &Function) -> Result<Self, FrameLayoutError> {
@@ -62,7 +62,7 @@ impl FrameLayout {
     /// therefore cannot request memory beyond the configured stack.
     pub(super) fn for_function_in(
         types: &[TypeDef],
-        structs: &[StructLayout],
+        structs: &'a [StructLayout],
         function: &Function,
         stack_size: u32,
     ) -> Result<Self, FrameLayoutError> {
@@ -353,7 +353,7 @@ impl FrameLayout {
         Ok(Self {
             slots,
             arrays,
-            structs: structs.to_vec(),
+            structs,
             closures,
             views,
             returned_views,

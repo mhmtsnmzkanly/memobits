@@ -18,7 +18,7 @@ pub(super) struct EmitCtx<'a> {
     pub(super) cleanup_base: u32,
     pub(super) indices: &'a BTreeMap<u32, u32>,
     pub(super) values: &'a FunctionValues<'a>,
-    pub(super) layout: &'a FrameLayout,
+    pub(super) layout: &'a FrameLayout<'a>,
     pub(super) frame: Option<FrameState>,
     pub(super) strings: &'a BTreeMap<&'a [u8], u32>,
     pub(super) heap_locals: &'a HashSet<LocalId>,

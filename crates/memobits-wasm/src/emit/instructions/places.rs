@@ -44,7 +44,7 @@ pub(super) fn compile(
             let Type::Array { element, len } = function.values[value.0 as usize].clone() else {
                 return Err("array creation output must have an array type".into());
             };
-            let (size, _) = aggregate_layout(&layout.structs, &element)?;
+            let (size, _) = aggregate_layout(layout.structs, &element)?;
             match init {
                 ArrayInit::Elements(elements) => {
                     if elements.len() != len as usize {
@@ -458,7 +458,7 @@ pub(super) fn compile(
                 Type::List(element) => (None, element.as_ref()),
                 _ => return Err("element address base is not an array or List".into()),
             };
-            let (size, _) = aggregate_layout(&layout.structs, element)?;
+            let (size, _) = aggregate_layout(layout.structs, element)?;
             let wide = matches!(
                 value_type(function, index)?,
                 Type::Primitive(Primitive::I64 | Primitive::U64)
@@ -666,7 +666,7 @@ pub(super) fn compile(
             let size = if let Type::Primitive(kind) = inner.as_ref() {
                 storage_layout(*kind)?.0
             } else {
-                aggregate_bytes(&layout.structs, &inner)?
+                aggregate_bytes(layout.structs, &inner)?
             };
             let mut offset = 0u32;
             while offset < size {
@@ -734,7 +734,7 @@ pub(super) fn compile(
                         emit_string_storage_cleanup(
                             body,
                             type_definitions,
-                            &layout.structs,
+                            layout.structs,
                             &inner,
                             cleanup_base,
                             0,
@@ -761,7 +761,7 @@ pub(super) fn compile(
                             body.instruction(&WasmInstruction::I32Add);
                         }
                     }
-                    let size = aggregate_bytes(&layout.structs, &inner)? - skip;
+                    let size = aggregate_bytes(layout.structs, &inner)? - skip;
                     body.instruction(&WasmInstruction::I32Const(size as i32));
                     body.instruction(&WasmInstruction::MemoryCopy {
                         src_mem: 0,
@@ -806,7 +806,7 @@ pub(super) fn compile(
                         release_list_cell(
                             body,
                             type_definitions,
-                            &layout.structs,
+                            layout.structs,
                             &function.locals[target.0 as usize].ty,
                             cell,
                             frame,
@@ -817,7 +817,7 @@ pub(super) fn compile(
                         emit_local_string_storage_cleanup(
                             body,
                             type_definitions,
-                            &layout.structs,
+                            layout.structs,
                             &function.locals[target.0 as usize].ty,
                             frame.ok_or("aggregate local requires a frame")?,
                             cell.offset,

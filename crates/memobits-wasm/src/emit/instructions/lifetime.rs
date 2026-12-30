@@ -63,7 +63,7 @@ pub(super) fn compile(
                 release_list_cell(
                     body,
                     type_definitions,
-                    &layout.structs,
+                    layout.structs,
                     &function.locals[local.0 as usize].ty,
                     cell,
                     frame,
@@ -75,7 +75,7 @@ pub(super) fn compile(
                 emit_local_string_storage_cleanup(
                     body,
                     type_definitions,
-                    &layout.structs,
+                    layout.structs,
                     &function.locals[local.0 as usize].ty,
                     frame.ok_or("aggregate local requires a frame")?,
                     cell.offset,
@@ -103,7 +103,7 @@ pub(super) fn compile(
                 emit_local_string_storage_cleanup(
                     body,
                     type_definitions,
-                    &layout.structs,
+                    layout.structs,
                     &function.locals[local.0 as usize].ty,
                     frame.ok_or("aggregate local requires a frame")?,
                     cell.offset,
@@ -145,7 +145,7 @@ pub(super) fn compile(
             release_list_cell(
                 body,
                 type_definitions,
-                &layout.structs,
+                layout.structs,
                 &function.locals[local.0 as usize].ty,
                 cell,
                 frame,

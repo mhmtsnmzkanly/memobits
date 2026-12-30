@@ -210,7 +210,7 @@ pub(crate) fn compile_terminator(
                     body.instruction(&WasmInstruction::LocalGet(result_parameter));
                     emit_operand(body, function, param_count, value, layout, frame)?;
                     body.instruction(&WasmInstruction::I32Const(aggregate_bytes(
-                        &layout.structs,
+                        layout.structs,
                         &ty,
                     )? as i32));
                     body.instruction(&WasmInstruction::MemoryCopy {

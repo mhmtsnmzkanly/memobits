@@ -53,7 +53,7 @@ pub(super) fn compile(
             if let Type::Box(element) = list {
                 // Fill an empty box: reserve its block, point the cell at it
                 // and move the value in.
-                let (width, _) = aggregate_layout(&layout.structs, element)?;
+                let (width, _) = aggregate_layout(layout.structs, element)?;
                 let receiver = Operand {
                     source: Source::Local(*target),
                     mode: memobits_ir::UseMode::Read,
@@ -104,7 +104,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List push target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: memobits_ir::UseMode::Read,
@@ -181,7 +181,7 @@ pub(super) fn compile(
                 emit_list_elements_cleanup(
                     body,
                     type_definitions,
-                    &layout.structs,
+                    layout.structs,
                     element,
                     cleanup_base,
                     0,
@@ -202,7 +202,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List reserve target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: memobits_ir::UseMode::Read,
@@ -232,7 +232,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List try_reserve target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: memobits_ir::UseMode::Read,
@@ -257,7 +257,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List shrink target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: memobits_ir::UseMode::Read,
@@ -296,7 +296,7 @@ pub(super) fn compile(
             if let Type::Box(element) = list {
                 // Move the boxed value into the Option, release the block and
                 // leave the cell empty.
-                let (width, _) = aggregate_layout(&layout.structs, element)?;
+                let (width, _) = aggregate_layout(layout.structs, element)?;
                 emit_address(body, frame, tag);
                 emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
                 box_cell::load_block(body);
@@ -333,7 +333,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List pop target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             emit_address(body, frame, tag);
             emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
             list_descriptor::load_length(body);
@@ -381,7 +381,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List remove target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: memobits_ir::UseMode::Read,
@@ -469,7 +469,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List insert target is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: memobits_ir::UseMode::Read,
@@ -730,7 +730,7 @@ pub(super) fn compile(
             let Type::List(element) = list else {
                 return Err("List capacity source is not a List".into());
             };
-            let (width, _) = aggregate_layout(&layout.structs, &element)?;
+            let (width, _) = aggregate_layout(layout.structs, &element)?;
             emit_operand(body, function, param_count, source, layout, frame)?;
             list_descriptor::capacity(body, width, cleanup_base, string_heap::load_capacity);
             body.instructions()
