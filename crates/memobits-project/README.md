@@ -54,9 +54,23 @@ conflicting alias selections, missing exports, and exports that are not public
 top-level functions, types or source interfaces.
 
 Each graph load validates selected targets in sorted order. It reads the
-module's current disk or editor text on first use, then shares the first
+module's current disk or editor text during validation, then shares the first
 matching declaration's visibility across exports and aliases. Ordinary
-loads parse once per selected module and drop the index. With
+loads parse once per selected module and drop the index.
+
+For an uncached implicit selection, the loader may parse the first batch
+of distinct disk modules concurrently. It stops planning at an overlay,
+an invalid target, a non-regular file, 32 modules or 512 KiB of reported
+file sizes. The size estimate guides scheduling and does not bound parser
+memory. At least four modules and 64 KiB are required. Up to three threads
+including the caller share the batch, limited by available CPUs, one
+thread per two modules and one per 32 KiB. Only one such batch can run
+per process. The caller handles unclaimed work if spawning fails.
+Speculative reads may reach later selected files before an earlier error,
+but errors are reported in selection order. Explicit selections and
+cache-backed loads keep their sequential path.
+
+With
 `PackageGraph::declared_cached`, a caller-owned [ExportCache](src/export_cache.rs)
 can reuse the visibility index by SHA-256 of the entire source text.
 Every load still checks manifest selections and reports errors in order.

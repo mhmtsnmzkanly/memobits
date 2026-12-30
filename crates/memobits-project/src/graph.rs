@@ -806,6 +806,13 @@ impl GraphLoader<'_> {
                             .map(String::as_str)
                             .collect::<std::collections::BTreeSet<_>>()
                     });
+                    // Speculate only on implicit (already selected) targets.
+                    // Errors are consumed in the original selection order below.
+                    let mut pending = if imports.is_empty() {
+                        self.plan_exports(&dependency_project, &selection)
+                    } else {
+                        BTreeMap::new()
+                    };
                     for selected in &selection {
                         if targets
                             .as_ref()
@@ -816,7 +823,7 @@ impl GraphLoader<'_> {
                             )));
                         }
                         if let Err(reason) =
-                            self.validate_public_export(&dependency_project, selected)
+                            self.validate_public_export(&dependency_project, selected, &mut pending)
                         {
                             return Err(invalid(format!(
                                 "dependency '{alias}' cannot import export '{selected}': {reason}"
@@ -1059,36 +1066,78 @@ impl GraphLoader<'_> {
         Ok(node)
     }
 
-    /// Check exports in selection order. Loading all modules up front could
-    /// report a later syntax error before an earlier private declaration.
-    fn validate_public_export(&mut self, project: &Project, target: &str) -> Result<(), String> {
-        use std::collections::btree_map::Entry;
-        let target = target.strip_prefix("self::").unwrap_or(target);
-        let Some(module) = project
-            .modules
-            .iter()
-            .filter(|module| {
-                target
-                    .strip_prefix(&module.name)
-                    .is_some_and(|tail| tail.starts_with("::"))
-            })
-            .max_by_key(|module| module.name.len())
-        else {
-            return Err("target is not a module-qualified source definition".into());
-        };
-        let name = &target[module.name.len() + 2..];
-        if name.contains("::") || name.is_empty() {
-            return Err("only top-level function, type and interface exports are supported".into());
+    fn plan_exports<'p>(
+        &self,
+        project: &'p Project,
+        selection: &std::collections::BTreeSet<String>,
+    ) -> Pending<'p> {
+        use std::sync::Mutex;
+        static ACTIVE: Mutex<()> = Mutex::new(());
+        let mut pending = Pending::new();
+        if self.export_cache.is_some() || project.modules.len() < 4 || selection.len() < 4 {
+            return pending;
         }
+        let Ok(_permit) = ACTIVE.try_lock() else {
+            return pending;
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let mut batch = Vec::new();
+        let mut bytes = 0usize;
+        for target in selection {
+            let Ok((module, _)) = export_target(project, target) else {
+                break;
+            };
+            if self.export_visibility.contains_key(&module.path) || !seen.insert(&module.path) {
+                continue;
+            }
+            // Keep overlays, very large files and non-regular inputs on
+            // the ordinary path. Limit speculative input to one batch.
+            if self.source_overrides.contains_key(&module.path) {
+                break;
+            }
+            let Ok(meta) = fs::metadata(&module.path) else {
+                break;
+            };
+            if !meta.is_file() || meta.len() > (512 * 1024 - bytes) as u64 {
+                break;
+            }
+            bytes += meta.len() as usize;
+            batch.push(module);
+            if batch.len() == 32 {
+                break;
+            }
+        }
+        if batch.len() < 4 || bytes < 64 * 1024 {
+            return pending;
+        }
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        let workers = export_workers(batch.len(), bytes, available);
+        if workers > 1 {
+            pending = parse_batch(&batch, workers);
+        }
+        pending
+    }
+
+    fn validate_public_export(
+        &mut self,
+        project: &Project,
+        target: &str,
+        pending: &mut Pending<'_>,
+    ) -> Result<(), String> {
+        use std::collections::btree_map::Entry;
+        let (module, name) = export_target(project, target)?;
         let declarations = match self.export_visibility.entry(module.path.clone()) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let text = self.source_overrides.get(&module.path);
-                entry.insert(export_visibility(
-                    module,
-                    text.map(String::as_str),
-                    self.export_cache.as_mut(),
-                )?)
+                entry.insert(match pending.remove(&module.path) {
+                    Some(parsed) => parsed?,
+                    None => export_visibility(
+                        module,
+                        text.map(String::as_str),
+                        self.export_cache.as_mut(),
+                    )?,
+                })
             }
         };
         match declarations.get(name) {
@@ -1144,4 +1193,81 @@ fn parse_visibility(module: &Module, text: &str) -> Result<Visibility, String> {
         }
     }
     Ok(declarations)
+}
+
+fn export_target<'p, 't>(
+    project: &'p Project,
+    target: &'t str,
+) -> Result<(&'p Module, &'t str), String> {
+    let target = target.strip_prefix("self::").unwrap_or(target);
+    let Some(module) = project
+        .modules
+        .iter()
+        .filter(|module| {
+            target
+                .strip_prefix(&module.name)
+                .is_some_and(|tail| tail.starts_with("::"))
+        })
+        .max_by_key(|module| module.name.len())
+    else {
+        return Err("target is not a module-qualified source definition".into());
+    };
+    let name = &target[module.name.len() + 2..];
+    if name.contains("::") || name.is_empty() {
+        return Err("only top-level function, type and interface exports are supported".into());
+    }
+    Ok((module, name))
+}
+
+type Pending<'p> = BTreeMap<&'p PathBuf, Result<Arc<Visibility>, String>>;
+
+fn export_workers(modules: usize, bytes: usize, available: usize) -> usize {
+    (bytes / (32 * 1024))
+        .min(modules / 2)
+        .min(available)
+        .clamp(1, 3)
+}
+
+fn parse_batch<'p>(batch: &[&'p Module], workers: usize) -> Pending<'p> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    // Workers never mutate the loader or publish diagnostics. Dynamic
+    // distribution handles very uneven module sizes.
+    let parse = || {
+        let mut results = Pending::new();
+        while let Some(module) = batch.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            results.insert(&module.path, export_visibility(module, None, None));
+        }
+        results
+    };
+    std::thread::scope(|scope| {
+        let handles = (1..workers)
+            .filter_map(|_| {
+                // Match the CLI compiler stack for recursive descent. Failed
+                // spawns leave all unclaimed work for the caller.
+                std::thread::Builder::new()
+                    .stack_size(256 << 20)
+                    .spawn_scoped(scope, &parse)
+                    .ok()
+            })
+            .collect::<Vec<_>>();
+        let mut results = parse();
+        for handle in handles {
+            results.extend(
+                handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            );
+        }
+        results
+    })
+}
+
+#[test]
+fn export_budget_requires_both_bytes_and_independent_modules() {
+    assert_eq!(export_workers(32, 65535, 4), 1);
+    assert_eq!(export_workers(3, 200000, 4), 1);
+    assert_eq!(export_workers(4, 65536, 4), 2);
+    assert_eq!(export_workers(32, 200000, 1), 1);
+    assert_eq!(export_workers(32, 200000, 8), 3);
 }

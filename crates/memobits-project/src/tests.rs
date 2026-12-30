@@ -911,3 +911,44 @@ fn aliases_must_resolve_to_the_same_memory() {
     let err = PackageGraph::declared(Project::load(&root, None).unwrap()).unwrap_err();
     assert!(err.to_string().contains("memory models"));
 }
+
+#[test]
+fn export_batch_preserves_private_before_syntax_and_overlay_order() {
+    let temp = TempDir::new();
+    let dep = temp.project(
+        "dep",
+        "dep",
+        "[exports]\na='a::read'\nb='b::read'\nc='c::read'\nd='d::read'\n",
+    );
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.dep]\ntype='source'\npath='../dep'\nimport=[]\n",
+    );
+    let root = Project::load(&root, None).unwrap();
+    let padding = format!("//{}\n", "a".repeat(17000));
+    for (name, body) in [
+        ("a", "fn read() {}"),
+        ("b", "pub fn"),
+        ("c", "pub fn read() {}"),
+        ("d", "pub fn read() {}"),
+    ] {
+        fs::write(
+            dep.join(format!("src/{name}.mb")),
+            format!("{padding}{body}"),
+        )
+        .unwrap();
+    }
+    let error = PackageGraph::load(root.clone()).unwrap_err().to_string();
+    assert!(error.contains("declaration is private"), "{error}");
+    let path = fs::canonicalize(dep.join("src/a.mb")).unwrap();
+    let public = format!("{padding}pub fn read() {{}}");
+    let overrides = [(path.clone(), public.clone())].into();
+    let error = PackageGraph::declared_with_overrides(root.clone(), overrides)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("module 'b' has syntax errors"), "{error}");
+    fs::write(path, &public).unwrap();
+    fs::write(dep.join("src/b.mb"), &public).unwrap();
+    PackageGraph::load(root).unwrap();
+}
