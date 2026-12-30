@@ -524,7 +524,7 @@ The lifetime of an element and the cleanup of its contents are unchanged.
 
 ### Guest allocator
 
-`string_heap.rs` holds the private whole-block allocator shared by String,
+[`string_heap.rs`](../../crates/memobits-wasm/src/string_heap.rs) holds the private allocator shared by String,
 List and Box. A block is an 8-byte header (`capacity` at offset 0, `next` at
 offset 4) followed by `capacity` payload bytes; a descriptor's data pointer is
 `block + 8`. `next` is only meaningful while the block is on a free list, which
@@ -536,17 +536,33 @@ plus one list head per class, `TABLE_BYTES` = 216 bytes, reserved beside the
 other static regions and zero-initialised by fresh memory) holds 52 classes:
 exact four-byte steps from 4 to 32 bytes, then four classes per octave
 (40, 48, 56, 64, 80, 96, ... up to 65,536 bytes). A request up to 65,536
-bytes is rounded up to its class size, so a block's capacity is always an exact
-class size, and the request pops the head of the lowest non-empty class at or
-above its own (one `ctz` over the bitmap). `release` recomputes the class from
-the block's capacity and pushes it; both are O(1). Blocks above the limit stay
-on the single exact-size list (`FREE_GLOBAL`, global 4), searched first-fit; a
-small request that finds no small class reuses that list's head before the heap
-grows. There is no splitting or coalescing. If no block fits and the
-remaining memory cannot satisfy the request, growth is attempted only in
-growable mode. A failed reservation returns zero. Fallible operations such
-as `try_reserve` report refusal to the caller. Infallible operations such
-as `push` trap if the reservation fails.
+bytes rounds up to its class size and pops the head of the lowest
+non-empty class at or above it (one `ctz` over the bitmap). Small blocks
+retain exact class capacities. Small release recomputes the class from
+the capacity and pushes the block in O(1).
+
+Larger free blocks share a first-fit list (`FREE_GLOBAL`, global 4).
+A small request with no fitting class can also take its head. On either
+path, the allocator splits a fitting large block only when the remainder
+after the aligned payload and a new 8-byte header exceeds 65,536 bytes.
+The new tail goes to the front of the large list. Smaller remainders
+stay in the granted capacity. For example, a 160,008-byte free block
+can satisfy two 80,000-byte requests without extending the heap.
+
+Large release makes one pass over at most the first eight large free
+blocks. It unlinks a range only when its end equals the incoming start
+or its start equals the incoming end. The lower address becomes the
+combined start and the internal header becomes usable payload. Subsequent
+comparisons use the updated range. This bounds release work even with
+many isolated blocks. Allocation still has worst-case linear search.
+No live data moves and the scan reads links only from the free list.
+Small classes do not merge, including small prefixes carved from a
+large block. Previously skipped or deeper neighbors may remain separate.
+Total free space therefore does not guarantee a successful request.
+
+A failed reservation returns zero without changing free lists or the
+cursor. Fallible operations such as `try_reserve` report refusal to the
+caller. Infallible operations such as `push` trap on refusal.
 Heap extension combines the header and alignment bias in 64-bit arithmetic
 before checking the end address. Fixed mode never grows memory.
 Programs that never use the heap emit no allocator. Heap programs include

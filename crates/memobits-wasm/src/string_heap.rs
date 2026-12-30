@@ -1,4 +1,4 @@
-//! Private whole-block allocator shared by String and List.
+//! Private allocator shared by String, List and Box.
 
 use super::{memory, memory_arg, string_descriptor, Primitive};
 use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
@@ -103,7 +103,7 @@ fn bitmap_arg() -> MemArg {
     }
 }
 
-/// Reserve a whole block by byte capacity. Return zero on failure without
+/// Reserve a block by byte capacity. Return zero on failure without
 /// changing the heap cursor or free lists. Small requests round up to a size
 /// class and pop the smallest non-empty class that fits; large requests search
 /// the exact-size list first-fit.
@@ -138,14 +138,6 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .br(0)
         .end()
         .end();
-    body.instructions()
-        .local_get(BLOCK)
-        .i32_eqz()
-        .if_(BlockType::Empty);
-    extend_heap(&mut body, fixed);
-    body.instruction(&I::Else);
-    unlink_block(&mut body);
-    body.instruction(&I::End);
     body.instruction(&I::Else);
 
     // Small: first non-empty class at or above the request's class.
@@ -161,19 +153,10 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .local_tee(END)
         .i64_eqz()
         .if_(BlockType::Empty)
-        // No small block fits: reuse the head of the large list, else grow.
-        .global_get(FREE_GLOBAL)
-        .local_tee(BLOCK)
-        .if_(BlockType::Empty)
-        .local_get(BLOCK)
-        .i32_load(header_field(NEXT_OFFSET))
-        .global_set(FREE_GLOBAL)
-        .else_()
         .local_get(SIZE)
-        .local_set(LEN);
-    extend_heap(&mut body, fixed);
-    body.instructions()
-        .end()
+        .local_set(LEN)
+        .global_get(FREE_GLOBAL)
+        .local_set(BLOCK)
         .else_()
         // The lowest set bit of the mask is the class to pop.
         .local_get(END)
@@ -206,9 +189,48 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .i64_xor()
         .i64_store(bitmap_arg())
         .end()
+        .local_get(BLOCK)
+        .return_()
         .end()
         .end();
 
+    body.instructions().local_get(BLOCK).if_(BlockType::Empty);
+    unlink_block(&mut body);
+    // Only round once a fitting block is known. Its aligned end lies
+    // within MAX_PAGES, so even the alignment bias cannot wrap here.
+    body.instructions()
+        .local_get(BLOCK)
+        .i32_load(header_field(CAPACITY_OFFSET))
+        .local_get(LEN)
+        .i32_const(BLOCK_ALIGN as i32 - 1)
+        .i32_add()
+        .i32_const(-(BLOCK_ALIGN as i32))
+        .i32_and()
+        .local_tee(SIZE)
+        .i32_sub()
+        .local_tee(SHIFT)
+        .i32_const(CLASS_LIMIT + HEADER_BYTES)
+        .i32_gt_u()
+        .if_(BlockType::Empty)
+        // Leave a tail only when it belongs to the large list. Small
+        // classes require exact capacities and cannot hold arbitrary tails.
+        .local_get(BLOCK)
+        .local_get(SIZE)
+        .i32_store(header_field(CAPACITY_OFFSET))
+        .local_get(BLOCK)
+        .local_get(SIZE)
+        .i32_add()
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_tee(PREVIOUS)
+        .local_get(SHIFT)
+        .i32_const(HEADER_BYTES)
+        .i32_sub()
+        .i32_store(header_field(CAPACITY_OFFSET));
+    push_large(&mut body, PREVIOUS);
+    body.instructions().end().else_();
+    extend_heap(&mut body, fixed);
+    body.instruction(&I::End);
     body.instructions().local_get(BLOCK).end();
     body
 }
@@ -527,6 +549,93 @@ fn failure_if(body: &mut Function) {
         .end();
 }
 
+fn push_large(body: &mut Function, block: u32) {
+    body.instructions()
+        .local_get(block)
+        .global_get(FREE_GLOBAL)
+        .i32_store(header_field(NEXT_OFFSET))
+        .local_get(block)
+        .global_set(FREE_GLOBAL);
+}
+
+// Bound release work even for a long chain of isolated free ranges.
+// Only compare blocks already linked as free. A live block's NEXT word
+// can belong to the recursive cleanup worklist.
+const MERGE_PROBES: i32 = 8;
+
+fn release_large(body: &mut Function) {
+    const START: u32 = 0;
+    const CAP: u32 = 3;
+    const LEFT: u32 = 4;
+    // Local 1 initially holds the incoming capacity. Reuse it as BLOCK
+    // and the initially zero local 2 as PREVIOUS for unlink_block.
+    body.instructions()
+        .local_get(1)
+        .local_set(CAP)
+        .i32_const(MERGE_PROBES)
+        .local_set(LEFT)
+        .global_get(FREE_GLOBAL)
+        .local_set(BLOCK)
+        .block(BlockType::Empty)
+        .loop_(BlockType::Empty)
+        .local_get(BLOCK)
+        .i32_eqz()
+        .br_if(1)
+        .local_get(START)
+        .local_get(CAP)
+        .i32_add()
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_get(BLOCK)
+        .i32_eq()
+        .local_get(BLOCK)
+        .local_get(BLOCK)
+        .i32_load(header_field(CAPACITY_OFFSET))
+        .i32_add()
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_get(START)
+        .i32_eq()
+        .i32_or()
+        .if_(BlockType::Empty);
+    unlink_block(body);
+    // Both ranges are within the same committed extent. Recover the
+    // interior header as payload and keep the lower address.
+    body.instructions()
+        .local_get(START)
+        .local_get(BLOCK)
+        .local_get(START)
+        .local_get(BLOCK)
+        .i32_lt_u()
+        .select()
+        .local_set(START)
+        .local_get(CAP)
+        .local_get(BLOCK)
+        .i32_load(header_field(CAPACITY_OFFSET))
+        .i32_add()
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_set(CAP)
+        .else_()
+        .local_get(BLOCK)
+        .local_set(PREVIOUS)
+        .end()
+        .local_get(BLOCK)
+        .i32_load(header_field(NEXT_OFFSET))
+        .local_set(BLOCK)
+        .local_get(LEFT)
+        .i32_const(1)
+        .i32_sub()
+        .local_tee(LEFT)
+        .br_if(0)
+        .end()
+        .end()
+        .local_get(START)
+        .local_get(CAP)
+        .i32_store(header_field(CAPACITY_OFFSET));
+    push_large(body, START);
+}
+
 /// Return a block to its size class (or the large list). Zero denotes an
 /// empty or static owner.
 pub(super) fn releaser(table: u32) -> Function {
@@ -540,13 +649,9 @@ pub(super) fn releaser(table: u32) -> Function {
         .local_tee(1)
         .i32_const(CLASS_LIMIT)
         .i32_gt_u()
-        .if_(BlockType::Empty)
-        .local_get(0)
-        .global_get(FREE_GLOBAL)
-        .i32_store(header_field(NEXT_OFFSET))
-        .local_get(0)
-        .global_set(FREE_GLOBAL)
-        .else_();
+        .if_(BlockType::Empty);
+    release_large(&mut body);
+    body.instructions().else_();
     // A small block's capacity is always an exact class size.
     emit_class(&mut body, 1, None, 3, 4);
     body.instructions()
@@ -698,7 +803,7 @@ fn emitted_size_classes_match_every_request_and_its_release() {
 }
 
 #[cfg(test)]
-fn fixed_test_heap() -> (wasmi::Store<()>, wasmi::Instance) {
+fn test_heap(pages: u64, fixed: bool) -> (wasmi::Store<()>, wasmi::Instance) {
     use wasm_encoder::{
         CodeSection, ConstExpr, ExportKind, ExportSection, FunctionSection, GlobalSection,
         GlobalType, MemorySection, MemoryType, Module, TypeSection,
@@ -710,8 +815,8 @@ fn fixed_test_heap() -> (wasmi::Store<()>, wasmi::Instance) {
     module.section(&types);
     module.section(FunctionSection::new().function(0).function(1));
     module.section(MemorySection::new().memory(MemoryType {
-        minimum: 3,
-        maximum: Some(3),
+        minimum: pages,
+        maximum: Some(if fixed { pages } else { pages + 8 }),
         memory64: false,
         shared: false,
         page_size_log2: None,
@@ -731,12 +836,15 @@ fn fixed_test_heap() -> (wasmi::Store<()>, wasmi::Instance) {
     module.section(&globals);
     module.section(
         ExportSection::new()
+            .export("memory", ExportKind::Memory, 0)
+            .export("large", ExportKind::Global, FREE_GLOBAL)
+            .export("cursor", ExportKind::Global, CURSOR_GLOBAL)
             .export("alloc", ExportKind::Func, 0)
             .export("free", ExportKind::Func, 1),
     );
     module.section(
         CodeSection::new()
-            .function(&reserve(0, true))
+            .function(&reserve(0, fixed))
             .function(&releaser(0)),
     );
     let engine = wasmi::Engine::default();
@@ -749,15 +857,213 @@ fn fixed_test_heap() -> (wasmi::Store<()>, wasmi::Instance) {
 }
 
 #[test]
+fn fragmented_reservations_reuse_committed_pages() {
+    for fixed in [true, false] {
+        for (initial, requests) in [
+            (vec![80000, 80000], vec![160008]),
+            (vec![160008], vec![79999, 80000]),
+            (vec![160008], vec![9, 159988]),
+        ] {
+            let (mut store, instance) = test_heap(3, fixed);
+            let alloc = instance
+                .get_typed_func::<u32, u32>(&store, "alloc")
+                .unwrap();
+            let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+            let memory = instance.get_memory(&store, "memory").unwrap();
+            let blocks: Vec<_> = initial
+                .iter()
+                .map(|&size| alloc.call(&mut store, size).unwrap())
+                .collect();
+            for block in blocks {
+                assert_ne!(block, 0);
+                free.call(&mut store, block).unwrap();
+            }
+            let mut end = 1024;
+            let mut free_after = vec![];
+            for &size in &requests {
+                let ptr = alloc.call(&mut store, size).unwrap();
+                assert_eq!(ptr, end, "fixed={fixed} {initial:?} -> {requests:?}");
+                free_after.push(ptr);
+                end += 8 + size.next_multiple_of(4);
+            }
+            for ptr in free_after {
+                free.call(&mut store, ptr).unwrap();
+            }
+            assert_eq!(memory.size(&store), 3);
+        }
+    }
+}
+
+#[test]
+fn split_threshold_preserves_exact_classes_and_alignment() {
+    for tail in [65536, 65540] {
+        let (mut store, instance) = test_heap(3, true);
+        let alloc = instance
+            .get_typed_func::<u32, u32>(&store, "alloc")
+            .unwrap();
+        let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+        let memory = instance.get_memory(&store, "memory").unwrap();
+        let original = 65540 + 8 + tail;
+        let block = alloc.call(&mut store, original).unwrap();
+        free.call(&mut store, block).unwrap();
+        assert_eq!(alloc.call(&mut store, 65537).unwrap(), block);
+        let cap = u32::from_le_bytes(memory.data(&store)[1024..1028].try_into().unwrap());
+        assert_eq!(cap, if tail == 65536 { original } else { 65540 });
+        let next = alloc.call(&mut store, 65537).unwrap();
+        if tail == 65536 {
+            assert_eq!(next, 0);
+        } else {
+            assert_eq!(next, block + 65540 + 8);
+            free.call(&mut store, next).unwrap();
+        }
+        free.call(&mut store, block).unwrap();
+        assert_eq!(alloc.call(&mut store, original).unwrap(), block);
+        free.call(&mut store, block).unwrap();
+    }
+}
+
+#[test]
+fn joining_both_neighbors_skips_unrelated_heads_and_live_guards() {
+    let (mut store, instance) = test_heap(6, true);
+    let alloc = instance
+        .get_typed_func::<u32, u32>(&store, "alloc")
+        .unwrap();
+    let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+    let memory = instance.get_memory(&store, "memory").unwrap();
+    let [a, b, c, guard, other] =
+        [80000, 80000, 80000, 8, 70000].map(|n| alloc.call(&mut store, n).unwrap());
+    assert_ne!(other, 0);
+    memory
+        .write(&mut store, guard as usize + 8, b"sentinel")
+        .unwrap();
+    for p in [c, a, other, b] {
+        free.call(&mut store, p).unwrap();
+    }
+    let total = 240016;
+    for i in 0..1024 {
+        assert_eq!(alloc.call(&mut store, total + 1).unwrap(), 0);
+        assert_eq!(alloc.call(&mut store, total).unwrap(), a);
+        free.call(&mut store, a).unwrap();
+        for p in [a, b, c] {
+            assert_eq!(alloc.call(&mut store, 80000).unwrap(), p);
+        }
+        for p in if i % 2 == 0 { [c, a, b] } else { [a, c, b] } {
+            free.call(&mut store, p).unwrap();
+        }
+    }
+    assert_eq!(alloc.call(&mut store, total).unwrap(), a);
+    assert_eq!(alloc.call(&mut store, 70000).unwrap(), other);
+    assert_eq!(
+        &memory.data(&store)[guard as usize + 8..guard as usize + 16],
+        b"sentinel"
+    );
+    for p in [a, guard, other] {
+        free.call(&mut store, p).unwrap();
+    }
+}
+
+#[test]
+fn mixed_churn_partitions_the_heap_without_lost_or_overlapping_blocks() {
+    use std::collections::BTreeMap;
+    for fixed in [false, true] {
+        let (mut store, instance) = test_heap(18, fixed);
+        let alloc = instance
+            .get_typed_func::<u32, u32>(&store, "alloc")
+            .unwrap();
+        let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+        let memory = instance.get_memory(&store, "memory").unwrap();
+        let global = |store: &wasmi::Store<()>, name: &str| {
+            instance
+                .get_global(store, name)
+                .unwrap()
+                .get(store)
+                .i32()
+                .unwrap() as u32
+        };
+        let mut live = BTreeMap::<u32, (u32, u8)>::new();
+        let mut seed = 173u32;
+        for step in 0..6000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if !live.is_empty() && (seed % 10 < 4 || live.len() >= 32) {
+                let p = *live.keys().nth((seed >> 8) as usize % live.len()).unwrap();
+                live.remove(&p);
+                free.call(&mut store, p).unwrap();
+            } else {
+                let sizes = [
+                    0,
+                    1,
+                    9,
+                    33,
+                    1024,
+                    65535,
+                    65536,
+                    65537,
+                    69999,
+                    80000,
+                    140009,
+                    330000,
+                    u32::MAX,
+                ];
+                let n = sizes[(seed >> 8) as usize % sizes.len()];
+                let ptr = alloc.call(&mut store, n).unwrap();
+                if ptr != 0 {
+                    assert!(live.insert(ptr, (n, step as u8)).is_none());
+                    memory
+                        .write(&mut store, ptr as usize + 8, &[step as u8])
+                        .unwrap();
+                }
+            }
+            let bytes = memory.data(&store);
+            let word =
+                |p: u32| u32::from_le_bytes(bytes[p as usize..p as usize + 4].try_into().unwrap());
+            let mut blocks = BTreeMap::new();
+            for (&p, &(n, tag)) in &live {
+                assert!(word(p) >= n);
+                assert_eq!(bytes[p as usize + 8], tag);
+                blocks.insert(p, word(p));
+            }
+            for class in 0..=CLASS_COUNT {
+                let mut p = if class == CLASS_COUNT {
+                    global(&store, "large")
+                } else {
+                    let head = word(HEADS_OFFSET as u32 + class * 4);
+                    assert_eq!(head != 0, word((class / 32) * 4) & (1 << (class % 32)) != 0);
+                    head
+                };
+                while p != 0 {
+                    let cap = word(p);
+                    assert_eq!(cap > CLASS_LIMIT as u32, class == CLASS_COUNT);
+                    assert!(blocks.insert(p, cap).is_none());
+                    p = word(p + 4);
+                }
+            }
+            let mut cursor = 1024;
+            for (p, cap) in blocks {
+                assert_eq!(p, cursor);
+                assert!(cap > 0 && cap % 4 == 0);
+                cursor += 8 + cap;
+            }
+            assert_eq!(cursor, global(&store, "cursor"));
+            assert!(cursor as usize <= bytes.len());
+        }
+        for p in live.into_keys() {
+            free.call(&mut store, p).unwrap();
+        }
+    }
+}
+
+#[test]
 fn repeated_non_head_reuse_preserves_both_large_blocks_after_exhaustion() {
-    let (mut store, instance) = fixed_test_heap();
+    let (mut store, instance) = test_heap(3, true);
     let alloc = instance
         .get_typed_func::<u32, u32>(&store, "alloc")
         .unwrap();
     let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
     let big = alloc.call(&mut store, 70000).unwrap();
+    // Keep a live separator so these free blocks cannot merge.
+    let guard = alloc.call(&mut store, 4).unwrap();
     let small = alloc.call(&mut store, 65537).unwrap();
-    assert!(big > 0 && small > big);
+    assert!(big > 0 && guard > big && small > guard);
     for _ in 0..4096 {
         free.call(&mut store, big).unwrap();
         free.call(&mut store, small).unwrap();
@@ -769,11 +1075,12 @@ fn repeated_non_head_reuse_preserves_both_large_blocks_after_exhaustion() {
     }
     free.call(&mut store, small).unwrap();
     free.call(&mut store, big).unwrap();
+    free.call(&mut store, guard).unwrap();
 }
 
 #[test]
 fn mixed_free_classes_preserve_smaller_heads_and_refusal_is_atomic() {
-    let (mut store, instance) = fixed_test_heap();
+    let (mut store, instance) = test_heap(3, true);
     let alloc = instance
         .get_typed_func::<u32, u32>(&store, "alloc")
         .unwrap();
