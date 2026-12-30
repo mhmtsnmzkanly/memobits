@@ -183,15 +183,18 @@ pub(super) fn program(
         return None;
     }
     let mut moves = Moves::between(previous, current, old, failed_local)?;
-    let mut next = old.clone();
+    let mut next = Program {
+        types: old.types.clone(),
+        functions: Vec::with_capacity(old.functions.len()),
+    };
     for ty in &mut next.types {
         moves.apply(&mut ty.span)?;
     }
     let mut count = 0;
     let reused = old.functions.len().checked_sub(moves.replacements.len())?;
-    for function in &mut next.functions {
+    for function in &old.functions {
         if let Some(rebuilt) = moves.replacements.remove(&function.span) {
-            *function = rebuilt;
+            next.functions.push(rebuilt);
             continue;
         }
         let original = function.span;
@@ -200,7 +203,9 @@ pub(super) fn program(
         count += usize::from(original != destination);
         // Most positions belong to this exact item. Reuse its verified
         // translation instead of searching the module again per operand.
+        let mut function = function.clone();
         function.try_relocate(destination, |span| moves.apply(span))?;
+        next.functions.push(function);
     }
     Some((next, count, reused))
 }

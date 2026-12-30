@@ -6,6 +6,7 @@ use super::*;
 use memobits_analysis::BodyEdit;
 use memobits_ownership::CheckedRevision;
 use memobits_wasm::{CompileOptions, Compiled};
+use std::sync::Arc;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reuse {
@@ -41,7 +42,7 @@ pub struct Session {
 }
 
 pub struct Revision {
-    project: Project,
+    project: Arc<Project>,
     target: Target,
     resolution: Resolution,
     editor_errors: std::sync::OnceLock<Vec<Diagnostic>>,
@@ -94,19 +95,28 @@ impl Session {
             rebased_modules: self.parses.rebased(),
             ..Reuse::default()
         };
-        if self.last.as_ref().is_some_and(|old| {
-            old.target == target && old.project == *project && old.resolution == resolution
-        }) {
+        let same_project = |r: &Revision| r.target == target && r.project.as_ref() == project;
+        let matches_last = self.last.as_ref().is_some_and(same_project);
+        if matches_last
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|r| r.resolution == resolution)
+        {
             self.reuse.semantic = true;
         } else {
             let repairing = self.recovery.is_some();
             if repairing {
                 self.last = self.recovery.take();
             }
-            let baseline = self
-                .last
-                .as_ref()
-                .filter(|r| r.target == target && r.project == *project);
+            // A repair can select a different project from the visible error.
+            let baseline = self.last.as_ref().filter(|r| {
+                if repairing {
+                    same_project(r)
+                } else {
+                    matches_last
+                }
+            });
             let old = baseline.and_then(|r| r.checked.as_ref().ok());
             let checked = if resolution.diagnostics.is_empty() {
                 let mut failed_local = false;
@@ -183,6 +193,8 @@ impl Session {
             } else {
                 Err(resolution.diagnostics.clone())
             };
+            let project =
+                baseline.map_or_else(|| Arc::new(project.clone()), |r| Arc::clone(&r.project));
             self.artifact = None;
             if checked.is_err() {
                 self.recovery = self.last.take().filter(|r| r.checked.is_ok());
@@ -195,7 +207,7 @@ impl Session {
                         || self.reuse.structural_functions > 0);
             }
             self.last = Some(Revision {
-                project: project.clone(),
+                project,
                 target,
                 resolution,
                 checked,
