@@ -1,5 +1,99 @@
 # Compiler and runtime measurements
 
+## Large free block reuse
+
+Release `d232d1cf` → `23ae62cf`, Linux x86-64. See the
+[allocator rules](../architecture.md#guest-allocator). Run
+`cargo test --locked -p memobits-wasm --lib string_heap` to exercise
+the generated allocator in Wasmi. Start with three pages and the first
+block at byte 1,024. Allocate all blocks on the left, release them in
+order, then keep all requests on the right live. Sizes exclude headers.
+
+| Released bytes | Requested bytes | Fixed, before → after | Growable pages |
+| --- | --- | --- | ---: |
+| 80,000 + 80,000 | 160,008 | refused → fits | 5 → 3 |
+| 160,008 | 79,999 + 80,000 | refused → fits | 4 → 3 |
+| 160,008 | 9 + 159,988 | refused → fits | 5 → 3 |
+
+The last row rounds 9 to the 12-byte class. That prefix returns to its
+small class on release and cannot later rejoin the large remainder.
+The tests also cover both-neighbor merges, an unrelated list head,
+a live separator, 1,024 split and merge cycles and a 6,000-operation
+mixed trace per memory mode. After each mixed operation the test walks
+all lists and live ranges, checks the class bitmap and verifies that
+the blocks partition the allocated extent exactly.
+
+A separate Chromium 161 harness used the two revisions' emitted
+`reserve` and `releaser` in growable Wasm modules starting at three
+pages. Each fresh instance ran 100,000 rounds without touching payloads.
+Allocate sixteen 80,000-byte blocks, free them in allocation order,
+then repeat the same
+batch or allocate and release eight 160,008-byte blocks instead.
+The isolated variant interleaves permanent four-byte allocations during
+setup. Timings are medians of 24 calls per side, excluding instantiation.
+
+| Batch pattern | Pages | Time ms |
+| --- | ---: | ---: |
+| Same size, contiguous | 20 → 20 | 10.15 → 13.90 |
+| Same size, isolated | 20 → 20 | 10.10 → 22.10 |
+| Alternating sizes, contiguous | 40 → 20 | 11.20 → 10.00 |
+
+Only the alternating case saved pages. With isolated ranges the scan
+does extra work on every release without finding a neighbor. The time
+increase there covers 3.2 million allocation and release pairs. These
+figures isolate allocator bookkeeping and exclude application work.
+
+### Applications
+
+[Guest pairs](../../../benchmarks/development/guest-pairs/run.py) ran
+twice under `taskset -c 1,2` with `--pairs 6` and reversed compiler order.
+The medians below cover 12 fresh Chromium 161 launches per version per
+pattern. Renderer memory is the sampled peak increase in MiB. Guest
+pages stayed identical. All seven 4096 × 4096 frame hashes matched in
+a separate run. Each of the nine stripped modules grew by 98 bytes.
+
+| RGB Studio | Worker ms | Generation ms | Pages both | Renderer MiB |
+| --- | ---: | ---: | ---: | ---: |
+| sequential | 308 → 370.5 | 145.5 → 187 | 1,073 | 145.5 → 147.5 |
+| mirror_tiles | 296.5 → 353.5 | 145.5 → 144 | 1,073 | 145 → 146 |
+| random_grid_lines | 206 → 240 | 167 → 183.5 | 1,052 | 151.5 → 149 |
+| photo_grid_lines | 281 → 269 | 210 → 199 | 2,092 | 225 → 224.5 |
+| truchet_halftone | 861 → 1,041.5 | 818 → 991 | 2,050 | 222 → 222 |
+| quadtree_mosaic | 298 → 354.5 | 248.5 → 292.5 | 1,038 | 282.5 → 285.5 |
+| allrgb_photo | 1,175.5 → 1,219.5 | 980.5 → 1,010 | 2,069 | 221 → 222 |
+
+A second check kept one page open, started a new Worker per sample
+and alternated versions in ABBA and BAAB order. Each side had two warmups
+and 12 measured samples per pattern. Median Worker time and cumulative
+renderer CPU deltas from Chromium process counters are in ms. CPU includes
+other renderer work during the sample.
+
+| Pattern | Worker ms | Renderer CPU ms |
+| --- | ---: | ---: |
+| sequential | 269 → 274.5 | 280 → 285 |
+| mirror_tiles | 284 → 287.5 | 285 → 300 |
+| random_grid_lines | 188.5 → 188 | 210 → 210 |
+| photo_grid_lines | 253.5 → 265 | 320 → 320 |
+| truchet_halftone | 1,139 → 1,128.5 | 1,175 → 1,155 |
+| quadtree_mosaic | 435.5 → 397.5 | 435 → 470 |
+| allrgb_photo | 1,421 → 1,423 | 1,450 → 1,430 |
+
+The large cold-run differences did not consistently repeat. Neither
+application demonstrated a reduction in guest pages or a general speedup.
+
+Gelgit V2 matched over 38,436 ticks and 768 checks at 17 pages.
+With the candidate as the current module and both versions on one
+page, 100 single ticks took 3.550 → 3.525 ms and 3.955 → 4.655 ms
+in the two runs. Batches of 100 took 0.070 → 0.070 and 0.080 → 0.070 ms
+across pages. The application timings varied substantially between runs.
+
+On CPU 2, 40 builds per side after four warmups each gave median wall
+times of 16.23 → 15.57 ms for art and 41.52 → 40.16 ms for Gelgit V2.
+Peak RSS medians were 19,200 → 19,200 and 25,276 → 25,024 KiB.
+The 780,000-item String workload below took 116.24 → 116.39 ms in
+Wasmi and 62.90 → 61.45 ms in Wasmtime with the baseline runner.
+Peak RSS medians changed from 8,192 to 8,256 and 14,016 to 14,080 KiB.
+
 ## Guest execution and memory
 
 Release `59879d2e` → `d11b6583`, Linux x86-64 and Chromium 161.
@@ -46,8 +140,8 @@ bridge allocation costs.
 The [allocator tests](../../../crates/memobits-wasm/src/string_heap.rs)
 exercise every small class, 256 small-block reuse cycles and 4,096
 non-head large-block reuse cycles with refusal in three fixed pages.
-The allocator still uses whole blocks. Fragmentation can cause refusal
-even when the sum of free bytes would cover the request.
+That baseline used whole blocks. See [large free block reuse](#large-free-block-reuse)
+for current splitting and release behavior.
 
 ## Dependency-free startup and fault reporting
 
@@ -226,8 +320,8 @@ cycles through owned strings of three sizes (780,000 items). Chromium
 161 page and Worker returned both expected results. Warm List calls
 took 1.25 → 1.20 ms (24 fresh instances per side, excluding instantiation).
 List code shrank from 2,425 to 2,414 bytes and reuse from 4,091 to 4,084.
-No consistent engine speedup was measured. Shorter bitmap and slot
-operations preserve whole-block reuse, class rounding and fragmentation
+No consistent engine speedup was measured. At that revision the shorter bitmap and slot
+operations preserved whole-block reuse, class rounding and fragmentation
 behavior. Tests exercise all 65,537 small requests and mixed free lists
 including a failed oversized request.
 
