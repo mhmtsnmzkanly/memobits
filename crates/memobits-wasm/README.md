@@ -22,9 +22,11 @@ and limits are documented in the [Component contract](../../docs/language/compon
 and [package dependency contract](../../docs/language/package-dependencies.md).
 A single block ending in a return or an unreachable trap emits directly.
 Functions with edges keep the dispatcher loop, including a one-block
-self-loop. Functions with 8 through 256 blocks dispatch through a bounded
-`br_table` and jump directly to later blocks. Other graphs compare the
-program counter against block indices. Both paths stage edge arguments
+self-loop. Functions with 2 through 512 blocks jump directly to later
+blocks. With entry zero and at most one nonzero restart target, dispatch
+uses at most one conditional branch. Other structured graphs use
+`br_table`. Larger functions compare the program counter against block
+indices. All paths stage edge arguments
 before copying block parameters. See the [measurements](../../docs/compiler/refactor/README.md#release-comparison).
 Adjacent Wasm locals with equal types share one declaration group. Frame
 addresses at offset zero use the base directly. Integer arithmetic checks overflow, division
@@ -103,7 +105,7 @@ test-only `__test_memory` export.
 `match` on owned enums (B2): `EnumTag` loads the tag with its own width (`u8`/`u16`/`u32`,
 zero-extended) from the enum cell, `VariantExtract` loads a payload primitive at
 `base + variant offset` or `memory.copy`s an aggregate payload into the output's cell, and
-`Switch` compiles to a compare chain inside the `pc` dispatcher (one `if` per listed variant;
+By default, `Switch` compiles to a compare chain inside the `pc` dispatcher (one `if` per listed variant;
 the default, or the last listed variant when every variant is listed, is the fallthrough).
 
 Borrowing `match` (B3): `VariantAddr` is `base + variant payload offset` (the base operand is

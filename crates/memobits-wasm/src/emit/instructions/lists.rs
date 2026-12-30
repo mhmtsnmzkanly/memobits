@@ -14,6 +14,7 @@ pub(super) fn compile(
     ctx: &mut EmitCtx<'_>,
     instruction: &Instruction,
     output: Option<u32>,
+    loop_latch: bool,
 ) -> Result<(), String> {
     let EmitCtx {
         body,
@@ -104,15 +105,18 @@ pub(super) fn compile(
                 span: instruction.span,
             };
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            body.instructions()
-                .i32_const(width as i32)
-                .call(
-                    heap_helpers
-                        .and_then(|heap| heap.list_push)
-                        .ok_or("missing List allocation helper")?,
-                )
-                .local_tee(cleanup_base)
-                .i32_eqz();
+            let append = heap_helpers
+                .and_then(|heap| heap.list_push)
+                .ok_or("missing List allocation helper")?;
+            if loop_latch
+                && matches!(element.as_ref(), Type::Primitive(_))
+                && width.is_power_of_two()
+            {
+                append_primitive(body, width, append, power_count, cleanup_base);
+            } else {
+                body.instructions().i32_const(width as i32).call(append);
+            }
+            body.instructions().local_tee(cleanup_base).i32_eqz();
             trap_if(
                 body,
                 traps.site(instruction.span),
@@ -677,4 +681,91 @@ pub(super) fn compile(
         _ => unreachable!("dispatched by instruction family"),
     }
     Ok(())
+}
+
+/// Stack: descriptor -> new slot or zero. The unsigned comparison proves
+/// both length + 1 and the byte offset fit the existing allocation. A null
+/// block has capacity zero. Growth, refusal and retry stay in the helper.
+fn append_primitive(body: &mut WasmFunction, width: u32, append: u32, owner: u32, len: u32) {
+    body.instructions().local_tee(owner);
+    list_descriptor::capacity(body, width, len, string_heap::load_capacity);
+    body.instructions().local_get(owner);
+    list_descriptor::load_length(body);
+    body.instructions()
+        .local_tee(len)
+        .i32_gt_u()
+        .if_(BlockType::Result(ValType::I32))
+        .local_get(owner)
+        .local_get(len)
+        .i32_const(1)
+        .i32_add();
+    list_descriptor::store_length(body);
+    body.instructions().local_get(owner);
+    list_descriptor::load_address(body);
+    body.instructions().local_get(len);
+    scale_index(body, width);
+    body.instructions()
+        .i32_add()
+        .else_()
+        .local_get(owner)
+        .i32_const(width as i32)
+        .call(append)
+        .end();
+}
+
+#[test]
+fn inline_append_checks_whole_slots_before_changing_length() {
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, FunctionSection, MemorySection, MemoryType, Module,
+        TypeSection,
+    };
+    let engine = wasmi::Engine::default();
+    for width in [1, 2, 4, 8] {
+        let mut module = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([ValType::I32; 2], [ValType::I32]);
+        types.ty().function([], [ValType::I32]);
+        module.section(&types);
+        module.section(FunctionSection::new().function(0).function(1));
+        module.section(MemorySection::new().memory(MemoryType {
+            minimum: 1,
+            maximum: Some(1),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        }));
+        module.section(
+            ExportSection::new()
+                .export("slot", ExportKind::Func, 1)
+                .export("mem", ExportKind::Memory, 0),
+        );
+        // Model an allocation refusal. A fallback must see the original length.
+        let mut refuse = WasmFunction::new([]);
+        refuse.instructions().i32_const(0).end();
+        let mut f = WasmFunction::new([(2, ValType::I32)]);
+        f.instructions().i32_const(32);
+        append_primitive(&mut f, width, 0, 0, 1);
+        f.instructions().end();
+        module.section(CodeSection::new().function(&refuse).function(&f));
+        let wasm = wasmi::Module::new(&engine, &module.finish()[..]).unwrap();
+        let mut store = wasmi::Store::new(&engine, ());
+        let inst = wasmi::Linker::new(&engine)
+            .instantiate_and_start(&mut store, &wasm)
+            .unwrap();
+        let slot = inst.get_typed_func::<(), u32>(&store, "slot").unwrap();
+        let m = inst.get_memory(&store, "mem").unwrap();
+        // Word zero is not a header, even if its contents look like capacity.
+        m.write(&mut store, 0, &u32::MAX.to_le_bytes()).unwrap();
+        assert_eq!(slot.call(&mut store, ()).unwrap(), 0);
+        for (offset, value) in [(32, 72u32), (40, 64), (64, 3 * width - 1)] {
+            m.write(&mut store, offset, &value.to_le_bytes()).unwrap();
+        }
+        assert_eq!(slot.call(&mut store, ()).unwrap(), 72);
+        assert_eq!(slot.call(&mut store, ()).unwrap(), 72 + width);
+        assert_eq!(slot.call(&mut store, ()).unwrap(), 0);
+        assert_eq!(&m.data(&store)[36..40], &2u32.to_le_bytes());
+        m.write(&mut store, 36, &u32::MAX.to_le_bytes()).unwrap();
+        assert_eq!(slot.call(&mut store, ()).unwrap(), 0);
+        assert_eq!(&m.data(&store)[36..40], &u32::MAX.to_le_bytes());
+    }
 }

@@ -342,10 +342,15 @@ describe the stages around it.
 
 An explicit program-counter dispatcher loop can encode arbitrary IR control
 flow, including graphs that are not reducible to nested source constructs.
-For 8 through 256 blocks, nested Wasm labels let a forward edge exit
-directly to its destination. Entry and backward edges select a label via
-`br_table`. An invalid program counter traps. Other multi-block functions
-use comparisons, keeping nesting bounded even for large generated graphs.
+For 2 through 512 blocks, nested Wasm labels let forward edges exit
+directly to their destinations. An argument-free forward arm can use
+`br_if`. The other arm performs its own assignments only when selected.
+When entry is zero, the backend checks every terminator, including
+switch defaults, for backward or self edges to nonzero blocks. With no
+such targets, dispatch always starts at zero. With one such target,
+`br_if` distinguishes it from zero. Other structured graphs use
+`br_table` with a trapping default. Larger graphs retain a comparison
+chain to bound nesting.
 Short-circuit expressions retain their existing branches. Scalar edge
 arguments are staged on the operand stack before updating target block
 parameters. Sequential copies would corrupt swaps and some loop backedges.
@@ -521,6 +526,14 @@ moves, widths of 1, 2, 4 and 8 bytes use one unaligned load followed by
 one store. This reads the full source before any write, including on
 overlap. Other widths and variable-length shifts retain `memory.copy`.
 The lifetime of an element and the cleanup of its contents are unchanged.
+
+For a primitive List push in a block ending with an unconditional jump
+to itself or an earlier block, the non-debug emitter can use a direct
+slot when the element width is a power of two. The unsigned length
+must be strictly less than the whole-element capacity. This proves the
+increment and byte offset fit the existing block. Missing and full
+blocks still go through the regular append helper, including its
+allocation failure path. Aggregate moves and cleanup remain unchanged.
 
 ### Guest allocator
 

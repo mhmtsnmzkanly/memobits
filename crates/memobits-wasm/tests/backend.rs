@@ -1191,6 +1191,53 @@ fn owner_operand_snapshots_preserve_source_evaluation_order() {
 }
 
 #[test]
+fn restart_dispatch_distinguishes_zero_one_and_multiple_nonzero_headers() {
+    for targets in [vec![0], vec![1], vec![0, 1], vec![1, 2]] {
+        let mut program = lower("fn main() -> i32 { 42 }");
+        let function = &mut program.functions[0];
+        let exit = function.blocks.pop().unwrap();
+        // The exit is reachable immediately. Include backedges from the
+        // remaining blocks so dead IR cannot invalidate the dispatch plan.
+        function.blocks.push(exit);
+        for target in &targets {
+            function.blocks.push(Block {
+                parameters: vec![],
+                instructions: vec![],
+                terminator: Terminator {
+                    span: None,
+                    kind: TerminatorKind::Goto(Edge {
+                        target: BlockId(*target),
+                        arguments: vec![],
+                    }),
+                },
+            });
+        }
+        let bytes = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+        wasmparser::validate(&bytes).unwrap();
+        let ops = first_body(&bytes)
+            .get_operators_reader()
+            .unwrap()
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let nonzero = targets.iter().filter(|&&n| n != 0).count();
+        assert_eq!(
+            ops.iter()
+                .any(|op| matches!(op, wasmparser::Operator::BrTable { .. })),
+            nonzero > 1
+        );
+        assert_eq!(
+            ops.iter()
+                .any(|op| matches!(op, wasmparser::Operator::BrIf { relative_depth: 1 })),
+            nonzero == 1
+        );
+        assert!(!ops
+            .iter()
+            .any(|op| matches!(op, wasmparser::Operator::I32Eq)));
+    }
+}
+
+#[test]
 fn dispatch_boundaries_preserve_forward_edges_and_nonzero_entry() {
     for count in [2, 7, 8, 256, 257, 512, 513] {
         let mut program = lower("fn main() -> i32 { 42 }");

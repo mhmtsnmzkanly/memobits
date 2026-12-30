@@ -34,6 +34,7 @@ pub(crate) fn compile_instruction(
     body: &mut wasm_encoder::Function,
     instruction: &Instruction,
     redundant_index_check: bool,
+    loop_latch: bool,
     destination: Option<LocalId>,
     function: &Function,
     param_count: u32,
@@ -121,7 +122,9 @@ pub(crate) fn compile_instruction(
         | InstructionKind::ListRead { .. }
         | InstructionKind::CollectionSearch { .. }
         | InstructionKind::ListLen { .. }
-        | InstructionKind::ListCapacity { .. } => lists::compile(&mut ctx, instruction, output),
+        | InstructionKind::ListCapacity { .. } => {
+            lists::compile(&mut ctx, instruction, output, loop_latch)
+        }
 
         InstructionKind::ArrayNew { .. }
         | InstructionKind::StructNew { .. }

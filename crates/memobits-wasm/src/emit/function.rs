@@ -291,6 +291,11 @@ pub(crate) fn compile_function(
             Ok(())
         };
         // Reset at every block entry, including each loop iteration.
+        // Spend the extra capacity-check bytes only on repeated straight-line
+        // appends. Keep diagnostic probes and general push sites unchanged.
+        let loop_latch = uses.is_some()
+            && matches!(&block.terminator.kind,
+            TerminatorKind::Goto(edge) if edge.target.0 <= block_id as u32);
         let mut bounds = CheckedIndex::default();
         let mut instructions = block.instructions.iter().peekable();
         while let Some(instruction) = instructions.next() {
@@ -315,6 +320,7 @@ pub(crate) fn compile_function(
                 body,
                 instruction,
                 redundant,
+                loop_latch,
                 destination,
                 function,
                 param_count,
