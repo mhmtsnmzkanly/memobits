@@ -398,14 +398,30 @@ pub(super) fn compile(
                 traps.site(instruction.span),
                 TrapReason::IndexOutOfBounds,
             );
-            // Copy the removed element out before shifting the tail left.
+            // Keep the descriptor and new length below the copy operands.
+            // Commit the shorter length only after moving the payload and tail.
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            body.instructions()
+                .local_get(cleanup_base)
+                .i32_const(1)
+                .i32_sub()
+                .local_tee(cleanup_base);
+            let slot = power_count;
+            let tail = cleanup_base;
+            body.instructions()
+                .local_get(cleanup_base)
+                .local_get(power_count)
+                .i32_sub();
+            scale_index(body, width);
+            body.instructions().local_set(tail);
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_address(body);
+            body.instructions().local_get(power_count);
+            scale_index(body, width);
+            body.instructions().i32_add().local_set(slot);
             match element.as_ref() {
                 Type::Primitive(kind) => {
-                    emit_operand(body, function, param_count, &receiver, layout, frame)?;
-                    list_descriptor::load_address(body);
-                    body.instructions().local_get(power_count);
-                    scale_index(body, width);
-                    body.instructions().i32_add();
+                    body.instructions().local_get(slot);
                     emit_load(body, *kind);
                     body.instructions()
                         .local_set(output.ok_or("List remove lacks an output")?);
@@ -415,46 +431,22 @@ pub(super) fn compile(
                     let value = instruction.output.ok_or("List remove lacks an output")?;
                     let cell = array_cell_of(layout, Slot::Value(value.0))?;
                     emit_address(body, frame, cell.offset);
-                    emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
-                    list_descriptor::load_address(body);
-                    body.instructions().local_get(power_count);
-                    scale_index(body, width);
                     body.instructions()
-                        .i32_add()
+                        .local_get(slot)
                         .i32_const(width as i32)
                         .memory_copy(0, 0);
                 }
             }
-            // Shift [index + 1 .. len) left by one element when removing before the end.
             body.instructions()
-                .local_get(cleanup_base)
-                .i32_const(1)
-                .i32_sub()
-                .local_tee(cleanup_base)
-                .local_get(power_count)
-                .i32_sub()
-                .if_(BlockType::Empty);
-            emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            list_descriptor::load_address(body);
-            body.instructions().local_get(power_count);
-            scale_index(body, width);
-            body.instructions().i32_add();
-            emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            list_descriptor::load_address(body);
-            body.instructions()
-                .local_get(power_count)
-                .i32_const(1)
-                .i32_add();
-            scale_index(body, width);
-            body.instructions()
+                .local_get(tail)
+                .if_(BlockType::Empty)
+                .local_get(slot)
+                .local_get(slot)
+                .i32_const(width as i32)
                 .i32_add()
-                .local_get(cleanup_base)
-                .local_get(power_count)
-                .i32_sub();
-            scale_index(body, width);
-            body.instructions().memory_copy(0, 0).end();
-            emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            body.instructions().local_get(cleanup_base);
+                .local_get(tail)
+                .memory_copy(0, 0)
+                .end();
             list_descriptor::store_length(body);
         }
         InstructionKind::ListInsert {
@@ -486,6 +478,15 @@ pub(super) fn compile(
                 traps.site(instruction.span),
                 TrapReason::IndexOutOfBounds,
             );
+            // Compute a byte count, never a data pointer, before possible growth.
+            let tail = cleanup_base;
+            let slot = power_count;
+            body.instructions()
+                .local_get(cleanup_base)
+                .local_get(power_count)
+                .i32_sub();
+            scale_index(body, width);
+            body.instructions().local_set(tail);
             // Grow by one element slot (updates length to old_len + 1).
             emit_operand(body, function, param_count, &receiver, layout, frame)?;
             body.instructions()
@@ -495,43 +496,30 @@ pub(super) fn compile(
                         .and_then(|heap| heap.list_push)
                         .ok_or("missing List allocation helper")?,
                 )
+                .local_tee(slot)
                 .i32_eqz();
             trap_if(
                 body,
                 traps.site(instruction.span),
                 TrapReason::HeapAllocation,
             );
-            // Shift [index .. old_len) right by one element using overlap-safe memory.copy.
+            // Append returns the new last slot, even if growth moved the block.
+            // Subtract the initialized tail size to get the insertion point.
             body.instructions()
-                .local_get(cleanup_base)
-                .local_get(power_count)
+                .local_get(slot)
+                .local_get(tail)
                 .i32_sub()
-                .if_(BlockType::Empty);
-            emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            list_descriptor::load_address(body);
-            body.instructions()
-                .local_get(power_count)
-                .i32_const(1)
-                .i32_add();
-            scale_index(body, width);
-            body.instructions().i32_add();
-            emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            list_descriptor::load_address(body);
-            body.instructions().local_get(power_count);
-            scale_index(body, width);
-            body.instructions()
+                .local_set(slot)
+                .local_get(tail)
+                .if_(BlockType::Empty)
+                .local_get(slot)
+                .i32_const(width as i32)
                 .i32_add()
-                .local_get(cleanup_base)
-                .local_get(power_count)
-                .i32_sub();
-            scale_index(body, width);
-            body.instructions().memory_copy(0, 0).end();
-            // Store the inserted element at data + index * width.
-            emit_operand(body, function, param_count, &receiver, layout, frame)?;
-            list_descriptor::load_address(body);
-            body.instructions().local_get(power_count);
-            scale_index(body, width);
-            body.instructions().i32_add();
+                .local_get(slot)
+                .local_get(tail)
+                .memory_copy(0, 0)
+                .end()
+                .local_get(slot);
             emit_operand(body, function, param_count, value, layout, frame)?;
             match element.as_ref() {
                 Type::Primitive(kind) => emit_store(body, *kind),

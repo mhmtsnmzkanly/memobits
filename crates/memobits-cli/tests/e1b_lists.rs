@@ -502,3 +502,29 @@ fn main() -> i32 {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, b"Result: i32(0)\n");
 }
+
+#[test]
+fn moved_tail_survives_growth_and_all_insertion_positions() {
+    let f = Fixture::new("list-shift");
+    project(
+        &f,
+        "list-shift",
+        r#"fn main() -> i32 {
+    var items: List<u32> = [];
+    loop i in 0..64u32 { items.insert(0, i); }
+    loop i in 0..65u32 {
+        items.insert(i, 999);
+        assert(items.remove(i) == 999);
+        assert(items.len() == 64);
+        loop j in 0..64u32 { assert(items[j] == 63u32 - j); }
+    }
+    42
+}"#,
+    );
+    run_source_and_wasm(
+        &f,
+        "list-shift.wasm",
+        b"Result: i32(42)\n",
+        b"Result: i32(42)\n",
+    );
+}
