@@ -5,6 +5,12 @@ changed function requires a new artifact. The cache is opt-in. No daemon
 is needed. The [source loader](#source-loading) shares
 work across exports and aliases within one graph, even without a cache.
 
+The in-process incremental checker resolves the graph on every request.
+It shares immutable project metadata only for an equal project and target.
+After an error it checks the selected repair baseline again. Relocation
+copies retained functions and inserts rebuilt functions in their original
+positions. This sharing does not cross processes or change disk cache keys.
+
 ## Try it
 
 With the default CLI built, run these commands from the repository root.

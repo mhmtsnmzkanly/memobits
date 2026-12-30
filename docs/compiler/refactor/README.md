@@ -2,86 +2,103 @@
 
 ## Release comparison
 
-Linux x86-64, baseline `5c9939d9`, candidate `a969b9c0`, Cargo release
-with identical inputs. The guide check includes test bodies. Three
-warmups and 16 measured samples per side, four BAAB and four ABBA
-rounds. Times include process startup and GNU time. Memory is median peak
-RSS in KiB. Small differences may be noise.
+Linux x86-64, release CLI at `0c39d272` → `c2d3e68c`. Each row includes
+process startup and GNU time. Three warmups per version preceded four
+BAAB and four ABBA rounds (16 samples per version). Small differences
+can reflect noise. RSS is median peak resident memory in KiB.
 
 | Operation | Median ms before → after | RSS before → after |
 | --- | ---: | ---: |
-| Guide check | 320.21 → 289.16 | 72,936 → 72,928 |
-| Guide Core build | 18.22 → 16.21 | 17,928 → 17,932 |
-| Reading Parser | 22.03 → 19.96 | 17,204 → 17,456 |
-| Stock Ledger | 13.59 → 13.12 | 16,256 → 16,384 |
-| Event Replay | 13.22 → 13.00 | 16,128 → 16,256 |
-| Collection Report | 28.09 → 25.90 | 17,458 → 17,714 |
-| List shifts on Wasmi | 12.96 → 12.15 | 8,320 → 8,192 |
-| List shifts on Wasmtime | 8.69 → 8.57 | 13,952 → 14,080 |
+| Guide check | 303.55 → 246.26 | 73,010 → 72,506 |
+| Guide Core build | 15.70 → 15.35 | 17,932 → 17,928 |
+| Reading Parser | 19.00 → 19.08 | 17,328 → 17,324 |
+| Stock Ledger | 11.70 → 10.77 | 16,384 → 16,512 |
+| Event Replay | 12.05 → 10.92 | 16,256 → 16,448 |
+| Collection Report | 24.23 → 25.07 | 17,588 → 17,696 |
+| List shifts on Wasmi | 12.06 → 12.28 | 8,192 → 8,256 |
+| List shifts on Wasmtime | 8.70 → 8.45 | 13,952 → 14,080 |
+| Class reuse on Wasmi | 118.31 → 113.50 | 8,256 → 8,320 |
+| Class reuse on Wasmtime | 58.40 → 58.08 | 14,208 → 14,208 |
 
-Run `mb check --project examples/guide/project.toml` and
-`mb build --core --project PATH/project.toml --output OUT.wasm`.
-The five builds used the same paths. Four retained identical Core bytes.
-Event Replay shrank from 10,090 to 10,077 bytes. A different compiler
-can legitimately change emitted instructions. Compare repeated builds
-within each version and verify equivalent behavior across versions.
+Run `mb check --project examples/guide/project.toml` (includes test
+bodies) and `mb build --core --project PATH/project.toml --output OUT.wasm`.
+Both guest workloads used the baseline runner with `--no-fuel-limit`
+and a fixed two-page heap. For List shifts, start with u32 values 0–31,
+insert and remove at `i % 33` for 160,000 iterations, verify each original
+element and sum the removed values (2,559,864). The [class reuse workload](../../../crates/memobits-cli/tests/fixtures/bk1_allocator/cross_class_reuse.mb)
+cycles through owned strings of three sizes (780,000 items).
 
-CPU sampling of the guide highlighted allocation, syntax clones, semantic
-checking, IR traversal, loan liveness and frame planning. A single check
-does not exercise every runtime or host. The lexer dispatches punctuation
-by byte prefix and the parser borrows consumed tokens. Constant checking
-borrows expression types. Inherent method resolution owns specialized
-candidates and borrows exact matches. The [loan solver](../../../crates/memobits-ownership/README.md#loan-dataflow)
-reuses scratch storage. Frame validation shares construction aliases with
-layout planning, and emission counts operand uses only when a candidate
-needs them. [Operand types](../../../crates/memobits-wasm/src/emit/operands.rs)
-are borrowed from the function.
+**R0–R3.** CPU sampling highlighted allocation, syntax cloning, extension
+lookup and validation. Guide check went from 3,387,308 to
+2,477,683 allocation requests, 390,179,825 to 290,261,934 requested bytes
+and 279,851,165 to 155,192,548 copied bytes. The release probe
+`semantic_cost time examples/guide` measured median type checking at
+81.57 → 39.45 ms and lowering at 130.85 → 81.44 ms.
+The counters intercept glibc allocation requests (including realloc)
+and memcpy in separate untimed runs. They exclude inlined copies and
+do not measure live memory. Module lookup now indexes existing symbol
+IDs. In isolation, 20 guide resolutions with symbol lookups saved 52,040
+requests, with little change in elapsed time. A dense revision-local
+extension index borrows declarations and shares specialization syntax.
+No global interner or general AST arena is needed. The release
+`semantic_cost ir examples/guide` probe at R1 → R2 recorded 2,451,304 →
+1,649,841 requests and 258,978,883 → 137,024,585 copied bytes with identical
+IR. Methods and functions now share resolved imports per module.
 
-The release `semantic_cost time examples/guide` probe measured median
-type checking at 94.98 → 85.35 ms and lowering at 138.57 → 133.00 ms.
-The separate `ownership_cost examples/guide` application probe measured
-loan analysis at 773.5 → 713.5 µs. These are separate runs. The
-[parity driver](ownership_parity.py) matched exit status, stdout and
-stderr for 181 accepted and 366 rejected ownership inputs. Analysis also matched
-on 199 accepted and 348 rejected inputs.
-
+**R4–R5.** Validation seeds load provenance while checking dense IR
+definitions. The fixed point still runs separately. The [incremental checker](../../development/syntax-reuse.md)
+shares project metadata and skips copying replaced functions.
 The [edit matrix](../../../benchmarks/optimizer/edit_matrix.py) used
-100 functions, 16 iterations and two process pairs. Mean of live check
-medians in µs was 421.8 → 378.8 for shifted code, 332.6 → 330.0 for
-signature edits, 313.8 → 306.2 for final body edits and 178.1 → 179.2
-for identical input. Exact hits show no clear gain.
+100 functions and 16 iterations in two process pairs. Mean live check
+medians in µs were 395.8 → 389.0 for shifts, 183.9 → 177.7 for exact
+hits, 322.8 → 312.2 for signature changes and 300.2 → 310.9 for final
+body edits. The last case regressed in this sample.
 
-The [List emitter](../../../crates/memobits-wasm/src/emit/instructions/lists.rs)
-keeps a byte count across growth and derives the insertion point from
-the new last slot. Removal moves the value out before shifting the tail
-and publishing the shorter length. Reproduce with a fixed two-page heap,
-a List of u32 values 0 through 31, and 160,000 iterations inserting
-`i % 33` at that index and removing it immediately. Verify every original
-element and the sum 2,559,864. Run both artifacts on the baseline runner
-with `--no-fuel-limit`. Size fell from 2,511 to 2,481 bytes.
-[Tests](../../../crates/memobits-cli/tests/e1b_lists.rs) cover overlapping
-moves, growth and heap owners. No general memory reduction or equivalent
-fuel cost follows from these measurements. Chromium page and Worker both
-returned the expected sum. The median warm page call was 1.2 ms on both
-versions over 24 fresh instances per side, excluding instantiation.
+**R6–R7.** [Scalar updates](../../development/guest-performance.md)
+can consume both inputs before writing the binding. Small allocations
+select the size class by the last requested byte. Release skips redundant
+size calculations. Tests compare all sizes from zero through 65,536 with
+the estimator and check release classes. The reuse policy, block layout
+and fragmentation bounds are unchanged.
 
-The [equivalence script](../tools/equivalence.sh) checked 68 projects.
-All checks, builds, source runs, standalone runs and tests succeeded.
-Across 136 application and test artifacts, 47 hashes changed. Total
-application size went from 2,169,497 to 2,168,719 bytes. Test size
-went from 3,648,646 to 3,646,948 bytes. Repeated test builds matched
-within both revisions. Captured differences were confined to artifact
-hashes and reported byte counts. Event Replay returned 42 from source,
-Core on both engines and Component on Wasmtime. Eight Core builds per
-revision each produced one Wasm digest and one metadata digest.
+**R8 feasibility only.** A temporary scoped-thread prototype partitioned
+functions and merged diagnostics in function order, moves before loans.
+Median ownership time in ms on four CPUs (20 rotations after four warmups)
+for one, two and three workers was 22.76 / 12.20 / 9.58 on the guide,
+0.93 / 0.76 / 0.54 on Stock Ledger and 1.26 / 0.83 / 0.71 on Event Replay.
+These valid inputs matched serial diagnostics. Production stays serial
+pending invalid-input parity, peak memory, concurrent build measurements
+and thread creation failure handling.
 
-The [optional application pair](../../../benchmarks/development/guest-pairs/run.py)
-used eight pairs. RGB Studio art built in 17.52 → 16.71 ms and Gelgit V2
-in 44.93 → 44.31 ms. All nine artifacts matched across compilers.
-Chromium 161 replayed 38,436 ticks with 768 checks and 17 pages on
-both sides. Single-step delivery took 3.47 → 3.41 ms per 100 ticks.
-RGB guest page counts matched for all seven patterns. Worker times
-moved in both directions with identical code.
+**R9.** The runner shares wasmparser 0.263 with the package ABI.
+`cargo build --offline --locked -j3 -p memobits-runner --no-default-features`
+with fresh target directories, cached sources, dev debug info and
+incremental compilation disabled, dropped three dependencies. One cold
+pair took 76.68 → 57.34 s with peak RSS 686,708 → 716,156 KiB. Warm
+builds took 0.26 → 0.25 s. Executable size fell from 35,147,504 to
+34,847,976 bytes. The full Wasmtime build still uses the older parser
+transitively. One pair cannot establish a stable speedup.
+
+**R10 verification.** The [equivalence script](../tools/equivalence.sh)
+covered 68 projects. Checks, builds, tests, source and standalone runs
+passed. Without project resolution the single-file analysis and ownership
+probes each rejected the same 63 entry files on both sides. After normalizing reported byte counts,
+only the hash list differed. Of 136 artifacts, 91 changed. Application
+bytes went from 2,168,719 to 2,166,255 and test bytes from 3,646,948 to
+3,644,316. Repeated test builds matched within each revision. The
+[parity driver](ownership_parity.py) matched output and status on 181
+accepted and 366 rejected ownership inputs and 199 accepted and 348
+rejected analysis inputs.
+
+Chromium 161 page and Worker returned both expected guest results.
+List shifts took 1.25 → 1.20 ms per warm page call (24 fresh instances
+per side, excluding instantiation). The [application pair](../../../benchmarks/development/guest-pairs/run.py)
+used eight pairs. RGB Studio art built in 17.95 → 18.18 ms and Gelgit V2
+in 46.07 → 46.90 ms. All nine artifacts shrank by 56–60 bytes. Guest
+page counts matched across seven RGB patterns and Gelgit used 17 pages.
+Gelgit replayed 38,436 ticks with 768 checks. Single-step delivery took
+4.46 → 3.39 ms per 100 ticks, but the control also moved from 4.95 to
+3.47 ms. This run cannot establish a game speedup.
 
 ## Package transfers
 

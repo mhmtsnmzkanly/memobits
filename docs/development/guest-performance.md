@@ -10,8 +10,12 @@ A scalar expression followed immediately by an assignment used to write a
 temporary, read it and then set the binding. For example, `let y := x + 2;`
 can write its result directly. The backend counts all uses, including
 terminator operands. It retains frame stores, checks and multi-use values.
-A binary update that reads its own destination keeps its temporary because
-overflow checks and power loops may still read the original operands.
+For adjacent single-use updates to unframed locals, addition, subtraction,
+multiplication, division and remainder can also overwrite an input after
+consuming it. This applies to integers through 32 bits and both floats.
+Unsigned 32-bit addition and subtraction preserve the original left input
+for carry and borrow checks. Wide integer checks and power loops retain
+separate temporaries when the destination aliases an operand.
 This adds an operand scan to baseline generation. The planner, optimization
 defaults and public interfaces are unchanged.
 
