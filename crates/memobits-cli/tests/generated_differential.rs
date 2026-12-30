@@ -44,6 +44,23 @@ fn generated_choices_agree_with_host_reference_in_each_engine() {
     ] {
         let build = fixture.run(flags);
         assert!(build.status.success(), "{flags:?}: {build:?}");
+        // A fresh process gets a new hash seed. Remove both outputs so
+        // retaining an old publication cannot mask unstable generation.
+        let artifact = fixture.0.join(fixture.app_path());
+        let locator = artifact.with_extension("json");
+        let first = [artifact, locator].map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            (path, bytes)
+        });
+        let again = fixture.run(flags);
+        assert!(again.status.success(), "{flags:?}: {again:?}");
+        for (path, bytes) in first {
+            assert!(
+                std::fs::read(&path).unwrap() == bytes,
+                "unstable {path:?}: {flags:?}"
+            );
+        }
         for engine in engines {
             let run = fixture.run(&[
                 "run",
@@ -59,6 +76,41 @@ fn generated_choices_agree_with_host_reference_in_each_engine() {
                 "Result: i32(42)"
             );
             assert!(run.stderr.is_empty(), "{run:?}");
+        }
+    }
+}
+
+#[test]
+fn live_view_conflicts_keep_the_same_diagnostic_in_fresh_processes() {
+    let fixture = Fixture::new("generated-conflicts");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='conflicts'\n[host.cli]\nentry='app::main'\n",
+    );
+    for count in [2, 5, 11] {
+        let views = (0..count)
+            .map(|i| format!("s.view({i}, 1)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        fixture.write(
+            "src/app.mb",
+            format!(
+                r#"fn main() -> i32 {{
+                var s := "abcdefghijkl";
+                let views := [{views}];
+                s.push_str("!");
+                match views[0] {{ Some(v) => v.len() as i32, None => 0 }}
+            }}"#
+            ),
+        );
+        let first = fixture.run(&["check"]);
+        assert_eq!(first.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&first.stderr).contains("BE005"));
+        for _ in 0..3 {
+            let next = fixture.run(&["check"]);
+            assert_eq!(next.status.code(), first.status.code());
+            assert_eq!(next.stdout, first.stdout);
+            assert_eq!(next.stderr, first.stderr);
         }
     }
 }
