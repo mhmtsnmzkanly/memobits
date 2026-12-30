@@ -23,6 +23,10 @@ mb test --project examples/data/import-stream/project.toml --allow console
 python3 examples/data/import-stream/verify.py --browser --loopback
 ```
 
+The verification and submission scripts default to `target/debug/mb`.
+Set `MEMOBITS_MB` to the absolute path of a matching installed `mb` to
+use that compiler for both scripts.
+
 For a binary asset, prepend the selector without changing the asset:
 
 ```sh

@@ -1,6 +1,7 @@
 """Generate public synthetic input and verify the Memobits importer."""
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-MB = ROOT / "target/debug/mb"
+MB = os.environ.get("MEMOBITS_MB", str(ROOT / "target/debug/mb"))
 
 
 def fingerprint(data):

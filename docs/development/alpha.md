@@ -247,6 +247,25 @@ browser session.
 
 ### Running a human trial
 
+From the repository root, use the [trial kit builder](../../benchmarks/development/alpha/trial-kit.py)
+with the same commit used to build the installed tools. For a local rehearsal
+with tools built from HEAD use a fresh output directory.
+
+```sh
+materials=$(mktemp -d)
+python3 -B benchmarks/development/alpha/trial-kit.py HEAD "$materials/trial.zip"
+unzip -q "$materials/trial.zip" -d "$materials/participant"
+export ASSIGNMENT="$materials/participant/benchmarks/development/alpha"
+node --check "$ASSIGNMENT/authoring/browser.cjs"
+```
+
+Record the printed commit and ZIP SHA-256. The ZIP includes the assignment,
+checker, selected reference pages and runnable guide. It excludes uncommitted
+edits, trial reports and executables. Links to other checkout files may require
+the full documentation. Keep the extracted tree separate from each participant's
+writable project directory. Verify the guide using the matching installed
+`mb test --project "$materials/participant/examples/guide/project.toml"`.
+
 Give each participant a separate copy of the assignment and checker,
 a writable workspace and an extracted tool pair. Supply the published
 [language reference](../language/quick-reference.md),

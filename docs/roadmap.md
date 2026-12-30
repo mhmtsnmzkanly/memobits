@@ -9,6 +9,8 @@ phases 0–8 and their workload-specific limits.
 
 ## Work list
 
+See the [pre-release work plan](development/readiness.md) for P0–P10.
+
 The [application maturity review](development/maturity/README.md) records
 Core, compiler, host and application evidence and remaining limits.
 

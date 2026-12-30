@@ -23,6 +23,22 @@ EXE = ".exe" if os.name == "nt" else ""
 SDK = Path("share/memobits/web")
 
 
+def candidate_identity(mb, runtime, work, report):
+    identity = None
+    for name, tool in (("mb", mb), ("mb-runtime", runtime)):
+        info = json.loads(run(tool, "--version", "--json", cwd=work))
+        require(info.pop("tool") == name, f"wrong executable for {name}")
+        require(info["profile"] == report["mode"] and info["engines"] == report["engines"],
+                f"unexpected candidate profile or engines: {info}")
+        require(info["formats"] == {"artifact": 2, "package": 12, "provider": 1},
+                f"review changed compatibility boundaries: {info}")
+        require(info["version"] and info["target"] and "revision" in info,
+                f"incomplete candidate identity: {info}")
+        require(identity is None or info == identity, "candidate tool identities differ")
+        identity = info
+    return identity
+
+
 def smoke(work, mb, runtime, report, label="current", previous_guide=None):
     for name in ["topics/numeric", "guide"]:
         project = work / Path(name).name
@@ -171,6 +187,7 @@ def main():
                 path = Path(shutil.copy2(options.bin / (name + EXE), install))
                 report["tools"][name] = digest(path)
             mb, runtime = (install / (name + EXE) for name in ["mb", "mb-runtime"])
+            report["candidate"] = candidate_identity(mb, runtime, work, report)
             smoke(work, mb, runtime, report)
             inventory(work, mb, runtime, options, report)
             if options.compat:

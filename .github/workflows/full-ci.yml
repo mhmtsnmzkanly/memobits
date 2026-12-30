@@ -39,6 +39,10 @@ jobs:
           python-version: '3.12'
       - name: Test CI routing
         run: python .github/scripts/test_ci_scope.py
+      - name: Check candidate identity and assemble independent trial materials
+        run: |
+          python -B benchmarks/development/verify/test_identity.py
+          python -B benchmarks/development/alpha/trial-kit.py HEAD "$RUNNER_TEMP/trial.zip"
       - name: Classify changes and check changed Markdown
         id: scope
         env:
@@ -103,6 +107,9 @@ jobs:
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' && steps.default_build.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/cli-smoke.sh debug default
+      - name: Check host examples and local source packages
+        if: ${{ runner.os == 'Linux' && !cancelled() && needs.scope.outputs.compiler == 'true' && steps.default_build.outcome == 'success' }}
+        run: bash .github/scripts/host-cli.sh target/debug
       - name: CLI tests (no default features)
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
         run: cargo test --locked -p memobits-cli -p memobits-runner --no-default-features --no-fail-fast

@@ -212,3 +212,15 @@ had the same hashes. That run exercises one host implementation and cannot
 establish compatibility across distinct SDK versions. `identicalGuests`
 similarly distinguishes a repeated artifact from a guest upgrade. The
 rehearsal covers Inventory's Web session contract only.
+
+### Candidate pair identity
+
+Before running guests the verifier compares both current tools' JSON
+identities, including the requested profile, engines, target, version,
+revision and the [declared format versions](../../../docs/compatibility.md#independent-versions).
+The report includes the shared identity in `candidate`. Two null revisions
+are allowed for development builds. They cannot establish a common source
+commit. Keep both binary hashes and use revision-stamped builds for a release.
+The historical pair still uses hashes because early tools lack a version
+command. Exercise mismatches with
+`python3 -B benchmarks/development/verify/test_identity.py`.

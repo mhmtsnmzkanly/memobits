@@ -19,3 +19,4 @@ node benchmarks/async-session/group.cjs "$work/tasks.wasm" "$work/tools/mb" "$wo
 node .github/scripts/preview-notebook.cjs "$work/tools/mb" "$work/site"
 node crates/memobits-runner/web/platform/shell.cjs "$work/site"
 python3 -B benchmarks/development/verify/run.py --bin "$work/tools" --mode default --browser --compat
+bash .github/scripts/host-examples.sh "$work/tools"

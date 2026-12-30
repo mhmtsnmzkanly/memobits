@@ -73,6 +73,37 @@ root after the packaging command above.
 bash .github/scripts/release-browser.sh target/bundles/mb-x86_64-unknown-linux-gnu-default.zip
 ```
 
+### Host examples and local libraries
+
+On Linux, Full CI runs the [CLI checks](scripts/host-cli.sh) after the
+default build. They run tests for both [source libraries](../examples/libraries/README.md),
+all four games, the stock model and the streaming importer. They also
+stage and check all three HTTP applications with the platform adapter.
+Run them from the repository root with Python 3.11 or later.
+
+```sh
+bash .github/scripts/host-cli.sh target/debug
+```
+
+The Linux Release Chromium step repeats these checks with the extracted
+default SDK and runs the [host suite](scripts/host-examples.sh). It verifies
+synthetic CSV, JSON and binary input, loopback submission and rejection,
+and parser parity with Chromium and a Worker. The parser probe uses the
+checkout's browser test harness. The services run with private SQLite
+databases on loopback, including browser sessions for Board and Catalog.
+The [game suite](../examples/libraries/mb-game/tests/README.md) checks four
+replays across Wasmi, Wasmtime, Chromium and a Worker, exercises three
+interactive sites and checks saved state reopening for all four games.
+Colony's interactive victory route remains a separate test.
+
+To repeat just this suite with the browser prerequisites above, pass the
+directory containing the extracted default tools and SDK. A matching
+local default release build can also use the checkout's SDK.
+
+```sh
+bash .github/scripts/host-examples.sh target/release
+```
+
 ## Documentation checks
 
 Fast and Full CI check all tracked Markdown files on every run. A source
@@ -114,9 +145,9 @@ FORCE_COMPILER=true GITHUB_OUTPUT=/dev/null python -B .github/scripts/ci_scope.p
   have dependencies or a project is removed, use the surviving full example
   corpus conservatively. Normal tests use EOF, not invented interactive input.
 - [Host examples](../examples/README.md#host-examples) in `examples/services`,
-  `examples/games` and `examples/data` select the compiler jobs. Run their
-  dedicated verification commands locally for HTTP, storage and browser coverage.
-  The standalone stdout runner cannot supply those hosts.
+  `examples/games`, `examples/data` and `examples/libraries` select the compiler
+  jobs, including the Linux [host checks](#host-examples-and-local-libraries)
+  in Full CI. The standalone stdout runner cannot supply those hosts.
 - Compiler, runtime, Cargo, CI, Rust tests and fixtures (including .mb fixtures
   under crates), and unknown files: retain existing compiler coverage. Full CI
   retains all workspace and lightweight CLI tests and the entire documented
