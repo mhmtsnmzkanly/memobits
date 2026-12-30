@@ -1,5 +1,95 @@
 # Compiler and runtime measurements
 
+## Large block release
+
+Release `e3ad4c1d` → `2fc1176f`, Linux x86-64. The
+[allocator](../architecture.md#guest-allocator) now skips the list walk
+when a conservative range excludes all neighbors. A single free block
+uses its exact header in either release order. The bound occupies eight
+bytes inside each nonterminal free block. There are no extra static
+bytes, allocations or changes to live block headers.
+
+The Chromium 161 [large block workload](#large-free-block-reuse) below
+used the same three batch patterns and two more release orders.
+For reverse, release indices 15 through 0. For scattered, release
+`(7 * i) % 16` for i from 0 to 15. Each sample includes allocation and
+release. Medians use 24 fresh instances per side after six warmups each.
+
+| Pattern | Before ms | After ms | Pages both |
+| --- | ---: | ---: | ---: |
+| Same size, contiguous | 17.95 | 17.70 | 20 |
+| Same size, isolated | 28.25 | 14.10 | 20 |
+| Alternating sizes | 10.40 | 9.45 | 20 |
+| Reverse | 14.05 | 15.00 | 20 |
+| Scattered | 23.90 | 21.30 | 20 |
+
+To isolate release, Node 20.20.2 on CPU 2 called the same Wasm helpers
+on 48 live blocks per batch. Only the loop calling `free` was timed.
+This includes JS to Wasm call overhead. Each sample averaged 4,000
+timed batches after 400 warmups. Each run used 24 measured samples per
+version and the second reversed the starting order. Sizes were 80,000
+bytes or 12 for the small control. The scattered order uses
+`(17 * i) % 48`. Values are median nanoseconds **per 48 releases**.
+
+| Pattern | First run | Reversed order | Pages both |
+| --- | ---: | ---: | ---: |
+| Isolated | 600.6 → 301.1 | 611.6 → 323.5 | 59 |
+| Contiguous | 316.4 → 277.9 | 323.1 → 295.6 | 59 |
+| Reverse | 327.9 → 303.8 | 325.5 → 304.1 | 59 |
+| Scattered | 472.4 → 451.9 | 482.0 → 452.9 | 59 |
+| Small | 287.9 → 285.7 | 297.8 → 294.2 | 3 |
+
+The clearest benefit is for isolated blocks released outside the free
+list's address range. Gaps inside that range may still need all eight
+probes. The combined Chromium reverse-order case was slower even though
+the release-only control improved. A separate 100,000-operation trace
+matched returned addresses, 10,969 refusals, cursor, pages, class table
+and large free list order and capacities against the previous allocator.
+Run `cargo test --locked -p memobits-wasm --lib string_heap` for the
+in-tree bounds, overlap, failure and live-data regressions.
+
+### Application checks
+
+[Guest pairs](../../../benchmarks/development/guest-pairs/run.py)
+ran with the two release CLIs under `taskset -c 1,2`, six pairs per
+compiler order. Each pattern also ran on one page with fresh Workers
+in ABBA and BAAB order, two warmups and 12 measured samples per side.
+The table gives medians. Renderer RSS is the sampled peak increase in
+MiB for fresh Chromium launches. Each guest page is 64 KiB.
+
+| RGB Studio | Fresh launch Worker ms | Same page Worker ms | Pages both | Renderer MiB |
+| --- | ---: | ---: | ---: | ---: |
+| sequential | 419 → 346.5 | 267 → 265 | 1,073 | 142.5 → 146.5 |
+| mirror_tiles | 401 → 376.5 | 260.5 → 267 | 1,073 | 147 → 146 |
+| random_grid_lines | 236.5 → 214.5 | 183.5 → 187.5 | 1,052 | 146.5 → 140.5 |
+| photo_grid_lines | 368 → 315.5 | 229 → 224 | 2,092 | 224.5 → 225 |
+| truchet_halftone | 1,255 → 1,322.5 | 1,010.5 → 1,024.5 | 2,050 | 221 → 222 |
+| quadtree_mosaic | 384.5 → 443.5 | 471 → 515 | 1,038 | 281 → 282 |
+| allrgb_photo | 1,257 → 1,543 | 1,544 → 1,530.5 | 2,069 | 221 → 221 |
+
+All seven 4096 × 4096 frames matched SHA-256. Gelgit V2 matched over
+38,436 ticks and 768 checks with 17 pages. With both versions on the
+candidate page, 100 single ticks took 4.05 → 4.28 and 5.25 → 3.495 ms.
+Across pages the 100-tick batches took 0.070 → 0.075 and 0.075 → 0.070 ms.
+Each of the nine stripped modules grew by 159 bytes. The runs establish
+neither a general application speedup nor a reduction in guest pages.
+
+A separate untimed Chromium replay with counters in temporary copies
+of the candidate modules counted 134,760 nonzero releases in Gelgit
+(including the benchmark loops), none above 65,536 bytes. RGB released
+2–7 large blocks per frame. Only random grid lines and photo grid lines
+entered the bounded scan (three and five times respectively). Quadtree
+mosaic was slower in both Worker comparisons but its three large releases
+never entered the scan. The timings alone do not establish the cause.
+
+With both release CLIs pinned to CPU 2, 40 interleaved builds per side
+after four warmups gave median wall times of 17.90 → 17.20 ms for art
+and 41.04 → 42.00 ms for Gelgit. Median peak RSS was 19,072 → 19,072
+and 25,148 → 25,024 KiB respectively. The 780,000-item String workload
+with the baseline runner took 121.13 → 118.41 ms in Wasmi and
+60.01 → 60.83 ms in Wasmtime. Peak RSS medians stayed at 8,256 and
+13,952 KiB.
+
 ## Large free block reuse
 
 Release `d232d1cf` → `23ae62cf`, Linux x86-64. See the
