@@ -160,7 +160,7 @@ pub(super) fn compile(
             let Type::Reference { inner, .. } = value_type(function, source)? else {
                 return Err("UTF-8 input must be a reference".into());
             };
-            let Type::Array { len, .. } = *inner else {
+            let Type::Array { len, .. } = **inner else {
                 return Err("UTF-8 input must refer to an array".into());
             };
             emit_operand(body, function, param_count, source, layout, Some(frame))?;
@@ -646,7 +646,7 @@ pub(super) fn compile(
                     let Type::Reference { inner, .. } = value_type(function, error)? else {
                         return Err("checked view error must be a reference".into());
                     };
-                    let Type::Struct(id) = *inner else {
+                    let Type::Struct(id) = **inner else {
                         return Err("checked view error must be Utf8Error".into());
                     };
                     let program = utf8.ok_or("missing UTF-8 validator")?.1;

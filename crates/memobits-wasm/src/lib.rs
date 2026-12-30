@@ -1386,8 +1386,10 @@ fn aggregate_bytes(structs: &[StructLayout], ty: &Type) -> Result<u32, String> {
 /// the source is a String (or reference to one).
 fn byte_buffer_length(function: &Function, source: &Operand) -> Option<u32> {
     match value_type(function, source).ok()? {
-        Type::Reference { inner, .. } => match *inner {
-            Type::Array { element, len } if *element == Type::Primitive(Primitive::U8) => Some(len),
+        Type::Reference { inner, .. } => match inner.as_ref() {
+            Type::Array { element, len } if **element == Type::Primitive(Primitive::U8) => {
+                Some(*len)
+            }
             _ => None,
         },
         _ => None,

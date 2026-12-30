@@ -46,10 +46,7 @@ pub(super) fn compile(
     let fmt = *fmt;
     match &instruction.kind {
         InstructionKind::ListPush { target, value } => {
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             if let Type::Box(element) = list {
                 // Fill an empty box: reserve its block, point the cell at it
                 // and move the value in.
@@ -168,10 +165,7 @@ pub(super) fn compile(
                 mode: memobits_ir::UseMode::Read,
                 span: instruction.span,
             };
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             let Type::List(element) = list else {
                 return Err("List clear target is not a List".into());
             };
@@ -195,10 +189,7 @@ pub(super) fn compile(
             list_descriptor::store_length(body);
         }
         InstructionKind::ListReserve { target, additional } => {
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             let Type::List(element) = list else {
                 return Err("List reserve target is not a List".into());
             };
@@ -225,10 +216,7 @@ pub(super) fn compile(
             );
         }
         InstructionKind::ListTryReserve { target, additional } => {
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             let Type::List(element) = list else {
                 return Err("List try_reserve target is not a List".into());
             };
@@ -250,10 +238,7 @@ pub(super) fn compile(
                 .local_set(output.ok_or("List try_reserve lacks output")?);
         }
         InstructionKind::ListShrink { target } => {
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             let Type::List(element) = list else {
                 return Err("List shrink target is not a List".into());
             };
@@ -288,11 +273,7 @@ pub(super) fn compile(
                 mode: memobits_ir::UseMode::Read,
                 span: instruction.span,
             };
-            let owner = &function.locals[target.0 as usize].ty;
-            let list = match owner {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             if let Type::Box(element) = list {
                 // Move the boxed value into the Option, release the block and
                 // leave the cell empty.
@@ -374,10 +355,7 @@ pub(super) fn compile(
             emit_store(body, Primitive::U8);
         }
         InstructionKind::ListRemove { target, index } => {
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             let Type::List(element) = list else {
                 return Err("List remove target is not a List".into());
             };
@@ -454,10 +432,7 @@ pub(super) fn compile(
             index,
             value,
         } => {
-            let list = match &function.locals[target.0 as usize].ty {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let list = receiver_type(&function.locals[target.0 as usize].ty);
             let Type::List(element) = list else {
                 return Err("List insert target is not a List".into());
             };
@@ -556,11 +531,7 @@ pub(super) fn compile(
             } else {
                 None
             };
-            let source_type = value_type(function, source)?;
-            let owner_type = match &source_type {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let owner_type = receiver_type(value_type(function, source)?);
             let Type::List(element) = owner_type else {
                 return Err("List element read source is not a List".into());
             };
@@ -610,15 +581,15 @@ pub(super) fn compile(
             let Type::Reference { inner, .. } = value_type(function, source)? else {
                 return Err("collection search requires a collection reference".into());
             };
-            let (element, length) = match *inner {
+            let (element, length) = match inner.as_ref() {
                 Type::Array { element, len } => {
-                    let Type::Primitive(element) = *element else {
+                    let Type::Primitive(element) = **element else {
                         return Err("collection search requires primitive array elements".into());
                     };
-                    (element, Some(len))
+                    (element, Some(*len))
                 }
                 Type::List(element) => {
-                    let Type::Primitive(element) = *element else {
+                    let Type::Primitive(element) = **element else {
                         return Err("collection search requires primitive List elements".into());
                     };
                     (element, None)
@@ -714,14 +685,11 @@ pub(super) fn compile(
                 .local_set(output.ok_or("List length lacks an output")?);
         }
         InstructionKind::ListCapacity { source } => {
-            let list = match &value_type(function, source)? {
-                Type::Reference { inner, .. } => inner.as_ref().clone(),
-                owner => owner.clone(),
-            };
+            let list = receiver_type(value_type(function, source)?);
             let Type::List(element) = list else {
                 return Err("List capacity source is not a List".into());
             };
-            let (width, _) = aggregate_layout(layout.structs, &element)?;
+            let (width, _) = aggregate_layout(layout.structs, element)?;
             emit_operand(body, function, param_count, source, layout, frame)?;
             list_descriptor::capacity(body, width, cleanup_base, string_heap::load_capacity);
             body.instructions()

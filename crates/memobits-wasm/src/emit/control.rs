@@ -119,9 +119,9 @@ pub(crate) fn compile_terminator(
         TerminatorKind::Return(value) => {
             if let Some(value) = value {
                 let ty = value_type(function, value)?;
-                if is_aggregate(&ty) {
+                if is_aggregate(ty) {
                     if function.signature.borrowed_result_source.is_some() {
-                        let paths = borrowed_string_option_paths(types, layout, &ty)?;
+                        let paths = borrowed_string_option_paths(types, layout, ty)?;
                         let view_parameter = param_count - 1;
                         for (ordinal, path) in paths.iter().enumerate() {
                             // Follow Some payloads to this borrowed String leaf.
@@ -209,15 +209,14 @@ pub(crate) fn compile_terminator(
                         - u32::from(function.signature.borrowed_result_source.is_some());
                     body.instruction(&WasmInstruction::LocalGet(result_parameter));
                     emit_operand(body, function, param_count, value, layout, frame)?;
-                    body.instruction(&WasmInstruction::I32Const(aggregate_bytes(
-                        layout.structs,
-                        &ty,
-                    )? as i32));
+                    body.instruction(&WasmInstruction::I32Const(
+                        aggregate_bytes(layout.structs, ty)? as i32,
+                    ));
                     body.instruction(&WasmInstruction::MemoryCopy {
                         src_mem: 0,
                         dst_mem: 0,
                     });
-                } else if ty != Type::Primitive(Primitive::Unit) {
+                } else if *ty != Type::Primitive(Primitive::Unit) {
                     emit_operand(body, function, param_count, value, layout, frame)?;
                 }
             }

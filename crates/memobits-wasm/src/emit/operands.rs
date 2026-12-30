@@ -67,10 +67,21 @@ pub(crate) fn operand_local(
     }
 }
 
-pub(crate) fn value_type(function: &Function, operand: &Operand) -> Result<Type, String> {
+// Receiver resolution has already checked access. Only unwrap one layer.
+pub(super) fn receiver_type(ty: &Type) -> &Type {
+    match ty {
+        Type::Reference { inner, .. } => inner,
+        owner => owner,
+    }
+}
+
+pub(crate) fn value_type<'a>(
+    function: &'a Function,
+    operand: &Operand,
+) -> Result<&'a Type, String> {
     match operand.source {
-        Source::Local(local) => Ok(function.locals[local.0 as usize].ty.clone()),
-        Source::Value(value) => Ok(function.values[value.0 as usize].clone()),
+        Source::Local(local) => Ok(&function.locals[local.0 as usize].ty),
+        Source::Value(value) => Ok(&function.values[value.0 as usize]),
         Source::Function(_) => Err("function references have no scalar value type".into()),
     }
 }

@@ -61,7 +61,7 @@ impl Needs {
                     value
                 }
             };
-            let kind = kind_of(&value_type(function, operand)?)?;
+            let kind = kind_of(value_type(function, operand)?)?;
             match kind {
                 Kind::Integer { .. } => self.integer = true,
                 Kind::Float { .. } => self.float = true,
@@ -496,7 +496,7 @@ fn emit_value_length(
     prefix: i32,
     precision: i32,
 ) -> Result<(), String> {
-    match kind_of(&value_type(function, operand)?)? {
+    match kind_of(value_type(function, operand)?)? {
         Kind::Text => {
             emit_operand(body, function, param_count, operand, layout, frame)?;
             string_descriptor::load_length(body);
@@ -623,7 +623,7 @@ fn emit_value_write(
     float_write: Option<u32>,
     format: InterpolationFormat,
 ) -> Result<(), String> {
-    let kind = kind_of(&value_type(function, operand)?)?;
+    let kind = kind_of(value_type(function, operand)?)?;
     let sign_aware_zero = internal_padding(kind, format);
     match kind {
         Kind::Text => {
@@ -873,7 +873,7 @@ pub(super) fn emit(
                 body.instruction(&I::I32Const(text.len() as i32));
                 advance(body);
             }
-            InterpolationPart::Value(operand) => match kind_of(&value_type(function, operand)?)? {
+            InterpolationPart::Value(operand) => match kind_of(value_type(function, operand)?)? {
                 Kind::Text => {
                     body.instruction(&I::LocalGet(cursor));
                     emit_operand(body, function, param_count, operand, layout, frame)?;
@@ -943,7 +943,7 @@ pub(super) fn emit(
                 }
             },
             InterpolationPart::FormattedValue(operand, format) => {
-                let formatted_kind = kind_of(&value_type(function, operand)?)?;
+                let formatted_kind = kind_of(value_type(function, operand)?)?;
                 let needs_fill = external_padding(formatted_kind, *format);
                 emit_value_length(
                     body,

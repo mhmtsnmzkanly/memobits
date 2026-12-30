@@ -65,7 +65,7 @@ pub(crate) fn reference_primitive(
     operand: &Operand,
 ) -> Result<Primitive, String> {
     match value_type(function, operand)? {
-        Type::Reference { inner, .. } => match *inner {
+        Type::Reference { inner, .. } => match **inner {
             Type::Primitive(kind) if kind != Primitive::Unit => Ok(kind),
             Type::Reference { .. } => Ok(Primitive::U32),
             _ => Err("unsupported reference pointee".into()),

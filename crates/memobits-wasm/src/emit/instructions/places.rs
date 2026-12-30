@@ -284,13 +284,8 @@ pub(super) fn compile(
         }
         InstructionKind::EnumTag { base } => {
             let output = output.ok_or("enum tag lacks an output")?;
-            let type_id = match value_type(function, base)? {
-                Type::Enum(type_id) => type_id,
-                Type::Reference { inner, .. } => match *inner {
-                    Type::Enum(type_id) => type_id,
-                    _ => return Err("enum tag base is not an enum".into()),
-                },
-                _ => return Err("enum tag base is not an enum".into()),
+            let Type::Enum(type_id) = receiver_type(value_type(function, base)?) else {
+                return Err("enum tag base is not an enum".into());
             };
             let enum_layout = layout
                 .structs
@@ -380,13 +375,8 @@ pub(super) fn compile(
             let output = output.ok_or("field address lacks an output")?;
             // The base is a struct owner (its operand is the cell address) or
             // a reference to a struct (its operand is the owner's address).
-            let type_id = match value_type(function, base)? {
-                Type::Struct(type_id) => type_id,
-                Type::Reference { inner, .. } => match *inner {
-                    Type::Struct(type_id) => type_id,
-                    _ => return Err("field address base is not a struct".into()),
-                },
-                _ => return Err("field address base is not a struct".into()),
+            let Type::Struct(type_id) = receiver_type(value_type(function, base)?) else {
+                return Err("field address base is not a struct".into());
             };
             let offset = layout
                 .structs
@@ -406,13 +396,8 @@ pub(super) fn compile(
             ..
         } => {
             let output = output.ok_or("variant address lacks an output")?;
-            let type_id = match value_type(function, base)? {
-                Type::Enum(type_id) => type_id,
-                Type::Reference { inner, .. } => match *inner {
-                    Type::Enum(type_id) => type_id,
-                    _ => return Err("variant address base is not an enum".into()),
-                },
-                _ => return Err("variant address base is not an enum".into()),
+            let Type::Enum(type_id) = receiver_type(value_type(function, base)?) else {
+                return Err("variant address base is not an enum".into());
             };
             let offset = layout
                 .structs
@@ -438,11 +423,7 @@ pub(super) fn compile(
             // reference to an array (its operand is the owner's address). A List
             // owner or reference yields its descriptor address; the length and
             // the element block are read from the descriptor.
-            let base_type = value_type(function, base)?;
-            let collection = match &base_type {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                owner => owner,
-            };
+            let collection = receiver_type(value_type(function, base)?);
             if matches!(collection, Type::Box(_)) {
                 // The value of a live box: its block address plus the offset
                 // of the content. The index is the constant 0 and unchecked.
@@ -666,7 +647,7 @@ pub(super) fn compile(
             let size = if let Type::Primitive(kind) = inner.as_ref() {
                 storage_layout(*kind)?.0
             } else {
-                aggregate_bytes(layout.structs, &inner)?
+                aggregate_bytes(layout.structs, inner)?
             };
             let mut offset = 0u32;
             while offset < size {
@@ -723,8 +704,8 @@ pub(super) fn compile(
         }
         InstructionKind::Store { reference, value } => {
             if let Type::Reference { inner, .. } = value_type(function, reference)? {
-                if is_aggregate(&inner) {
-                    let owns_heap = type_has_string_storage(type_definitions, &inner);
+                if is_aggregate(inner) {
+                    let owns_heap = type_has_string_storage(type_definitions, inner);
                     if owns_heap && heap_helpers.is_some() {
                         // Overwriting a shared place ends every old owner at
                         // that address, including elements and boxed contents.
@@ -735,7 +716,7 @@ pub(super) fn compile(
                             body,
                             type_definitions,
                             layout.structs,
-                            &inner,
+                            inner,
                             cleanup_base,
                             0,
                             cleanup_base,
@@ -761,7 +742,7 @@ pub(super) fn compile(
                             body.instruction(&WasmInstruction::I32Add);
                         }
                     }
-                    let size = aggregate_bytes(layout.structs, &inner)? - skip;
+                    let size = aggregate_bytes(layout.structs, inner)? - skip;
                     body.instruction(&WasmInstruction::I32Const(size as i32));
                     body.instruction(&WasmInstruction::MemoryCopy {
                         src_mem: 0,

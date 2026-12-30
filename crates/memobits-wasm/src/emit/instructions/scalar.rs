@@ -81,7 +81,7 @@ pub(super) fn compile(
             let output = output.ok_or("unary operation lacks an output")?;
             let ty = value_type(function, operand)?;
             refresh_operand(body, function, param_count, operand, layout, frame)?;
-            let site = if matches!(op, UnaryOp::Negate | UnaryOp::Absolute) && is_integer(&ty) {
+            let site = if matches!(op, UnaryOp::Negate | UnaryOp::Absolute) && is_integer(ty) {
                 traps.site(instruction.span)
             } else {
                 traps.site(None)
@@ -90,7 +90,7 @@ pub(super) fn compile(
                 body,
                 *op,
                 operand_local(function, param_count, operand)?,
-                &ty,
+                ty,
                 output,
                 site,
             )?;
@@ -112,7 +112,7 @@ pub(super) fn compile(
             refresh_operand(body, function, param_count, left, layout, frame)?;
             refresh_operand(body, function, param_count, right, layout, frame)?;
             if numerics::is_checked(*op) {
-                let Type::Primitive(kind) = &ty else {
+                let Type::Primitive(kind) = ty else {
                     return Err("checked integer operations require primitive operands".into());
                 };
                 numerics::emit_checked(
@@ -142,14 +142,14 @@ pub(super) fn compile(
                     | BinaryOp::ShiftLeft
                     | BinaryOp::ShiftRight
                     | BinaryOp::Power
-            ) && is_integer(&ty);
+            ) && is_integer(ty);
             let site = traps.site(if checked { instruction.span } else { None });
             emit_binary(
                 body,
                 *op,
                 operand_local(function, param_count, left)?,
                 operand_local(function, param_count, right)?,
-                &ty,
+                ty,
                 output,
                 scratch64,
                 power_count,
