@@ -335,48 +335,71 @@ pub(super) fn transfer_provenance(
     plan_update(program, function, instruction, state, infos, consts).exchange(state);
 }
 
-pub(super) struct ViewHolder {
+struct ViewHolder {
     slot: usize,
     partial: bool,
 }
 
+fn view_holder(
+    program: &Program,
+    function: &Function,
+    state: &State,
+    operand: &Operand,
+) -> Option<ViewHolder> {
+    let memobits_ir::Type::Reference { inner, .. } = type_at(function, operand.source)? else {
+        return None;
+    };
+    if !is_borrow_option(program, inner) {
+        return None;
+    }
+    let roots = &state.get(&slot(operand.source, function)?)?.roots;
+    // The address identifies the container that receives the new view.
+    let mut holders = roots.iter().filter_map(|place| {
+        let Root::Local(id) = place.root else {
+            return None;
+        };
+        let local = function.locals.get(id as usize)?;
+        let fields = borrow_option_count(program, &local.ty);
+        (fields > 0).then(|| ViewHolder {
+            slot: id as usize,
+            partial: (!place.path.is_empty() && fields > 1)
+                || place
+                    .path
+                    .iter()
+                    .any(|step| matches!(step, Step::Const(_) | Step::Dynamic)),
+        })
+    });
+    let holder = holders.next()?;
+    holders.next().is_none().then_some(holder)
+}
+
+// All elements share one provenance slot. A partial write cannot release
+// loans held by untouched siblings.
+impl ViewHolder {
+    fn write(&self, state: &State, source: usize) -> Update {
+        let mut value = state.get(&source).cloned();
+        if self.partial {
+            if let Some(old) = state.get(&self.slot) {
+                let merged = Rc::make_mut(value.get_or_insert_with(Default::default));
+                merged.roots.extend(old.roots.iter().cloned());
+                merged.loans.extend(old.loans.iter().copied());
+                merged.own.extend(old.own.iter().copied());
+            }
+        }
+        Update::Replace(self.slot, value)
+    }
+}
+
 /// A swap writes the two containers, while the borrowed strings follow
 /// their contents. Use the same destinations for checking and transfer.
-pub(super) fn view_swap_owners(
+fn view_swap_owners(
     program: &Program,
     function: &Function,
     state: &State,
     left: &Operand,
     right: &Operand,
 ) -> Option<(ViewHolder, ViewHolder)> {
-    let owner = |operand: &Operand| {
-        let memobits_ir::Type::Reference { inner, .. } = type_at(function, operand.source)? else {
-            return None;
-        };
-        if !is_borrow_option(program, inner) {
-            return None;
-        }
-        let roots = &state.get(&slot(operand.source, function)?)?.roots;
-        // Borrow also carries the underlying string's roots.
-        // Only the container itself is a destination of the swap.
-        let mut holders = roots.iter().filter_map(|place| {
-            let Root::Local(id) = place.root else {
-                return None;
-            };
-            let local = function.locals.get(id as usize)?;
-            let fields = borrow_option_count(program, &local.ty);
-            (fields > 0).then(|| ViewHolder {
-                slot: id as usize,
-                partial: (!place.path.is_empty() && fields > 1)
-                    || place
-                        .path
-                        .iter()
-                        .any(|step| matches!(step, Step::Const(_) | Step::Dynamic)),
-            })
-        });
-        let holder = holders.next()?;
-        holders.next().is_none().then_some(holder)
-    };
+    let owner = |operand| view_holder(program, function, state, operand);
     Some((owner(left)?, owner(right)?))
 }
 
@@ -399,22 +422,20 @@ pub(super) fn plan_update(
                 if !a.partial && !b.partial {
                     return Update::Swap(a.slot, b.slot);
                 }
-                // All elements share one provenance slot. A partial write
-                // cannot release loans held by untouched siblings. Read
-                // both incoming states before changing either destination.
-                let incoming = |dst: &ViewHolder, src: &ViewHolder| {
-                    let mut value = state.get(&src.slot).cloned();
-                    if dst.partial {
-                        if let Some(old) = state.get(&dst.slot) {
-                            let merged = Rc::make_mut(value.get_or_insert_with(Default::default));
-                            merged.roots.extend(old.roots.iter().cloned());
-                            merged.loans.extend(old.loans.iter().copied());
-                            merged.own.extend(old.own.iter().copied());
-                        }
-                    }
-                    Update::Replace(dst.slot, value)
-                };
-                return Update::PartialSwap(Box::new([incoming(&a, &b), incoming(&b, &a)]));
+                // Read both incoming states before changing either destination.
+                return Update::PartialSwap(Box::new([
+                    a.write(state, b.slot),
+                    b.write(state, a.slot),
+                ]));
+            }
+        }
+        // Includes indexed assignments, field writes and the loop that
+        // fills a nonempty repeated array after zero initialization.
+        if let InstructionKind::Store { reference, value } = &instruction.kind {
+            if let Some(holder) = view_holder(program, function, state, reference) {
+                if let Some(source) = slot(value.source, function) {
+                    return holder.write(state, source);
+                }
             }
         }
         if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
@@ -459,6 +480,17 @@ pub(super) fn plan_update(
                 InstructionKind::Borrow { owner, .. } => {
                     Some(operand_provenance(function, state, owner))
                 }
+                // A pattern may keep the projected payload alive after
+                // the last use of the aggregate that carries its loans.
+                InstructionKind::ElementAddr { base, .. }
+                | InstructionKind::FieldAddr { base, .. }
+                | InstructionKind::VariantAddr { base, .. }
+                    if access == Access::Borrow
+                        && type_at(function, base.source)
+                            .is_some_and(|ty| is_borrow_option(program, ty)) =>
+                {
+                    Some(operand_provenance(function, state, base))
+                }
                 InstructionKind::StringView { source, .. } => {
                     Some(operand_provenance(function, state, source))
                 }
@@ -468,14 +500,26 @@ pub(super) fn plan_update(
             new.loans.insert(key);
             new.own = BTreeSet::from([key]);
             if let Some(held) = held {
-                new.roots.extend(held.roots);
+                // A writable view container owns loan obligations, but
+                // its write address never includes the referents of those
+                // loans. A referent may itself be a field of a different
+                // view-bearing record, so root type alone cannot tell.
+                let writes_views = access == Access::Share
+                    && matches!(&instruction.kind, InstructionKind::Borrow { owner, .. }
+                        if type_at(function, owner.source).is_some_and(|ty| is_borrow_option(program, ty)));
+                if !writes_views {
+                    new.roots.extend(held.roots);
+                }
                 new.loans.extend(held.loans);
                 new.own.extend(held.own);
             }
             new
         }
         InstructionKind::Capture(operand) => operand_provenance(function, state, operand),
-        InstructionKind::Copy { source } if is_function(&function.values[output.0 as usize]) => {
+        InstructionKind::Copy { source }
+            if is_function(&function.values[output.0 as usize])
+                || is_borrow_option(program, &function.values[output.0 as usize]) =>
+        {
             operand_provenance(function, state, source)
         }
         // Aggregate values retain all loans carried by their elements.
@@ -520,12 +564,14 @@ pub(super) fn plan_update(
             held
         }
         InstructionKind::VariantExtract { base, .. }
-            if is_reference(&function.values[output.0 as usize]) =>
+            if is_reference(&function.values[output.0 as usize])
+                || is_borrow_option(program, &function.values[output.0 as usize]) =>
         {
             operand_provenance(function, state, base)
         }
         InstructionKind::Load { reference }
-            if is_reference(&function.values[output.0 as usize]) =>
+            if is_reference(&function.values[output.0 as usize])
+                || is_borrow_option(program, &function.values[output.0 as usize]) =>
         {
             operand_provenance(function, state, reference)
         }

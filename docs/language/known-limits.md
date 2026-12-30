@@ -152,6 +152,11 @@ work around a reported gap.
   [a record with a view field](../../examples/guide/src/text.mb) preserve
   the source loan in source and core Wasm. Arbitrary reference fields and
   mutable view results remain unsupported.
+  A partial update of a view array or a record with multiple views can
+  keep the overwritten source borrowed through the aggregate's last use.
+  Use explicit elements such as `[text.view(0, 1), text.view(0, 1)]`
+  when a repeat initializer would reuse a live descriptor and trigger BE005.
+  See the [view update examples](../development/language-checks.md#arrays-and-records-with-multiple-views).
   Library Components copy borrowed views into owned WIT options, including
   nested chains, with canonical cleanup. Binary package core Wasm calls use
   versioned source metadata and rehome nested Option descriptors to the

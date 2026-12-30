@@ -230,3 +230,101 @@ fn main() -> i32 {
         "borrow",
     );
 }
+
+#[test]
+fn view_stores_and_pattern_bindings_keep_their_source_live() {
+    let f = app_fixture("update-view-store", "update");
+    for (init, place) in [
+        ("[a.view(0, 1), a.view(0, 1)]", "r[0]"),
+        ("R { view: a.view(0, 1) }", "r.view"),
+    ] {
+        let source = |body: &str| {
+            format!(
+                r#"
+type R {{ view: (borrow string)? }}
+fn main() -> i32 {{
+    var a := "a";
+    var b := "b";
+    var r := {init};
+    {body}
+}}
+"#
+            )
+        };
+        let read = format!("match {place} {{ Some(v) => v.len() as i32, None => 0 }}");
+        let assign = format!("{place} = b.view(0, 1);");
+        assert_eq!(
+            f.result(&source(&format!("{assign} {read}"))),
+            "Result: i32(1)"
+        );
+        f.rejects(
+            &source(&format!(r#"{assign} b.push_str("!"); {read}"#)),
+            "BE005",
+            "borrow",
+        );
+        f.rejects(
+            &source(&format!(
+                r#"let Some(v) := {place} else {{ return 0; }};
+                a.push_str("!");
+                v.len() as i32"#
+            )),
+            "BE005",
+            "borrow",
+        );
+        f.rejects(
+            &source(&read.replace("v.len() as i32", r#"{ a.push_str("!"); v.len() as i32 }"#)),
+            "BE005",
+            "borrow",
+        );
+    }
+}
+
+#[test]
+fn projected_view_source_cannot_be_mistaken_for_its_destination() {
+    let f = app_fixture("update-view-projected", "update");
+    let source = r#"
+type R { view: (borrow string)? }
+type S { text: string, view: (borrow string)? }
+fn main() -> i32 {
+    let s := S { text: "source", view: None };
+    let r := R { view: None };
+    let t := R { view: s.text.view(0, 1), ..r };
+    match t.view { Some(v) => v.len() as i32, None => 0 }
+}
+"#;
+    assert_eq!(f.result(source), "Result: i32(1)");
+    f.rejects(
+        &source
+            .replace("let s", "var s")
+            .replace("match t.view", r#"s.text = "x"; match t.view"#),
+        "BE005",
+        "borrow",
+    );
+}
+
+#[test]
+fn repeated_view_stores_cannot_outlive_the_source() {
+    let f = app_fixture("update-view-repeat", "update");
+    for replace in ["", "let old := replace(r[0], b.view(0, 1));"] {
+        let source = format!(
+            r#"
+fn main() -> i32 {{
+    var a := "a";
+    let b := "b";
+    var r: array<(borrow string)?, 2> = [a.view(0, 1); 2];
+    {replace}
+    a.push_str("!");
+    match r[1] {{ Some(v) => v.len() as i32, None => 0 }}
+}}
+"#
+        );
+        // Re-entering the view site would overwrite a descriptor that
+        // the first array element still needs, even without a later write.
+        f.rejects(
+            &source.replace(r#"a.push_str("!");"#, ""),
+            "BE005",
+            "borrow",
+        );
+        f.rejects(&source, "BE005", "borrow");
+    }
+}

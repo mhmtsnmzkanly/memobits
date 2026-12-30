@@ -10,10 +10,10 @@ Using that same view to replace a field in a record update produced BE005
 at the field initializer. Making the text mutable hid the error.
 
 The update exchanges two containers. The ownership checker included the
-borrowed string among the destinations of the exchange. When it identifies
-both containers for the borrowed Option, it now excludes a direct local
-string or byte buffer from those write checks. The loan itself remains
-live. Projected source roots still undergo the original write checks.
+borrowed string among the destinations of the exchange. It now keeps the
+write address of a view container separate from the loans it holds. The
+source can be a string, a byte buffer or a field of another record that
+itself contains a view. Each source loan stays live while in use.
 
 The [guide](../../examples/guide/src/text.mb) updates a view and then
 appends to its old source. The [record tests](../../crates/memobits-cli/tests/record_update.rs)
@@ -34,6 +34,18 @@ and incoming loans for the affected aggregate. This is conservative. Even
 a source used only by a replaced element may remain borrowed until the
 aggregate's last use. Replacing the only view in a record still releases its
 old source when the replaced value dies.
+
+Direct field and indexed assignments use the same transfer rule as
+`replace`. Matching the resulting Option or binding its payload with
+`let Some(v)` keeps the source borrowed until the last use of `v`, even
+if the containing record or array is never read again.
+
+The [repetition loop](../../crates/memobits-analysis/src/lower/arrays.rs)
+also stores each element. In `[text.view(0, 1); 2]` the second iteration
+would reuse the same [frame descriptor](../../crates/memobits-wasm/src/emit/instructions/strings.rs)
+while the first element still refers to it. BE005 rejects this re-entry
+even if no subsequent mutation occurs. Write
+`[text.view(0, 1), text.view(0, 1)]` to give each view its own descriptor.
 
 ## P2 · Child tickets and owned arguments
 

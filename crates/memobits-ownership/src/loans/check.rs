@@ -5,12 +5,12 @@ use super::diagnostics::{
 use super::liveness::{is_borrow_option, is_reference, type_at};
 use super::place::{places_may_overlap, LoanKey, Place, Root, Step};
 use super::provenance::{
-    active_loans, address_provenance, operand_provenance, roots_for_owner, view_swap_owners,
-    LoanInfo, Provenance, State,
+    active_loans, address_provenance, operand_provenance, roots_for_owner, LoanInfo, Provenance,
+    State,
 };
 use memobits_diagnostics::{Label, Span};
 use memobits_ir::{
-    Access, Block, Function, Instruction, InstructionKind, Operand, Primitive, Program, Source,
+    Access, Block, Function, Instruction, InstructionKind, Operand, Program, Source,
     TerminatorKind, Type, UseMode, ValueId,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -600,25 +600,8 @@ pub(super) fn check_instruction(
             }
         }
         InstructionKind::SwapPlaces { left, right } => {
-            let mut left_prov = operand_provenance(function, state, left);
-            let mut right_prov = operand_provenance(function, state, right);
-            if view_swap_owners(program, function, state, left, right).is_some() {
-                // A string or UTF-8 byte buffer supplies the view, never
-                // the descriptor's storage. Keep its loan live and preserve
-                // projected, external and parameter roots.
-                for provenance in [&mut left_prov, &mut right_prov] {
-                    provenance.roots.retain(|place| {
-                        let Root::Local(id) = place.root else {
-                            return true;
-                        };
-                        let ty = &function.locals[id as usize].ty;
-                        !place.path.is_empty()
-                            || !(*ty == Type::String
-                                || matches!(ty, Type::Array { element, .. }
-                                if **element == Type::Primitive(Primitive::U8)))
-                    });
-                }
-            }
+            let left_prov = operand_provenance(function, state, left);
+            let right_prov = operand_provenance(function, state, right);
             let dynamic_pair =
                 has_dynamic_step(&left_prov.roots) && has_dynamic_step(&right_prov.roots);
             for (provenance, other_prov) in [(&left_prov, &right_prov), (&right_prov, &left_prov)] {
