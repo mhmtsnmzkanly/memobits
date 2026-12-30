@@ -32,15 +32,69 @@ impl Program {
         reused: &[bool],
     ) -> Result<(), Vec<ValidationError>> {
         let mut errors = Vec::new();
-        let mut paths = HashSet::new();
         self.validate_types(&mut errors);
+        let count = self.functions.len();
+        let mut paths = HashSet::with_capacity(count);
+        let mut unique = self.functions.iter().map(|f| paths.insert(&f.path));
+        // Duplicate paths are program-wide. Decide them before partitioning,
+        // then emit errors at the original position even for reused rows.
+        static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let permit = (count >= 512
+            && (reused.is_empty() || reused.iter().filter(|&&x| !x).take(512).count() == 512)
+            && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1))
+        .then(|| ACTIVE.try_lock().ok())
+        .flatten();
+        if let Some(_guard) = permit {
+            let unique = unique.collect::<Vec<_>>();
+            let mid = count / 2;
+            let batch = |start, flags: &[bool]| {
+                self.validate_batch(
+                    heap_strings,
+                    taken,
+                    reused,
+                    start,
+                    &mut flags.iter().copied(),
+                )
+            };
+            std::thread::scope(|scope| {
+                let second = || batch(mid, &unique[mid..]);
+                let worker = std::thread::Builder::new().spawn_scoped(scope, second);
+                errors.extend(batch(0, &unique[..mid]));
+                errors.extend(match worker {
+                    Ok(handle) => handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    Err(_) => second(),
+                });
+            });
+        } else {
+            errors.extend(self.validate_batch(heap_strings, taken, reused, 0, &mut unique));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn validate_batch(
+        &self,
+        heap_strings: &[crate::HeapStrings],
+        taken: &[(usize, usize)],
+        reused: &[bool],
+        start: usize,
+        unique: &mut dyn Iterator<Item = bool>,
+    ) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
         let type_count = self.types.len();
-        for (index, function) in self.functions.iter().enumerate() {
+        for (offset, is_unique) in unique.enumerate() {
+            let index = start + offset;
+            let function = &self.functions[index];
             let id = FunctionId(index as u32);
             if function.span.start > function.span.end {
                 push(&mut errors, id, None, "reversed function span");
             }
-            if !paths.insert(&function.path) {
+            if !is_unique {
                 push(&mut errors, id, None, "duplicate canonical function path");
             }
             if reused.get(index) == Some(&true) {
@@ -303,11 +357,7 @@ impl Program {
                 &mut errors,
             );
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        errors
     }
 }
 

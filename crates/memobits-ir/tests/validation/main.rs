@@ -397,3 +397,32 @@ fn moved_caller_still_checks_the_callee_signature() {
     assert_eq!(raw, program);
     assert_eq!(errors, program.validate().unwrap_err());
 }
+
+#[test]
+fn global_paths_and_local_errors_keep_source_order_across_batches() {
+    use common::*;
+    use memobits_ir::*;
+    let mut p = Program::default();
+    for i in 0..515 {
+        let mut f = function();
+        f.path.name = format!("f{i}");
+        p.functions.push(f);
+    }
+    p.functions[1].entry = BlockId(1);
+    p.functions[257].path.name = "f1".into();
+    p.functions[257].span.start = 3;
+    p.functions[514].entry = BlockId(1);
+    let errors = p.validate().unwrap_err();
+    assert_eq!(
+        errors
+            .iter()
+            .map(|e| (e.function.unwrap().0, e.message.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (1, "entry block does not exist"),
+            (257, "reversed function span"),
+            (257, "duplicate canonical function path"),
+            (514, "entry block does not exist"),
+        ]
+    );
+}

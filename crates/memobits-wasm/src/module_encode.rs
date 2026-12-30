@@ -29,6 +29,7 @@ pub(super) fn encode(
         program,
         exports,
         &sizes,
+        structs,
         false,
         component_abi,
         stack_size,
@@ -67,6 +68,7 @@ pub(super) fn encode_frames(
         program,
         exports,
         sizes,
+        struct_layouts(&program.types)?,
         observe,
         false,
         stack_size,
@@ -144,6 +146,7 @@ pub(super) fn encode_frames_traced(
     program: &Program,
     exports: &BTreeMap<String, FunctionId>,
     sizes: &[u32],
+    structs: Vec<StructLayout>,
     observe: bool,
     component_abi: bool,
     stack_size: u32,
@@ -640,7 +643,6 @@ pub(super) fn encode_frames_traced(
             OVERFLOW_FLAG_GLOBAL,
         );
     }
-    let structs = struct_layouts(&program.types)?;
     // Thunks follow the formatters and precede the cleanup helpers.
     let mut thunk_indices: BTreeMap<u32, u32> = BTreeMap::new();
     for (target, type_index) in &thunk_types {
@@ -942,13 +944,14 @@ pub(super) fn encode_frames_traced(
     // This fixes the first counter index before trap sites are discovered.
     let mut counters = Vec::with_capacity(counter_count as usize);
     let counter_base = traps.global + 1 + if heap_helpers.is_some() { 2 } else { 0 };
+    let empty_calls = BTreeMap::new();
     for id in &reachable {
         if host_import(&program.functions[*id as usize]).is_some() {
             continue;
         }
         let function = &program.functions[*id as usize];
-        let indirect_calls = calls.get(*id as usize).cloned().unwrap_or_default();
-        let borrowed_result_calls = borrowed_result_calls(program, function, &indirect_calls);
+        let indirect_calls = calls.get(*id as usize).unwrap_or(&empty_calls);
+        let borrowed_result_calls = borrowed_result_calls(program, function, indirect_calls);
         let first_site = traps.spans.len();
         let fingerprint = cache.as_ref().map(|(_, shared)| {
             let ordered_calls = call_types[*id as usize].iter().collect::<BTreeMap<_, _>>();

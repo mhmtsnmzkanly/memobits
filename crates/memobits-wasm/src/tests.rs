@@ -879,6 +879,7 @@ mod activation_tests {
             program,
             &exports,
             &sizes,
+            layouts,
             true,
             false,
             DEFAULT_STACK_SIZE,
