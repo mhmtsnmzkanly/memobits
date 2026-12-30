@@ -1533,14 +1533,16 @@ struct FrameState {
 impl FrameState {
     fn enter(self, body: &mut WasmFunction) {
         body.instruction(&WasmInstruction::GlobalGet(0));
-        body.instruction(&WasmInstruction::LocalSet(self.base));
-        // Check available space before addition, so neither wrapping nor a
-        // failed allocation can mutate the shared stack pointer.
-        body.instruction(&WasmInstruction::I32Const(self.size as i32));
-        body.instruction(&WasmInstruction::I32Const(self.limit as i32));
-        body.instruction(&WasmInstruction::LocalGet(self.base));
-        body.instruction(&WasmInstruction::I32Sub);
-        body.instruction(&WasmInstruction::I32GtU);
+        // Compare before addition. Even a corrupt base above the limit
+        // cannot turn unsigned subtraction into apparent free space.
+        if let Some(last) = self.limit.checked_sub(self.size) {
+            body.instructions()
+                .local_tee(self.base)
+                .i32_const(last as i32)
+                .i32_gt_u();
+        } else {
+            body.instructions().local_set(self.base).i32_const(1);
+        }
         body.instruction(&WasmInstruction::If(BlockType::Empty));
         body.instruction(&WasmInstruction::I32Const(1));
         body.instruction(&WasmInstruction::GlobalSet(OVERFLOW_FLAG_GLOBAL));

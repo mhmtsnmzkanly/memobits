@@ -198,8 +198,11 @@ pub(crate) fn compile_function(
     // invalid PCs instead of selecting a valid block.
     let table = (8..=256).contains(&function.blocks.len());
     if !direct {
-        body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
-        body.instruction(&WasmInstruction::LocalSet(pc));
+        // The dedicated dispatcher local starts at zero on every call.
+        if function.entry.0 != 0 {
+            body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
+            body.instruction(&WasmInstruction::LocalSet(pc));
+        }
         body.instruction(&WasmInstruction::Loop(BlockType::Empty));
     }
     if table {
