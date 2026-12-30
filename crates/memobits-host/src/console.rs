@@ -201,18 +201,11 @@ impl PendingLine {
     }
 
     fn read_from(&self, mut input: impl BufRead) -> std::io::Result<i32> {
-        let mut line = Vec::new();
-        let read = input.read_until(b'\n', &mut line)?;
-        if read == 0 {
-            *self.0.lock().expect("pending line lock") = None;
+        // A failed replacement must not leave an earlier line available.
+        *self.0.lock().expect("pending line lock") = None;
+        let Some(line) = collect_line(&mut input, i32::MAX as usize)? else {
             return Ok(-1);
-        }
-        if line.last() == Some(&b'\n') {
-            line.pop();
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-        }
+        };
         if std::str::from_utf8(&line).is_err() {
             return Err(invalid_line("invalid UTF-8 on standard input"));
         }
@@ -284,29 +277,85 @@ pub fn read_line_into(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<
     read_buffered_line(&mut memory[range], std::io::stdin().lock())
 }
 
-fn read_buffered_line(target: &mut [u8], mut input: impl BufRead) -> std::io::Result<i32> {
-    // Keep room for CRLF. Drain longer lines without retaining the excess
-    // or writing partial data to guest memory.
-    let limit = target.len() as u64 + 2;
+// Search a temporary slice cursor with the standard buffered delimiter
+// scanner. The actual reader advances only after checking the length.
+fn newline_offset(bytes: &[u8]) -> Option<usize> {
+    let mut cursor = bytes;
+    let count = cursor
+        .skip_until(b'\n')
+        .expect("reading a slice cannot fail");
+    count.checked_sub(1).filter(|&last| bytes[last] == b'\n')
+}
+
+fn line_too_long() -> std::io::Error {
+    invalid_line("memobits:console.read_line_into line is longer than the buffer")
+}
+
+// Accumulate only fragmented lines or lines that must outlive this call.
+// One extra byte allows a CR split from its LF across two input chunks.
+fn collect_line(input: &mut impl BufRead, limit: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
-    let read = input.by_ref().take(limit).read_until(b'\n', &mut line)?;
-    if read as u64 == limit && !line.ends_with(b"\n") {
-        input.skip_until(b'\n')?;
-    }
-    if read == 0 {
-        return Ok(-1);
-    }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-        if line.last() == Some(&b'\r') {
-            line.pop();
+    loop {
+        let chunk = match input.fill_buf() {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if chunk.is_empty() {
+            if line.len() > limit {
+                return Err(line_too_long());
+            }
+            return Ok((!line.is_empty()).then_some(line));
+        }
+        let newline = newline_offset(chunk);
+        let n = newline.unwrap_or(chunk.len());
+        if n > limit + 1 - line.len() {
+            input.consume(n + usize::from(newline.is_some()));
+            if newline.is_none() {
+                input.skip_until(b'\n')?;
+            }
+            return Err(line_too_long());
+        }
+        line.try_reserve(n).map_err(std::io::Error::other)?;
+        line.extend_from_slice(&chunk[..n]);
+        input.consume(n + usize::from(newline.is_some()));
+        if newline.is_some() {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.len() > limit {
+                return Err(line_too_long());
+            }
+            return Ok(Some(line));
         }
     }
-    if line.len() > target.len() {
-        return Err(invalid_line(
-            "memobits:console.read_line_into line is longer than the buffer",
-        ));
+}
+
+fn read_buffered_line(target: &mut [u8], mut input: impl BufRead) -> std::io::Result<i32> {
+    let limit = target.len().min(i32::MAX as usize);
+    // A complete buffered line can be validated before the only guest
+    // write. Never retain a reference across consume or another fill.
+    let buffered = match input.fill_buf() {
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => None,
+        result => Some(result?),
+    };
+    if let Some(chunk) = buffered {
+        if let Some(n) = newline_offset(chunk) {
+            let line = chunk[..n].strip_suffix(b"\r").unwrap_or(&chunk[..n]);
+            let len = line.len();
+            if len <= limit {
+                target[..len].copy_from_slice(line);
+            }
+            input.consume(n + 1);
+            return if len <= limit {
+                Ok(len as i32)
+            } else {
+                Err(line_too_long())
+            };
+        }
     }
+    let Some(line) = collect_line(&mut input, limit)? else {
+        return Ok(-1);
+    };
     target[..line.len()].copy_from_slice(&line);
     Ok(line.len() as i32)
 }
@@ -314,6 +363,40 @@ fn read_buffered_line(target: &mut [u8], mut input: impl BufRead) -> std::io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fragmented_lines_match_direct_reads_and_keep_output_atomic() {
+        for size in 1..=16 {
+            let mut input =
+                std::io::BufReader::with_capacity(size, &b"abc\r\n1234\nok\n\xff\n\r"[..]);
+            let mut target = [0; 3];
+            assert_eq!(read_buffered_line(&mut target, &mut input).unwrap(), 3);
+            assert_eq!(
+                read_buffered_line(&mut target, &mut input)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            assert_eq!(&target, b"abc");
+            assert_eq!(read_buffered_line(&mut target, &mut input).unwrap(), 2);
+            assert_eq!(&target, b"okc");
+            assert_eq!(read_buffered_line(&mut target, &mut input).unwrap(), 1);
+            assert_eq!(target[0], 255);
+            assert_eq!(read_buffered_line(&mut target, &mut input).unwrap(), 1);
+            assert_eq!(target[0], b'\r');
+            assert_eq!(read_buffered_line(&mut target, &mut input).unwrap(), -1);
+        }
+    }
+
+    #[test]
+    fn failed_input_replacement_discards_pending_data() {
+        let line = PendingLine::default();
+        line.read_from(&b"old"[..]).unwrap();
+        assert!(line.read_from(&b"\xff\n"[..]).is_err());
+        let mut target = [7; 3];
+        assert!(line.copy(&mut target, 0, 3).is_err());
+        assert_eq!(target, [7; 3]);
+    }
 
     #[test]
     fn oversized_input_is_drained_without_touching_the_destination() {

@@ -371,11 +371,8 @@ pub(super) fn checked_trap(error: &WasmiError, record: i32, module: &[u8]) -> Op
     };
     // Without the location table (stripped, or built by an older compiler) the
     // record cannot be trusted to mean anything: keep the generic trap.
-    let table = custom_section(module, TRAP_SECTION).and_then(TrapTable::decode)?;
-    Some(RunError::Checked {
-        reason,
-        location: table.get(location).cloned(),
-    })
+    let location = TrapTable::lookup(custom_section(module, TRAP_SECTION)?, location)?;
+    Some(RunError::Checked { reason, location })
 }
 
 pub(super) fn classify_instantiation(error: WasmiError) -> RunError {

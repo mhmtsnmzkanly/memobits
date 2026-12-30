@@ -892,11 +892,9 @@ fn component_trap(error: &wasmtime::Error, component: &[u8]) -> Option<RunError>
                         (Trap::IntegerOverflow, 5) => Some(TrapReason::DivisionOverflow),
                         _ => None,
                     }?;
-                    let table = custom_section(core, TRAP_SECTION).and_then(TrapTable::decode)?;
-                    return Some(RunError::Checked {
-                        reason,
-                        location: table.get(packed >> 8).cloned(),
-                    });
+                    let location =
+                        TrapTable::lookup(custom_section(core, TRAP_SECTION)?, packed >> 8)?;
+                    return Some(RunError::Checked { reason, location });
                 }
                 last.rotate_left(1);
                 last[3] = match op {

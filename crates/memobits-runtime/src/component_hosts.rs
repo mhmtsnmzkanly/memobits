@@ -241,14 +241,15 @@ pub(super) fn invoke(
             };
         }
         (console::MODULE, "read_line_len", []) => {
+            *line.lock().unwrap() = None;
             let pending = console::PendingLine::default();
             let n = pending.read()?;
-            let mut slot = line.lock().unwrap();
-            *slot = None;
             if n >= 0 {
-                let mut data = vec![0; n as usize];
+                let mut data = Vec::new();
+                data.try_reserve_exact(n as usize)?;
+                data.resize(n as usize, 0);
                 pending.copy(&mut data, 0, n)?;
-                *slot = Some(String::from_utf8(data)?);
+                *line.lock().unwrap() = Some(String::from_utf8(data)?);
             }
             results[0] = Val::S32(n);
         }

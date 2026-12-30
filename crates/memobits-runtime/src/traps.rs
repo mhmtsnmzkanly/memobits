@@ -100,49 +100,78 @@ pub struct TrapTable {
 impl TrapTable {
     /// The custom section payload.
     pub fn encode(&self) -> Vec<u8> {
-        let mut text = format!("{TABLE_HEADER}\n");
+        use std::fmt::Write;
+        fn field(text: &mut String, value: &str) {
+            let mut start = 0;
+            for (i, _) in value.match_indices(['\t', '\n', '\r']) {
+                text.push_str(&value[start..i]);
+                text.push(' ');
+                start = i + 1;
+            }
+            text.push_str(&value[start..]);
+        }
+        let mut text = String::from(TABLE_HEADER);
+        text.push('\n');
         for location in &self.locations {
-            let clean = |value: &str| value.replace(['\t', '\n', '\r'], " ");
-            text.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\n",
-                clean(&location.file),
-                location.line,
-                location.column,
-                location.width,
-                clean(&location.text),
-            ));
+            field(&mut text, &location.file);
+            write!(
+                &mut text,
+                "\t{}\t{}\t{}\t",
+                location.line, location.column, location.width
+            )
+            .unwrap();
+            field(&mut text, &location.text);
+            text.push('\n');
         }
         text.into_bytes()
     }
 
+    fn records(payload: &[u8]) -> Option<std::str::Lines<'_>> {
+        let mut lines = std::str::from_utf8(payload).ok()?.lines();
+        (lines.next()? == TABLE_HEADER).then_some(lines)
+    }
+
+    fn record(line: &str) -> Option<SourceLocation> {
+        let mut fields = line.splitn(5, '\t');
+        let file = fields.next()?;
+        let line = fields.next()?.parse().ok()?;
+        let column = fields.next()?.parse().ok()?;
+        let width = fields.next()?.parse().ok()?;
+        let text = fields.next()?;
+        Some(SourceLocation {
+            file: file.to_owned(),
+            line,
+            column,
+            width,
+            text: text.to_owned(),
+        })
+    }
+
+    /// A missing or invalid table means a generic trap. A valid table
+    /// with a missing slot still identifies the checked trap reason.
+    pub(crate) fn lookup(payload: &[u8], id: u32) -> Option<Option<SourceLocation>> {
+        let mut records = Self::records(payload)?;
+        Some(
+            id.checked_sub(1)
+                .and_then(|index| records.nth(index as usize))
+                .and_then(Self::record)
+                .filter(|location| location.line != 0),
+        )
+    }
+
     /// Parse a payload; `None` when it is not a table of this format.
     pub fn decode(payload: &[u8]) -> Option<Self> {
-        let text = std::str::from_utf8(payload).ok()?;
-        let mut lines = text.lines();
-        if lines.next()? != TABLE_HEADER {
-            return None;
-        }
-        let mut locations = Vec::new();
-        for line in lines {
-            let mut fields = line.splitn(5, '\t');
-            let location = (|| {
-                Some(SourceLocation {
-                    file: fields.next()?.to_owned(),
-                    line: fields.next()?.parse().ok()?,
-                    column: fields.next()?.parse().ok()?,
-                    width: fields.next()?.parse().ok()?,
-                    text: fields.next()?.to_owned(),
+        let locations = Self::records(payload)?
+            .map(|line| {
+                Self::record(line).unwrap_or_else(|| SourceLocation {
+                    file: String::new(),
+                    line: 0,
+                    column: 0,
+                    width: 1,
+                    text: String::new(),
                 })
-            })();
-            // Keep ids aligned even when one record is unreadable.
-            locations.push(location.unwrap_or_else(|| SourceLocation {
-                file: String::new(),
-                line: 0,
-                column: 0,
-                width: 1,
-                text: String::new(),
-            }));
-        }
+            })
+            .collect();
         Some(Self { locations })
     }
 
@@ -157,14 +186,17 @@ impl TrapTable {
 
 /// Append a custom section to a Wasm module.
 pub fn with_custom_section(module: &[u8], name: &str, payload: &[u8]) -> Vec<u8> {
-    let mut body = Vec::new();
-    write_leb(&mut body, name.len() as u32);
-    body.extend_from_slice(name.as_bytes());
-    body.extend_from_slice(payload);
-    let mut out = module.to_vec();
+    fn leb_size(value: u32) -> usize {
+        (u32::BITS - value.leading_zeros()).max(1).div_ceil(7) as usize
+    }
+    let body = leb_size(name.len() as u32) + name.len() + payload.len();
+    let mut out = Vec::with_capacity(module.len() + 1 + leb_size(body as u32) + body);
+    out.extend_from_slice(module);
     out.push(0);
-    write_leb(&mut out, body.len() as u32);
-    out.extend_from_slice(&body);
+    write_leb(&mut out, body as u32);
+    write_leb(&mut out, name.len() as u32);
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(payload);
     out
 }
 
@@ -255,4 +287,42 @@ fn read_leb(bytes: &[u8]) -> Option<(u32, &[u8])> {
         }
     }
     None
+}
+
+#[test]
+fn indexed_locations_match_full_decode_even_after_unreadable_records() {
+    let mut payload = b"memobits-traps 1\r\nbad\nfile\t0\t2\t3\ttext\n".to_vec();
+    payload.extend_from_slice("a.mb\t7\t2\t1\tβ\tend\r\n".as_bytes());
+    let full = TrapTable::decode(&payload).unwrap();
+    for id in [0, 1, 2, 3, 4, u32::MAX] {
+        assert_eq!(TrapTable::lookup(&payload, id), Some(full.get(id).cloned()));
+    }
+    assert_eq!(TrapTable::lookup(b"wrong", 1), None);
+    payload.push(255);
+    assert_eq!(TrapTable::lookup(&payload, 3), None);
+}
+
+#[test]
+fn encoding_sanitizes_each_separator_and_preserves_leb_boundaries() {
+    let table = TrapTable {
+        locations: vec![SourceLocation {
+            file: "α\tb".into(),
+            line: 7,
+            column: 2,
+            width: 1,
+            text: "a\r\nb\t".into(),
+        }],
+    };
+    assert_eq!(
+        table.encode(),
+        "memobits-traps 1\nα b\t7\t2\t1\ta  b \n".as_bytes()
+    );
+    let base = b"\0asm\x01\0\0\0";
+    for n in [0, 1, 125, 126, 127, 128, 16383, 16384] {
+        let name = "x".repeat(n);
+        let payload = vec![42; n];
+        let bytes = with_custom_section(base, &name, &payload);
+        assert_eq!(custom_section(&bytes, &name), Some(payload.as_slice()));
+        assert_eq!(without_custom_section(&bytes, &name), base);
+    }
 }

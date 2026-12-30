@@ -342,14 +342,11 @@ fn drive_core(
                 (Some(Trap::IntegerOverflow), 5) => Some(TrapReason::DivisionOverflow),
                 _ => None,
             };
-            if let (Some(reason), Some(table)) = (
-                reason,
-                custom_section(bytes, TRAP_SECTION).and_then(TrapTable::decode),
-            ) {
-                return Err(RunError::Checked {
-                    reason,
-                    location: table.get(record >> 8).cloned(),
-                });
+            if let Some((reason, location)) = reason.and_then(|reason| {
+                let payload = custom_section(bytes, TRAP_SECTION)?;
+                Some((reason, TrapTable::lookup(payload, record >> 8)?))
+            }) {
+                return Err(RunError::Checked { reason, location });
             }
             return Err(RunError::Trap(format!("{error:#}")));
         }
