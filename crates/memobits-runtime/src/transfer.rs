@@ -1,5 +1,44 @@
 //! Release ordering for Core package calls. The adapters own all engine handles.
-use memobits_package_abi::ValueType;
+use memobits_package_abi::{
+    FunctionSignature, PackageEnum, PackageType, ParameterAccess, ValueType,
+};
+
+/// One immutable layout table per linked dependency, shared by all adapters.
+pub(super) struct Layouts {
+    pub types: Vec<PackageType>,
+    pub enums: Vec<PackageEnum>,
+}
+
+#[derive(Default)]
+pub(super) struct Parameters {
+    pub strings: Vec<usize>,
+    pub lists: Vec<(usize, ValueType)>,
+    pub records: Vec<(usize, ValueType)>,
+    pub references: Vec<(usize, ValueType)>,
+}
+
+impl Parameters {
+    /// Preserve the preparation and rollback order of each parameter group.
+    pub fn plan(signature: &FunctionSignature) -> Self {
+        let mut plan = Self::default();
+        for (index, parameter) in signature.parameters.iter().enumerate() {
+            let ty = &parameter.ty;
+            if parameter.access != ParameterAccess::Owned {
+                plan.references.push((index, ty.clone()));
+                continue;
+            }
+            match ty {
+                ValueType::String => plan.strings.push(index),
+                ValueType::List(_) => plan.lists.push((index, ty.clone())),
+                ValueType::Record { .. } | ValueType::Enum { .. } | ValueType::Array { .. } => {
+                    plan.records.push((index, ty.clone()))
+                }
+                _ => {}
+            }
+        }
+        plan
+    }
+}
 
 pub(super) enum Release<'a> {
     Block(u32),
@@ -169,6 +208,36 @@ impl<'a> Transfer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parameters_keep_original_indices_and_do_not_duplicate_references() {
+        use memobits_package_abi::Parameter;
+        use ParameterAccess::{Borrow, Owned, Share};
+        let list = ValueType::List(Box::new(ValueType::String));
+        let array = ValueType::Array {
+            element: Box::new(ValueType::String),
+            length: 2,
+        };
+        let signature = FunctionSignature {
+            parameters: [
+                (Owned, ValueType::String),
+                (Borrow, list.clone()),
+                (Owned, array.clone()),
+                (Owned, list.clone()),
+                (Share, array.clone()),
+                (Owned, ValueType::String),
+            ]
+            .into_iter()
+            .map(|(access, ty)| Parameter { access, ty })
+            .collect(),
+            result: None,
+        };
+        let plan = Parameters::plan(&signature);
+        assert_eq!(plan.strings, [0, 5]);
+        assert_eq!(plan.lists, [(3, list.clone())]);
+        assert_eq!(plan.records, [(2, array.clone())]);
+        assert_eq!(plan.references, [(1, list), (4, array)]);
+    }
 
     fn pending() -> Transfer<'static> {
         let mut transfer = Transfer::new(2, 2);

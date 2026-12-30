@@ -457,8 +457,9 @@ fn instantiate_package_dependencies(
         let instance = linker
             .instantiate(&mut *store, &module)
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
-        let interface = memobits_package_abi::PackageInterface::from_wasm(&dependency.wasm)
+        let mut interface = memobits_package_abi::PackageInterface::from_wasm(&dependency.wasm)
             .map_err(|error| RunError::Validate(error.to_string()))?;
+        let mut layouts = None;
         for alias in &dependency.exports {
             let export = interface
                 .exports
@@ -474,8 +475,14 @@ fn instantiate_package_dependencies(
                     &instance,
                     function,
                     &export.signature,
-                    &interface.types,
-                    &interface.enums,
+                    layouts
+                        .get_or_insert_with(|| {
+                            std::sync::Arc::new(transfer::Layouts {
+                                types: std::mem::take(&mut interface.types),
+                                enums: std::mem::take(&mut interface.enums),
+                            })
+                        })
+                        .clone(),
                 )?
             } else {
                 function
@@ -494,8 +501,7 @@ fn string_package_bridge(
     instance: &wasmtime::Instance,
     target: Func,
     signature: &memobits_package_abi::FunctionSignature,
-    package_types: &[memobits_package_abi::PackageType],
-    package_enums: &[memobits_package_abi::PackageEnum],
+    layouts: std::sync::Arc<transfer::Layouts>,
 ) -> Result<Func, RunError> {
     use memobits_package_abi::{
         ValueType, PACKAGE_MEMORY_EXPORT, PACKAGE_RELEASE_EXPORT, PACKAGE_RESERVE_EXPORT,
@@ -516,53 +522,12 @@ fn string_package_bridge(
         .ok_or_else(|| {
             RunError::Validate("owned aggregate package is missing its reserve export".into())
         })?;
-    let string_parameters = signature
-        .parameters
-        .iter()
-        .enumerate()
-        .filter_map(|(index, parameter)| {
-            (parameter.ty == ValueType::String
-                && parameter.access == memobits_package_abi::ParameterAccess::Owned)
-                .then_some(index)
-        })
-        .collect::<Vec<_>>();
-    let list_parameters = signature
-        .parameters
-        .iter()
-        .enumerate()
-        .filter_map(|(index, parameter)| match &parameter.ty {
-            ValueType::List(element)
-                if parameter.access == memobits_package_abi::ParameterAccess::Owned =>
-            {
-                Some((index, ValueType::List(element.clone())))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let record_parameters = signature
-        .parameters
-        .iter()
-        .enumerate()
-        .filter_map(|(index, parameter)| match &parameter.ty {
-            ValueType::Record { .. } | ValueType::Enum { .. } | ValueType::Array { .. }
-                if parameter.access == memobits_package_abi::ParameterAccess::Owned =>
-            {
-                Some((index, parameter.ty.clone()))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let reference_parameters = signature
-        .parameters
-        .iter()
-        .enumerate()
-        .filter_map(|(index, parameter)| {
-            (parameter.access != memobits_package_abi::ParameterAccess::Owned)
-                .then_some((index, parameter.ty.clone()))
-        })
-        .collect::<Vec<_>>();
-    let package_types = package_types.to_vec();
-    let package_enums = package_enums.to_vec();
+    let transfer::Parameters {
+        strings: string_parameters,
+        lists: list_parameters,
+        records: record_parameters,
+        references: reference_parameters,
+    } = transfer::Parameters::plan(signature);
     let owned_result = signature
         .result
         .as_ref()
@@ -608,8 +573,8 @@ fn string_package_bridge(
                             descriptor,
                             release,
                             ty,
-                            &package_types,
-                            &package_enums,
+                            &layouts.types,
+                            &layouts.enums,
                         )
                         .map_err(wasmtime::Error::msg)
                     }
@@ -668,8 +633,8 @@ fn string_package_bridge(
                             release,
                             descriptor,
                             list_type,
-                            &package_types,
-                            &package_enums,
+                            &layouts.types,
+                            &layouts.enums,
                         )
                         .map_err(|error| format!("callee argument copy: {error}"))
                     };
@@ -688,8 +653,8 @@ fn string_package_bridge(
                             source,
                             caller_release,
                             list_type,
-                            &package_types,
-                            &package_enums,
+                            &layouts.types,
+                            &layouts.enums,
                         )
                         .map_err(wasmtime::Error::msg)?;
                     }
@@ -699,8 +664,8 @@ fn string_package_bridge(
                 for (index, record_type) in &record_parameters {
                     let size = memobits_package_abi::value_storage_size(
                         record_type,
-                        &package_types,
-                        &package_enums,
+                        &layouts.types,
+                        &layouts.enums,
                     )
                     .map_err(wasmtime::Error::msg)?;
                     let source = match parameters.get(*index) {
@@ -726,8 +691,8 @@ fn string_package_bridge(
                             release,
                             pointer,
                             record_type,
-                            &package_types,
-                            &package_enums,
+                            &layouts.types,
+                            &layouts.enums,
                         )
                         .map_err(|error| format!("callee argument copy: {error}"))
                     };
@@ -746,8 +711,8 @@ fn string_package_bridge(
                             source,
                             caller_release,
                             record_type,
-                            &package_types,
-                            &package_enums,
+                            &layouts.types,
+                            &layouts.enums,
                         )
                         .map_err(wasmtime::Error::msg)?;
                     }
@@ -765,8 +730,8 @@ fn string_package_bridge(
                     };
                     let size = memobits_package_abi::value_storage_size(
                         reference_type,
-                        &package_types,
-                        &package_enums,
+                        &layouts.types,
+                        &layouts.enums,
                     )
                     .map_err(wasmtime::Error::msg)?;
                     let (block, pointer) = reserve_cell(
@@ -789,8 +754,8 @@ fn string_package_bridge(
                             release,
                             pointer,
                             reference_type,
-                            &package_types,
-                            &package_enums,
+                            &layouts.types,
+                            &layouts.enums,
                         )
                         .map_err(|error| format!("callee argument copy: {error}"))
                     };
@@ -813,8 +778,8 @@ fn string_package_bridge(
                     };
                     let result_size = memobits_package_abi::value_storage_size(
                         result_type,
-                        &package_types,
-                        &package_enums,
+                        &layouts.types,
+                        &layouts.enums,
                     )
                     .map_err(wasmtime::Error::msg)?;
                     let view = if let Some(index) = transfer::view_source(result_type) {
@@ -952,8 +917,8 @@ fn string_package_bridge(
                                 caller_release,
                                 output,
                                 &result_type,
-                                &package_types,
-                                &package_enums,
+                                &layouts.types,
+                                &layouts.enums,
                             )
                             .map_err(|error| format!("caller result copy: {error}"))
                         };
@@ -971,7 +936,7 @@ fn string_package_bridge(
                                 output,
                                 caller_view,
                                 caller_source,
-                                &package_types,
+                                &layouts.types,
                                 module,
                                 name,
                                 field_path,
@@ -1019,8 +984,8 @@ fn string_package_bridge(
                                 caller_release,
                                 output,
                                 &result_type,
-                                &package_types,
-                                &package_enums,
+                                &layouts.types,
+                                &layouts.enums,
                             )
                             .map_err(|error| format!("caller result copy: {error}"))
                         };
@@ -1038,7 +1003,7 @@ fn string_package_bridge(
                                 output,
                                 caller_view,
                                 caller_source,
-                                &package_enums,
+                                &layouts.enums,
                                 module,
                                 name,
                                 variant_index,
@@ -1111,8 +1076,8 @@ fn string_package_bridge(
                                 caller_release,
                                 output,
                                 &result_type,
-                                &package_types,
-                                &package_enums,
+                                &layouts.types,
+                                &layouts.enums,
                             )
                             .map_err(|error| format!("caller result copy: {error}"))
                         };
