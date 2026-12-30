@@ -119,10 +119,9 @@ fn owned_i32(name: &str, mutable: bool) -> (ParameterType, Local) {
     )
 }
 
-#[test]
-fn live_borrow_blocks_owner_write_until_last_use() {
+fn conflicting_write() -> Function {
     let (param, owner) = owned_i32("owner", true);
-    let f = function(
+    function(
         "live",
         vec![param],
         vec![owner],
@@ -163,7 +162,28 @@ fn live_borrow_blocks_owner_write_until_last_use() {
             ],
             TerminatorKind::Return(None),
         )],
-    );
+    )
+}
+
+#[test]
+fn large_checks_preserve_move_then_loan_order_and_secondary_labels() {
+    let mut program = Program::default();
+    for index in 0..389 {
+        let mut f = conflicting_write();
+        f.path.name = format!("conflict{index}");
+        f.locals[0].mutable = false;
+        f.blocks[0].instructions[2].span = Some(span(100 + index));
+        program.functions.push(f);
+    }
+    assert_eq!(memobits_ownership::check_moves(&program).len(), 389);
+    let diagnostics = check_loans(&program);
+    assert_eq!(diagnostics.len(), 389);
+    assert!(diagnostics.iter().all(|d| !d.labels.is_empty()));
+}
+
+#[test]
+fn live_borrow_blocks_owner_write_until_last_use() {
+    let f = conflicting_write();
     let mut unrelated = f.clone();
     unrelated.path.name = "unrelated".into();
     unrelated.blocks[0].instructions.swap(2, 3);

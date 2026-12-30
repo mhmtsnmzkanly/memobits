@@ -7,6 +7,7 @@ use memobits_ir::{
 use std::collections::VecDeque;
 
 mod loans;
+mod parallel;
 pub use loans::check_loans;
 
 /// Shared ownership gate for executable IR.
@@ -23,6 +24,9 @@ pub fn check_ownership(program: &Program) -> Vec<Diagnostic> {
 
 /// Run both ownership analyses on the exact revision validated by the caller.
 pub fn check_validated_ownership(checked: ValidatedProgram<'_>) -> Vec<Diagnostic> {
+    if let Some(diagnostics) = parallel::check(checked.program()) {
+        return diagnostics;
+    }
     let mut diagnostics = moves_in(checked);
     diagnostics.extend(loans::loans_in(checked));
     diagnostics
