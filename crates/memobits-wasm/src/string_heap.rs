@@ -185,12 +185,11 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .i32_const(table as i32 + HEADS_OFFSET)
         .i32_add()
         .local_tee(SHIFT)
+        .local_get(SHIFT)
         .i32_load(header_field(0))
         .local_tee(BLOCK)
         .i32_load(header_field(NEXT_OFFSET))
-        .local_set(PREVIOUS)
-        .local_get(SHIFT)
-        .local_get(PREVIOUS)
+        .local_tee(PREVIOUS)
         .i32_store(header_field(0))
         .local_get(PREVIOUS)
         .i32_eqz()
@@ -451,12 +450,10 @@ fn extend_heap(body: &mut Function, fixed: bool) {
         .global_get(CURSOR_GLOBAL)
         .local_tee(BLOCK)
         .i64_extend_i32_u()
-        .i64_const(i64::from(HEADER_BYTES))
+        .i64_const(i64::from(HEADER_BYTES) + i64::from(BLOCK_ALIGN - 1))
         .i64_add()
         .local_get(LEN)
         .i64_extend_i32_u()
-        .i64_add()
-        .i64_const(i64::from(BLOCK_ALIGN - 1))
         .i64_add()
         .i64_const(-i64::from(BLOCK_ALIGN))
         .i64_and()
@@ -471,10 +468,11 @@ fn extend_heap(body: &mut Function, fixed: bool) {
         .i64_add()
         .i64_const(16)
         .i64_shr_u()
-        .i32_wrap_i64()
-        .local_tee(PAGES)
-        .memory_size(0)
-        .i32_gt_u();
+        .i32_wrap_i64();
+    if !fixed {
+        body.instructions().local_tee(PAGES);
+    }
+    body.instructions().memory_size(0).i32_gt_u();
     if fixed {
         failure_if(body);
     } else {
@@ -552,14 +550,13 @@ pub(super) fn releaser(table: u32) -> Function {
     // A small block's capacity is always an exact class size.
     emit_class(&mut body, 1, None, 3, 4);
     body.instructions()
+        .local_get(0)
         .local_get(3)
         .i32_const(2)
         .i32_shl()
         .i32_const(table as i32 + HEADS_OFFSET)
         .i32_add()
-        .local_set(2)
-        .local_get(0)
-        .local_get(2)
+        .local_tee(2)
         .i32_load(header_field(0))
         .i32_store(header_field(NEXT_OFFSET))
         .local_get(2)
@@ -762,4 +759,12 @@ fn mixed_free_classes_preserve_smaller_heads_and_refusal_is_atomic() {
         assert_eq!(alloc.call(&mut store, request).unwrap(), expected);
     }
     assert_eq!(alloc.call(&mut store, 65536).unwrap(), 0);
+    for _ in 0..256 {
+        for block in [b, c, a] {
+            free.call(&mut store, block).unwrap();
+        }
+        for (size, block) in [(0, a), (12, c), (12, b)] {
+            assert_eq!(alloc.call(&mut store, size).unwrap(), block);
+        }
+    }
 }
