@@ -19,6 +19,59 @@ enum Rule {
 }
 use Rule::*;
 
+// For compact, uncached revisions a single linear pass can disprove
+// several rules before allocating their analysis tables. A set bit only
+// permits inspection. It is never evidence for applying a transformation.
+const COMPACT_UNITS: usize = 4096;
+#[derive(Default)]
+struct Shape {
+    binary: bool,
+    multiple_blocks: bool,
+    collections: bool,
+    buffers: bool,
+    calls: bool,
+    indices: bool,
+}
+
+impl Shape {
+    fn inspect(program: &Program) -> Self {
+        use InstructionKind as I;
+        let mut shape = Self::default();
+        for f in &program.functions {
+            shape.multiple_blocks |= f.blocks.len() > 1;
+            for inst in f.blocks.iter().flat_map(|b| &b.instructions) {
+                match inst.kind {
+                    I::Binary { .. } => shape.binary = true,
+                    I::ListLen { .. } | I::ListCapacity { .. } => shape.collections = true,
+                    I::StringLen { .. } | I::StringSearch { .. } => shape.buffers = true,
+                    I::Call { .. } => shape.calls = true,
+                    I::ElementAddr {
+                        bounds_proven: false,
+                        ..
+                    } => shape.indices = true,
+                    _ => {}
+                }
+            }
+        }
+        shape
+    }
+
+    // In this order the first rule that can introduce a new binary
+    // operation is InlineOperation, after all binary consumers. Pruning
+    // only removes blocks. Earlier rules can introduce copies.
+    fn permits(&self, rule: Rule) -> bool {
+        match rule {
+            Fold | ReuseScalar => self.binary,
+            HoistInvariant => self.binary && self.multiple_blocks,
+            Collections => self.collections,
+            Buffers => self.buffers,
+            InlineOperation => self.calls && self.binary,
+            FixedIndex => self.indices,
+            Prune | ReturnCopy => true,
+        }
+    }
+}
+
 impl Rule {
     fn next(self) -> Option<Self> {
         match self {
@@ -334,6 +387,8 @@ fn run_detailed<'a>(
         }
         return Ok((result, selected));
     }
+    let shape = (units <= COMPACT_UNITS && incremental.is_none() && profile.is_none())
+        .then(|| Shape::inspect(input));
     let mut planning = Planning::new(input, profile, incremental, &mut result.decisions);
     let mut verifier = None;
     let mut state = State::Inspect(Fold);
@@ -341,7 +396,11 @@ fn run_detailed<'a>(
         state = match state {
             State::Inspect(_) if remaining == 0 => State::Done,
             State::Inspect(rule) => {
-                let estimate = planning.inspect(rule, &result.program, units);
+                let estimate = if shape.as_ref().is_some_and(|s| !s.permits(rule)) {
+                    rule.cost(0, 0, 0, units)
+                } else {
+                    planning.inspect(rule, &result.program, units)
+                };
                 if estimate.profitable() {
                     State::Apply(rule, estimate)
                 } else {
@@ -413,6 +472,38 @@ mod tests {
     fn plan(input: &Program, remaining: usize) -> Result<Vec<Rule>, Vec<Diagnostic>> {
         run(input, remaining).map(|(_, rules)| rules)
     }
+    #[test]
+    fn compact_plans_match_full_inspection() {
+        for source in [
+            "fn main() -> i32 { 42 }",
+            "fn main() -> i32 { if 6 * 7 == 42 { 42 } else { 0 } }",
+            "fn main() -> i32 { let a := [20,22]; a[0] + a[1] }",
+            "fn main() -> i32 { var n := 0; loop i in 0..100 { if below(i,42) { n += 1; } } n } fn below(x:i32,y:i32) -> bool { x < y }",
+            r#"fn main() -> u32 { let s := "abc".concat("xyz"); s.len() + s.len() }"#,
+        ] {
+            let p = lower(source);
+            assert!(ir_units(&p) <= COMPACT_UNITS);
+            let (compact, rules) = run_detailed(&p, usize::MAX, None, None, true).unwrap();
+            let mut cache = OptimizationCache::default();
+            let (full, expected) = run_detailed(&p, usize::MAX, None, Some(&mut cache), true).unwrap();
+            assert_eq!(rules, expected);
+            assert_eq!(compact.program, full.program);
+            assert_eq!(compact.decisions, &full.decisions[..full.decisions.len()-1]);
+        }
+        let empty = Shape::inspect(&lower("fn main() -> i32 { 42 }"));
+        for rule in [
+            Fold,
+            ReuseScalar,
+            HoistInvariant,
+            Collections,
+            Buffers,
+            InlineOperation,
+            FixedIndex,
+        ] {
+            assert!(!empty.permits(rule));
+        }
+    }
+
     #[test]
     fn edited_program_reuses_only_matching_evidence() {
         let mut cache = OptimizationCache::default();

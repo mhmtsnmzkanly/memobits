@@ -545,27 +545,32 @@ impl Parser {
                 }
             }
         } else {
-            let kind = match self.current().kind.clone() {
+            let kind = match &self.current().kind {
                 TokenKind::Number(n) => {
+                    let n = n.clone();
                     self.advance();
                     ExprKind::Number(n)
                 }
                 TokenKind::StringLiteral(text) => {
+                    let text = text.clone();
                     let literal = self.current().span;
                     self.advance();
                     self.string_expression(literal, text)?
                 }
                 TokenKind::RawStringLiteral(text) => {
+                    let text = text.clone();
                     self.advance();
                     ExprKind::StringLiteral(text)
                 }
                 TokenKind::CharLiteral(value) => {
+                    let value = *value;
                     self.advance();
                     ExprKind::CharLiteral(value)
                 }
                 TokenKind::Word(s) if s == "true" || s == "false" => {
+                    let value = s == "true";
                     self.advance();
-                    ExprKind::Bool(s == "true")
+                    ExprKind::Bool(value)
                 }
                 TokenKind::Word(s) if s == "loop_counter" => {
                     if self.loop_labels.is_empty() {
@@ -764,8 +769,8 @@ impl Parser {
                 );
             let negated = self.at("not") && self.next_at("in");
             let (operator, power) = match &self.current().kind {
-                _ if negated => ("in".to_owned(), 4),
-                TokenKind::Word(s) if s == "in" => (s.clone(), 4),
+                _ if negated => ("in", 4),
+                TokenKind::Word(s) if s == "in" => ("in", 4),
                 TokenKind::Symbol(s) => {
                     let operator = if shift_right {
                         ">>"
@@ -788,7 +793,7 @@ impl Parser {
                         ".." | "..=" => 0,
                         _ => break,
                     };
-                    (operator.to_owned(), power)
+                    (operator, power)
                 }
                 _ => break,
             };
@@ -798,6 +803,7 @@ impl Parser {
             if power < minimum {
                 break;
             }
+            let operator = operator.to_owned();
             self.advance();
             if negated || matches!(operator.as_str(), "<<" | ">>") {
                 self.advance();

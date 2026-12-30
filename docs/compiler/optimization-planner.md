@@ -15,6 +15,26 @@ exports. The Wasm backend receives the last verified program. No extra
 runtime state, guest memory, ABI changes or browser-specific decisions
 are necessary.
 
+## Compact input planning
+
+For at most 4,096 IR units without a profile or incremental evidence cache,
+one instruction scan records necessary conditions for seven rules. For
+example, a body without a binary operation cannot supply a fold, a repeated
+scalar operation or the two-parameter operation required by the inliner.
+An absent condition produces the ordinary zero-site estimate. A present
+condition still requires the exact detector and profitability check.
+Pruning and return forwarding always run their detectors because earlier
+rewrites can expose dead work or create copies. Single-block dominance
+checks retain the strict definition-before-use test without constructing
+a control-flow tree.
+
+This relies on rule order. Only inlining can introduce a new binary
+operation and all rules that depend on it have already inspected the
+program. Revisit the conditions when changing transformations. Larger
+inputs, profiles and incremental evidence retain full inspection under
+the existing size gate. Compare decisions and rewritten IR with
+`compact_plans_match_full_inspection` in the planner tests.
+
 ## State transitions
 
 ```mermaid

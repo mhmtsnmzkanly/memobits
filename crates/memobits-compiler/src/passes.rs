@@ -149,6 +149,11 @@ fn check_dominance(
 // per block and avoid recursive traversal on deep source programs.
 fn dominance(function: &Function) -> bool {
     let n = function.blocks.len();
+    // A single block has no cross-block uses. Keep the same strict
+    // instruction-order proof without building a dominator tree.
+    if n == 1 {
+        return check_uses(function, [0], &[], &[]);
+    }
     let root = function.entry.0 as usize;
     let mut predecessors = vec![Vec::new(); n];
     let mut seen = vec![false; n];
@@ -205,6 +210,15 @@ fn dominance(function: &Function) -> bool {
         }
     }
 
+    check_uses(function, order, &rank, &parent)
+}
+
+fn check_uses(
+    function: &Function,
+    order: impl IntoIterator<Item = usize>,
+    rank: &[usize],
+    parent: &[Option<usize>],
+) -> bool {
     let mut definitions = vec![None; function.values.len()];
     for (b, block) in function.blocks.iter().enumerate() {
         for id in &block.parameters {
@@ -255,6 +269,21 @@ fn dominance(function: &Function) -> bool {
 mod tests {
     use super::*;
     use memobits_ir::{Constant, TerminatorKind};
+
+    #[test]
+    fn a_single_block_still_requires_definition_before_use() {
+        let parsed = memobits_syntax::parse(
+            memobits_diagnostics::SourceId(1),
+            "fn answer() -> i32 { 6 * 7 }",
+        );
+        let mut p =
+            memobits_analysis::lower_module(&parsed.module, "fixture", &["main".into()]).unwrap();
+        let f = &mut p.functions[0];
+        assert_eq!(f.blocks.len(), 1);
+        assert!(dominance(f));
+        f.blocks[0].instructions.reverse();
+        assert!(!dominance(f));
+    }
 
     #[test]
     fn a_branch_local_value_cannot_replace_a_join_parameter() {
