@@ -1247,7 +1247,7 @@ fn parse_batch<'p>(batch: &[&'p Module], workers: usize) -> Pending<'p> {
                 // spawns leave all unclaimed work for the caller.
                 std::thread::Builder::new()
                     .stack_size(256 << 20)
-                    .spawn_scoped(scope, &parse)
+                    .spawn_scoped(scope, parse)
                     .ok()
             })
             .collect::<Vec<_>>();
