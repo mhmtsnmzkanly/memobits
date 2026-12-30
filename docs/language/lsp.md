@@ -18,6 +18,14 @@ Otherwise the server scans the workspace for
 `.mb` modules using the project module-path rules. The server accepts folder
 additions and removals while running.
 
+After `initialized`, the server checks configured roots and omits empty
+startup reports for clean source files. It advertises save notifications.
+A client can send `workspace/didChangeWatchedFiles` to refresh the workspace
+and its local dependencies. The server does not register watchers. Open
+source buffers take precedence during refresh. Save changes to `project.toml`
+and `policy.json` to validate them on disk. See the
+[dependency replay](../development/editor-checks.md).
+
 The server supports full-document and ranged `didChange` updates. Change events
 are applied in order to the in-memory text before diagnostics are published;
 stale versions are ignored without republishing diagnostics. Open buffers survive `didSave`. On `didClose`

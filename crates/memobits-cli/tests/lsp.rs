@@ -1080,6 +1080,58 @@ fn queued_feature_cancellations_return_no_edits_or_tokens() {
 }
 
 #[test]
+fn relocated_example_reports_the_cli_dependency_error_before_opening_source() {
+    let f = Fixture::new("mb-relocated");
+    // Keep all three parent segments of the example's dependency path inside
+    // the fixture. This copy deliberately lacks the portable library.
+    let moved = "sample/apps/moved # ü";
+    let manifest = format!("{moved}/project.toml");
+    let toml = include_str!("../../../examples/apps/reading-parser/project.toml");
+    f.write(&manifest, toml);
+    f.write(
+        format!("{moved}/src/main.mb"),
+        include_str!("../../../examples/apps/reading-parser/src/main.mb"),
+    );
+    let cli = f.run(&["check", "--project", &manifest]);
+    assert!(!cli.status.success());
+    let stderr = String::from_utf8(cli.stderr).unwrap();
+    let root = path_to_uri(&f.0.join(moved)).unwrap();
+    let uri = path_to_uri(&f.0.join(&manifest)).unwrap();
+    let replies = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                "uri":uri,"languageId":"toml","version":1,"text":toml
+            }}}),
+        ],
+    );
+    assert_eq!(
+        replies[0]["result"]["capabilities"]["textDocumentSync"]["save"],
+        true
+    );
+    // The first publication contains only the manifest error, with no
+    // empty report for the clean, closed main module.
+    assert_eq!(replies[1]["params"]["uri"], uri);
+    let reports: Vec<_> = replies
+        .iter()
+        .filter(|p| p["params"]["uri"] == uri)
+        .collect();
+    assert_eq!(reports.len(), 2, "{replies:?}");
+    for report in reports {
+        let errors = report["params"]["diagnostics"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0]["code"], "PE001");
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(
+            stderr.contains(&format!("error[PE001]: {message}")),
+            "{stderr} {message}"
+        );
+    }
+}
+
+#[test]
 fn dependency_overlays_recheck_aliased_calls_and_report_invalid_bodies() {
     for memory in ["internal", "isolated"] {
         let f = Fixture::new("mb-aliased-overlay");
@@ -1122,6 +1174,11 @@ fn dependency_overlays_recheck_aliased_calls_and_report_invalid_bodies() {
                     "uri":api,"version":1,"text":"pub fn answer() -> bool { true }"
                 }}}),
                 hover(2),
+                // A client's file notification must recheck the caller
+                // without replacing the dependency draft with saved bytes.
+                json!({"method":"workspace/didChangeWatchedFiles","params":{
+                    "changes":[{"uri":api,"type":2}]
+                }}),
                 edit(2, "pub fn answer() -> i32 { false }"),
                 hover(3),
                 edit(3, "pub fn answer() -> i32 { 43 }"),
@@ -1147,7 +1204,9 @@ fn dependency_overlays_recheck_aliased_calls_and_report_invalid_bodies() {
                 .any(|d| d["code"] == "TE002")
         };
         let client = reports(&main);
-        assert!(client.iter().any(|p| mismatch(p)), "{memory}: {client:?}");
+        assert_eq!(client.len(), 5, "{memory}: {client:?}");
+        assert!(mismatch(client[0]), "{memory}: {client:?}");
+        assert_eq!(client[0], client[1], "{memory}: {client:?}");
         assert_eq!(client.last().unwrap()["diagnostics"], json!([]));
         let dependency = reports(&api);
         assert!(

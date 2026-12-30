@@ -450,6 +450,17 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             }
         }
         let id = message.get("id").cloned();
+        // Usually initialized performs the first scan. Some clients skip it
+        // and immediately query or edit a closed file or replace a folder.
+        if server.documents.is_empty()
+            && (asynchronous(method)
+                || matches!(
+                    method,
+                    "textDocument/didChange" | "workspace/didChangeWorkspaceFolders"
+                ))
+        {
+            server.refresh_inventory();
+        }
         match method {
             "initialize" => {
                 server.initialize(&params);
@@ -469,7 +480,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                             "id": id,
                             "result": {
                                 "capabilities": {
-                                    "textDocumentSync": { "openClose": true, "change": 2 },
+                                    "textDocumentSync": { "openClose": true, "change": 2, "save": true },
                                     "definitionProvider": true,
                                     "referencesProvider":true,
                                     "renameProvider":rename_provider,
@@ -487,7 +498,14 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                     .map_err(|error| error.to_string())?;
                 }
             }
-            "initialized" => {}
+            // Check the workspace even when the client opens no source file.
+            // Watch notifications invalidate the inventory as a batch. Reload
+            // only configured roots and their dependencies, never event paths.
+            "initialized" | "workspace/didChangeWatchedFiles" => {
+                server
+                    .publish_diagnostics(&mut output, method == "initialized")
+                    .map_err(|e| e.to_string())?;
+            }
             "shutdown" => {
                 server.shutdown = true;
                 if let Some(id) = id {
@@ -665,6 +683,10 @@ fn sdk_document(uri: &str) -> bool {
         })
 }
 
+fn project_input(uri: &str) -> bool {
+    uri.ends_with("/project.toml") || uri.ends_with("/policy.json")
+}
+
 fn document_key(uri: &str) -> String {
     uri_to_path(uri)
         .and_then(|path| path_to_uri(&path).ok())
@@ -707,7 +729,6 @@ impl Server {
             }
         }
         self.roots = roots;
-        self.refresh_inventory();
     }
 
     // A worker may still be checking an earlier revision. Never wait for
@@ -848,6 +869,11 @@ impl Server {
             return;
         };
         let key = document_key(uri);
+        // These inputs are loaded from disk by the project loader. Parsing
+        // their drafts as Memobits would add unrelated syntax diagnostics.
+        if project_input(&key) {
+            return;
+        }
         self.open_documents.insert(key.clone(), uri.to_owned());
         if let Some(previous) = self.documents.insert(
             key,
@@ -950,6 +976,10 @@ impl Server {
     }
 
     fn publish_all(&mut self, output: &mut impl Write) -> io::Result<()> {
+        self.publish_diagnostics(output, false)
+    }
+
+    fn publish_diagnostics(&mut self, output: &mut impl Write, initial: bool) -> io::Result<()> {
         // An internal compiler error must not take the server down: keep the
         // syntax diagnostics and report the failure on stderr (the client log).
         #[cfg(feature = "editor-timings")]
@@ -1003,6 +1033,11 @@ impl Server {
                 })
                 .clone();
             diagnostics.extend(semantic.remove(uri).unwrap_or_default());
+            // At startup, a clean workspace can have thousands of closed
+            // files and no earlier diagnostics that need clearing.
+            if initial && diagnostics.is_empty() && !self.published.contains_key(uri) {
+                continue;
+            }
             let client = self.client_uri(uri).to_owned();
             let mut seen = BTreeSet::new();
             diagnostics.retain(|d| seen.insert(d.to_string()));
@@ -1030,10 +1065,7 @@ impl Server {
             .published
             .keys()
             .chain(semantic.keys())
-            .filter(|uri| {
-                (uri.ends_with("/project.toml") || uri.ends_with("/policy.json"))
-                    && !self.documents.contains_key(*uri)
-            })
+            .filter(|uri| project_input(uri))
             .cloned()
             .collect::<BTreeSet<_>>();
         for uri in manifests {
