@@ -76,11 +76,7 @@ pub(super) fn compile(
                 match element.as_ref() {
                     Type::Primitive(kind) => emit_store(body, *kind),
                     _ => {
-                        body.instruction(&WasmInstruction::I32Const(width as i32));
-                        body.instruction(&WasmInstruction::MemoryCopy {
-                            src_mem: 0,
-                            dst_mem: 0,
-                        });
+                        copy_cell(body, width);
                         if type_has_string_storage(type_definitions, element) {
                             clear_moved_heap_source(
                                 body,
@@ -128,11 +124,7 @@ pub(super) fn compile(
             match element.as_ref() {
                 Type::Primitive(kind) => emit_store(body, *kind),
                 _ => {
-                    body.instruction(&WasmInstruction::I32Const(width as i32));
-                    body.instruction(&WasmInstruction::MemoryCopy {
-                        src_mem: 0,
-                        dst_mem: 0,
-                    });
+                    copy_cell(body, width);
                     if type_has_string_storage(type_definitions, element) {
                         clear_moved_heap_source(
                             body,
@@ -294,11 +286,7 @@ pub(super) fn compile(
                         emit_store(body, *kind);
                     }
                     _ => {
-                        body.instruction(&WasmInstruction::I32Const(width as i32));
-                        body.instruction(&WasmInstruction::MemoryCopy {
-                            src_mem: 0,
-                            dst_mem: 0,
-                        });
+                        copy_cell(body, width);
                     }
                 }
                 body.instruction(&WasmInstruction::LocalGet(scratch));
@@ -341,11 +329,7 @@ pub(super) fn compile(
                 _ => {
                     // The element moves bitwise into the Option payload; the
                     // shortened list no longer owns the vacated slot.
-                    body.instruction(&WasmInstruction::I32Const(width as i32));
-                    body.instruction(&WasmInstruction::MemoryCopy {
-                        src_mem: 0,
-                        dst_mem: 0,
-                    });
+                    copy_cell(body, width);
                 }
             }
             emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
@@ -410,10 +394,8 @@ pub(super) fn compile(
                     let value = instruction.output.ok_or("List remove lacks an output")?;
                     let cell = array_cell_of(layout, Slot::Value(value.0))?;
                     emit_address(body, frame, cell.offset);
-                    body.instructions()
-                        .local_get(slot)
-                        .i32_const(width as i32)
-                        .memory_copy(0, 0);
+                    body.instructions().local_get(slot);
+                    copy_cell(body, width);
                 }
             }
             body.instructions()
@@ -500,11 +482,7 @@ pub(super) fn compile(
             match element.as_ref() {
                 Type::Primitive(kind) => emit_store(body, *kind),
                 _ => {
-                    body.instruction(&WasmInstruction::I32Const(width as i32));
-                    body.instruction(&WasmInstruction::MemoryCopy {
-                        src_mem: 0,
-                        dst_mem: 0,
-                    });
+                    copy_cell(body, width);
                     if type_has_string_storage(type_definitions, element) {
                         clear_moved_heap_source(
                             body,

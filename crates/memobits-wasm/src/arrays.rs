@@ -1,8 +1,9 @@
 //! Inline array-cell lookup and copying for function frames.
+use super::copy_cell;
 use super::{
     emit_address, emit_operand, ArrayCell, FrameLayout, FrameState, Function, Operand, Slot, Source,
 };
-use wasm_encoder::{Function as WasmFunction, Instruction};
+use wasm_encoder::Function as WasmFunction;
 
 pub(super) fn array_cell(layout: &FrameLayout, operand: &Operand) -> Option<ArrayCell> {
     let slot = match operand.source {
@@ -37,10 +38,6 @@ pub(super) fn emit_array_copy(
     }
     emit_address(body, frame, destination.offset);
     emit_operand(body, function, param_count, source, layout, frame.into())?;
-    body.instruction(&Instruction::I32Const(destination.size as i32));
-    body.instruction(&Instruction::MemoryCopy {
-        src_mem: 0,
-        dst_mem: 0,
-    });
+    copy_cell(body, destination.size);
     Ok(())
 }

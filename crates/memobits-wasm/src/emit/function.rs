@@ -158,11 +158,7 @@ pub(crate) fn compile_function(
             // never reaches the caller and recursion keeps separate frames.
             emit_address(body, frame.ok_or("array cell requires frame")?, cell.offset);
             body.instruction(&WasmInstruction::LocalGet(index as u32));
-            body.instruction(&WasmInstruction::I32Const(cell.size as i32));
-            body.instruction(&WasmInstruction::MemoryCopy {
-                src_mem: 0,
-                dst_mem: 0,
-            });
+            copy_cell(body, cell.size);
             if matches!(function.locals[local.0 as usize].ty, Type::List(_)) {
                 body.instructions().local_get(index as u32);
                 list_descriptor::clear(body);
