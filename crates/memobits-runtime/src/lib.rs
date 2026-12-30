@@ -1044,7 +1044,9 @@ fn string_package_bridge(
                 .get_export(PACKAGE_RELEASE_EXPORT)
                 .and_then(|export| export.into_func())
                 .ok_or_else(|| WasmiError::new("caller is missing its package release export"))?;
-            let mut target_parameters = parameters.to_vec();
+            let mut inline = [const { Val::I32(0) }; 4];
+            let mut spill = Vec::new();
+            let target_parameters = transfer::argument_copy(parameters, &mut inline, &mut spill);
             let mut transfer = transfer::Transfer::new(
                 string_parameters.len(),
                 list_parameters.len() + record_parameters.len() + reference_parameters.len(),
@@ -1351,7 +1353,7 @@ fn string_package_bridge(
             let (mut transfer, result_cell) =
                 transfer.prepared(prepared, |action| release_value(&mut caller, action))?;
 
-            let call_result = target.call(&mut caller, &target_parameters, results);
+            let call_result = target.call(&mut caller, target_parameters, results);
             transfer.after_call(
                 call_result,
                 result_cell

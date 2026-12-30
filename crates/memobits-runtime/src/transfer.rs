@@ -413,3 +413,34 @@ mod tests {
         }
     }
 }
+
+/// Keep common package calls on the current invocation's stack. These are
+/// engine values, never slices into linear memory, even across re-entry.
+pub(super) fn argument_copy<'a, T: Clone>(
+    source: &[T],
+    inline: &'a mut [T; 4],
+    spill: &'a mut Vec<T>,
+) -> &'a mut [T] {
+    if let Some(dst) = inline.get_mut(..source.len()) {
+        dst.clone_from_slice(source);
+        dst
+    } else {
+        spill.clear();
+        spill.extend_from_slice(source);
+        spill
+    }
+}
+
+#[test]
+fn package_arguments_are_private_and_spill_only_above_four() {
+    let mut inline = [0; 4];
+    let mut spill = Vec::new();
+    for n in 0..=8 {
+        let input: Vec<_> = (0..n).collect();
+        let tmp = argument_copy(&input, &mut inline, &mut spill);
+        assert_eq!(tmp, input);
+        tmp.fill(99);
+        assert!(input.iter().all(|v| *v < 8));
+        assert_eq!(spill.capacity() == 0, n <= 4);
+    }
+}
