@@ -20,9 +20,10 @@ pub(super) fn validate_operand_escapes(
     id: FunctionId,
     heap_strings: &[HeapStrings],
     taken: &[(usize, usize)],
+    mut read_only: Vec<bool>,
     errors: &mut Vec<ValidationError>,
 ) {
-    let read_only = compute_read_only_values(function);
+    propagate_read_only(function, &mut read_only);
     let shares = share_borrows(function);
 
     validate_call_and_capture_shapes(program, function, id, heap_strings, taken, &shares, errors);
@@ -40,29 +41,16 @@ pub(super) fn validate_operand_escapes(
     checker.check_function();
 }
 
-/// Compute read-only provenance for values originating from `Load` and
-/// propagated through `Capture` and CFG block parameters.
-fn compute_read_only_values(function: &Function) -> Vec<bool> {
-    let mut read_only = vec![false; function.values.len()];
-    for block in &function.blocks {
-        for instruction in &block.instructions {
-            if matches!(&instruction.kind, InstructionKind::Load { .. }) {
-                if let Some(output) = instruction.output {
-                    if let Some(slot) = read_only.get_mut(output.0 as usize) {
-                        *slot = true;
-                    }
-                }
-            }
-        }
-    }
-
-    let mut changed = true;
+/// The definition pass already seeded all Load outputs. Propagation
+/// through captures and block parameters cannot create a new root.
+fn propagate_read_only(function: &Function, read_only: &mut [bool]) {
+    let mut changed = read_only.contains(&true);
     while changed {
         changed = false;
         for block in &function.blocks {
             for instruction in &block.instructions {
                 if let InstructionKind::Capture(operand) = &instruction.kind {
-                    if operand_is_read_only(operand, &read_only) {
+                    if operand_is_read_only(operand, read_only) {
                         if let Some(output) = instruction.output {
                             if let Some(slot) = read_only.get_mut(output.0 as usize) {
                                 if !*slot {
@@ -79,7 +67,7 @@ fn compute_read_only_values(function: &Function) -> Vec<bool> {
                     continue;
                 };
                 for (argument, parameter) in edge.arguments.iter().zip(&target.parameters) {
-                    if operand_is_read_only(argument, &read_only) {
+                    if operand_is_read_only(argument, read_only) {
                         if let Some(slot) = read_only.get_mut(parameter.0 as usize) {
                             if !*slot {
                                 *slot = true;
@@ -91,7 +79,6 @@ fn compute_read_only_values(function: &Function) -> Vec<bool> {
             }
         }
     }
-    read_only
 }
 
 /// Validate direct-return, capture-destination, UTF-8 result matching,

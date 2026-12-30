@@ -183,7 +183,10 @@ impl Program {
                     _ => {}
                 }
             }
-            let mut defined = HashSet::new();
+            // Valid IDs form a dense range. Size both rows from the validated
+            // table extent, never from the ID supplied by an instruction.
+            let mut defined = vec![false; function.values.len()];
+            let mut read_only = vec![false; function.values.len()];
             let mut loans = HashSet::new();
             let mut borrow_option_initializers = HashSet::new();
             for (block_index, block) in function.blocks.iter().enumerate() {
@@ -206,7 +209,7 @@ impl Program {
                             "List cannot be passed across a block edge",
                         );
                     }
-                    define_value(function, *value, &mut defined, &mut errors, id, block_id);
+                    define_value(*value, &mut defined, &mut errors, id, block_id);
                 }
                 for (instruction_index, instruction) in block.instructions.iter().enumerate() {
                     invalid_span |= instruction.span.is_some_and(reversed);
@@ -268,7 +271,12 @@ impl Program {
                         }
                     }
                     if let Some(value) = instruction.output {
-                        define_value(function, value, &mut defined, &mut errors, id, block_id);
+                        if matches!(instruction.kind, InstructionKind::Load { .. }) {
+                            if let Some(slot) = read_only.get_mut(value.0 as usize) {
+                                *slot = true;
+                            }
+                        }
+                        define_value(value, &mut defined, &mut errors, id, block_id);
                     }
                 }
                 if invalid_span {
@@ -281,11 +289,19 @@ impl Program {
                 }
                 validate_terminator(self, function, &block.terminator, &mut errors, id, block_id);
             }
-            if defined.len() != function.values.len() {
+            if defined.contains(&false) {
                 push(&mut errors, id, None, "some value IDs have no definition");
             }
             scoped_string::validate(self, function, id, heap_strings, &mut errors);
-            validate_operand_escapes(self, function, id, heap_strings, taken, &mut errors);
+            validate_operand_escapes(
+                self,
+                function,
+                id,
+                heap_strings,
+                taken,
+                read_only,
+                &mut errors,
+            );
         }
         if errors.is_empty() {
             Ok(())
@@ -309,27 +325,26 @@ pub(crate) fn push(
 }
 
 fn define_value(
-    function: &Function,
     value: ValueId,
-    defined: &mut HashSet<ValueId>,
+    defined: &mut [bool],
     errors: &mut Vec<ValidationError>,
     id: FunctionId,
     block: BlockId,
 ) {
-    if function.values.get(value.0 as usize).is_none() {
-        push(
+    match defined.get_mut(value.0 as usize) {
+        None => push(
             errors,
             id,
             Some(block),
             format!("value {:?} is out of range", value),
-        );
-    } else if !defined.insert(value) {
-        push(
+        ),
+        Some(true) => push(
             errors,
             id,
             Some(block),
             format!("value {:?} is defined more than once", value),
-        );
+        ),
+        Some(slot) => *slot = true,
     }
 }
 
