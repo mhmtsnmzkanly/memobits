@@ -124,7 +124,9 @@ fn rewrite(
                 continue;
             }
         };
-        let child = wasm.get(range).ok_or_else(malformed)?;
+        let start = usize::try_from(range.start).map_err(|_| malformed())?;
+        let end = usize::try_from(range.end).map_err(|_| malformed())?;
+        let child = wasm.get(start..end).ok_or_else(malformed)?;
         if (header[0] == 1 && !Parser::is_core_wasm(child))
             || (header[0] == 4 && !Parser::is_component(child))
         {

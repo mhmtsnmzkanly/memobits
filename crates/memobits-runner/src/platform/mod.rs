@@ -534,7 +534,7 @@ fn inspect(bytes: &[u8], limit: usize, pages: u64) -> Result<(), String> {
     if bytes.len() > limit || !bytes.starts_with(b"\0asm\x01\0\0\0") {
         return Err("expected bounded Core Wasm module".into());
     }
-    use wasmparser::{Parser, Payload, TypeRef};
+    use wasmparser::{Imports, Parser, Payload, TypeRef};
     let mut memories = 0;
     for payload in Parser::new(0).parse_all(bytes) {
         match payload.map_err(|e| e.to_string())? {
@@ -543,7 +543,10 @@ fn inspect(bytes: &[u8], limit: usize, pages: u64) -> Result<(), String> {
             }
             Payload::ImportSection(s) => {
                 for item in s {
-                    let item = item.map_err(|e| e.to_string())?;
+                    // The platform contract accepts only individual function imports.
+                    let Imports::Single(_, item) = item.map_err(|e| e.to_string())? else {
+                        return Err("unsupported platform import".into());
+                    };
                     if item.module != "memobits:custom" || !matches!(item.ty, TypeRef::Func(_)) {
                         return Err("unsupported platform import".into());
                     }
@@ -614,6 +617,23 @@ pub fn command(args: Vec<std::ffi::OsString>) -> Result<(i32, bool), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn platform_parser_preserves_import_and_memory_limits() {
+        let allowed =
+            wat::parse_str(r#"(module (import "memobits:custom" "call" (func)) (memory 1 2))"#)
+                .unwrap();
+        assert!(inspect(&allowed, allowed.len(), 2).is_ok());
+        assert!(inspect(&allowed, allowed.len(), 1).is_err());
+        for wat in [
+            r#"(module (import "other" "call" (func)))"#,
+            r#"(module (import "memobits:custom" "data" (memory 1 1)))"#,
+            "(module (memory 1))",
+        ] {
+            let bytes = wat::parse_str(wat).unwrap();
+            assert!(inspect(&bytes, bytes.len(), 2).is_err());
+        }
+    }
 
     #[test]
     fn denied_commands_preserve_request_identity_without_payload_or_followup() {

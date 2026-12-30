@@ -1184,7 +1184,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tungstenite",
- "wasmparser 0.239.0",
+ "wasmparser 0.263.0",
  "wat",
 ]
 
