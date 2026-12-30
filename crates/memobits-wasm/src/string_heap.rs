@@ -697,8 +697,8 @@ fn emitted_size_classes_match_every_request_and_its_release() {
     assert_eq!(index + 1, CLASS_COUNT);
 }
 
-#[test]
-fn mixed_free_classes_preserve_smaller_heads_and_refusal_is_atomic() {
+#[cfg(test)]
+fn fixed_test_heap() -> (wasmi::Store<()>, wasmi::Instance) {
     use wasm_encoder::{
         CodeSection, ConstExpr, ExportKind, ExportSection, FunctionSection, GlobalSection,
         GlobalType, MemorySection, MemoryType, Module, TypeSection,
@@ -745,6 +745,35 @@ fn mixed_free_classes_preserve_smaller_heads_and_refusal_is_atomic() {
     let instance = wasmi::Linker::new(&engine)
         .instantiate_and_start(&mut store, &wasm)
         .unwrap();
+    (store, instance)
+}
+
+#[test]
+fn repeated_non_head_reuse_preserves_both_large_blocks_after_exhaustion() {
+    let (mut store, instance) = fixed_test_heap();
+    let alloc = instance
+        .get_typed_func::<u32, u32>(&store, "alloc")
+        .unwrap();
+    let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+    let big = alloc.call(&mut store, 70000).unwrap();
+    let small = alloc.call(&mut store, 65537).unwrap();
+    assert!(big > 0 && small > big);
+    for _ in 0..4096 {
+        free.call(&mut store, big).unwrap();
+        free.call(&mut store, small).unwrap();
+        // Neither free block fits. Do not unlink either on refusal.
+        assert_eq!(alloc.call(&mut store, 70001).unwrap(), 0);
+        assert_eq!(alloc.call(&mut store, 69999).unwrap(), big);
+        assert_eq!(alloc.call(&mut store, 65537).unwrap(), small);
+        assert_eq!(alloc.call(&mut store, 65537).unwrap(), 0);
+    }
+    free.call(&mut store, small).unwrap();
+    free.call(&mut store, big).unwrap();
+}
+
+#[test]
+fn mixed_free_classes_preserve_smaller_heads_and_refusal_is_atomic() {
+    let (mut store, instance) = fixed_test_heap();
     let alloc = instance
         .get_typed_func::<u32, u32>(&store, "alloc")
         .unwrap();
