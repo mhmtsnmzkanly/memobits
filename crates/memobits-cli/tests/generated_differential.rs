@@ -114,3 +114,36 @@ fn live_view_conflicts_keep_the_same_diagnostic_in_fresh_processes() {
         }
     }
 }
+
+#[test]
+fn generic_template_errors_follow_source_order_across_processes() {
+    let fixture = Fixture::new("template-errors");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='templates'\n[host.cli]\nentry='app::main'\n",
+    );
+    fixture.write(
+        "src/app.mb",
+        "fn zebra<T,T>(v:T) -> T { v }\nfn alpha<T,T>(v:T) -> T { v }\nfn beta<T,T>(v:T) -> T { v }\nfn main() -> i32 { 42 }",
+    );
+    let mut previous = None;
+    for _ in 0..8 {
+        let result = fixture.run(&["check"]);
+        assert_eq!(result.status.code(), Some(1));
+        let errors = String::from_utf8_lossy(&result.stderr);
+        let offsets = ["zebra", "alpha", "beta"].map(|name| {
+            errors
+                .find(&format!("generic function 'app::{name}' is invalid"))
+                .unwrap_or_else(|| panic!("{errors}"))
+        });
+        assert!(
+            offsets[0] < offsets[1] && offsets[1] < offsets[2],
+            "{errors}"
+        );
+        if let Some(first) = &previous {
+            assert_eq!(&result.stderr, first);
+        } else {
+            previous = Some(result.stderr);
+        }
+    }
+}

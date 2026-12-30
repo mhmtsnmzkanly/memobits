@@ -11770,17 +11770,33 @@ fn check_resolved_mode_once(
             }
         }
     }
-    for template in generic_templates.values() {
-        if let Err(message) = validate_template(template) {
-            diagnostics.push(diagnostic(
-                7,
-                template.span,
-                format!(
-                    "generic function '{}::{}' is invalid: {message}",
-                    template.module, template.name
-                ),
-            ));
-        }
+    // Hash iteration must not set diagnostic order. Sort only failures.
+    let mut failures = generic_templates
+        .values()
+        .filter_map(|template| {
+            validate_template(template)
+                .err()
+                .map(|message| (template, message))
+        })
+        .collect::<Vec<_>>();
+    failures.sort_unstable_by_key(|(t, _)| {
+        (
+            t.span.source.0,
+            t.span.start,
+            t.span.end,
+            &t.module,
+            &t.name,
+        )
+    });
+    for (template, message) in failures {
+        diagnostics.push(diagnostic(
+            7,
+            template.span,
+            format!(
+                "generic function '{}::{}' is invalid: {message}",
+                template.module, template.name
+            ),
+        ));
     }
     let mut ids = HashMap::new();
     let mut next_id = 0;
