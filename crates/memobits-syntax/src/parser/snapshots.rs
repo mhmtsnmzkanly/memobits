@@ -34,7 +34,7 @@ impl Snapshot {
             })
             .collect();
         let mut events = Vec::new();
-        let parsed = parse_tokens(tokens, true, |span, item| {
+        let parsed = parse_tokens(tokens, true, true, |span, item| {
             events.push((
                 span,
                 match item.map(|item| &item.kind) {

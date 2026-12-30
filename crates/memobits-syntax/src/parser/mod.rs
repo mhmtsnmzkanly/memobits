@@ -55,7 +55,10 @@ fn parse_with(
 ) -> (ParseResult, Vec<usize>, Vec<Token>) {
     #[cfg(feature = "editor-timings")]
     let started = std::time::Instant::now();
-    let result = parse_tokens(lex(source, text), rewrite, |_, _| {});
+    // A complete source can disprove both Self substitution and
+    // imported Box qualification. Retain the general path for fragments.
+    let resolve_types = text.contains("Self") || text.contains("Box");
+    let result = parse_tokens(lex(source, text), rewrite, resolve_types, |_, _| {});
     #[cfg(feature = "editor-timings")]
     record_parse(started);
     result
@@ -72,15 +75,18 @@ fn record_parse(started: std::time::Instant) {
 fn parse_tokens(
     lexed: crate::LexResult,
     rewrite: bool,
+    resolve_types: bool,
     event: impl FnMut(Span, Option<&Item>),
 ) -> (ParseResult, Vec<usize>, Vec<Token>) {
     let (mut parsed, coalescing, tokens) = parse_items(lexed, Vec::new(), event);
-    finish(&mut parsed, rewrite);
+    finish(&mut parsed, rewrite, resolve_types);
     (parsed, coalescing, tokens)
 }
 
-fn finish(parsed: &mut ParseResult, rewrite: bool) {
-    self_type::resolve(&mut parsed.module, &mut parsed.diagnostics);
+fn finish(parsed: &mut ParseResult, rewrite: bool, resolve_types: bool) {
+    if resolve_types {
+        self_type::resolve(&mut parsed.module, &mut parsed.diagnostics);
+    }
     if rewrite {
         associated::resolve(&mut parsed.module, &mut parsed.diagnostics);
     }

@@ -287,7 +287,7 @@ impl Parser {
         let (arguments, names) = self.nested(|p| {
             let mut arguments = Vec::new();
             let mut names = Vec::new();
-            let mut has_named = false;
+
             while !p.at(")") && !p.eof() {
                 let named = match &p.current().kind {
                     TokenKind::Word(name)
@@ -299,19 +299,25 @@ impl Parser {
                         let name = name.clone();
                         p.advance();
                         p.advance();
-                        has_named = true;
                         Some(name)
                     }
                     _ => None,
                 };
-                names.push(named);
+                // Positional calls need no parallel vector. Backfill slots
+                // only when a named argument actually occurs.
+                if named.is_some() || !names.is_empty() {
+                    if names.is_empty() {
+                        names.resize(arguments.len(), None);
+                    }
+                    names.push(named);
+                }
+                if arguments.is_empty() {
+                    arguments.reserve_exact(1);
+                }
                 arguments.push(p.expr(0)?);
                 if !p.eat(",") {
                     break;
                 }
-            }
-            if !has_named {
-                names.clear();
             }
             Ok((arguments, names))
         })?;

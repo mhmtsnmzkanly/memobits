@@ -36,13 +36,23 @@ pub fn lex(source: SourceId, text: &str) -> LexResult {
 }
 
 pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult {
-    let mut tokens = Vec::with_capacity((text.len() - start) / 4);
+    // Avoid reserving a full token array for large comments or literals.
+    let mut tokens = Vec::with_capacity(((text.len() - start) / 4).min(16384));
     let mut diagnostics = Vec::new();
     let mut i = start;
     while i < text.len() {
         let start = i;
-        let c = text[i..].chars().next().unwrap();
-        if c.is_whitespace() {
+        let byte = text.as_bytes()[i];
+        if matches!(byte, b' ' | b'\t'..=b'\r') {
+            i += 1;
+            continue;
+        }
+        let c = if byte.is_ascii() {
+            char::from(byte)
+        } else {
+            text[i..].chars().next().unwrap()
+        };
+        if !byte.is_ascii() && c.is_whitespace() {
             i += c.len_utf8();
             continue;
         }
@@ -91,11 +101,17 @@ pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult 
             token
         } else if c == '_' || c.is_alphabetic() {
             i += c.len_utf8();
-            while let Some(c) = text[i..].chars().next() {
-                if c == '_' || c.is_alphanumeric() {
-                    i += c.len_utf8();
-                } else {
+            while let Some(&next) = text.as_bytes().get(i) {
+                if next == b'_' || next.is_ascii_alphanumeric() {
+                    i += 1;
+                } else if next.is_ascii() {
                     break;
+                } else {
+                    let scalar = text[i..].chars().next().unwrap();
+                    if !scalar.is_alphanumeric() {
+                        break;
+                    }
+                    i += scalar.len_utf8();
                 }
             }
             TokenKind::Word(text[start..i].into())
@@ -349,4 +365,20 @@ fn punctuation_preserves_longest_matches_and_split_shifts() {
             }
         }
     }
+}
+
+#[test]
+fn ascii_runs_preserve_unicode_boundaries_and_whitespace() {
+    let text = "a9_β2λ\u{b}İsim_0\u{2003}x";
+    let result = lex(SourceId(7), text);
+    assert!(result.diagnostics.is_empty());
+    for (token, expected) in result.tokens.iter().zip(["a9_β2λ", "İsim_0", "x"]) {
+        assert_eq!(&text[token.span.start..token.span.end], expected);
+        assert_eq!(token.kind, TokenKind::Word(expected.into()));
+    }
+    assert_eq!(result.tokens.len(), 4);
+    let comment = format!("//{}", "x".repeat(1 << 20));
+    let result = lex(SourceId(0), &comment);
+    assert_eq!(result.tokens.len(), 1);
+    assert!(result.tokens.capacity() <= 16384);
 }

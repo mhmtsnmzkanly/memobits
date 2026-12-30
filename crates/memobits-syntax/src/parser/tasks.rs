@@ -319,7 +319,7 @@ fn skeleton(span: Span, code: &str, params: Vec<Parameter>) -> Option<(Item, Vec
             }
         }
     }
-    let mut parsed = parse_tokens(lexed, false, |_, _| {}).0;
+    let mut parsed = parse_tokens(lexed, false, true, |_, _| {}).0;
     if !parsed.diagnostics.is_empty() {
         return None;
     }

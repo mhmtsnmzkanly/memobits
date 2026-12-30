@@ -260,10 +260,20 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport
 pub(crate) const COMPILER_STACK_SIZE: usize = 256 << 20;
 
 fn main() -> ExitCode {
+    // Help and version never enter the recursive compiler pipeline.
+    let mut args = std::env::args_os().skip(1);
+    let Some(command) = args.next() else {
+        return presentation::emit(dispatch(std::iter::empty()));
+    };
+    if is_help(&command) || command == "--version" {
+        return presentation::emit(dispatch(std::iter::once(command).chain(args)));
+    }
+    let rest: Vec<_> = args.collect();
+
     match std::thread::Builder::new()
         .name("mb".into())
         .stack_size(COMPILER_STACK_SIZE)
-        .spawn(run)
+        .spawn(move || run(command, rest))
     {
         // A panic was already reported by the panic hook; use Rust's
         // conventional panic exit status.
@@ -275,26 +285,21 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
-    if let Some(command) = args.next() {
-        if command == "lsp" {
-            let lsp_args = args.collect::<Vec<_>>();
-            if lsp_args.len() == 1 && is_help(&lsp_args[0]) {
-                println!("{}", help());
-                return ExitCode::SUCCESS;
-            }
-            return match lsp::run(lsp_args) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("mb lsp: {error}");
-                    ExitCode::FAILURE
-                }
-            };
+fn run(command: OsString, args: Vec<OsString>) -> ExitCode {
+    if command == "lsp" {
+        if args.len() == 1 && is_help(&args[0]) {
+            println!("{}", help());
+            return ExitCode::SUCCESS;
         }
-        return presentation::emit(dispatch(std::iter::once(command).chain(args)));
+        return match lsp::run(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("mb lsp: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
-    presentation::emit(dispatch(std::iter::empty()))
+    presentation::emit(dispatch(std::iter::once(command).chain(args)))
 }
 
 #[cfg(test)]

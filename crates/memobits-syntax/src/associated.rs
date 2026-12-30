@@ -70,6 +70,15 @@ pub(crate) fn qualify_projection(name: &mut String, args: &[crate::TypeArgument]
 }
 
 pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
+    if !module.items.iter().any(|item| match &item.kind {
+        ItemKind::Extension { .. } => true,
+        ItemKind::Interface { methods, .. } | ItemKind::InherentExtension { methods, .. } => {
+            methods.iter().any(|method| method.associated)
+        }
+        _ => false,
+    }) {
+        return;
+    }
     let declared: Vec<(String, Vec<WhereBound>, bool)> = module
         .items
         .iter()
@@ -177,7 +186,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                 }
                 let Some(name) = declared
                     .iter()
-                    .find(|(name, _, _)| target.path.as_slice() == [name.clone()])
+                    .find(|(name, _, _)| target.path.as_slice() == [name.as_str()])
                 else {
                     for method in methods.iter().filter(|method| method.associated) {
                         diagnostics.push(error(

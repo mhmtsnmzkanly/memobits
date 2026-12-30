@@ -27,7 +27,7 @@ impl ParsedSource {
                     let mut result = previous.clone();
                     self.previous = Some((source, old, previous));
                     if self.prefix != 0 {
-                        finish(&mut result, true);
+                        finish(&mut result, true, true);
                     }
                     return (result, true);
                 }
@@ -55,11 +55,11 @@ impl ParsedSource {
         // Save the tree before module-wide rewrites. A later import can
         // change the meaning of Box even in the first unchanged function.
         if self.prefix == 0 {
-            finish(&mut parsed, true);
+            finish(&mut parsed, true, true);
         }
         self.previous = Some((source, text.to_owned(), parsed.clone()));
         if self.prefix != 0 {
-            finish(&mut parsed, true);
+            finish(&mut parsed, true, true);
         }
         #[cfg(feature = "editor-timings")]
         record_parse(started);
