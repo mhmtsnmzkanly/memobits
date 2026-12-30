@@ -52,3 +52,31 @@ support lifetime, reporting and the proposed stable operations in the
 [beta checklist](beta.md). Record installation, upgrade and recovery
 evidence for each selected target before proposing a public candidate.
 The [ABI and Web candidates](abi-web-candidates.md) remain under evaluation.
+
+## Local evidence at bb75e875
+
+The local run used Linux x86-64, Cargo's development and test profiles
+without debug symbols, and the default engine set. These counts overlap.
+The candidate installation had a source revision embedded in both tools.
+The checkout contained an untracked local design directory.
+
+| Check | Observed result |
+| --- | --- |
+| Workspace | 3,156 passed. Both ignored fixed-memory workloads passed separately. |
+| Focused regressions | 37 editor and 12 record update tests passed. An independent review replayed 31 ownership cases and two editor sessions after the fixes. |
+| Installed guide | 441 tests passed from the extracted trial materials. The source, Core on Wasmi and Wasmtime, and Component checks returned 42. |
+| Compatibility | 30 candidate checks passed with 14 upgrade and 14 rollback checks. The earlier local tools reported revision `97c63bca`. The older guide contained 440 tests. |
+| Shared artifact | Wasmi, Wasmtime and Chromium 161.0.8219.4 page and Worker agreed on six Inventory cases using SHA-256 `20b789b0d2a3a50aa95dd0af94afcb2f7e7c58d282681e2cb1bf48a183a60f28`. |
+| Local packages | 40 tests across two libraries, four games, the importer and stock model passed. Three staged service checks passed. |
+
+The Linux [browser suite](../../.github/CI.md#host-examples-and-local-libraries)
+passed with the extracted SDK, local services and software graphics. All
+four games reopened saved state and rejected 14 malformed saves in total.
+The browser exercised three interactive game sites. Colony's interactive
+victory path was outside this run. Formatting and workspace Clippy with
+warnings denied passed.
+
+This is a development build. The results do not establish performance
+guarantees, native graphics hardware coverage or support for other operating
+systems. A previous local build provides a reader comparison within version
+0.1.0. No public release or ABI commitment follows from this run.
