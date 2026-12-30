@@ -110,6 +110,12 @@ the old text and structure under a checked offset. Ambiguous correspondence,
 stale dependencies or spans outside the function invalidate reuse. See the
 [relocation tests](../../crates/memobits-compiler/tests/snapshot/relocation.rs).
 
+A shifted local edit copies just the header for comparison, retaining the
+opening brace and relative spans. Its changed body still needs lowering.
+An artifact hit compares borrowed export maps, output kind, component
+mode and compile options. It still resolves the graph first so changes
+on disk and in embedded resources stay observable.
+
 Declaration changes can invalidate callers even when their text is identical.
 Check inferred types, shadowed definitions, field projections and indirect
 targets. Compare diagnostics including secondary labels with a cold build

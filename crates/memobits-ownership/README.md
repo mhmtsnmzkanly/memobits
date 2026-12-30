@@ -113,6 +113,10 @@ function. Each instruction receives its own incoming provenance, active
 loans on both sides and diagnostic buffer. The context owns no snapshots.
 
 The checker computes liveness to a fixed point over reachable blocks.
+The first successor initializes the outgoing row. Later edges remap
+parameters in a scratch row before union. The same scratch row then
+computes the block entry. Only changed entries feed the next sweep.
+A terminal block keeps an empty outgoing row.
 It materializes the current block's instruction boundaries during replay.
 A block with N instructions has N + 1 boundaries. The last boundary includes
 terminator operands even in an empty block. The next instruction uses the
