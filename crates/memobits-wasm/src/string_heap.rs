@@ -195,6 +195,8 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .end();
 
     body.instructions().local_get(BLOCK).if_(BlockType::Empty);
+    // CLASS is scratch here. Remember the old head even on a non-head match.
+    body.instructions().global_get(FREE_GLOBAL).local_set(CLASS);
     unlink_block(&mut body);
     // Only round once a fitting block is known. Its aligned end lies
     // within MAX_PAGES, so even the alignment bias cannot wrap here.
@@ -222,12 +224,28 @@ pub(super) fn reserve(table: u32, fixed: bool) -> Function {
         .i32_add()
         .i32_const(HEADER_BYTES)
         .i32_add()
-        .local_tee(PREVIOUS)
+        .local_set(PREVIOUS)
+        // The original list bounds still cover the tail and all survivors.
+        // Copy before writing the tail header: a four-byte request places
+        // the new capacity word over the old head's upper bound.
+        .global_get(FREE_GLOBAL)
+        .if_(BlockType::Empty)
+        .local_get(PREVIOUS)
+        .local_get(CLASS)
+        .i64_load(header_field(LOW))
+        .i64_store(header_field(LOW))
+        .end()
+        .local_get(PREVIOUS)
         .local_get(SHIFT)
         .i32_const(HEADER_BYTES)
         .i32_sub()
         .i32_store(header_field(CAPACITY_OFFSET));
-    push_large(&mut body, PREVIOUS);
+    body.instructions()
+        .local_get(PREVIOUS)
+        .global_get(FREE_GLOBAL)
+        .i32_store(header_field(NEXT_OFFSET))
+        .local_get(PREVIOUS)
+        .global_set(FREE_GLOBAL);
     body.instructions().end().else_();
     extend_heap(&mut body, fixed);
     body.instruction(&I::End);
@@ -549,14 +567,12 @@ fn failure_if(body: &mut Function) {
         .end();
 }
 
-fn push_large(body: &mut Function, block: u32) {
-    body.instructions()
-        .local_get(block)
-        .global_get(FREE_GLOBAL)
-        .i32_store(header_field(NEXT_OFFSET))
-        .local_get(block)
-        .global_set(FREE_GLOBAL);
-}
+// A nonterminal large free block uses its first two payload words to bound every
+// block in the list suffix starting here. Removing a non-head can only
+// widen the estimate relative to the remaining ranges. Never turn a
+// cached bound into an address or infer adjacency from it.
+const LOW: u64 = HEADER_BYTES as u64;
+const HIGH: u64 = LOW + 4;
 
 // Bound release work even for a long chain of isolated free ranges.
 // Only compare blocks already linked as free. A live block's NEXT word
@@ -565,64 +581,121 @@ const MERGE_PROBES: i32 = 8;
 
 fn release_large(body: &mut Function) {
     const START: u32 = 0;
-    const CAP: u32 = 3;
+    const LIMIT: u32 = 3;
     const LEFT: u32 = 4;
-    // Local 1 initially holds the incoming capacity. Reuse it as BLOCK
-    // and the initially zero local 2 as PREVIOUS for unlink_block.
+    const LO: u32 = 5;
+    const HI: u32 = 6;
+    const OTHER_END: u32 = 7;
+    // Work with half-open ranges. All ends are committed and fit in u32.
+    // Local 1 starts as capacity, then becomes BLOCK. PREVIOUS starts at zero.
     body.instructions()
-        .local_get(1)
-        .local_set(CAP)
-        .i32_const(MERGE_PROBES)
-        .local_set(LEFT)
-        .global_get(FREE_GLOBAL)
-        .local_set(BLOCK)
-        .block(BlockType::Empty)
-        .loop_(BlockType::Empty)
-        .local_get(BLOCK)
-        .i32_eqz()
-        .br_if(1)
         .local_get(START)
-        .local_get(CAP)
+        .local_get(1)
         .i32_add()
         .i32_const(HEADER_BYTES)
         .i32_add()
+        .local_set(LIMIT)
+        .block(BlockType::Empty)
+        .global_get(FREE_GLOBAL)
+        .local_tee(BLOCK)
+        .i32_eqz()
+        .br_if(0)
+        .local_get(BLOCK)
+        .i32_load(header_field(NEXT_OFFSET))
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        // The only node needs no summary. Extend it directly when adjacent.
+        .local_get(BLOCK)
+        .local_tee(LO)
+        .local_get(BLOCK)
+        .i32_load(header_field(CAPACITY_OFFSET))
+        .i32_add()
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_tee(HI)
+        .local_get(START)
+        .i32_eq()
+        .if_(BlockType::Empty)
+        .local_get(BLOCK)
+        .local_get(LIMIT)
+        .local_get(BLOCK)
+        .i32_sub()
+        .i32_const(HEADER_BYTES)
+        .i32_sub()
+        .i32_store(header_field(CAPACITY_OFFSET))
+        .return_()
+        .end()
+        .local_get(LIMIT)
         .local_get(BLOCK)
         .i32_eq()
+        .if_(BlockType::Empty)
+        .local_get(START)
+        .local_get(HI)
+        .local_get(START)
+        .i32_sub()
+        .i32_const(HEADER_BYTES)
+        .i32_sub()
+        .i32_store(header_field(CAPACITY_OFFSET))
+        .i32_const(0)
+        .global_set(FREE_GLOBAL)
+        .end()
+        .br(1)
+        .end()
+        // A strict gap excludes both neighbors. Equality must still merge.
+        .local_get(BLOCK)
+        .i32_load(header_field(HIGH))
+        .local_set(HI)
+        .local_get(BLOCK)
+        .i32_load(header_field(LOW))
+        .local_set(LO)
+        .local_get(START)
+        .local_get(HI)
+        .i32_gt_u()
+        .br_if(0)
+        .local_get(LIMIT)
+        .local_get(LO)
+        .i32_lt_u()
+        .br_if(0)
+        .i32_const(MERGE_PROBES)
+        .local_set(LEFT)
+        .block(BlockType::Empty)
+        .loop_(BlockType::Empty)
         .local_get(BLOCK)
         .local_get(BLOCK)
         .i32_load(header_field(CAPACITY_OFFSET))
         .i32_add()
         .i32_const(HEADER_BYTES)
         .i32_add()
+        .local_tee(OTHER_END)
         .local_get(START)
+        .i32_eq()
+        .local_get(LIMIT)
+        .local_get(BLOCK)
         .i32_eq()
         .i32_or()
         .if_(BlockType::Empty);
     unlink_block(body);
-    // Both ranges are within the same committed extent. Recover the
-    // interior header as payload and keep the lower address.
+    // Only an actual neighboring header can extend the range.
     body.instructions()
-        .local_get(START)
         .local_get(BLOCK)
         .local_get(START)
-        .local_get(BLOCK)
         .i32_lt_u()
-        .select()
-        .local_set(START)
-        .local_get(CAP)
+        .if_(BlockType::Empty)
         .local_get(BLOCK)
-        .i32_load(header_field(CAPACITY_OFFSET))
-        .i32_add()
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .local_set(CAP)
+        .local_set(START)
+        .else_()
+        .local_get(OTHER_END)
+        .local_set(LIMIT)
+        .end()
         .else_()
         .local_get(BLOCK)
         .local_set(PREVIOUS)
         .end()
         .local_get(BLOCK)
         .i32_load(header_field(NEXT_OFFSET))
-        .local_set(BLOCK)
+        .local_tee(BLOCK)
+        .i32_eqz()
+        .br_if(1)
         .local_get(LEFT)
         .i32_const(1)
         .i32_sub()
@@ -631,16 +704,46 @@ fn release_large(body: &mut Function) {
         .end()
         .end()
         .local_get(START)
-        .local_get(CAP)
-        .i32_store(header_field(CAPACITY_OFFSET));
-    push_large(body, START);
+        .local_get(LIMIT)
+        .local_get(START)
+        .i32_sub()
+        .i32_const(HEADER_BYTES)
+        .i32_sub()
+        .i32_store(header_field(CAPACITY_OFFSET))
+        .end()
+        // The new bounds enclose the old list and the just-released range.
+        .local_get(START)
+        .global_get(FREE_GLOBAL)
+        .i32_store(header_field(NEXT_OFFSET))
+        .global_get(FREE_GLOBAL)
+        .if_(BlockType::Empty)
+        .local_get(START)
+        .local_get(START)
+        .local_get(LO)
+        .local_get(START)
+        .local_get(LO)
+        .i32_lt_u()
+        .select()
+        .i32_store(header_field(LOW))
+        .local_get(START)
+        .local_get(LIMIT)
+        .local_get(HI)
+        .local_get(LIMIT)
+        .local_get(HI)
+        .i32_gt_u()
+        .select()
+        .i32_store(header_field(HIGH))
+        .end()
+        .local_get(START)
+        .global_set(FREE_GLOBAL);
 }
 
 /// Return a block to its size class (or the large list). Zero denotes an
 /// empty or static owner.
 pub(super) fn releaser(table: u32) -> Function {
     // Locals: 0 block, 1 capacity, 2 slot, 3 class, 4 shift.
-    let mut body = Function::new([(4, ValType::I32)]);
+    // Large release also uses locals 5..=7 for bounds and the current end.
+    let mut body = Function::new([(7, ValType::I32)]);
     body.instructions()
         .local_get(0)
         .if_(BlockType::Empty)
@@ -963,6 +1066,61 @@ fn joining_both_neighbors_skips_unrelated_heads_and_live_guards() {
 }
 
 #[test]
+fn splitting_a_large_head_copies_bounds_before_the_overlapping_header_write() {
+    let (mut store, instance) = test_heap(6, true);
+    let alloc = instance
+        .get_typed_func::<u32, u32>(&store, "alloc")
+        .unwrap();
+    let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+    let [first, guard, second, last] =
+        [160008, 4, 80000, 80000].map(|n| alloc.call(&mut store, n).unwrap());
+    assert_ne!(last, 0);
+    for p in [second, first] {
+        free.call(&mut store, p).unwrap();
+    }
+    // A 4-byte payload puts the split header exactly at first + HIGH.
+    assert_eq!(alloc.call(&mut store, 4).unwrap(), first);
+    free.call(&mut store, last).unwrap();
+    // Only the second block and its right neighbor can satisfy this.
+    assert_eq!(alloc.call(&mut store, 160008).unwrap(), second);
+    for p in [first, guard, second] {
+        free.call(&mut store, p).unwrap();
+    }
+}
+
+#[test]
+fn removing_a_non_head_cannot_make_live_bytes_look_like_a_neighbor() {
+    let (mut store, instance) = test_heap(7, true);
+    let alloc = instance
+        .get_typed_func::<u32, u32>(&store, "alloc")
+        .unwrap();
+    let free = instance.get_typed_func::<u32, ()>(&store, "free").unwrap();
+    let memory = instance.get_memory(&store, "memory").unwrap();
+    let [a, g, b, h, c, d] =
+        [70000, 4, 70000, 4, 90000, 80000].map(|n| alloc.call(&mut store, n).unwrap());
+    assert_ne!(d, 0);
+    for p in [c, b, a] {
+        free.call(&mut store, p).unwrap();
+    }
+    // Remove c while a's conservative upper bound still ends at d.
+    assert_eq!(alloc.call(&mut store, 90000).unwrap(), c);
+    memory
+        .write(&mut store, c as usize + 8, b"sentinel")
+        .unwrap();
+    free.call(&mut store, d).unwrap();
+    assert_eq!(alloc.call(&mut store, 170008).unwrap(), 0);
+    assert_eq!(
+        &memory.data(&store)[c as usize + 8..c as usize + 16],
+        b"sentinel"
+    );
+    free.call(&mut store, c).unwrap();
+    assert_eq!(alloc.call(&mut store, 170008).unwrap(), c);
+    for p in [g, h, c] {
+        free.call(&mut store, p).unwrap();
+    }
+}
+
+#[test]
 fn mixed_churn_partitions_the_heap_without_lost_or_overlapping_blocks() {
     use std::collections::BTreeMap;
     for fixed in [false, true] {
@@ -1030,8 +1188,19 @@ fn mixed_churn_partitions_the_heap_without_lost_or_overlapping_blocks() {
                     assert_eq!(head != 0, word((class / 32) * 4) & (1 << (class % 32)) != 0);
                     head
                 };
+                let mut lower = 0;
+                let mut upper = u32::MAX;
                 while p != 0 {
                     let cap = word(p);
+                    if class == CLASS_COUNT {
+                        // Every range must fit every preceding summary, including
+                        // after removal from the middle or a split at the head.
+                        if word(p + 4) != 0 {
+                            lower = lower.max(word(p + LOW as u32));
+                            upper = upper.min(word(p + HIGH as u32));
+                        }
+                        assert!(p >= lower && p + 8 + cap <= upper);
+                    }
                     assert_eq!(cap > CLASS_LIMIT as u32, class == CLASS_COUNT);
                     assert!(blocks.insert(p, cap).is_none());
                     p = word(p + 4);

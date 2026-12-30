@@ -549,13 +549,23 @@ The new tail goes to the front of the large list. Smaller remainders
 stay in the granted capacity. For example, a 160,008-byte free block
 can satisfy two 80,000-byte requests without extending the heap.
 
-Large release makes one pass over at most the first eight large free
-blocks. It unlinks a range only when its end equals the incoming start
-or its start equals the incoming end. The lower address becomes the
-combined start and the internal header becomes usable payload. Subsequent
-comparisons use the updated range. This bounds release work even with
-many isolated blocks. Allocation still has worst-case linear search.
-No live data moves and the scan reads links only from the free list.
+Large release handles an empty list and a single neighbor directly. On
+longer lists, each nonterminal node stores conservative lower and upper
+address bounds for its list suffix in the first eight bytes of its free
+payload. The header and the 216-byte class table keep their original sizes.
+Removing a node can leave a wider estimate. Splitting copies the original
+head's bounds to the new head before writing the tail header, which can
+overlap the old upper bound for a four-byte request. A singleton needs
+only its actual header.
+
+A strict gap between the released range and those bounds rules out all
+neighbors. Otherwise release still examines at most the first eight
+large free blocks in list order. Cached addresses are never dereferenced
+or used to prove adjacency. Only matching endpoints from actual headers
+allow a merge. The lower address becomes the combined start and the
+internal header becomes usable payload. Each comparison uses the updated
+range. This keeps release work bounded. Allocation still has worst-case
+linear search. No live data moves and only linked free blocks are probed.
 Small classes do not merge, including small prefixes carved from a
 large block. Previously skipped or deeper neighbors may remain separate.
 Total free space therefore does not guarantee a successful request.
