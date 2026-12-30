@@ -43,7 +43,8 @@ pub struct SymbolReference {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SymbolTable {
     symbols: Vec<Symbol>,
-    by_qualified: BTreeMap<String, BTreeMap<String, SymbolId>>,
+    // Each name lives in its declaration. The index stores only stable IDs.
+    by_qualified: BTreeMap<String, Vec<SymbolId>>,
     references: Vec<SymbolReference>,
     pub(crate) default_owners: Vec<Span>,
 }
@@ -54,6 +55,7 @@ impl SymbolTable {
         for (module_name, source) in &resolution.modules {
             let package = resolution.package_for_module(module_name).to_string();
             let canonical_module = canonical_module_name(resolution, module_name);
+            let mut ids = Vec::new();
             for item in &source.syntax.items {
                 let Some((kind, name, public)) = declaration_info(&item.kind) else {
                     continue;
@@ -61,12 +63,7 @@ impl SymbolTable {
                 let id = SymbolId(
                     u32::try_from(table.symbols.len()).expect("symbol count exceeds u32::MAX"),
                 );
-                table
-                    .by_qualified
-                    .entry(module_name.clone())
-                    .or_default()
-                    .entry(name.to_string())
-                    .or_insert(id);
+                ids.push(id);
                 table.symbols.push(Symbol {
                     id,
                     kind,
@@ -78,6 +75,11 @@ impl SymbolTable {
                     public,
                 });
             }
+            if !ids.is_empty() {
+                // Preserve first declaration wins even on invalid duplicate input.
+                ids.sort_unstable_by_key(|id| (&table.symbols[id.0 as usize].name, *id));
+                table.by_qualified.insert(module_name.clone(), ids);
+            }
         }
         table
     }
@@ -87,7 +89,10 @@ impl SymbolTable {
     }
 
     pub fn lookup(&self, module: &str, name: &str) -> Option<SymbolId> {
-        self.by_qualified.get(module)?.get(name).copied()
+        let ids = self.by_qualified.get(module)?;
+        let index = ids.partition_point(|id| self.symbols[id.0 as usize].name.as_str() < name);
+        let id = *ids.get(index)?;
+        (self.symbols[id.0 as usize].name == name).then_some(id)
     }
 
     /// Resolved uses of top-level declarations. A variant refers to its enum.
@@ -250,6 +255,20 @@ test fn check_helper() {}
 
         let table = SymbolTable::from_resolution(&resolution);
         assert_eq!(table.len(), 7);
+        for symbol in table.symbols() {
+            assert_eq!(table.lookup(&symbol.module, &symbol.name), Some(symbol.id));
+        }
+        for missing in ["", "Limit", "helper2", "zzzzz"] {
+            assert_eq!(table.lookup("main", missing), None);
+        }
+        let mut duplicate = resolution;
+        let items = &mut duplicate.modules.get_mut("main").unwrap().syntax.items;
+        items.push(items[0].clone());
+        let repeated = SymbolTable::from_resolution(&duplicate);
+        assert_eq!(
+            repeated.lookup("main", "Point"),
+            table.lookup("main", "Point")
+        );
 
         let dep_helper = table.lookup_symbol("dep::util", "helper").unwrap();
         let main_helper = table.lookup_symbol("main", "helper").unwrap();
