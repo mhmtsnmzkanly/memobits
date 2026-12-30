@@ -29,8 +29,8 @@ pub(crate) fn int_kind(ty: &Type) -> Option<IntKind> {
     primitive.integer_kind()
 }
 
-struct StaticFact {
-    ty: Option<Type>,
+struct StaticFact<'a> {
+    ty: Option<&'a Type>,
     method: Option<memobits_core::Method>,
 }
 
@@ -66,7 +66,7 @@ fn evaluate_uncached(
 ) -> Value {
     let ty = types
         .get(&(expr as *const Expr as usize))
-        .and_then(|fact| fact.ty.as_ref());
+        .and_then(|fact| fact.ty);
     let is_f32 = matches!(ty, Some(Type::Primitive(Primitive::F32)));
     if matches!(ty, Some(Type::Primitive(Primitive::F32 | Primitive::F64))) {
         let raw = match &expr.kind {
@@ -143,7 +143,7 @@ fn evaluate_inner(
         ExprKind::Unary { operator, operand } if operator == "+" || operator == "-" => {
             let Some(ty) = types
                 .get(&(expr as *const Expr as usize))
-                .and_then(|fact| fact.ty.as_ref())
+                .and_then(|fact| fact.ty)
             else {
                 return Value::Unknown;
             };
@@ -184,7 +184,7 @@ fn evaluate_inner(
         ExprKind::Unary { operator, operand } if operator == "~" => {
             let Some(kind) = types
                 .get(&(expr as *const Expr as usize))
-                .and_then(|fact| fact.ty.as_ref())
+                .and_then(|fact| fact.ty)
                 .and_then(int_kind)
             else {
                 return Value::Unknown;
@@ -239,7 +239,7 @@ fn evaluate_inner(
                         if target_name == "f32" {
                             let number = match types
                                 .get(&(source_expr.as_ref() as *const Expr as usize))
-                                .and_then(|fact| fact.ty.as_ref())
+                                .and_then(|fact| fact.ty)
                             {
                                 Some(Type::Primitive(Primitive::I8)) => (value as i8) as f32,
                                 Some(Type::Primitive(Primitive::I16)) => (value as i16) as f32,
@@ -255,7 +255,7 @@ fn evaluate_inner(
                         }
                         let number = match types
                             .get(&(source_expr.as_ref() as *const Expr as usize))
-                            .and_then(|fact| fact.ty.as_ref())
+                            .and_then(|fact| fact.ty)
                         {
                             Some(Type::Primitive(Primitive::I8)) => (value as i8) as f64,
                             Some(Type::Primitive(Primitive::I16)) => (value as i16) as f64,
@@ -305,7 +305,7 @@ fn evaluate_inner(
                 }
                 let Some(receiver) = types
                     .get(&(base.as_ref() as *const Expr as usize))
-                    .and_then(|fact| fact.ty.as_ref())
+                    .and_then(|fact| fact.ty)
                     .and_then(int_kind)
                 else {
                     return Value::Unknown;
@@ -341,7 +341,7 @@ fn evaluate_inner(
             let type_of = |node: &Expr| {
                 types
                     .get(&(node as *const Expr as usize))
-                    .and_then(|fact| fact.ty.as_ref())
+                    .and_then(|fact| fact.ty)
             };
             let Some(ty) = type_of(expr) else {
                 return Value::Unknown;
@@ -424,7 +424,7 @@ pub(crate) fn known_u32_expression(expr: &Expr, facts: &FunctionFacts) -> Option
             (
                 fact.node_addr,
                 StaticFact {
-                    ty: fact.ty.clone(),
+                    ty: fact.ty.as_ref(),
                     method: fact.core_method,
                 },
             )
@@ -564,7 +564,7 @@ fn check_block(
                 if matches!(operator.as_str(), "<<=" | ">>=") {
                     let kind = types
                         .get(&(target as *const Expr as usize))
-                        .and_then(|fact| fact.ty.as_ref())
+                        .and_then(|fact| fact.ty)
                         .and_then(|ty| match ty {
                             Type::Reference { inner, .. } => int_kind(inner),
                             _ => int_kind(ty),
@@ -711,14 +711,14 @@ pub(crate) fn check_module<'a>(
                 .flatten()
                 .copied()
             {
-                let mut types = HashMap::new();
+                let mut types = HashMap::with_capacity(facts.expressions.len());
                 let mut pending = vec![facts];
                 while let Some(function) = pending.pop() {
                     for fact in &function.expressions {
                         types.insert(
                             fact.node_addr,
                             StaticFact {
-                                ty: fact.ty.clone(),
+                                ty: fact.ty.as_ref(),
                                 method: fact.core_method,
                             },
                         );
@@ -777,7 +777,7 @@ mod tests {
         }
     }
 
-    fn widened_sum(right: &str) -> (Box<Expr>, HashMap<usize, super::StaticFact>) {
+    fn widened_sum(right: &str) -> (Box<Expr>, HashMap<usize, super::StaticFact<'static>>) {
         let cast = Expr {
             span: span(),
             kind: ExprKind::Cast {
@@ -806,7 +806,7 @@ mod tests {
         let types = HashMap::from([(
             &*sum as *const Expr as usize,
             super::StaticFact {
-                ty: Some(IrType::Primitive(Primitive::U32)),
+                ty: Some(&IrType::Primitive(Primitive::U32)),
                 method: None,
             },
         )]);
@@ -831,7 +831,7 @@ mod tests {
         let types = HashMap::from([(
             &*source as *const Expr as usize,
             super::StaticFact {
-                ty: Some(IrType::Primitive(Primitive::U64)),
+                ty: Some(&IrType::Primitive(Primitive::U64)),
                 method: None,
             },
         )]);
@@ -875,7 +875,7 @@ mod tests {
             types.insert(
                 node as *const Expr as usize,
                 super::StaticFact {
-                    ty: Some(IrType::Primitive(Primitive::I32)),
+                    ty: Some(&IrType::Primitive(Primitive::I32)),
                     method: None,
                 },
             );

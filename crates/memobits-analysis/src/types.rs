@@ -5848,16 +5848,17 @@ impl Checker {
         // A box lends its value: the method is found on what it holds.
         let box_levels = box_depth(&receiver);
         let (receiver, boxed) = peel_boxes(receiver);
+        use std::borrow::Cow;
         let available = self.extension_candidates.clone();
         let mut matching = Vec::new();
         for candidate in available.iter().filter(|candidate| {
             candidate.interface.is_none() && candidate.methods.contains_key(name)
         }) {
             if candidate.target == receiver {
-                matching.push(candidate.clone());
+                matching.push(Cow::Borrowed(candidate));
             } else if let Some(candidate) = self.specialize_inherent_candidate(candidate, &receiver)
             {
-                matching.push(candidate);
+                matching.push(Cow::Owned(candidate));
             }
         }
         let applicable = matching
@@ -5868,7 +5869,7 @@ impl Checker {
                         || candidate.interface.is_some()
                         || candidate.public_methods.contains(name))
             })
-            .cloned()
+            .map(|candidate| candidate.as_ref())
             .collect::<Vec<_>>();
         if applicable.is_empty() && !matching.is_empty() {
             let hint = if matching.iter().any(|candidate| candidate.visible) {
@@ -5903,7 +5904,7 @@ impl Checker {
             );
             return Ty::Error;
         }
-        let candidate = &applicable[0];
+        let candidate = applicable[0];
         let (receiver_access, mut parameters, mut result, _, mut function) =
             candidate.methods.get(name).cloned().unwrap();
         let declaration = candidate
@@ -5949,10 +5950,9 @@ impl Checker {
             }
         }
         if let Some(method) = declaration.filter(|method| !method.generic_parameters.is_empty()) {
-            let candidate = candidate.clone();
             let Some((inferred, inferred_result, inferred_function)) = self.generic_method_call(
                 expr,
-                &candidate,
+                candidate,
                 method,
                 type_arguments,
                 arguments,
