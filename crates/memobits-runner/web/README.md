@@ -86,7 +86,7 @@ add grants in order. Compare the native result to the browser test.
 | Add random | 4 |
 | Add console with a text sink | 42 |
 
-The DOM sink accepts scalar and integer writes, synchronous flush and
+The DOM sink accepts UTF-8 string, scalar and integer writes, synchronous flush and
 nonterminal queries. Elapsed time starts at launch. Converting the browser
 clock to nanoseconds preserves the unit, with no guarantee of nanosecond
 precision. Unsupported imports fail before instantiation.
@@ -275,7 +275,11 @@ node crates/memobits-runner/web/isolated-test.cjs app.wasm app.web.json 42
 The trusted SDK accepts an optional `writeByte` callback for
 `memobits:console.write_byte`. Grant `console` explicitly and supply the
 callback to receive integers in the range 0–255. Text output still requires
-`write`. Bulk writes from guest memory are unsupported.
+`write`. For text, `write_str(offset, length)` checks the current exported
+memory range and decodes strict UTF-8, preserving an initial BOM. The sink
+receives a string and retains no guest memory. This operation is available
+in trusted page and Worker sessions only. The isolated ABI remains scalar.
+Bulk binary writes from guest memory are unsupported.
 
 The PNG acceptance harness captures bytes on the page and in a module worker,
 checks their SHA-256 digest and decodes the image in Chromium.

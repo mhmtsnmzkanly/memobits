@@ -38,6 +38,49 @@ export async function contractTest() {
         const sha256 = Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
         return {bytes, descriptor: {sha256, required, optional}};
     }
+    // Re-export the imported writer so the caller controls the exact byte range.
+    const str = s => [s.length, ...new TextEncoder().encode(s)];
+    const section = (id, bytes) => [id, bytes.length, ...bytes];
+    const bytes = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0,
+        ...section(1, [2, 0x60, 2, 0x7f, 0x7f, 0, 0x60, 0, 1, 0x7f]),
+        ...section(2, [1, ...str("memobits:console"), ...str("write_str"), 0, 0]),
+        ...section(3, [1, 1]),
+        ...section(5, [1, 0, 1]),
+        ...section(7, [3, ...str("main"), 0, 0, ...str("memory"), 2, 0, ...str("grow"), 0, 1]),
+        ...section(10, [1, 6, 0, 0x41, 1, 0x40, 0, 11]),
+    ]);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const descriptor = {
+        sha256: Array.from(hash, n => n.toString(16).padStart(2, "0")).join(""),
+        required: ["console"], optional: [],
+    };
+    const output = [];
+    const textHost = () => createHost(bytes, descriptor, {
+        allow: ["console"], write: text => output.push(text),
+        writableRegions: [{offset: 0, length: 131072}],
+    });
+    await rejects(() => createHost(bytes, descriptor, {write() {}}), "missing console");
+    const writer = await textHost();
+    const sample = "\ufeffİ🌊";
+    const encoded = new TextEncoder().encode(sample);
+    writer.writeBytes(0, encoded);
+    writer.call("main", 0, encoded.length);
+    writer.call("main", 65536, 0);
+    writer.call("grow");
+    writer.writeBytes(65536, encoded);
+    writer.call("main", 65536, encoded.length);
+    check(output.join("|") === sample + "||" + sample, "UTF-8 output and memory growth");
+    writer.close();
+    for (const [offset, length] of [[-1, 1], [0, -1], [65536, 1]]) {
+        const invalid = await textHost();
+        await rejects(() => invalid.call("main", offset, length), "out of bounds");
+        await rejects(() => invalid.call("main", 0, 0), "closed");
+    }
+    const broken = await textHost();
+    broken.writeBytes(0, [0xc3]);
+    await rejects(() => broken.call("main", 0, 1), "UTF-8");
+    check(output.length === 3, "invalid ranges never reach sink");
     const plain = await setup();
     const host = await createHost(plain.bytes, plain.descriptor);
     check(host.call("main") === 42, "main result");
@@ -76,8 +119,6 @@ export async function contractTest() {
     const trapped = await createHost(trapping.bytes, trapping.descriptor);
     await rejects(() => trapped.call("main"), "unreachable");
     await rejects(() => trapped.call("main"), "closed");
-    const str = s => [s.length, ...new TextEncoder().encode(s)];
-    const section = (id, data) => [id, data.length, ...data];
     const binary = new Uint8Array([0,97,115,109,1,0,0,0,
         ...section(1, [2,0x60,0,1,0x7f,0x60,1,0x7f,0]),
         ...section(2, [1,...str("memobits:console"),...str("write_byte"),0,1]),

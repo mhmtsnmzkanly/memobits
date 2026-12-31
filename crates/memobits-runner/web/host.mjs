@@ -18,6 +18,7 @@ export async function createHost(bytes, descriptor, {allow = [], write, writeByt
         throw Error("artifact differs from build descriptor");
     }
     const origin = performance.now();
+    let decoder;
     const providers = {
         console: {
             write_i32: value => {
@@ -28,6 +29,20 @@ export async function createHost(bytes, descriptor, {allow = [], write, writeByt
                 if (!Number.isInteger(value) || value < 0 || value > 255) throw RangeError("invalid byte");
                 writeByte(value);
             }} : {}),
+            write_str(offset, length) {
+                if (typeof write !== "function") throw Error("missing text output");
+                const start = offset >>> 0, size = length >>> 0;
+                if (start + size > 0xffffffff) throw RangeError("memory range out of bounds");
+                const bytes = range(start, size);
+                decoder ??= new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
+                let text;
+                try {
+                    text = decoder.decode(bytes);
+                } catch {
+                    throw Error("invalid UTF-8 console output");
+                }
+                write(text);
+            },
             write_scalar(value) {
                 if (value >= 0xd800 && value <= 0xdfff) throw Error("invalid scalar");
                 if (typeof write !== "function") throw Error("missing text output");
