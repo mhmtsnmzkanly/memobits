@@ -1,0 +1,16 @@
+use hashing;
+use common;
+use config;
+use hashing::Sha256;
+
+fn main() -> i32 ! Error {
+    let text := config::TEXT;
+    var digest: List<u8> = [];
+    loop i in 0..config::REPEAT {
+        var state := Sha256::new();
+        state.update_text(text.borrow());
+        digest = state.finish();
+    }
+    common::hex(digest.borrow());
+    Ok(0)
+}

@@ -14,6 +14,8 @@ import zlib
 
 HERE = Path(__file__).resolve().parent
 BASE = "fb46f89985466d9af88cc6017053aece4f48792e"
+PREVIOUS = "f04203cc3a7aac80b231d71cc3414444323d8a56"
+SHORT = ("before", "after", "direct")
 OLD = ("hashing", "crc-base64", "prng-harness")
 APPS = ("authenticate", "password", "encrypt")
 DIGESTS = {
@@ -33,6 +35,7 @@ BLAKE3 = {
     4096: "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969",
 }
 LIBS = {"before": None, "after": "hashing", "crc32": "checksums",
+        "direct": "hashing", "stream": "hashing",
         "base64": "encoding", "xorshift32": "random", **dict.fromkeys(DIGESTS, "hashing")}
 BATCH = 256
 FUEL = 100_000_000_000
@@ -54,19 +57,18 @@ def command(*args, refusal=None, data=b""):
     return result.stdout, ms
 
 
-def old_sources(path, app):
-    folder = f"examples/apps/{app}"
-    names, _ = command("git", "-C", HERE.parents[2], "ls-tree", "-r", "--name-only", BASE, folder)
+def snapshot(path, revision, folder):
+    names, _ = command("git", "-C", HERE.parents[2], "ls-tree", "-r", "--name-only", revision, folder)
     for name in names.decode().splitlines():
         destination = path / Path(name).relative_to(folder)
         destination.parent.mkdir(exist_ok=True, parents=True)
-        destination.write_bytes(command("git", "-C", HERE.parents[2], "show", f"{BASE}:{name}")[0])
+        destination.write_bytes(command("git", "-C", HERE.parents[2], "show", f"{revision}:{name}")[0])
 
 
 def reference(case, size):
     if case == "blake3":
         return BLAKE3[size]
-    if case in ("before", "after"):
+    if case in SHORT:
         return sha(b"a" * size)
     if case == "xorshift32":
         state = 1
@@ -84,7 +86,7 @@ def reference(case, size):
         for _ in range(count):
             crc = zlib.crc32(block, crc)
         return f"{zlib.crc32(block[:tail], crc):08x}"
-    digest = hashlib.new(case, usedforsecurity=False)
+    digest = hashlib.new("sha256" if case == "stream" else case, usedforsecurity=False)
     for _ in range(count):
         digest.update(block)
     digest.update(block[:tail])
@@ -93,15 +95,15 @@ def reference(case, size):
     return digest.hexdigest()
 
 
-def project(path, case, size):
+def project(path, case, size, previous=False):
     if case in OLD:
-        old_sources(path, case)
+        snapshot(path, BASE, f"examples/apps/{case}")
     if case in OLD or case in APPS:
         section = (path / "README.md").read_text().split("## Expected output")[1]
         return section.split("```text\n")[1].split("```")[0]
     src = path / "src"
     if case == "before":
-        old_sources(path, "hashing")
+        snapshot(path, BASE, "examples/apps/hashing")
     src.mkdir(exist_ok=True)
     driver = "digest" if case in DIGESTS else case
     shutil.copy(HERE / "guest" / f"{driver}.mb", src / "main.mb")
@@ -111,7 +113,7 @@ def project(path, case, size):
     if case in DIGESTS:
         config = "use hashing::Algorithm;\n" + config
         config += f"pub fn algorithm() -> Algorithm {{ Algorithm::{DIGESTS[case]} }}\n"
-    elif case in ("before", "after"):
+    elif case in SHORT:
         config += f'pub const TEXT: string = "{"a" * size}";\npub const REPEAT: u32 = {BATCH};\n'
     (src / "config.mb").write_text(config)
     manifest = """[package]
@@ -125,8 +127,11 @@ fixed_heap_pages = 4
 permissions.required = ["console"]
 """
     if library := LIBS[case]:
-        shutil.copytree(HERE.parent / "libraries" / library, path / library,
-                        ignore=shutil.ignore_patterns("target"))
+        if previous:
+            snapshot(path / library, PREVIOUS, "examples/cryptography/libraries/hashing")
+        else:
+            shutil.copytree(HERE.parent / "libraries" / library, path / library,
+                            ignore=shutil.ignore_patterns("target"))
         alias = "rng" if library == "random" else library
         manifest += f"""
 [dependencies.{alias}]
@@ -162,12 +167,21 @@ def minimum_fuel(args, expected):
     return high
 
 
-def measure(opts, path, case, size):
+def core_sections(mb, artifact):
+    details = json.loads(command(mb, "size", artifact, "--json")[0])
+    section, = [s for s in details["sections"] if s["kind"] == "code"]
+    start = section["offset"]
+    return artifact.read_bytes()[start:start + section["total_bytes"]], details["functions"]
+
+
+def measure(opts, path, case, size, previous=False):
     source = HERE.parent / "apps" / case if case in APPS else path
-    transcript = project(source, case, size)
+    transcript = project(source, case, size, previous)
     expected = transcript.encode()
-    record = {"case": case, "size": size, "repeat": BATCH if case in ("before", "after") else 1,
+    record = {"case": case, "size": size, "repeat": BATCH if case in SHORT else 1,
               "stdoutSha256": sha(expected), "samples": opts.samples, "warmup": opts.warmup}
+    if previous:
+        record["hashingRevision"] = PREVIOUS
     manifest = ["--project", source / "project.toml"]
     engines = {"source": manifest}
     for kind, flags in [("core", ["--core"]), ("component", [])]:
@@ -176,12 +190,26 @@ def measure(opts, path, case, size):
         data = artifact.read_bytes()
         record[kind] = {"buildMs": ms, "bytes": len(data), "sha256": sha(data)}
         if kind == "core":
+            code, functions = core_sections(opts.mb, artifact)
+            record[kind].update(codeBytes=len(code), functionCount=len(functions))
+            if opts.functions:
+                # Keep the benchmark artifact unchanged. Confirm that the name
+                # section was added without affecting the measured code.
+                named = path / "named.wasm"
+                command(opts.mb, "build", *manifest, "--core", "--function-names", "--output", named)
+                named_code, functions = core_sections(opts.mb, named)
+                if code != named_code:
+                    raise ValueError("name build has different Core code")
+                record[kind]["functions"] = {f["name"]: f["body_bytes"] for f in functions}
+                if None in record[kind]["functions"] or len(record[kind]["functions"]) != len(functions):
+                    raise ValueError("incomplete function names")
             engines["wasmi"] = [artifact]
             engines["wasmtime"] = ["--engine", "wasmtime", artifact]
         else:
             engines["component"] = [artifact]
 
     record["cli"] = {}
+    record["cliFirstMs"] = {}
     for name, target in engines.items():
         if opts.worker_only:
             break
@@ -189,6 +217,7 @@ def measure(opts, path, case, size):
         command(*args, refusal=b"missing required capability 'console'")
         command(*args, "--allow", "console", "--fuel", "1", refusal=b"RE006")
         samples = [checked(args, expected, FUEL) for _ in range(opts.samples + opts.warmup)]
+        record["cliFirstMs"][name] = samples[0]
         record["cli"][name] = samples[opts.warmup:]
         if opts.minimum_fuel and name == "wasmi":
             record["minimumWasmiFuel"] = minimum_fuel(args, expected)
@@ -199,8 +228,7 @@ def measure(opts, path, case, size):
         outcome = re.fullmatch(r"(.*)Result: Ok\(i32\((\d+)\)\)\n", transcript, re.S)
         job = {"artifact": str(path / "core.wasm"), "samples": opts.samples, "warmup": opts.warmup,
                "descriptor": descriptor,
-               "expected": outcome[1], "value": int(outcome[2]), "workerOnly": opts.worker_only,
-               "historical": case in OLD}
+               "expected": outcome[1], "value": int(outcome[2]), "workerOnly": opts.worker_only}
         result, _ = command("node", HERE / "browser.cjs", data=json.dumps(job).encode())
         record["browser"] = json.loads(result)
     return record
@@ -213,6 +241,7 @@ def main():
     parser.add_argument("--mb", default="mb")
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--functions", action="store_true", help="list functions retained in the Core code section")
     parser.add_argument("--minimum-fuel", action="store_true", help="binary search the Wasmi acceptance threshold")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cli-only", action="store_true")
@@ -224,8 +253,8 @@ def main():
     demo = opts.case in OLD or opts.case in APPS
     if demo and opts.sizes:
         parser.error("the demos use fixed inputs")
-    streaming = opts.case == "crc32" or opts.case in DIGESTS
-    limit = {"before": 119, "after": 119, "base64": 4096}.get(
+    streaming = opts.case in ("crc32", "stream") or opts.case in DIGESTS
+    limit = {"before": 119, "after": 119, "direct": 119, "base64": 4096}.get(
         opts.case, 1024 * MIB if opts.worker_only and streaming else MIB)
     sizes = opts.sizes or ([None] if demo else [min(limit, 4096)])
     if opts.case == "blake3" and any(size not in BLAKE3 for size in sizes):
