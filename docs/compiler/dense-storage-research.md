@@ -57,5 +57,5 @@ test retains direct-call coverage.
 The Segments benchmark uses `try_reserve` with loop-dependent capacities
 and nested blocks. Constructor metadata does not describe these requests,
 so forwarding constructor parameters does not fix its automatic fit.
-See the [portable round results](portable-round.md#allocator-and-sizing-evidence)
-for the explicit and automatic heap measurements.
+Compare explicit and automatic heap sizing with the
+[queue fit benchmark](../../benchmarks/queue-prototype-fit.py).

@@ -1,4 +1,4 @@
-// Reproducible host comparison. See docs/compiler/portable-round.md.
+// Reproducible host comparison. See docs/compiler/embedded-hosts.md#comparing-portable-workloads.
 import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir, cpus, platform, release} from 'node:os';
 import {join, resolve} from 'node:path';

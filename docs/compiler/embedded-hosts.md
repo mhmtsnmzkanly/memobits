@@ -149,9 +149,8 @@ messages, invalid import signatures, growth, traps and budget overruns. Cloudfla
 deployment and a virtual filesystem are outside this contract.
 
 See [static resources](../language/static-resources.md), the
-[Core review](../language/core-capability-review.md), the
-[browser transfer measurements](refactor/README.md#host-transfers) and
-[earlier measurements](portable-round.md) for scope and historical evidence.
+[Core review](../language/core-capability-review.md) and the
+[browser transfer measurements](refactor/README.md#host-transfers).
 
 ## Cost of sharing Core code
 
@@ -194,3 +193,20 @@ Wasmtime 38.0.4. It repeatedly drops rejected strings and unused error
 payloads. Success demonstrates bounded use on this trace. It does not
 establish exact peak live bytes, allocation counts or leak freedom for
 every input.
+
+## Comparing portable workloads
+
+Run from the repository root with Node 20+, Git, tar, Chromium and a CLI
+built with Wasmtime support. The output directory contains executable artifacts
+and raw observations.
+
+```sh
+BASE_MB=/path/to/baseline/mb
+FINAL_MB=/path/to/candidate/mb
+OUT=$(mktemp -d)
+node benchmarks/portable-round.mjs "$BASE_MB" "$FINAL_MB" "$OUT/portable"
+node benchmarks/allocator-paths.mjs "$BASE_MB" "$FINAL_MB" > "$OUT/allocator.jsonl"
+node benchmarks/allocator-fragmentation.mjs "$BASE_MB" "$FINAL_MB" > "$OUT/fragmentation.jsonl"
+python3 benchmarks/queue-prototype-fit.py "$FINAL_MB" > "$OUT/queue-fit.txt"
+python3 benchmarks/portable-report.py "$OUT/portable/results.json"
+```
