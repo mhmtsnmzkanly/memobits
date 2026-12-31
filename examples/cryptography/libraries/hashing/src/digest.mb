@@ -3,6 +3,7 @@ use wide::{H384, H512, H512_224, H512_256};
 use blake;
 use legacy;
 use sha;
+use sha::Sha256 as Sha256State;
 use sponge;
 use tree;
 use tables::H0;
@@ -59,7 +60,8 @@ pub type Hasher {
     words: array<u32, 8>,
     large: array<u64, 8>,
     lanes: array<u64, 25> = [0; 25],
-    stack: array<u32, 432> = [0; 432],
+    // Only BLAKE3 streams crossing a chunk boundary need subtree storage.
+    stack: List<u32> = [],
     block: array<u8, 168> = [0; 168],
     used: u32 = 0,
     count: u64 = 0,
@@ -185,16 +187,18 @@ pub extend Hasher {
         } else {
             self.pad();
         }
-        let little := algorithm == Blake2s || algorithm == Blake2b || algorithm == LegacyMd5;
+        if self.width == 64 {
+            return sha::bytes(
+                self.words.borrow(),
+                n,
+                algorithm == Blake2s || algorithm == LegacyMd5,
+            );
+        }
+        let little := algorithm == Blake2b;
         var result: List<u8> = List::with_capacity(n);
         loop i in 0..n {
-            if self.width == 64 {
-                let shift := if little { i % 4 } else { 3 - i % 4 };
-                result.push((self.words[i / 4] >> (8 * shift)) as u8);
-            } else {
-                let shift := if little { i % 8 } else { 7 - i % 8 };
-                result.push((self.large[i / 8] >> (8 * shift)) as u8);
-            }
+            let shift := if little { i % 8 } else { 7 - i % 8 };
+            result.push((self.large[i / 8] >> (8 * shift)) as u8);
         }
         result
     }
@@ -220,5 +224,7 @@ pub fn hash(algorithm: Algorithm, input: borrow List<u8>) -> List<u8> {
 }
 
 pub fn sha256(input: borrow List<u8>) -> List<u8> {
-    hash(Algorithm::Sha256, input)
+    var state := Sha256State::new();
+    state.update(input);
+    state.finish()
 }

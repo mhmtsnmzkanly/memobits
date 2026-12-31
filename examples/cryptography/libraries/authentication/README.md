@@ -4,7 +4,9 @@ Use only public test vectors. This educational code has no constant-time
 guarantee or secure erasure. It requires no host grants and inherits the
 allocator policy of the caller.
 The [implementation](src/mac.mb) uses [hashing](../hashing/) as an internal
-source dependency. The [CLI demo](../../apps/authenticate/) imports this
+source dependency. It streams both HMAC passes through the dedicated
+`Sha256` state and writes the inner digest into a fixed 32-byte array.
+The [CLI demo](../../apps/authenticate/) imports this
 package.
 
 Use the internal source dependency in the [demo manifest](../../apps/authenticate/project.toml).

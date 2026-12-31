@@ -62,6 +62,33 @@ Consumers share encoding routines for byte presentation and parsing.
 The former `crc-base64`, `hashing` and `prng-harness` programs now live in
 these packages, with fixed-buffer and seeded regression tests retained.
 
+## Source and binary consumers
+
+Use internal source for the full API, including extension methods. To
+compare a 4,097-byte checksum input and public signature verification on
+Wasmi and Wasmtime, run this from the repository root with a default
+`mb` build on PATH.
+
+```sh
+python3 examples/cryptography/benchmarks/packages.py
+```
+
+The probe uses internal source, isolated source and a separately built Core
+library. It checks identical output and prints bundled Core sizes. For
+`sign`, only the signatures dependency changes placement. Encoding stays
+internal.
+
+| Package | Current Core library boundary |
+| --- | --- |
+| Checksums, signatures | Both consumers pass the three placement checks. |
+| Hashing | The free functions pass `mb check --lib`. Use internal source for the streaming types and their methods. |
+| Authentication, encoding, encryption, password | Some exports take borrowed inputs and return an optional list. The outcome adapter requires owned scalar parameters and does not transport optional lists. |
+| Random | Higher-order exports use function values, which have no external function ABI. |
+
+Check a manifest with `mb check --lib --project PATH` before choosing
+isolation. A Component application built with internal source dependencies
+can still use those APIs. See [package transfers](../../docs/language/package-dependencies.md#calls-across-isolated-memories).
+
 ## Verify
 
 Consumer tests exclude dependency tests. Run both groups from the repository

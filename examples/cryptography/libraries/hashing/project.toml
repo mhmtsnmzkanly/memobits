@@ -3,6 +3,7 @@ name = "hashing"
 version = "0.1.0"
 
 [exports]
+Sha256 = "sha::Sha256"
 Hasher = "digest::Hasher"
 Algorithm = "digest::Algorithm"
 sha256 = "digest::sha256"

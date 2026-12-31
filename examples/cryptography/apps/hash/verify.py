@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import hashlib
+import json
 import subprocess
 import tempfile
 
@@ -125,6 +126,41 @@ def verify(artifact):
     print(f"Verified {checks} hash CLI cases across {len(HASHES) + 1} algorithms and 4 refusals.")
 
 
+def verify_sha256(directory):
+    """Check a fixed-memory consumer that imports only the dedicated state."""
+    library = HERE.parent.parent / "libraries" / "hashing"
+    manifest = directory / "project.toml"
+    manifest.write_text(f"""[package]
+name = "sha256-check"
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+permissions.required = ["console"]
+[dependencies.hashing]
+type = "source"
+path = {json.dumps(str(library))}
+memory = "internal"
+import = ["sha::Sha256"]
+""")
+    source = directory / "src"
+    source.mkdir()
+    (source / "main.mb").write_bytes((HERE / "verify_sha256.mb").read_bytes())
+    artifact = directory / "sha256.wasm"
+    subprocess.run(
+        ["mb", "build", "--core", "--project", manifest, "--output", artifact], check=True,
+    )
+    sizes = (0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 256, 257, 258, 8193, 65537)
+    for n in sizes:
+        data = bytes(i % 256 for i in range(n))
+        result = subprocess.run(
+            ["mb", "run", artifact, "--allow", "console", "--exit-code"],
+            input=data, capture_output=True, check=True, timeout=60,
+        )
+        if result.stdout != hashlib.sha256(data).digest() or result.stderr:
+            raise RuntimeError(f"SHA-256 fixed output mismatch at {n} bytes: {result}")
+    print(f"Verified {len(sizes)} dedicated SHA-256 streams with fixed buffers.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         target = Path(directory) / "hash.wasm"
@@ -133,3 +169,4 @@ if __name__ == "__main__":
             check=True,
         )
         verify(target)
+        verify_sha256(Path(directory))

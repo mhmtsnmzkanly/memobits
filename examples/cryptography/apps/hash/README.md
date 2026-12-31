@@ -40,7 +40,10 @@ and an OpenSSL build supporting SHA-512/224 and SHA-512/256. It compiles
 a temporary Core artifact and checks binary stdin, text arguments,
 padding boundaries and sizes around the 4096-byte read buffer.
 It uses Python `hashlib` and the [official BLAKE3 answers](https://github.com/BLAKE3-team/BLAKE3/blob/master/test_vectors/test_vectors.json)
-through 102400 input bytes.
+through 102400 input bytes. It also builds the [SHA-256-only
+consumer](verify_sha256.mb) with fixed memory, streams binary input
+through 257-byte reads and compares 32 raw output bytes with Python
+across 17 lengths.
 
 ```sh
 python3 examples/cryptography/apps/hash/verify.py

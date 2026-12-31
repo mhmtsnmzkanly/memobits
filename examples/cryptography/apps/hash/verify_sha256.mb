@@ -1,0 +1,19 @@
+// Standalone SHA-256 consumer built by verify.py with only the Sha256 export.
+use hashing;
+use hashing::Sha256;
+use host::cli::io;
+
+fn main() -> i32 ! Error {
+    var state := Sha256::new();
+    var input: array<u8, 257> = [0; 257];
+    loop {
+        let count := io::read_into(input.share());
+        if count == 0 { break; }
+        state.update_prefix(input.borrow(), count);
+    }
+    var digest: array<u8, 32> = [0; 32];
+    state.finish_into(digest.share());
+    assert(io::write_bytes(digest.borrow()) == 32);
+    io::flush(1);
+    Ok(0)
+}

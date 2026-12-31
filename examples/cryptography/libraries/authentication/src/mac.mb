@@ -1,9 +1,9 @@
 use hashing;
-use hashing::{Algorithm, Hasher, sha256};
+use hashing::{Sha256, sha256};
 
 // Educational RFC 2104 construction. Only use public test data.
 pub type HmacSha256 {
-    inner: Hasher,
+    inner: Sha256,
     outer_pad: array<u8, 64>,
 }
 
@@ -21,7 +21,7 @@ pub extend HmacSha256 {
             outer_pad[i] = block[i] ^ 0x5c;
             block[i] ^= 0x36;
         }
-        var inner := Hasher::new(Algorithm::Sha256);
+        var inner := Sha256::new();
         inner.update_prefix(block.borrow(), 64);
         Self { inner, outer_pad }
     }
@@ -32,10 +32,11 @@ pub extend HmacSha256 {
 
     pub fn finish(self) -> List<u8> {
         let HmacSha256 { inner, outer_pad } := self;
-        let digest := inner.finish();
-        var outer := Hasher::new(Algorithm::Sha256);
+        var digest: array<u8, 32> = [0; 32];
+        inner.finish_into(digest.share());
+        var outer := Sha256::new();
         outer.update_prefix(outer_pad.borrow(), 64);
-        outer.update(digest.borrow());
+        outer.update_prefix(digest.borrow(), 32);
         outer.finish()
     }
 }

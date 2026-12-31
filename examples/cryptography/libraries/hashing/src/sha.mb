@@ -1,4 +1,4 @@
-use tables::K;
+use tables::{H0, K};
 
 pub type Digest = array<u32, 8>;
 pub type Buf = array<u8, 168>;
@@ -29,15 +29,20 @@ fn majority(a: u32, b: u32, c: u32) -> u32 {
 }
 
 // Process the first 64 bytes of the shared block buffer.
-pub fn compress(state: share Digest, buf: borrow Buf) {
+pub fn compress<const N: u32>(state: share Digest, buf: borrow array<u8, N>) {
     var w: Schedule = [0u32; 64];
-    let range: ByteView<168>? = ByteView::new(0, 64);
+    let range: ByteView<N>? = ByteView::new(0, 64);
     let block := try range else { assert(false); return; };
     var reader := block.cursor();
     loop t in 0u32..16 {
         let word := try reader.read_u32_be(buf) else { assert(false); return; };
         w[t] = word;
     }
+    rounds(state, w.share());
+}
+
+// Both block-buffer sizes feed the same round function.
+fn rounds(state: share Digest, w: share Schedule) {
     loop t in 16u32..64 {
         w[t] = small_sigma1(w[t - 2])
             .wrapping_add(w[t - 7])
@@ -76,6 +81,94 @@ pub fn compress(state: share Digest, buf: borrow Buf) {
     state[5] = state[5].wrapping_add(f);
     state[6] = state[6].wrapping_add(g);
     state[7] = state[7].wrapping_add(h);
+}
+
+// Full blocks have already been compressed. The 64-bit trailer encodes
+// the length in bits, excluding padding.
+fn complete(words: share Digest, block: share array<u8, 64>, used: u32, count: u64) {
+    assert(count <= u64::MAX >> 3);
+    var pos := used;
+    block[pos] = 0x80;
+    pos++;
+    if pos > 56 {
+        loop i in pos..64 { block[i] = 0; }
+        compress(words, block.borrow());
+        pos = 0;
+    }
+    loop i in pos..56 { block[i] = 0; }
+    let trailer: ByteView<64>? = ByteView::new(56, 64);
+    let range := try trailer else { assert(false); return; };
+    var writer := range.cursor();
+    assert(writer.write_u64_be(block, count << 3));
+    compress(words, block.borrow());
+}
+
+pub fn bytes(words: borrow Digest, n: u32, little: bool) -> List<u8> {
+    var out: List<u8> = List::with_capacity(n);
+    loop i in 0..n {
+        let shift := if little { i % 4 } else { 3 - i % 4 };
+        out.push((words[i / 4] >> (8 * shift)) as u8);
+    }
+    out
+}
+
+// This state has no dependency on runtime algorithm selection.
+pub type Sha256 {
+    words: array<u32, 8>,
+    block: array<u8, 64> = [0; 64],
+    used: u32 = 0,
+    count: u64 = 0,
+}
+
+pub extend Sha256 {
+    pub fn new() -> Self { Self { words: H0 } }
+
+    fn flush(share self) {
+        compress(self.words.share(), self.block.borrow());
+        self.used = 0;
+    }
+
+    fn push(share self, byte: u8) {
+        self.block[self.used] = byte;
+        self.used++;
+        if self.used == 64 { self.flush(); }
+    }
+
+    pub fn update(share self, input: borrow List<u8>) {
+        self.count += input.len() as u64;
+        loop byte in input {
+            self.push(byte);
+        }
+    }
+
+    pub fn update_prefix<const N: u32>(share self, input: borrow array<u8, N>, length: u32) {
+        assert(length <= N);
+        self.count += length as u64;
+        loop i in 0..length {
+            self.push(input[i]);
+        }
+    }
+
+    pub fn update_text(share self, text: borrow string) {
+        self.count += text.len() as u64;
+        loop i in 0..text.len() {
+            self.push(text.byte_at(i) ?? 0u8);
+        }
+    }
+
+    pub fn finish(self) -> List<u8> {
+        var state := self;
+        complete(state.words.share(), state.block.share(), state.used, state.count);
+        bytes(state.words.borrow(), 32, false)
+    }
+
+    pub fn finish_into(self, out: share array<u8, 32>) {
+        var state := self;
+        complete(state.words.share(), state.block.share(), state.used, state.count);
+        loop i in 0u32..32 {
+            out[i] = (state.words[i / 4] >> (8 * (3 - i % 4))) as u8;
+        }
+    }
 }
 
 test fn rotation_wraps_bits() {

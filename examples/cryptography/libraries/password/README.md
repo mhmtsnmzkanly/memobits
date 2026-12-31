@@ -1,6 +1,7 @@
 # PBKDF2 with HMAC-SHA-256
 
 This [source package](src/derive.mb) depends on [authentication](../authentication/).
+The HMAC implementation uses the [dedicated SHA-256 state](../hashing/src/sha.mb).
 Its [CLI demo](../../apps/password/) uses published input only. The code is
 for compatibility testing. It provides no secure erasure, secret input
 handling or password storage policy. The tiny iteration counts in the

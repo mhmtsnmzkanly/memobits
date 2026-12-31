@@ -1,11 +1,16 @@
 use digest;
 use hex;
+use sha;
 
 fn matches(text: string, expected: string) -> bool {
     var state := digest::Hasher::new(digest::Algorithm::Sha256);
     state.update_text(text.borrow());
     let result := state.finish();
+    var single := sha::Sha256::new();
+    single.update_text(text.borrow());
+    let direct := single.finish();
     hex::matches(result.borrow(), expected.borrow())
+        && hex::matches(direct.borrow(), expected.borrow())
 }
 
 test fn vector_empty() {
@@ -751,4 +756,29 @@ test fn variable_output_spans_blocks() {
             "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421cce14d",
         ),
     );
+}
+
+test fn dedicated_sha256_mixed_chunks_and_fixed_output() {
+    let lengths: array<u32, 12> = [0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129];
+    let empty: List<u8> = [];
+    var input: array<u8, 130> = [0; 130];
+    loop i in 0u32..130 { input[i] = (255 - i) as u8; }
+    loop length in lengths {
+        let data: List<u8> = [loop i in 0..length { input[i] }];
+        let reference := digest::hash(digest::Algorithm::Sha256, data.borrow());
+        let direct := digest::sha256(data.borrow());
+        let prefix := length / 2;
+        let rest: List<u8> = [loop i in prefix..length { input[i] }];
+        var state := sha::Sha256::new();
+        state.update_prefix(input.borrow(), prefix);
+        state.update(empty.borrow());
+        state.update(rest.borrow());
+        var output: array<u8, 32> = [0; 32];
+        state.finish_into(output.share());
+        assert(direct.len() == 32);
+        loop i in 0u32..32 {
+            assert(reference[i] == direct[i]);
+            assert(reference[i] == output[i]);
+        }
+    }
 }

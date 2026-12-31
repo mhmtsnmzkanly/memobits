@@ -4,7 +4,7 @@ use blake;
 use sha;
 use tables::H0;
 
-pub type Stack = array<u32, 432>;
+pub type Stack = List<u32>;
 
 const {
     CHUNK_START: u32 = 1,
@@ -76,6 +76,11 @@ pub fn absorb(cv: share sha::Digest, block: borrow sha::Buf, count: u64, stack: 
         right = compress(iv.borrow(), pair.borrow(), 0, 64, PARENT);
         occupied >>= 1;
         level++;
+    }
+    // Allocate one new level only when the tree reaches a new depth.
+    if stack.len() == level * 8 {
+        stack.reserve(8);
+        loop i in 0u32..8 { stack.push(0); }
     }
     loop i in 0u32..8 {
         stack[level * 8 + i] = right[i];
