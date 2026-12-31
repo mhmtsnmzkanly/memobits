@@ -2,7 +2,7 @@
 //! definitions with canonical identity (`module::Name`), and type aliases
 //! resolved to their targets. Structs and enums share one id space.
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -120,6 +120,8 @@ pub(super) struct TypeTable {
     defs: HashMap<String, Def>,
     error_parents: HashMap<u32, u32>,
     imports: HashMap<String, Rc<HashMap<String, String>>>,
+    // A qualified use must not enable unqualified names or implicit variants.
+    qualified_paths: HashMap<String, BTreeMap<String, String>>,
     aliases: RefCell<HashMap<String, AliasState>>,
     generic_in_progress: RefCell<HashSet<String>>,
     /// Already-resolved types spliced into written types as `\0ty` paths while
@@ -1158,6 +1160,7 @@ impl TypeTable {
             defs: HashMap::new(),
             error_parents: HashMap::new(),
             imports: HashMap::new(),
+            qualified_paths: HashMap::new(),
             aliases: RefCell::new(HashMap::new()),
             generic_in_progress: RefCell::new(HashSet::new()),
             resolved_arguments: RefCell::new(Vec::new()),
@@ -1173,7 +1176,16 @@ impl TypeTable {
         modules: &[(&str, &Module)],
         imports: HashMap<String, HashMap<String, String>>,
     ) -> (Self, Vec<Diagnostic>) {
+        Self::build_with_paths(modules, imports, HashMap::new())
+    }
+
+    pub(super) fn build_with_paths(
+        modules: &[(&str, &Module)],
+        imports: HashMap<String, HashMap<String, String>>,
+        qualified_paths: HashMap<String, BTreeMap<String, String>>,
+    ) -> (Self, Vec<Diagnostic>) {
         let mut table = Self {
+            qualified_paths,
             imports: imports
                 .into_iter()
                 .map(|(name, map)| (name, Rc::new(map)))
@@ -2442,6 +2454,13 @@ impl TypeTable {
                 normalize(imports?.get(name)?).to_owned()
             }
         } else {
+            if let Some(target) = self
+                .qualified_paths
+                .get(module)
+                .and_then(|paths| paths.get(&path.join("::")))
+            {
+                return self.defs.get_key_value(normalize(target));
+            }
             let first = &path[0];
             match imports.and_then(|imports| imports.get(first)) {
                 Some(target) => format!("{}::{}", target, path[1..].join("::")),

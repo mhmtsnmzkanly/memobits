@@ -40,7 +40,13 @@ impl Folder<'_> {
                 current = next;
             }
         }
-        (self.split)(&path.join("::")).map(|(module, name)| {
+        // A module-qualified constant is relative to the declaring package,
+        // just like a qualified call to a constant function.
+        let qualified = self.packages.map_or_else(
+            || path.join("::"),
+            |packages| crate::expand_package_path(module, path, packages).join("::"),
+        );
+        (self.split)(&qualified).map(|(module, name)| {
             let name = expand(&module, &name);
             (module, name)
         })

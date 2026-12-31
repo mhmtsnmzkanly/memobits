@@ -1198,6 +1198,7 @@ fn resolve_with_packages(
             checker_prelude
                 .iter()
                 .map(|(alias, path)| (alias.clone(), path.clone())),
+            packages.map(|p| &p.package_namespaces),
             is_core_module(&module),
             project.manifest.alloc(),
             &mut direct_uses,

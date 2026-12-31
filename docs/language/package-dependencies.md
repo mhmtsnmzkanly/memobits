@@ -89,6 +89,12 @@ as `KeyIdentity`. Public extensions become visible on direct module import.
 Importing an individual symbol does not activate extensions. Run `mb test`
 in each source package separately. Consumer tests exclude dependency tests.
 
+A qualified record literal uses the same selected export name as its type
+annotation. In a dependency, sibling module constants and calls through
+another dependency resolve relative to the declaring package. An identically
+named module in the root package does not redirect them. See the
+[namespace checks](../../crates/memobits-cli/tests/source_namespace.rs).
+
 ## Calls across isolated memories
 
 The binary package interface uses `memobits.package.interface` v12. The

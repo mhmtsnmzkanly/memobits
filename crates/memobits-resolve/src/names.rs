@@ -36,11 +36,18 @@ type Qualified = (String, UseSite, Requires);
 pub(crate) fn check(
     module: &Module,
     prelude: impl Iterator<Item = (String, String)>,
+    package_namespaces: Option<&BTreeSet<String>>,
     allow_self_type: bool,
     alloc_enabled: bool,
     references: &mut Vec<(UseSite, String)>,
     unresolved: &mut Vec<((String, bool), Diagnostic)>,
 ) -> (Vec<Diagnostic>, Vec<Qualified>) {
+    // Namespace rewriting may give a simple package import a parent prefix.
+    // It still imports a namespace, not a member. Leave export selection and
+    // alias expansion to the module loader.
+    let namespace_import = |path: &[String]| {
+        path.len() == 1 || package_namespaces.is_some_and(|names| names.contains(&path.join("::")))
+    };
     let prelude: BTreeMap<String, String> = prelude.collect();
     let mut imports = prelude.clone();
     let mut globals: BTreeSet<String> = prelude.keys().cloned().collect();
@@ -62,7 +69,7 @@ pub(crate) fn check(
                 globals.insert(name.clone());
             }
             ItemKind::Use { path, alias, .. } => {
-                if path.len() == 1 {
+                if namespace_import(path) {
                     continue;
                 }
                 if let Some(name) = alias.as_ref().or(path.last()) {
@@ -121,7 +128,7 @@ pub(crate) fn check(
             }
             // Imported annotation targets are verified after graph loading.
             ItemKind::Use { path, alias, .. } => {
-                if path.len() == 1 {
+                if namespace_import(path) {
                     continue;
                 }
                 if let Some(n) = alias.as_ref().or(path.last()) {
@@ -1252,6 +1259,7 @@ fn check_module(module: &Module) -> (Vec<Diagnostic>, Vec<Qualified>) {
     let (mut diagnostics, paths) = check(
         module,
         std::iter::empty(),
+        None,
         false,
         true,
         &mut Vec::new(),

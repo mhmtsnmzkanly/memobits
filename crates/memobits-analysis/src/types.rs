@@ -11736,7 +11736,14 @@ fn check_resolved_mode_once(
         .iter()
         .map(|(name, source)| (name.as_str(), &source.syntax))
         .collect();
-    let (table, table_diagnostics) = TypeTable::build(&modules, module_imports);
+    let qualified_paths = resolution
+        .modules
+        .iter()
+        .filter(|(_, source)| !source.qualified_overrides.is_empty())
+        .map(|(name, source)| (name.clone(), source.qualified_overrides.clone()))
+        .collect();
+    let (table, table_diagnostics) =
+        TypeTable::build_with_paths(&modules, module_imports, qualified_paths);
     let table = Rc::new(table);
     owned_fn::set_table(Rc::clone(&table));
     diagnostics.extend(table_diagnostics);
