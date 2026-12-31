@@ -1,0 +1,14 @@
+[package]
+name = "encode"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+permissions.optional = ["args"]
+
+[dependencies.encoding]
+type = "source"
+path = "../../libraries/encoding"
+import = []
+memory = "internal"

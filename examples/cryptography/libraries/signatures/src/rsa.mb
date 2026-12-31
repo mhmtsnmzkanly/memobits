@@ -1,0 +1,131 @@
+// RFC 8017 RSASSA-PKCS1-v1_5 verification for a 2048-bit modulus, e=65537,
+// and SHA-256. All operands are public. This is variable-time example code.
+use hashing::sha256;
+
+type Words = array<u32, 64>;
+
+fn read(bytes: borrow List<u8>) -> Words {
+    var out: Words = [0; 64];
+    loop i in 0u32..256 {
+        out[i / 4] |= (bytes[255 - i] as u32) << (8 * (i % 4));
+    }
+    out
+}
+
+fn less(a: borrow Words, b: borrow Words) -> bool {
+    loop i in 0u32..64 reversed {
+        if a[i] != b[i] { return a[i] < b[i]; }
+    }
+    false
+}
+
+// The caller supplies a value below twice the modulus, including the carry.
+fn reduce(a: share Words, high: u32, modulus: borrow Words) {
+    if high == 0 && less(a.borrow(), modulus) { return; }
+    var borrow_bit := 0u64;
+    loop i in 0u32..64 {
+        let diff := (a[i] as u64).wrapping_sub((modulus[i] as u64) + borrow_bit);
+        a[i] = diff as u32;
+        borrow_bit = diff >> 63;
+    }
+}
+
+// Montgomery product in base 2^32. Each inner sum is at most 2^64 - 1.
+fn product(a: borrow Words, b: borrow Words, n: borrow Words, factor: u32) -> Words {
+    var t: Words = [0; 64];
+    var high := 0u32;
+    loop i in 0u32..64 {
+        var carry := 0u64;
+        loop j in 0u32..64 {
+            let sum := (a[j] as u64) * (b[i] as u64) + (t[j] as u64) + carry;
+            t[j] = sum as u32;
+            carry = sum >> 32;
+        }
+        let top := (high as u64) + carry;
+        let mult := t[0].wrapping_mul(factor) as u64;
+        carry = 0;
+        loop j in 0u32..64 {
+            let sum := (n[j] as u64) * mult + (t[j] as u64) + carry;
+            if j != 0 { t[j - 1] = sum as u32; }
+            carry = sum >> 32;
+        }
+        t[63] = (top + carry) as u32;
+        high = ((top + carry) >> 32) as u32;
+    }
+    reduce(t.share(), high, n);
+    t
+}
+
+fn public_operation(signature: borrow Words, n: borrow Words) -> Words {
+    // For odd n[0], each Newton iteration doubles the number of correct bits.
+    var inverse := 1u32;
+    loop _ in 0..5 {
+        inverse = inverse.wrapping_mul(2u32.wrapping_sub(n[0].wrapping_mul(inverse)));
+    }
+    let factor := inverse.wrapping_neg();
+    var t: Words = [0; 64];
+    loop i in 0u32..64 { t[i] = signature[i]; }
+    // Enter Montgomery representation by multiplying by 2^2048 mod n.
+    loop _ in 0..2048 {
+        var high := 0u32;
+        loop i in 0u32..64 {
+            let word := t[i];
+            t[i] = (word << 1) | high;
+            high = word >> 31;
+        }
+        reduce(t.share(), high, n);
+    }
+    // 65537 = 2^16 + 1. The last ordinary operand also removes the scale.
+    loop _ in 0..16 { t = product(t.borrow(), t.borrow(), n, factor); }
+    product(t.borrow(), signature, n, factor)
+}
+
+// The complete DER prefix for SHA-256 DigestInfo, including the OCTET STRING tag.
+const DER: array<u8, 19> = [
+    0x30,
+    0x31,
+    0x30,
+    0x0d,
+    0x06,
+    0x09,
+    0x60,
+    0x86,
+    0x48,
+    0x01,
+    0x65,
+    0x03,
+    0x04,
+    0x02,
+    0x01,
+    0x05,
+    0x00,
+    0x04,
+    0x20,
+];
+
+fn encoded_byte(i: u32, digest: borrow List<u8>) -> u8 {
+    if i == 0 || i == 204 { return 0; }
+    if i == 1 { return 1; }
+    if i < 204 { return 0xff; }
+    if i < 224 { return DER[i - 205]; }
+    digest[i - 224]
+}
+
+pub fn verify_rsa2048_sha256(
+    modulus: borrow List<u8>,
+    message: borrow List<u8>,
+    signature: borrow List<u8>,
+) -> bool {
+    if modulus.len() != 256 || signature.len() != 256 { return false; }
+    if modulus[0] < 128 || (modulus[255] & 1) == 0 { return false; }
+    let n := read(modulus);
+    let s := read(signature);
+    if !less(s.borrow(), n.borrow()) { return false; }
+    let encoded := public_operation(s.borrow(), n.borrow());
+    let digest := sha256(message);
+    loop i in 0u32..256 {
+        let byte := (encoded[i / 4] >> (8 * (i % 4))) as u8;
+        if byte != encoded_byte(255 - i, digest.borrow()) { return false; }
+    }
+    true
+}

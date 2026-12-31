@@ -1,0 +1,13 @@
+[package]
+name = "encrypt"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+
+[dependencies.aead]
+type = "source"
+path = "../../libraries/encryption"
+import = []
+memory = "internal"

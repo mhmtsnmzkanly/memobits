@@ -225,7 +225,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | USE-01 | Shipped | The executable language guide checks behavior with assertions and runs as a small standalone program. | [guide](../../examples/guide/README.md) |
 | USE-02 | Shipped | Bounded grid pathfinding with reachable and unreachable cases. | [astar](../../examples/apps/astar/README.md) |
 | USE-03 | Partial | ASCII decimal lexer with spans and errors. A complete ENF parser is outside the example. | [enf-lexer](../../examples/apps/enf-lexer/README.md) |
-| USE-04 | Shipped | FNV-1a, DJB2 and Adler-32 over byte arrays. | [hashing](../../examples/apps/hashing/README.md) |
+| USE-04 | Shipped | FNV-1a, DJB2 and Adler-32 over byte arrays. | [checksums](../../examples/cryptography/apps/checksum/README.md) |
 | USE-05 | Shipped | Example output and test summaries are compared with actual CLI results. | [every_example_project_documents_and_matches_its_output](../../crates/memobits-cli/tests/examples_documented.rs) |
 
 See the [Core capability review](core-capability-review.md) for the current data-processing surface and reference comparisons.

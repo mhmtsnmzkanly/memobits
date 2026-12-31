@@ -1,4 +1,4 @@
-//! Every `examples/{guide,topics/*,apps/*}` project documents its exact stdout in its
+//! The guide, topics, apps and cryptography demos document stdout in their
 //! README under `## Expected output`, in the first ```text block after that
 //! heading. This test runs each project from source and as a standalone Wasm
 //! artifact and compares stdout to that block. The README's `## Tests` heading
@@ -189,10 +189,32 @@ fn passed_count(summary: &str) -> usize {
 }
 
 #[test]
+fn cryptography_libraries_match_documented_test_counts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cryptography/libraries");
+    for entry in fs::read_dir(root).unwrap() {
+        let project = entry.unwrap().path();
+        if !project.is_dir() {
+            continue;
+        }
+        let name = project.file_name().unwrap().to_str().unwrap();
+        let manifest = project.join("project.toml");
+        let readme = fs::read_to_string(project.join("README.md")).unwrap();
+        let summary = text_block_after(&readme, "## Tests").unwrap();
+        let tests = mb(&["test", "--project", manifest.to_str().unwrap()]);
+        let output = artifact_stdout(name, &tests);
+        assert!(passed_count(&summary) > 0);
+        assert!(
+            output.lines().any(|line| line == summary.trim_end()),
+            "{name}: {output}"
+        );
+    }
+}
+
+#[test]
 fn every_example_project_documents_and_matches_its_output() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut manifests: Vec<PathBuf> = vec![examples.join("guide/project.toml")];
-    for group in ["topics", "apps"] {
+    for group in ["topics", "apps", "cryptography/apps"] {
         manifests.extend(
             fs::read_dir(examples.join(group))
                 .unwrap()
@@ -277,7 +299,7 @@ fn every_example_project_documents_and_matches_its_output() {
 fn sample_session_examples_match_documented_output() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut manifests = Vec::new();
-    for group in ["topics", "apps"] {
+    for group in ["topics", "apps", "cryptography/apps"] {
         manifests.extend(
             fs::read_dir(examples.join(group))
                 .unwrap()
@@ -365,7 +387,12 @@ fn standalone_examples_pass_analysis_and_ownership() {
 fn every_example_is_formatted() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut manifests: Vec<PathBuf> = vec![examples.join("guide/project.toml")];
-    for group in ["topics", "apps"] {
+    for group in [
+        "topics",
+        "apps",
+        "cryptography/apps",
+        "cryptography/libraries",
+    ] {
         manifests.extend(
             fs::read_dir(examples.join(group))
                 .unwrap()

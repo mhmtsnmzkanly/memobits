@@ -52,7 +52,7 @@ exercises owned values, comparison callbacks and stable ordering.
 | Sorting | The portable package provides in-place stable insertion sort and consuming stable merge. | Compare stable and in-place costs, comparator access and movement of owners. |
 | Deque | FIFO Queue and a [bounded application ring](../../examples/apps/generic-scheduler/src/ring.mb). The Queue retains List storage after [measurement](queue-measurements.md) and a [segmented storage trial](segmented-storage.md). | A general deque needs contracts for both ends, empty behavior and ownership on capacity refusal. |
 | Priority queue | [Scheduler heap](../../examples/apps/generic-scheduler/src/heap.mb) uses a local ranking interface. | Define tie order and comparator requirements before sharing it across applications. |
-| Deterministic random | [Seeded generators](../../examples/apps/prng-harness/src/rng.mb) and [repeatability tests](../../examples/apps/prng-harness/src/props.mb). | A public generator fixes the algorithm, seed mapping and stream vectors. Entropy belongs to a separately granted platform service. |
+| Deterministic random | [Seeded generators](../../examples/cryptography/libraries/random/src/rng.mb) and [repeatability tests](../../examples/cryptography/libraries/random/src/props.mb). | A public generator fixes the algorithm, seed mapping and stream vectors. Entropy belongs to a separately granted platform service. |
 
 ## Follow-up criteria
 
@@ -308,10 +308,10 @@ complete artifact, not an incremental cost per API.
 
 | Caller | Fixed / growable bytes | Decision |
 | --- | ---: | --- |
-| [Cron calendar](../../examples/apps/cron/src/calendar.mb) | 4641 / 4639 | Keep Gregorian arithmetic independent of time zones, clocks and scheduling policy. Check dates before table access. Reduce the year to a 400-year cycle for weekday calculations. |
-| [Base64](../../examples/apps/crc-base64/src/base64.mb) | 19740 / 19738 | Use caller storage and reject noncanonical padding. The demo's 64-byte limit and whole-input staging do not yet serve streaming callers. |
-| [Scheduler map and fold](../../examples/apps/generic-scheduler/src/algo.mb) | 4314 / 4340 | Generic functions already handle the tested scalar workload. A shared API needs owner-safe traversal and explicit allocation refusal. |
-| [JSON response field](../../crates/memobits-cli/tests/fixtures/portable/json.mb) | 10203 / 10229 | A bounded two-pass writer escapes controls and preserves UTF-8. It preflights capacity so failure preserves the previous field. |
+| [Cron calendar](../../examples/apps/cron/src/calendar.mb) | 3999 / 3997 | Keep Gregorian arithmetic independent of time zones, clocks and scheduling policy. Check dates before table access. Reduce the year to a 400-year cycle for weekday calculations. |
+| [Base64](../../examples/cryptography/libraries/encoding/src/base64.mb) | 12063 / 12061 | Use caller storage and reject noncanonical padding. The test fixture's 64-byte limit and whole-input staging do not yet serve streaming callers. |
+| [Scheduler map and fold](../../examples/apps/generic-scheduler/src/algo.mb) | 4081 / 4096 | Generic functions already handle the tested scalar workload. A shared API needs owner-safe traversal and explicit allocation refusal. |
+| [JSON response field](../../crates/memobits-cli/tests/fixtures/portable/json.mb) | 8814 / 8829 | A bounded two-pass writer escapes controls and preserves UTF-8. It preflights capacity so failure preserves the previous field. |
 
 The Rust JSON decoder compares the produced string to all 32 control
 characters followed by a quote, backslash and multibyte text. Console

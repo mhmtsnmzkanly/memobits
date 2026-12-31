@@ -1,0 +1,42 @@
+use checksums;
+use host::cli::io;
+
+fn line(label: borrow string, value: u64, digits: u32) {
+    io::write_str(label);
+    io::write_str(" ");
+    loop i in 0..digits reversed {
+        let digit := ((value >> (4 * i)) & 15) as u32;
+        io::write_byte(if digit < 10 { digit + 48 } else { digit + 87 });
+    }
+    io::write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    var data: List<u8> = [];
+    var block: array<u8, 1024> = [0; 1024];
+    loop {
+        let n := io::read_into(block.share());
+        if n == 0 { break; }
+        if data.len() + n > 1048576 {
+            io::write_error("Input limit exceeded\n");
+            return Ok(3);
+        }
+        loop i in 0..n { data.push(block[i]); }
+    }
+    line("crc32", checksums::crc32(data.borrow()) as u64, 8);
+    line("crc32c", checksums::crc32c(data.borrow()) as u64, 8);
+    line("crc64", checksums::crc64(data.borrow()), 16);
+    line("adler32", checksums::adler32(data.borrow()) as u64, 8);
+    line("fnv1a32", checksums::fnv1a32(data.borrow()) as u64, 8);
+    line("fnv1a64", checksums::fnv1a64(data.borrow()), 16);
+    line("djb2", checksums::djb2(data.borrow()) as u64, 8);
+    line("murmur3", checksums::murmur3(data.borrow(), 0) as u64, 8);
+    line("xxhash32", checksums::xxhash32(data.borrow(), 0) as u64, 8);
+    line("xxhash64", checksums::xxhash64(data.borrow(), 0), 16);
+    Ok(0)
+}
+
+test fn binary_input() {
+    let data: List<u8> = [0, 255];
+    assert(checksums::crc32(data.borrow()) == 0x6cdbfd72);
+}

@@ -1,0 +1,8 @@
+[package]
+name = "encoding"
+version = "0.1.0"
+
+[exports]
+Format = "codec::Format"
+encode = "codec::encode"
+decode = "codec::decode"

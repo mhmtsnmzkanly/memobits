@@ -1,0 +1,14 @@
+[package]
+name = "random-demo"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+permissions.optional = ["random"]
+
+[dependencies.rng]
+type = "source"
+path = "../../libraries/random"
+import = []
+memory = "internal"

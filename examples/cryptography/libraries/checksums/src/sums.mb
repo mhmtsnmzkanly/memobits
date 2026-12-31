@@ -1,0 +1,105 @@
+use tables;
+
+pub fn crc32_update(previous: u32, data: borrow List<u8>) -> u32 {
+    var crc := previous ^ u32::MAX;
+    loop byte in data {
+        crc = (crc >> 8) ^ tables::lookup((crc ^ (byte as u32)) & 255);
+    }
+    crc ^ u32::MAX
+}
+
+pub fn crc32(data: borrow List<u8>) -> u32 => crc32_update(0, data);
+
+pub fn crc32c(data: borrow List<u8>) -> u32 {
+    var crc := u32::MAX;
+    loop byte in data {
+        crc ^= byte as u32;
+        loop i in 0..8 {
+            crc = (crc >> 1) ^ ((crc & 1).wrapping_neg() & 0x82f63b78);
+        }
+    }
+    crc ^ u32::MAX
+}
+
+// ECMA-182, non-reflected, zero initial and final XOR.
+pub fn crc64(data: borrow List<u8>) -> u64 {
+    var crc := 0u64;
+    loop byte in data {
+        crc ^= (byte as u64) << 56;
+        loop i in 0..8 {
+            crc = (crc << 1) ^ ((crc >> 63).wrapping_neg() & 0x42f0e1eba9ea3693);
+        }
+    }
+    crc
+}
+
+pub fn adler32(data: borrow List<u8>) -> u32 {
+    var a := 1u32, b := 0u32;
+    loop byte in data {
+        a = (a + (byte as u32)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+pub fn fnv1a32(data: borrow List<u8>) -> u32 {
+    var h := 2166136261u32;
+    loop byte in data { h = (h ^ (byte as u32)).wrapping_mul(16777619); }
+    h
+}
+
+pub fn fnv1a64(data: borrow List<u8>) -> u64 {
+    var h := 14695981039346656037u64;
+    loop byte in data { h = (h ^ (byte as u64)).wrapping_mul(1099511628211); }
+    h
+}
+
+pub fn djb2(data: borrow List<u8>) -> u32 {
+    var h := 5381u32;
+    loop byte in data { h = h.wrapping_mul(33).wrapping_add(byte as u32); }
+    h
+}
+
+pub fn read32(data: borrow List<u8>, i: u32) -> u32 {
+    (data[i] as u32) | ((data[i + 1] as u32) << 8) | ((data[i + 2] as u32) << 16) | (
+        (data[i + 3] as u32) << 24
+    )
+}
+
+fn mix(key: u32) -> u32 => key.wrapping_mul(0xcc9e2d51).rotate_left(15).wrapping_mul(0x1b873593);
+
+// MurmurHash3 x86_32 uses little-endian words and a distinct tail step.
+pub fn murmur3(data: borrow List<u8>, seed: u32) -> u32 {
+    var h := seed, i := 0u32;
+    loop if data.len() - i >= 4 {
+        h ^= mix(read32(data, i));
+        h = h.rotate_left(13).wrapping_mul(5).wrapping_add(0xe6546b64);
+        i += 4;
+    }
+    var tail := 0u32;
+    loop j in i..data.len() reversed { tail = (tail << 8) | (data[j] as u32); }
+    h ^= mix(tail) ^ data.len();
+    h = (h ^ (h >> 16)).wrapping_mul(0x85ebca6b);
+    h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);
+    h ^ (h >> 16)
+}
+
+test fn check_values() {
+    let v: List<u8> = [49, 50, 51, 52, 53, 54, 55, 56, 57];
+    assert(crc32(v.borrow()) == 0xcbf43926);
+    assert(crc32c(v.borrow()) == 0xe3069283);
+    assert(crc64(v.borrow()) == 0x6c40df5f0b497347);
+    assert(adler32(v.borrow()) == 0x091e01de);
+    assert(fnv1a32(v.borrow()) == 0xbb86b11c);
+    assert(fnv1a64(v.borrow()) == 0x06d5573923c6cdfc);
+    assert(djb2(v.borrow()) == 0x35cdbb82);
+    assert(murmur3(v.borrow(), 0) == 0xb4fef382);
+}
+
+test fn incremental_crc() {
+    let a: List<u8> = [97];
+    let bc: List<u8> = [98, 99];
+    assert(crc32_update(crc32(a.borrow()), bc.borrow()) == 0x352441c2);
+    let foo: List<u8> = [102, 111, 111];
+    assert(murmur3(foo.borrow(), 0) == 0xf6a5c420);
+}

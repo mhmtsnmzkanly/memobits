@@ -1,0 +1,13 @@
+[package]
+name = "checksum"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+
+[dependencies.checksums]
+type = "source"
+path = "../../libraries/checksums"
+import = []
+memory = "internal"

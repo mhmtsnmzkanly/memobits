@@ -1,0 +1,62 @@
+use derive;
+
+fn matches(bytes: borrow List<u8>, hex: borrow string) -> bool {
+    let digits := "0123456789abcdef";
+    if hex.len() != 2 * bytes.len() { return false; }
+    loop i, b in bytes {
+        if (digits.byte_at((b >> 4) as u32) ?? 0u8) != (hex.byte_at(2 * i) ?? 0u8) { return false; }
+        if (digits.byte_at((b & 15) as u32) ?? 0u8) != (hex.byte_at(2 * i + 1) ?? 0u8) {
+            return false;
+        }
+    }
+    true
+}
+
+fn sample(rounds: u32, size: u32) -> List<u8>? {
+    let password: List<u8> = [112, 97, 115, 115, 119, 100];
+    let salt: List<u8> = [115, 97, 108, 116];
+    derive::pbkdf2_sha256(password.borrow(), salt.borrow(), rounds, size)
+}
+
+// RFC 7914 section 11. One iteration is for this published vector only.
+fn main() -> i32 ! Error {
+    let Some(bytes) := sample(1, 64) else { assert(false); return Ok(0); };
+    assert(
+        matches(
+            bytes.borrow(),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783",
+        ),
+    );
+    Ok(bytes.len() as i32)
+}
+
+test fn two_complete_blocks() {
+    assert(main().is_ok());
+}
+
+// Additional known answers from Python hashlib.pbkdf2_hmac.
+test fn two_rounds_and_a_partial_block() {
+    let Some(bytes) := sample(2, 33) else { assert(false); return; };
+    assert(
+        matches(
+            bytes.borrow(),
+            "2d412f896e76685e30df569f0a740634e31f031f749d607d9e44210bffb91a6ab6",
+        ),
+    );
+}
+
+test fn embedded_zero_bytes() {
+    let pass: List<u8> = [112, 97, 0, 115, 115];
+    let salt: List<u8> = [115, 97, 0, 108, 116];
+    let Some(bytes) := derive::pbkdf2_sha256(pass.borrow(), salt.borrow(), 25, 24) else {
+        assert(false);
+        return;
+    };
+    assert(matches(bytes.borrow(), "19c2e5bb9cc5415c927a5aeb3a43647746abff438286ee77"));
+}
+
+test fn invalid_parameters() {
+    assert(sample(0, 32).is_none());
+    assert(sample(1, 0).is_none());
+    assert(sample(1, u32::MAX).is_none());
+}

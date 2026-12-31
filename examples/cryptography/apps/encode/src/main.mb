@@ -1,0 +1,71 @@
+use encoding;
+use encoding::Format;
+use host::cli::{args, io};
+
+fn parse(name: borrow string) -> Format? {
+    if name.len() == 3 && name.starts_with("hex") { return Some(Format::Hex); }
+    if name.len() == 6 && name.starts_with("base32") { return Some(Format::Base32); }
+    if name.len() == 6 && name.starts_with("base58") { return Some(Format::Base58); }
+    if name.len() == 6 && name.starts_with("base64") { return Some(Format::Base64); }
+    if name.len() == 9 && name.starts_with("base64url") { return Some(Format::Base64Url); }
+    None
+}
+
+fn usage() -> i32 ! Error {
+    io::write_error("Expected encode|decode hex|base32|base58|base64|base64url\n");
+    Ok(2)
+}
+
+fn display(output: borrow List<u8>) {
+    loop byte in output { io::write_byte(byte as u32); }
+    io::flush(1);
+}
+
+fn main() -> i32 ! Error {
+    if !args::Permission::args() {
+        let demo: List<u8> = [49, 50, 51, 52, 53, 54, 55, 56, 57];
+        let result := encoding::encode(demo.borrow(), Format::Base64);
+        io::write_str("Demo only. Base64 of 123456789 is ");
+        display(result.borrow());
+        io::write_str("\n");
+        return Ok(2);
+    }
+    let count := try args::count() else { return usage(); };
+    if count != 2 { return usage(); }
+    let arg0 := try args::get(0) else { return usage(); };
+    let arg1 := try args::get(1) else { return usage(); };
+    let Some(action) := arg0 else { return usage(); };
+    let Some(name) := arg1 else { return usage(); };
+    let Some(format) := parse(name.borrow()) else { return usage(); };
+    if action.len() != 6 || (!action.starts_with("encode") && !action.starts_with("decode")) {
+        return usage();
+    }
+    var input: List<u8> = [];
+    var block: array<u8, 1024> = [0; 1024];
+    let limit := if format == Format::Base58 { 4096u32 } else { 1048576u32 };
+    loop {
+        let n := io::read_into(block.share());
+        if n == 0 { break; }
+        if input.len() + n > limit {
+            io::write_error("Input limit exceeded\n");
+            return Ok(3);
+        }
+        loop i in 0..n { input.push(block[i]); }
+    }
+    if action.starts_with("encode") {
+        let output := encoding::encode(input.borrow(), format);
+        display(output.borrow());
+    } else {
+        let Some(bytes) := encoding::decode(input.borrow(), format) else {
+            io::write_error("Invalid encoding\n");
+            return Ok(4);
+        };
+        display(bytes.borrow());
+    }
+    Ok(0)
+}
+
+test fn selection() {
+    assert((parse("base58") ?? Format::Hex) == Format::Base58);
+    assert(parse("base16").is_none());
+}

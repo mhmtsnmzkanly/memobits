@@ -1,0 +1,15 @@
+[package]
+name = "hash"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+allocator = "growable"
+permissions.required = ["console"]
+permissions.optional = ["args"]
+
+[dependencies.hashing]
+type = "source"
+path = "../../libraries/hashing"
+import = []
+memory = "internal"

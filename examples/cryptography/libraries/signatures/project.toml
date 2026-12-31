@@ -1,0 +1,18 @@
+[package]
+name = "signatures"
+version = "0.1.0"
+
+[exports]
+verify_rsa2048_sha256 = "rsa::verify_rsa2048_sha256"
+
+[dependencies.hashing]
+type = "source"
+path = "../hashing"
+import = []
+memory = "internal"
+
+[dependencies.encoding]
+type = "source"
+path = "../encoding"
+import = []
+memory = "internal"

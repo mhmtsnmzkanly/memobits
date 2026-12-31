@@ -1,0 +1,20 @@
+[package]
+name = "sign"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+permissions.optional = ["args"]
+
+[dependencies.signatures]
+type = "source"
+path = "../../libraries/signatures"
+import = []
+memory = "internal"
+
+[dependencies.encoding]
+type = "source"
+path = "../../libraries/encoding"
+import = []
+memory = "internal"

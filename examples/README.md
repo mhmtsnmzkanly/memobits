@@ -15,6 +15,7 @@ examples/
   services/   local HTTP and SQLite services
   games/      browser games and replay fixtures
   data/       streaming data applications
+  cryptography/  algorithm libraries, CLI consumers and measurement drivers
   analysis/   single-file inputs for the analyze and ownership commands
 ```
 
@@ -190,15 +191,20 @@ Interactive examples read standard input. The results below use empty input
 
 ### Encoding, hashing and numbers
 
+The [cryptography examples](cryptography/README.md) pair reusable
+libraries with CLI consumers. The collection also covers HMAC, HKDF,
+PBKDF2, authenticated encryption and public signature verification.
+
 | Example | What it shows | Result line |
 |---|---|---|
 | [bigint](apps/bigint/README.md) | Arbitrary-precision integer calculator: factorial and fast-doubling Fibonacci | `Result: Ok(i32(0))` |
-| [crc-base64](apps/crc-base64/README.md) | Zero-allocation CRC-32 + Base64 + hex helpers | `Result: Ok(i32(0))` |
+| [checksum](cryptography/apps/checksum/README.md) | CRC, Adler, FNV, DJB2, Murmur3 and xxHash | `Result: Ok(i32(0))` |
+| [encode](cryptography/apps/encode/README.md) | Hex, Base32, Base58, Base64 and Base64url | `Result: Ok(i32(2))` |
 | [cron](apps/cron/README.md) | Zero-allocation five-field cron expression parser and next-run calculator | `Result: Ok(i32(42))` |
-| [hashing](apps/hashing/README.md) | Const-generic FNV-1a, DJB2, Adler-32 and checked big-endian SHA-256 | `Result: Ok(i32(0))` |
+| [hash](cryptography/apps/hash/README.md) | Digest algorithms including SHA-256 | `Result: Ok(i32(2))` |
 | [embedded-image](apps/embedded-image/README.md) | Compile-time PNG bytes and a byte checksum | `Result: i32(4282)` |
 | [matrix-lu](apps/matrix-lu/README.md) | LU decomposition with pivoting: determinant, solve and inverse | `Result: Ok(i32(0))` |
-| [prng-harness](apps/prng-harness/README.md) | xorshift32, SplitMix64 and PCG32 checked against reference outputs | `Result: Ok(i32(42))` |
+| [random](cryptography/apps/random/README.md) | xorshift32, SplitMix64 and PCG32 checked against reference outputs | `Result: Ok(i32(42))` |
 | [rle-delta](apps/rle-delta/README.md) | Time-series encoder: delta, run-length and varint | `Result: Ok(i32(0))` |
 
 ### Simulation and models
@@ -248,7 +254,7 @@ cargo run -p memobits-cli -- run examples/apps/args/target/cli/args.wasm --allow
 ```
 
 The former SHA-256, forest-fire and bounded regex projects now live in
-[hashing](apps/hashing/README.md), [life](apps/life/README.md) and
+[hash](cryptography/apps/hash/README.md), [life](apps/life/README.md) and
 [regex-dfa](apps/regex-dfa/README.md) respectively. Run the regex tests
 to exercise both engines. The [log analyzer](apps/log-analyzer/src/main.mb)
 builds an ordered response histogram with Core IntMap.

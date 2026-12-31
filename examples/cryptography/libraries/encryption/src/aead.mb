@@ -1,0 +1,35 @@
+use chacha;
+use poly;
+
+// RFC 8439 section 2.8. The caller must never reuse a nonce under a key.
+pub fn seal(
+    key: borrow List<u8>,
+    nonce: borrow List<u8>,
+    aad: borrow List<u8>,
+    plaintext: borrow List<u8>,
+) -> List<u8>? {
+    if key.len() != 32 || nonce.len() != 12 || plaintext.len() > u32::MAX - 16 { return None; }
+    let one_time := chacha::block(key, nonce, 0);
+    var output := chacha::transform(key, nonce, plaintext, plaintext.len());
+    let tag := poly::authenticate(one_time.borrow(), aad, output.borrow(), output.len());
+    loop i in 0u32..16 { output.push((tag[i / 4] >> (8 * (i % 4))) as u8); }
+    Some(output)
+}
+
+pub fn open(
+    key: borrow List<u8>,
+    nonce: borrow List<u8>,
+    aad: borrow List<u8>,
+    packet: borrow List<u8>,
+) -> List<u8>? {
+    if key.len() != 32 || nonce.len() != 12 || packet.len() < 16 { return None; }
+    let n := packet.len() - 16;
+    let one_time := chacha::block(key, nonce, 0);
+    let tag := poly::authenticate(one_time.borrow(), aad, packet, n);
+    var diff := 0u8;
+    loop i in 0u32..16 {
+        diff |= packet[n + i] ^ ((tag[i / 4] >> (8 * (i % 4))) as u8);
+    }
+    if diff != 0 { return None; }
+    Some(chacha::transform(key, nonce, packet, n))
+}

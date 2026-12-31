@@ -1,0 +1,83 @@
+use hashing;
+use hashing::{Algorithm, Hasher, sha256};
+
+// Educational RFC 2104 construction. Only use public test data.
+pub type HmacSha256 {
+    inner: Hasher,
+    outer_pad: array<u8, 64>,
+}
+
+pub extend HmacSha256 {
+    pub fn new(key: borrow List<u8>) -> Self {
+        var block: array<u8, 64> = [0; 64];
+        if key.len() > 64 {
+            let reduced := sha256(key);
+            loop i in 0u32..32 { block[i] = reduced[i]; }
+        } else {
+            loop i in 0..key.len() { block[i] = key[i]; }
+        }
+        var outer_pad: array<u8, 64> = [0; 64];
+        loop i in 0u32..64 {
+            outer_pad[i] = block[i] ^ 0x5c;
+            block[i] ^= 0x36;
+        }
+        var inner := Hasher::new(Algorithm::Sha256);
+        inner.update_prefix(block.borrow(), 64);
+        Self { inner, outer_pad }
+    }
+
+    pub fn update(share self, bytes: borrow List<u8>) {
+        self.inner.update(bytes);
+    }
+
+    pub fn finish(self) -> List<u8> {
+        let HmacSha256 { inner, outer_pad } := self;
+        let digest := inner.finish();
+        var outer := Hasher::new(Algorithm::Sha256);
+        outer.update_prefix(outer_pad.borrow(), 64);
+        outer.update(digest.borrow());
+        outer.finish()
+    }
+}
+
+pub fn hmac_sha256(key: borrow List<u8>, message: borrow List<u8>) -> List<u8> {
+    var state := HmacSha256::new(key);
+    state.update(message);
+    state.finish()
+}
+
+// Full tags only. The loop examines every byte but no timing guarantee
+// follows from this source-level property on Wasm engines.
+pub fn verify_sha256(key: borrow List<u8>, message: borrow List<u8>, tag: borrow List<u8>) -> bool {
+    if tag.len() != 32 { return false; }
+    let expected := hmac_sha256(key, message);
+    var difference := 0u8;
+    loop i in 0u32..32 { difference |= tag[i] ^ expected[i]; }
+    difference == 0
+}
+
+// RFC 5869 extract then expand. The block counter occupies one octet.
+pub fn hkdf_sha256(
+    ikm: borrow List<u8>,
+    salt: borrow List<u8>,
+    info: borrow List<u8>,
+    length: u32,
+) -> List<u8>? {
+    if length > 255 * 32 { return None; }
+    var result: List<u8> = List::with_capacity(length);
+    let prk := hmac_sha256(salt, ikm);
+    var previous: List<u8> = [];
+    loop i in 0u32..((length + 31) / 32) {
+        var state := HmacSha256::new(prk.borrow());
+        state.update(previous.borrow());
+        state.update(info);
+        let counter: List<u8> = [(i + 1) as u8];
+        state.update(counter.borrow());
+        previous = state.finish();
+        loop byte in previous {
+            if result.len() == length { break; }
+            result.push(byte);
+        }
+    }
+    Some(result)
+}

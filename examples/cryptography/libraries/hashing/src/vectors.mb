@@ -1,0 +1,754 @@
+use digest;
+use hex;
+
+fn matches(text: string, expected: string) -> bool {
+    var state := digest::Hasher::new(digest::Algorithm::Sha256);
+    state.update_text(text.borrow());
+    let result := state.finish();
+    hex::matches(result.borrow(), expected.borrow())
+}
+
+test fn vector_empty() {
+    assert(matches("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+}
+
+test fn vector_abc() {
+    assert(matches("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+}
+
+test fn vector_two_block_nist() {
+    assert(
+        matches(
+            "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+        ),
+    );
+}
+
+test fn vector_fox() {
+    assert(
+        matches(
+            "The quick brown fox jumps over the lazy dog",
+            "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592",
+        ),
+    );
+}
+
+test fn vector_fox_with_period() {
+    assert(
+        matches(
+            "The quick brown fox jumps over the lazy dog.",
+            "ef537f25c895bfa782526529a9b63d97aa631564d5d789c2b765448c8635fb6c",
+        ),
+    );
+}
+
+test fn vector_55_bytes_single_block() {
+    // 55 bytes is the longest message whose padding still fits one block.
+    let text := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert(text.len() == 55);
+    assert(
+        matches(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+        ),
+    );
+}
+
+test fn vector_56_bytes_two_blocks() {
+    assert(
+        matches(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+        ),
+    );
+}
+
+test fn vector_64_bytes() {
+    assert(
+        matches(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+        ),
+    );
+}
+
+test fn utf8_across_former_limit() {
+    assert(
+        matches(
+            "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa",
+            "55f373d4f870f952001ac00dfbb8180af1dbd4e00f37759c619e6c09d7441245",
+        ),
+    );
+    assert(
+        matches(
+            "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+            "f989aaf52260aef87908350aa746652652166f9013d42e9149d924b4b8be014f",
+        ),
+    );
+}
+
+test fn split_binary_input() {
+    let chunk: List<u8> = [loop i in 0u32..256 { i as u8 }];
+    let empty: List<u8> = [];
+    var state := digest::Hasher::new(digest::Algorithm::Sha256);
+    state.update(chunk.borrow());
+    state.update(empty.borrow());
+    state.update(chunk.borrow());
+    let result := state.finish();
+    assert(
+        hex::matches(
+            result.borrow(),
+            "110009dcee21620b166f3abfecb5eff7a873be729d1c2d53822e7acc5f34eb9b",
+        ),
+    );
+}
+
+// Additional known answers checked with Python hashlib (OpenSSL).
+// Exercise the same streaming interface for binary data and UTF-8 strings.
+fn verify(algorithm: digest::Algorithm, length: u32, expected: borrow string) -> bool {
+    var state := digest::Hasher::new(algorithm);
+    var bytes: array<u8, 37> = [0; 37];
+    var offset := 0u32;
+    loop if offset < length {
+        var n := length - offset;
+        if n > 37 { n = 37; }
+        loop j in 0..n { bytes[j] = ((offset + j) % 251) as u8; }
+        state.update_prefix(bytes.borrow(), n);
+        offset += n;
+    }
+    let out := state.finish();
+    hex::matches(out.borrow(), expected)
+}
+
+test fn binary_sha224() {
+    assert(
+        verify(
+            digest::Algorithm::Sha224,
+            0,
+            "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha224,
+            63,
+            "049e8dd7eab3378ce9f823bfb569e5b270235d4b7f9623606971998f",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha224,
+            64,
+            "c37b88a3522dbf7ac30d1c68ea397ac11d4773571aed01ddab73531e",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha224,
+            65,
+            "114b5fd665736a96585c5d5837d35250aed73c725252cbf7f8b121f6",
+        ),
+    );
+}
+
+test fn binary_sha256() {
+    assert(
+        verify(
+            digest::Algorithm::Sha256,
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha256,
+            63,
+            "29af2686fd53374a36b0846694cc342177e428d1647515f078784d69cdb9e488",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha256,
+            64,
+            "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha256,
+            65,
+            "4bfd2c8b6f1eec7a2afeb48b934ee4b2694182027e6d0fc075074f2fabb31781",
+        ),
+    );
+}
+
+test fn binary_sha384() {
+    assert(
+        verify(
+            digest::Algorithm::Sha384,
+            0,
+            "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha384,
+            111,
+            "f5f9fe110d809d34029de262a01b208356caec6e054c7f926b2591f6c9780579d4b59f5578c6f531a84f158a33660cef",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha384,
+            112,
+            "33ba080ec0ccb378e4e95fed3b26c23aa1a280476e007519ee47f60cd9c5c8a65d627259a9aa2fd33ca06d3c14ee5548",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha384,
+            127,
+            "d5fcfe2fcf6b3ef375ede37c8123d9b78065fecc1d55197e2f7721e6e9a93d0ba4d7fd15f9b96dea2744df24141ba2ef",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha384,
+            128,
+            "ca2385773319124534111a36d0581fc3f00815e907034b90cff9c3a861e126a741d5dfcff65a417b6d7296863ac0ec17",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha384,
+            129,
+            "ef49ae5b9ad51433d00323528d81ea8d2e4d2b507dbd9f1cb84f952b66249a788b1c89fcdb77a0db9f1feb901d47fc73",
+        ),
+    );
+}
+
+test fn binary_sha512() {
+    assert(
+        verify(
+            digest::Algorithm::Sha512,
+            0,
+            "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512,
+            111,
+            "a1a111449b198d9b1f538bad7f3fc1022b3a5b1a5e90a0bc860de8512746cbc31599e6c834de3a3235327af0b51ff57bf7acf1974a73014d9c3953812edc7c8d",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512,
+            112,
+            "c5fbd731d19d2ae1180f001be72c2c1aaba1d7b094b3748880e24593b8e117a750e11c1bd867cc2f96dace8c8b74abd2d5c4f236be444e77d30d1916174070b9",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512,
+            127,
+            "eab89674feaa34e27aebeeff3c0a4d70070bb872d5e9f186cf1dbbdee517b6e35724d629ff025a5b07185e911ada7e3c8acf830aa0e4f71777bd2d44f504f7f0",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512,
+            128,
+            "1dffd5e3adb71d45d2245939665521ae001a317a03720a45732ba1900ca3b8351fc5c9b4ca513eba6f80bc7b1d1fdad4abd13491cb824d61b08d8c0e1561b3f7",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512,
+            129,
+            "1d9da57fbbdab09afb3506ab2d223d06109d65c1c8ad197f50138f714bc4c3f2fe5787922639c680acad1c651f955990425954ce2cba0c5cc83f2667d878eb0f",
+        ),
+    );
+}
+
+test fn binary_sha512_224() {
+    assert(
+        verify(
+            digest::Algorithm::Sha512_224,
+            0,
+            "6ed0dd02806fa89e25de060c19d3ac86cabb87d6a0ddd05c333b84f4",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_224,
+            111,
+            "f8810ee322210d0f4cbd7a4e92e7d7e72b63d2777dcb531e13ddd690",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_224,
+            112,
+            "8099918892ebbd31215c9bb5e4e53c0b52927b000ced0720d2c65a22",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_224,
+            127,
+            "29d2c4166a36e07b2dcd3a7c988dcb14776dc187040f6a733162efb7",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_224,
+            128,
+            "49a64b72a88a3c93432b6e4c59a1b4908403f70e46e13bf7494fbe88",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_224,
+            129,
+            "aa05964c59a40bb5140f3f1b9ca03c3eee0a1044bbd3fe84e5936877",
+        ),
+    );
+}
+
+test fn binary_sha512_256() {
+    assert(
+        verify(
+            digest::Algorithm::Sha512_256,
+            0,
+            "c672b8d1ef56ed28ab87c3622c5114069bdd3ad7b8f9737498d0c01ecef0967a",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_256,
+            111,
+            "bd209f60b0d04102a09175297fd255367e54b5a5605b928635c606306914363f",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_256,
+            112,
+            "2cafeb0882cc405167e9a255b8581a66dc683212474902dd453dbca20a94e61a",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_256,
+            127,
+            "c26bc7e9315e62ab0dc6aeb577724d07c09b0c6fdfc0a9f08d8548047c032248",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_256,
+            128,
+            "2ff11194b2aec1f943cb5f130ba647c151334068083194d7281a55d607ae255f",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha512_256,
+            129,
+            "c4a3bbf841ed2a289e5109fb392229c80db61c72fd92079b5a4f0441f095a111",
+        ),
+    );
+}
+
+test fn binary_sha3_224() {
+    assert(
+        verify(
+            digest::Algorithm::Sha3_224,
+            0,
+            "6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_224,
+            143,
+            "64d0e8a1be3cf30ef6727b30a6e428f7f068d44634c943d277ad8e7f",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_224,
+            144,
+            "5be75e6a08f19913a1d8036c056cc4556b98dc90aeca3f2a0664dedc",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_224,
+            145,
+            "90b861ac1b1598459ad8337afa9933ce2f1a6f972c57daf8fc2737e4",
+        ),
+    );
+}
+
+test fn binary_sha3_256() {
+    assert(
+        verify(
+            digest::Algorithm::Sha3_256,
+            0,
+            "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_256,
+            135,
+            "fded8fd9d6551c601eeb3b7c6bc5e5cfd8aad1d015b7e9aaa9c9b9475231d5e2",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_256,
+            136,
+            "cf3ccff92480a29160c2d38317c430e14749bfee1788106957dfe73f8c4930e5",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_256,
+            137,
+            "ce9d7dc90913ee5d92745019479a5352c6d6279bef18ed07dc0a83ee8084daca",
+        ),
+    );
+}
+
+test fn binary_sha3_384() {
+    assert(
+        verify(
+            digest::Algorithm::Sha3_384,
+            0,
+            "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_384,
+            103,
+            "1f91ee551ad18f268876d1fc262f137fe196580216c5193819a95ec5222537d2a658dd129c3d8080e65ec7460f1f4704",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_384,
+            104,
+            "5b8d0d5cf8b41be507be8fcbfcbdbac3a28eb368d430fed6780aaa78a93a8da4a6c50485949ca344f228be91a96005a3",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_384,
+            105,
+            "4a2f0a8f2f1f4cc4605cc2537e0be28cf8b465c30f0a54b494a7128ec54ee4e85706b5e47a5697344d15cbf85680cd40",
+        ),
+    );
+}
+
+test fn binary_sha3_512() {
+    assert(
+        verify(
+            digest::Algorithm::Sha3_512,
+            0,
+            "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_512,
+            71,
+            "3ccc850d53a1287af7b4560b2ef0d43eb5d9a80d62a0e9cf1dbc040135921104d4395168e90bfc871773ebb34bca1bd67056e1cc7dc7a48ff7c3167d389f117c",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_512,
+            72,
+            "5d63f2bbe971a983ac6847480106e4e1264ee3a0befd79954914e1d86e795b2e18238f12fc5e46cb9cc78efdec610a93647cc04e1c23d8caaa6a58c21dd26c07",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Sha3_512,
+            73,
+            "921d9b7b2b0f3066a1646dbb058c979cb3925dec0f8c269faaa7f9648e73465ae55ec527257d5d5e1cfdbf5d6799bea1004b6186f5108c74e3b92fe924166558",
+        ),
+    );
+}
+
+test fn binary_shake_128() {
+    assert(
+        verify(
+            digest::Algorithm::Shake128,
+            0,
+            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Shake128,
+            167,
+            "1e552791cc4e93a0d4a8dc47ae49228c2faa869e40e628f6ace477aec3f1ca7a",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Shake128,
+            168,
+            "f15277eb61c4908d44a2853f3cde071ae2ed7a23461fbe162a1a98cf6875059c",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Shake128,
+            169,
+            "015be3338c986d9846affa0f94b4afc2a76bc289c709e1a596ec9eccf090a773",
+        ),
+    );
+}
+
+test fn binary_shake_256() {
+    assert(
+        verify(
+            digest::Algorithm::Shake256,
+            0,
+            "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Shake256,
+            135,
+            "c45dae624ad8a2f5aa7bac9d7557737fd91c96eedb70a6be5574d57a844eade07f4056bf081a1098101cea8132188c422136feb4687d1e2209f3fd28bedfb8f4",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Shake256,
+            136,
+            "b7ff4073b3f5a8eabd6e17705ca7f6761a31058f9df781a6a47e3a3063b9d67a757e8dbf043dac48d2154e46d59c0b9e8bc36ba035153691fbe83b9eff5dae4a",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Shake256,
+            137,
+            "01d90952c642a5eb2a8fc9d713f843a45d7ac05132dddcb2efc9bebc27e37bcbe42130c36f3540250ab11796980e773683f28d07f0f838606fb9c45e452bd38f",
+        ),
+    );
+}
+
+test fn binary_blake2s() {
+    assert(
+        verify(
+            digest::Algorithm::Blake2s,
+            0,
+            "69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake2s,
+            63,
+            "e57cb79487dd57902432b250733813bd96a84efce59f650fac26e6696aefafc3",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake2s,
+            64,
+            "56f34e8b96557e90c1f24b52d0c89d51086acf1b00f634cf1dde9233b8eaaa3e",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake2s,
+            65,
+            "1b53ee94aaf34e4b159d48de352c7f0661d0a40edff95a0b1639b4090e974472",
+        ),
+    );
+}
+
+test fn binary_blake2b() {
+    assert(
+        verify(
+            digest::Algorithm::Blake2b,
+            0,
+            "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake2b,
+            127,
+            "b6292669ccd38d5f01caae96ba272c76a879a45743afa0725d83b9ebb26665b731f1848c52f11972b6644f554c064fa90780dbbbf3a89d4fc31f67df3e5857ef",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake2b,
+            128,
+            "2319e3789c47e2daa5fe807f61bec2a1a6537fa03f19ff32e87eecbfd64b7e0e8ccff439ac333b040f19b0c4ddd11a61e24ac1fe0f10a039806c5dcc0da3d115",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake2b,
+            129,
+            "f59711d44a031d5f97a9413c065d1e614c417ede998590325f49bad2fd444d3e4418be19aec4e11449ac1a57207898bc57d76a1bcf3566292c20c683a5c4648f",
+        ),
+    );
+}
+
+test fn binary_md5() {
+    assert(verify(digest::Algorithm::LegacyMd5, 0, "d41d8cd98f00b204e9800998ecf8427e"));
+    assert(verify(digest::Algorithm::LegacyMd5, 63, "48a6295221902e8e0938f773a7185e72"));
+    assert(verify(digest::Algorithm::LegacyMd5, 64, "b2d3f56bc197fd985d5965079b5e7148"));
+    assert(verify(digest::Algorithm::LegacyMd5, 65, "8bd7053801c768420faf816fadba971c"));
+}
+
+test fn binary_sha1() {
+    assert(verify(digest::Algorithm::LegacySha1, 0, "da39a3ee5e6b4b0d3255bfef95601890afd80709"));
+    assert(verify(digest::Algorithm::LegacySha1, 63, "6d942da0c4392b123528f2905c713a3ce28364bd"));
+    assert(verify(digest::Algorithm::LegacySha1, 64, "c6138d514ffa2135bfce0ed0b8fac65669917ec7"));
+    assert(verify(digest::Algorithm::LegacySha1, 65, "69bd728ad6e13cd76ff19751fde427b00e395746"));
+}
+
+// BLAKE3 team's test_vectors.json uses the repeating sequence 0..250.
+test fn blake3_tree_boundaries() {
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            0,
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            1,
+            "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            63,
+            "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            64,
+            "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            65,
+            "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            1023,
+            "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            1024,
+            "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            1025,
+            "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            2048,
+            "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            2049,
+            "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            3072,
+            "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            4097,
+            "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995",
+        ),
+    );
+    assert(
+        verify(
+            digest::Algorithm::Blake3,
+            7169,
+            "a003fc7a51754a9b3c7fae0367ab3d782dccf28855a03d435f8cfe74605e7817",
+        ),
+    );
+}
+
+fn xof(algorithm: digest::Algorithm, n: u32, expected: borrow string) -> bool {
+    var state := digest::Hasher::new(algorithm);
+    let Some(data) := state.finish_xof(n) else { return false; };
+    hex::matches(data.borrow(), expected)
+}
+
+test fn variable_output_spans_blocks() {
+    let state := digest::Hasher::new(digest::Algorithm::Sha256);
+    assert(state.finish_xof(32).is_none());
+    assert(xof(digest::Algorithm::Shake128, 0, ""));
+    assert(
+        xof(
+            digest::Algorithm::Shake128,
+            169,
+            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef263cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e235b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2badfd6dfaac359a5efbb7bcc4b59d538df9a04302e10c8bc1cbf1a0b3a5120ea17cda7cfad765f5623474d368ccca8af0007cd9f5e4c849f167a580b14aabdefaee7eef47cb0fca976",
+        ),
+    );
+    assert(
+        xof(
+            digest::Algorithm::Shake256,
+            137,
+            "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be141e96616fb13957692cc7edd0b45ae3dc07223c8e92937bef84bc0eab862853349ec75546f58fb7c2775c38462c5010d846c185c15111e595522a6bcd16cf86f3d122109e3b1fdd94",
+        ),
+    );
+    assert(
+        xof(
+            digest::Algorithm::Blake3,
+            131,
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421cce14d",
+        ),
+    );
+}

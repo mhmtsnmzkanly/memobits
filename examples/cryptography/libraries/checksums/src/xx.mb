@@ -1,0 +1,116 @@
+use sums::read32;
+
+const {
+    A32: u32 = 2654435761,
+    B32: u32 = 2246822519,
+    C32: u32 = 3266489917,
+    D32: u32 = 668265263,
+    E32: u32 = 374761393,
+    A64: u64 = 11400714785074694791,
+    B64: u64 = 14029467366897019727,
+    C64: u64 = 1609587929392839161,
+    D64: u64 = 9650029242287828579,
+    E64: u64 = 2870177450012600261,
+};
+
+fn read64(data: borrow List<u8>, i: u32) -> u64 {
+    (read32(data, i) as u64) | ((read32(data, i + 4) as u64) << 32)
+}
+
+fn round32(acc: u32, word: u32) -> u32 {
+    acc.wrapping_add(word.wrapping_mul(B32)).rotate_left(13).wrapping_mul(A32)
+}
+
+fn round64(acc: u64, word: u64) -> u64 {
+    acc.wrapping_add(word.wrapping_mul(B64)).rotate_left(31).wrapping_mul(A64)
+}
+
+pub fn xxhash32(data: borrow List<u8>, seed: u32) -> u32 {
+    var h := seed.wrapping_add(E32), i := 0u32;
+    if data.len() >= 16 {
+        var lanes: array<u32, 4> = [
+            seed.wrapping_add(A32).wrapping_add(B32),
+            seed.wrapping_add(B32),
+            seed,
+            seed.wrapping_sub(A32),
+        ];
+        loop if data.len() - i >= 16 {
+            loop j in 0u32..4 {
+                lanes[j] = round32(lanes[j], read32(data, i));
+                i += 4;
+            }
+        }
+        h = lanes[0]
+            .rotate_left(1)
+            .wrapping_add(lanes[1].rotate_left(7))
+            .wrapping_add(lanes[2].rotate_left(12))
+            .wrapping_add(lanes[3].rotate_left(18));
+    }
+    h = h.wrapping_add(data.len());
+    loop if data.len() - i >= 4 {
+        h = h.wrapping_add(read32(data, i).wrapping_mul(C32)).rotate_left(17).wrapping_mul(D32);
+        i += 4;
+    }
+    loop j in i..data.len() {
+        h = h.wrapping_add((data[j] as u32).wrapping_mul(E32)).rotate_left(11).wrapping_mul(A32);
+    }
+    h = (h ^ (h >> 15)).wrapping_mul(B32);
+    h = (h ^ (h >> 13)).wrapping_mul(C32);
+    h ^ (h >> 16)
+}
+
+pub fn xxhash64(data: borrow List<u8>, seed: u64) -> u64 {
+    var h := seed.wrapping_add(E64), i := 0u32;
+    if data.len() >= 32 {
+        var lanes: array<u64, 4> = [
+            seed.wrapping_add(A64).wrapping_add(B64),
+            seed.wrapping_add(B64),
+            seed,
+            seed.wrapping_sub(A64),
+        ];
+        loop if data.len() - i >= 32 {
+            loop j in 0u32..4 {
+                lanes[j] = round64(lanes[j], read64(data, i));
+                i += 8;
+            }
+        }
+        h = lanes[0]
+            .rotate_left(1)
+            .wrapping_add(lanes[1].rotate_left(7))
+            .wrapping_add(lanes[2].rotate_left(12))
+            .wrapping_add(lanes[3].rotate_left(18));
+        loop lane in lanes {
+            h = (h ^ round64(0, lane)).wrapping_mul(A64).wrapping_add(D64);
+        }
+    }
+    h = h.wrapping_add(data.len() as u64);
+    loop if data.len() - i >= 8 {
+        h = (h ^ round64(0, read64(data, i))).rotate_left(27).wrapping_mul(A64).wrapping_add(D64);
+        i += 8;
+    }
+    if data.len() - i >= 4 {
+        h ^= (read32(data, i) as u64).wrapping_mul(A64);
+        h = h.rotate_left(23).wrapping_mul(B64).wrapping_add(C64);
+        i += 4;
+    }
+    loop j in i..data.len() {
+        h ^= (data[j] as u64).wrapping_mul(E64);
+        h = h.rotate_left(11).wrapping_mul(A64);
+    }
+    h = (h ^ (h >> 33)).wrapping_mul(B64);
+    h = (h ^ (h >> 29)).wrapping_mul(C64);
+    h ^ (h >> 32)
+}
+
+test fn reference_vectors() {
+    let empty: List<u8> = [];
+    let abc: List<u8> = [97, 98, 99];
+    assert(xxhash32(empty.borrow(), 0) == 0x02cc5d05);
+    assert(xxhash64(empty.borrow(), 0) == 0xef46db3751d8e999);
+    assert(xxhash32(abc.borrow(), 0) == 0x32d153ff);
+    assert(xxhash64(abc.borrow(), 0) == 0x44bc2cf5ad770999);
+    var bytes: List<u8> = [];
+    loop i in 0..47 { bytes.push(i as u8); }
+    assert(xxhash32(bytes.borrow(), 42) == 0x3d460574);
+    assert(xxhash64(bytes.borrow(), 42) == 0x5d21f13ebd0d4a6c);
+}

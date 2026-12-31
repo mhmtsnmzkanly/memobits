@@ -1,0 +1,9 @@
+[package]
+name = "hashing"
+version = "0.1.0"
+
+[exports]
+Hasher = "digest::Hasher"
+Algorithm = "digest::Algorithm"
+sha256 = "digest::sha256"
+hash = "digest::hash"

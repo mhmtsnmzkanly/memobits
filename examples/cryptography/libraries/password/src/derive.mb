@@ -1,0 +1,43 @@
+use authentication;
+use authentication::{HmacSha256, hmac_sha256};
+
+// RFC 8018 section 5.2. Only use public test data.
+fn first(password: borrow List<u8>, salt: borrow List<u8>, index: u32) -> List<u8> {
+    let counter: List<u8> = [
+        (index >> 24) as u8,
+        (index >> 16) as u8,
+        (index >> 8) as u8,
+        index as u8,
+    ];
+    var mac := HmacSha256::new(password);
+    mac.update(salt);
+    mac.update(counter.borrow());
+    mac.finish()
+}
+
+pub fn pbkdf2_sha256(
+    password: borrow List<u8>,
+    salt: borrow List<u8>,
+    iterations: u32,
+    length: u32,
+) -> List<u8>? {
+    if iterations == 0 || length == 0 { return None; }
+    var derived: List<u8> = [];
+    if !derived.try_reserve(length) { return None; }
+    let blocks := 1 + (length - 1) / 32;
+    loop index in 1u32..=blocks {
+        var u := first(password, salt, index);
+        var total: array<u8, 32> = [0; 32];
+        loop i in 0u32..32 { total[i] = u[i]; }
+        loop round in 1u32..iterations {
+            let next := hmac_sha256(password, u.borrow());
+            u = next;
+            loop i in 0u32..32 { total[i] ^= u[i]; }
+        }
+        loop byte in total {
+            if derived.len() == length { break; }
+            derived.push(byte);
+        }
+    }
+    Some(derived)
+}

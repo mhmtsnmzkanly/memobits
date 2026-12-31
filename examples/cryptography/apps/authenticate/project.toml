@@ -1,0 +1,21 @@
+[package]
+name = "authenticate-demo"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+fixed_heap_pages = 4
+permissions.required = ["console"]
+
+[dependencies.authentication]
+type = "source"
+path = "../../libraries/authentication"
+import = []
+memory = "internal"
+
+[dependencies.encoding]
+type = "source"
+path = "../../libraries/encoding"
+import = []
+memory = "internal"

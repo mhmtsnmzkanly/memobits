@@ -1,7 +1,0 @@
-[package]
-name = "prng-harness"
-version = "0.1.0"
-
-[host.cli]
-entry = "main::main"
-permissions.required = ["console"]

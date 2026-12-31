@@ -1,0 +1,13 @@
+// For known-answer tests only. Public digests are raw bytes.
+fn digit(n: u8) -> u8 {
+    if n < 10 { 48u8 + n } else { 87u8 + n }
+}
+
+pub fn matches(bytes: borrow List<u8>, expected: borrow string) -> bool {
+    if expected.len() != bytes.len() * 2 { return false; }
+    loop i in 0..bytes.len() {
+        if digit(bytes[i] >> 4) != (expected.byte_at(i * 2) ?? 0u8) { return false; }
+        if digit(bytes[i] & 15) != (expected.byte_at(i * 2 + 1) ?? 0u8) { return false; }
+    }
+    true
+}

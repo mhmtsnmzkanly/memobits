@@ -1,0 +1,82 @@
+use signatures::verify_rsa2048_sha256;
+use encoding::{decode, Format};
+use host::cli::{io, args};
+
+// Project Wycheproof RSA 2048 / SHA-256 known answer, tcId 3, message "Test".
+fn demo_modulus() -> string {
+    embed_text("vectors/modulus.hex")
+}
+
+fn demo_signature() -> string {
+    embed_text("vectors/signature.hex")
+}
+
+fn parse_hex(text: borrow string) -> List<u8>? {
+    if text.len() != 512 { return None; }
+    let bytes: List<u8> = [loop i in 0..text.len() { text.byte_at(i) ?? 0u8 }];
+    decode(bytes.borrow(), Format::Hex)
+}
+
+fn check(n: borrow string, sig: borrow string, message: borrow List<u8>) -> bool {
+    let Some(modulus) := parse_hex(n) else { return false; };
+    let Some(signature) := parse_hex(sig) else { return false; };
+    verify_rsa2048_sha256(modulus.borrow(), message, signature.borrow())
+}
+
+fn report(valid: bool) -> i32 {
+    if valid {
+        io::write_str("valid\n");
+        return 0;
+    }
+    io::write_str("invalid\n");
+    1
+}
+
+fn usage() -> i32 ! Error {
+    io::write_error("usage: sign verify MODULUS_HEX SIGNATURE_HEX < message\n");
+    Ok(2)
+}
+
+fn main() -> i32 ! Error {
+    // Without the args grant the host also hides supplied tokens. A demo
+    // must never report success for a caller's unexamined input.
+    if !args::Permission::args() {
+        let message: List<u8> = [84, 101, 115, 116];
+        let n := demo_modulus(), sig := demo_signature();
+        if !check(n.borrow(), sig.borrow(), message.borrow()) { return Ok(1); }
+        io::write_str("Demo only. The published signature for Test is valid.\n");
+        return Ok(2);
+    }
+    let count := try args::count() else { return usage(); };
+    if count != 3 { return usage(); }
+    let a := try args::get(0) else { return usage(); };
+    let b := try args::get(1) else { return usage(); };
+    let c := try args::get(2) else { return usage(); };
+    let Some(action) := a else { return usage(); };
+    if action.len() != 6 || !action.starts_with("verify") { return usage(); }
+    let Some(n) := b else { return usage(); };
+    let Some(sig) := c else { return usage(); };
+    var message: List<u8> = [];
+    var input: array<u8, 4096> = [0; 4096];
+    loop {
+        let length := io::read_into(input.share());
+        if length == 0 { break; }
+        if message.len() + length > 1048576 {
+            io::write_error("message exceeds 1 MiB\n");
+            return Ok(3);
+        }
+        loop i in 0..length { message.push(input[i]); }
+    }
+    Ok(report(check(n.borrow(), sig.borrow(), message.borrow())))
+}
+
+test fn verify_published_message() {
+    let message: List<u8> = [84, 101, 115, 116];
+    let n := demo_modulus(), sig := demo_signature();
+    assert(check(n.borrow(), sig.borrow(), message.borrow()));
+}
+
+test fn malformed_hex() {
+    assert(parse_hex("").is_none());
+    assert(parse_hex("zz").is_none());
+}

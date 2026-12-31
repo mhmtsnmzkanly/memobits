@@ -1,0 +1,38 @@
+use authentication;
+use encoding;
+use encoding::Format;
+use host::cli::io;
+
+// RFC 4231 case 1. Read no input and use only the public vector.
+fn main() -> i32 ! Error {
+    var key: List<u8> = [];
+    loop i in 0..20 { key.push(11); }
+    let message: List<u8> = [72, 105, 32, 84, 104, 101, 114, 101];
+    let tag := authentication::hmac_sha256(key.borrow(), message.borrow());
+    assert(authentication::verify_sha256(key.borrow(), message.borrow(), tag.borrow()));
+    let hex := encoding::encode(tag.borrow(), Format::Hex);
+    loop ch in hex { io::write_scalar(ch as u32); }
+    io::write_scalar(10);
+    Ok(0)
+}
+
+test fn reject_different_key() {
+    let key: List<u8> = [1], other: List<u8> = [2];
+    let input: List<u8> = [1, 2, 3];
+    let tag := authentication::hmac_sha256(key.borrow(), input.borrow());
+    assert(!authentication::verify_sha256(other.borrow(), input.borrow(), tag.borrow()));
+}
+
+test fn empty_salt_and_info() {
+    let empty: List<u8> = [];
+    let Some(okm) := authentication::hkdf_sha256(
+        empty.borrow(),
+        empty.borrow(),
+        empty.borrow(),
+        32,
+    ) else {
+        assert(false);
+        return;
+    };
+    assert(okm.len() == 32);
+}

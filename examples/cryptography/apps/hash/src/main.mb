@@ -1,0 +1,99 @@
+use hashing;
+use hashing::{Algorithm, Hasher};
+use host::cli::{io, args};
+
+fn parse(name: borrow string) -> Algorithm? {
+    if name.len() == 6 {
+        if name.starts_with("sha224") { return Some(Algorithm::Sha224); }
+        if name.starts_with("sha256") { return Some(Algorithm::Sha256); }
+        if name.starts_with("sha384") { return Some(Algorithm::Sha384); }
+        if name.starts_with("sha512") { return Some(Algorithm::Sha512); }
+    }
+    if name.len() == 10 {
+        if name.starts_with("sha512-224") { return Some(Algorithm::Sha512_224); }
+        if name.starts_with("sha512-256") { return Some(Algorithm::Sha512_256); }
+    }
+    if name.len() == 8 {
+        if name.starts_with("sha3-224") { return Some(Algorithm::Sha3_224); }
+        if name.starts_with("sha3-256") { return Some(Algorithm::Sha3_256); }
+        if name.starts_with("sha3-384") { return Some(Algorithm::Sha3_384); }
+        if name.starts_with("sha3-512") { return Some(Algorithm::Sha3_512); }
+        if name.starts_with("shake128") { return Some(Algorithm::Shake128); }
+        if name.starts_with("shake256") { return Some(Algorithm::Shake256); }
+    }
+    if name.len() == 7 {
+        if name.starts_with("blake2s") { return Some(Algorithm::Blake2s); }
+        if name.starts_with("blake2b") { return Some(Algorithm::Blake2b); }
+    }
+    if name.len() == 6 && name.starts_with("blake3") { return Some(Algorithm::Blake3); }
+    if name.len() == 10 && name.starts_with("legacy-md5") { return Some(Algorithm::LegacyMd5); }
+    if name.len() == 11 && name.starts_with("legacy-sha1") { return Some(Algorithm::LegacySha1); }
+    None
+}
+
+fn write_hex(bytes: List<u8>) {
+    let digits := "0123456789abcdef";
+    loop byte in bytes {
+        io::write_byte((digits.byte_at((byte >> 4) as u32) ?? 0u8) as u32);
+        io::write_byte((digits.byte_at((byte & 15) as u32) ?? 0u8) as u32);
+    }
+    io::write_byte(10);
+}
+
+fn demo(label: borrow string, text: borrow string) {
+    var state := Hasher::new(Algorithm::Sha256);
+    state.update_text(text);
+    io::write_str(label);
+    write_hex(state.finish());
+}
+
+fn main() -> i32 ! Error {
+    // A missing grant also hides supplied tokens. A demonstration must
+    // never imply that a script successfully hashed its own input.
+    if !args::Permission::args() {
+        demo("empty: ", "");
+        demo("abc: ", "abc");
+        demo("nist: ", "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+        return Ok(2);
+    }
+    let count := try args::count() else { return Ok(2); };
+    if count == 0 || count > 2 {
+        io::write_error("usage: hash algorithm [text]\n");
+        return Ok(2);
+    }
+    let arg0 := try args::get(0) else { return Ok(2); };
+    let Some(name) := arg0 else { return Ok(2); };
+    let Some(algorithm) := parse(name.borrow()) else {
+        io::write_error("unknown hash algorithm\n");
+        return Ok(2);
+    };
+    var state := Hasher::new(algorithm);
+    if count == 2 {
+        let arg1 := try args::get(1) else { return Ok(2); };
+        let Some(text) := arg1 else { return Ok(2); };
+        state.update_text(text.borrow());
+    } else {
+        var input: array<u8, 4096> = [0; 4096];
+        loop {
+            let count_read := io::read_into(input.share());
+            if count_read == 0 { break; }
+            state.update_prefix(input.borrow(), count_read);
+        }
+    }
+    write_hex(state.finish());
+    Ok(0)
+}
+
+test fn strict_algorithm_name() {
+    assert(parse("sha256").is_some());
+    assert(parse("sha256x").is_none());
+    assert(parse("").is_none());
+}
+
+test fn bytes_match_public_package() {
+    let abc: List<u8> = [97, 98, 99];
+    let bytes := hashing::sha256(abc.borrow());
+    assert(bytes.len() == 32);
+    assert(bytes[0] == 0xba);
+    assert(bytes[31] == 0xad);
+}

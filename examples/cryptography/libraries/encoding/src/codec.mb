@@ -1,0 +1,181 @@
+use hex;
+
+pub type Format [Hex, Base32, Base58, Base64, Base64Url]
+
+fn alphabet(format: Format) -> string {
+    match format {
+        Hex => "0123456789abcdef",
+        Base32 => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        Base58 => "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz",
+        Base64 => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+        Base64Url => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+    }
+}
+
+fn width(format: Format) -> u32 {
+    match format { Hex => 4u32, Base32 => 5u32, _ => 6u32 }
+}
+
+fn padding(count: u32, format: Format) -> u32 {
+    let block := match format { Base32 => 8u32, Base64 => 4u32, _ => 1u32 };
+    (block - count % block) % block
+}
+
+fn index(symbols: borrow string, byte: u8) -> u32 {
+    loop i in 0..symbols.len() {
+        if (symbols.byte_at(i) ?? 0u8) == byte { return i; }
+    }
+    255u32
+}
+
+// Base58 is a whole-number conversion. Keep the working digits least
+// significant first, with each leading zero represented separately.
+fn convert(input: borrow List<u8>, symbols: borrow string, reverse: bool) -> List<u8>? {
+    let radix := if reverse { 58u32 } else { 256u32 };
+    let base := if reverse { 256u32 } else { 58u32 };
+    var digits: List<u32> = [];
+    var output: List<u8> = [];
+    loop byte in input {
+        var carry := if reverse { index(symbols, byte) } else { byte as u32 };
+        if carry >= radix { return None; }
+        if carry == 0 && digits.len() == 0 {
+            output.push(if reverse { 0u8 } else { 49u8 });
+        }
+        loop i in 0..digits.len() {
+            carry += digits[i] * radix;
+            digits[i] = carry % base;
+            carry /= base;
+        }
+        loop if carry > 0 {
+            digits.push(carry % base);
+            carry /= base;
+        }
+    }
+    loop let Some(digit) := digits.pop() {
+        output.push(if reverse { digit as u8 } else { symbols.byte_at(digit) ?? 0u8 });
+    }
+    Some(output)
+}
+
+pub fn encode(input: borrow List<u8>, format: Format) -> List<u8> {
+    let symbols := alphabet(format);
+    if format == Base58 {
+        // Every input byte is a valid base-256 digit.
+        let Some(encoded) := convert(input, symbols.borrow(), false) else {
+            assert(false);
+            return [];
+        };
+        return encoded;
+    }
+    let bits := width(format);
+    let mask := (1u32 << bits) - 1;
+    var output: List<u8> = [];
+    var pending := 0u32, count := 0u32;
+    loop byte in input {
+        pending = (pending << 8) | (byte as u32);
+        count += 8;
+        loop if count >= bits {
+            count -= bits;
+            output.push(symbols.byte_at((pending >> count) & mask) ?? 0u8);
+        }
+    }
+    if count > 0 {
+        output.push(symbols.byte_at((pending << (bits - count)) & mask) ?? 0u8);
+    }
+    let pad := padding(output.len(), format);
+    loop i in 0..pad { output.push(61u8); }
+    output
+}
+
+pub fn decode(input: borrow List<u8>, format: Format) -> List<u8>? {
+    let symbols := alphabet(format);
+    if format == Base58 { return convert(input, symbols.borrow(), true); }
+    let bits := width(format);
+    var output: List<u8> = [];
+    var pending := 0u32, count := 0u32, pad := 0u32;
+    loop byte in input {
+        if byte == 61u8 { pad++; continue; }
+        if pad != 0 { return None; }
+        let digit := if format == Hex { hex::hex_value(byte as u32) } else {
+            index(symbols.borrow(), byte)
+        };
+        if digit == 255 { return None; }
+        pending = (pending << bits) | digit;
+        count += bits;
+        if count >= 8 {
+            count -= 8;
+            output.push((pending >> count) as u8);
+        }
+    }
+    // A partial symbol must contain data, with zeroes in all spare bits.
+    if count >= bits || (pending & ((1u32 << count) - 1)) != 0 { return None; }
+    if pad != padding(input.len() - pad, format) { return None; }
+    Some(output)
+}
+
+fn ascii(text: borrow string) -> List<u8> {
+    var bytes: List<u8> = [];
+    loop i in 0..text.len() { bytes.push(text.byte_at(i) ?? 0u8); }
+    bytes
+}
+
+fn equal(a: borrow List<u8>, b: borrow List<u8>) -> bool {
+    if a.len() != b.len() { return false; }
+    loop i in 0..a.len() { if a[i] != b[i] { return false; } }
+    true
+}
+
+fn vector(data: List<u8>, format: Format, expected: borrow string) {
+    let actual := encode(data.borrow(), format);
+    let want := ascii(expected);
+    assert(equal(actual.borrow(), want.borrow()));
+    let Some(decoded) := decode(want.borrow(), format) else { assert(false); return; };
+    assert(equal(decoded.borrow(), data.borrow()));
+}
+
+test fn published_encodings() {
+    vector(ascii("foobar"), Format::Hex, "666f6f626172");
+    vector(ascii("f"), Format::Base32, "MY======");
+    vector(ascii("fo"), Format::Base32, "MZXQ====");
+    vector(ascii("foo"), Format::Base32, "MZXW6===");
+    vector(ascii("foob"), Format::Base32, "MZXW6YQ=");
+    vector(ascii("fooba"), Format::Base32, "MZXW6YTB");
+    vector(ascii("foobar"), Format::Base32, "MZXW6YTBOI======");
+    vector(ascii("Hello World"), Format::Base58, "JxF12TrwUP45BMd");
+    vector([0, 0, 1], Format::Base58, "112");
+    vector([0, 0], Format::Base58, "11");
+    vector([251, 255], Format::Base64, "+/8=");
+    vector([251, 255], Format::Base64Url, "-_8");
+}
+
+fn rejected(text: borrow string, format: Format) -> bool {
+    let input := ascii(text);
+    decode(input.borrow(), format).is_none()
+}
+
+test fn reject_noncanonical_input() {
+    assert(rejected("0", Format::Hex));
+    assert(rejected("ff ", Format::Hex));
+    assert(rejected("MZ======", Format::Base32));
+    assert(rejected("MY=", Format::Base32));
+    assert(rejected("0", Format::Base58));
+    assert(rejected("IlO", Format::Base58));
+    assert(rejected("Zg", Format::Base64));
+    assert(rejected("Zh==", Format::Base64));
+    assert(rejected("Z=g=", Format::Base64));
+    assert(rejected("Zg==", Format::Base64Url));
+    assert(rejected("+/8", Format::Base64Url));
+    assert(rejected("A", Format::Base64Url));
+}
+
+test fn all_bytes_and_empty() {
+    let formats: array<Format, 5> = [Hex, Base32, Base58, Base64, Base64Url];
+    var bytes: List<u8> = [];
+    loop i in 0..256 { bytes.push(i as u8); }
+    loop format in formats {
+        vector([], format, "");
+        let encoded := encode(bytes.borrow(), format);
+        let Some(decoded) := decode(encoded.borrow(), format) else { assert(false); return; };
+        assert(equal(bytes.borrow(), decoded.borrow()));
+    }
+}

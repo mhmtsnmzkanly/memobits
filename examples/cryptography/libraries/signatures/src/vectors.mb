@@ -1,0 +1,52 @@
+// Project Wycheproof RSA 2048 / SHA-256 known answer, tcId 1.
+use rsa::verify_rsa2048_sha256;
+use encoding::{decode, Format};
+
+fn bytes(hex: borrow string) -> List<u8> {
+    let text: List<u8> = [loop i in 0..hex.len() { hex.byte_at(i) ?? 0u8 }];
+    let Some(value) := decode(text.borrow(), Format::Hex) else { assert(false); return []; };
+    value
+}
+
+fn key() -> List<u8> {
+    bytes(
+        "a2b451a07d0aa5f96e455671513550514a8a5b462ebef717094fa1fee82224e637f9746d3f7cafd31878d80325b6ef5a1700f65903b469429e89d6eac8845097b5ab393189db92512ed8a7711a1253facd20f79c15e8247f3d3e42e46e48c98e254a2fe9765313a03eff8f17e1a029397a1fa26a8dce26f490ed81299615d9814c22da610428e09c7d9658594266f5c021d0fceca08d945a12be82de4d1ece6b4c03145b5d3495d4ed5411eb878daf05fd7afc3e09ada0f1126422f590975a1969816f48698bcbba1b4d9cae79d460d8f9f85e7975005d9bc22c4e5ac0f7c1a45d12569a62807d3b9a02e5a530e773066f453d1f5b4c2e9cf7820283f742b9d5",
+    )
+}
+
+fn signature() -> List<u8> {
+    bytes(
+        "840f5dac53106dd1f9c57219224cf51289290c42f20466875ba8e830ac5690e541536fcc8ab03b731f82bf66d83f194e7e180b3963ec7a2f3f7904a7ce49aed47da4d4b79421eaf937d301b3e696169297b797c32c076a12be4de0b58e003c5123051a84a10c62f8dac2f42a8640008eb3c7cccd6760ff5b51b689763922582845f048fb8150e5a7a6ca2eccc7bdc85349ad5b26c52137a79fa3fe5c29ab5cd7615013219c1941b6708e9c3c23feff5febaf0c8ebca5750b54e3e6e99a3e876b396f27860b7f3ec4e9191703c6332d944f6f69751167680c79c4f6b57f1cc8755d24b6ec158ccdbacdb23107a33cb6b332516c13274d1f9dccc21dced869e486",
+    )
+}
+
+test fn published_signature_and_changed_message() {
+    let n := key();
+    let sig := signature();
+    let empty: List<u8> = [];
+    let changed: List<u8> = [0];
+    assert(verify_rsa2048_sha256(n.borrow(), empty.borrow(), sig.borrow()));
+    assert(!verify_rsa2048_sha256(n.borrow(), changed.borrow(), sig.borrow()));
+}
+
+test fn changed_signature() {
+    let n := key();
+    var sig := signature();
+    sig[255] ^= 1;
+    let empty: List<u8> = [];
+    assert(!verify_rsa2048_sha256(n.borrow(), empty.borrow(), sig.borrow()));
+}
+
+test fn reject_wrong_width_even_modulus_and_out_of_range_representative() {
+    var n := key();
+    let sig := signature();
+    let empty: List<u8> = [];
+    assert(!verify_rsa2048_sha256(empty.borrow(), empty.borrow(), sig.borrow()));
+    assert(!verify_rsa2048_sha256(n.borrow(), empty.borrow(), empty.borrow()));
+    assert(!verify_rsa2048_sha256(n.borrow(), empty.borrow(), n.borrow()));
+    n[255] = 2;
+    assert(!verify_rsa2048_sha256(n.borrow(), empty.borrow(), sig.borrow()));
+    n[255] = 3;
+    n[0] = 0;
+    assert(!verify_rsa2048_sha256(n.borrow(), empty.borrow(), sig.borrow()));
+}

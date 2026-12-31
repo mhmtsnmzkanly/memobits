@@ -1,0 +1,106 @@
+use mac;
+
+fn fill(byte: u8, count: u32) -> List<u8> {
+    var bytes: List<u8> = List::with_capacity(count);
+    loop i in 0..count { bytes.push(byte); }
+    bytes
+}
+
+fn matches(bytes: borrow List<u8>, hex: borrow string) -> bool {
+    let digits := "0123456789abcdef";
+    if hex.len() != 2 * bytes.len() { return false; }
+    loop i, b in bytes {
+        if (digits.byte_at((b >> 4) as u32) ?? 0u8) != (hex.byte_at(2 * i) ?? 0u8) { return false; }
+        if (digits.byte_at((b & 15) as u32) ?? 0u8) != (hex.byte_at(2 * i + 1) ?? 0u8) {
+            return false;
+        }
+    }
+    true
+}
+
+fn main() -> i32 ! Error {
+    let key := fill(11, 20);
+    let data: List<u8> = [72, 105, 32, 84, 104, 101, 114, 101];
+    let tag := mac::hmac_sha256(key.borrow(), data.borrow());
+    assert(
+        matches(tag.borrow(), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
+    );
+    Ok(tag.len() as i32)
+}
+
+// RFC 4231 cases 1 and 6.
+test fn hmac_known_answer() {
+    assert(main().is_ok());
+}
+
+test fn key_longer_than_block() {
+    let key := fill(0xaa, 131);
+    let text := "Test Using Larger Than Block-Size Key - Hash Key First";
+    var message: List<u8> = [];
+    loop i in 0..text.len() { message.push(text.byte_at(i) ?? 0u8); }
+    let tag := mac::hmac_sha256(key.borrow(), message.borrow());
+    assert(
+        matches(tag.borrow(), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"),
+    );
+}
+
+test fn split_message_and_invalid_tags() {
+    let key := fill(0x80, 64);
+    let left: List<u8> = [0, 1], right: List<u8> = [2, 255];
+    let whole: List<u8> = [0, 1, 2, 255];
+    var signer := mac::HmacSha256::new(key.borrow());
+    signer.update(left.borrow());
+    signer.update(right.borrow());
+    var tag := signer.finish();
+    assert(mac::verify_sha256(key.borrow(), whole.borrow(), tag.borrow()));
+    assert(!mac::verify_sha256(key.borrow(), left.borrow(), tag.borrow()));
+    tag[31] ^= 1;
+    assert(!mac::verify_sha256(key.borrow(), whole.borrow(), tag.borrow()));
+    assert(!mac::verify_sha256(key.borrow(), whole.borrow(), right.borrow()));
+}
+
+// RFC 5869 Appendix A.1.
+test fn extract_and_expand_two_blocks() {
+    let ikm := fill(11, 22);
+    let salt: List<u8> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    let info: List<u8> = [240, 241, 242, 243, 244, 245, 246, 247, 248, 249];
+    let prk := mac::hmac_sha256(salt.borrow(), ikm.borrow());
+    assert(
+        matches(prk.borrow(), "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"),
+    );
+    let Some(okm) := mac::hkdf_sha256(ikm.borrow(), salt.borrow(), info.borrow(), 42) else {
+        assert(false);
+        return;
+    };
+    assert(
+        matches(
+            okm.borrow(),
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+        ),
+    );
+}
+
+test fn expand_length_limits() {
+    let empty: List<u8> = [];
+    let Some(zero) := mac::hkdf_sha256(empty.borrow(), empty.borrow(), empty.borrow(), 0) else {
+        assert(false);
+        return;
+    };
+    assert(zero.len() == 0);
+    let Some(maximum) := mac::hkdf_sha256(
+        empty.borrow(),
+        empty.borrow(),
+        empty.borrow(),
+        8160,
+    ) else {
+        assert(false);
+        return;
+    };
+    assert(maximum.len() == 8160);
+    // Final block of 255, independently generated with Python hmac.digest.
+    let last: List<u8> = [loop i in 8128u32..8160 { maximum[i] }];
+    assert(
+        matches(last.borrow(), "d088fc3911508c67b985be209d5e5720b9e9d4d98c145952a1aa4362caf53fce"),
+    );
+    assert(mac::hkdf_sha256(empty.borrow(), empty.borrow(), empty.borrow(), 8161).is_none());
+}

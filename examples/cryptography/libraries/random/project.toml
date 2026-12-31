@@ -1,0 +1,12 @@
+[package]
+name = "random"
+version = "0.1.0"
+
+[exports]
+Xorshift32 = "rng::Xorshift32"
+SplitMix64 = "rng::SplitMix64"
+Pcg32 = "rng::Pcg32"
+check = "props::check"
+sort = "props::sort"
+first_failure = "props::first_failure"
+shuffle = "props::shuffle"

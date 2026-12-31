@@ -1,0 +1,35 @@
+use aead;
+use host::cli::io;
+
+// Fixed public demonstration data. Never use a fixed nonce to seal user data.
+fn demo() -> bool {
+    var key: List<u8> = [];
+    loop i in 0..32 { key.push(i as u8); }
+    let nonce: List<u8> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let aad: List<u8> = [1, 2];
+    let message: List<u8> = [0, 255, 42];
+    var Some(packet) := aead::seal(
+        key.borrow(),
+        nonce.borrow(),
+        aad.borrow(),
+        message.borrow(),
+    ) else { return false; };
+    let Some(data) := aead::open(key.borrow(), nonce.borrow(), aad.borrow(), packet.borrow()) else {
+        return false;
+    };
+    if data.len() != message.len() { return false; }
+    loop i in 0..message.len() { if data[i] != message[i] { return false; } }
+    packet[18] ^= 1;
+    aead::open(key.borrow(), nonce.borrow(), aad.borrow(), packet.borrow()).is_none()
+}
+
+fn main() -> i32 ! Error {
+    if !demo() { return Ok(1); }
+    let message := "ChaCha20-Poly1305 round trip passed, modified tag rejected\n";
+    loop i in 0..message.len() { io::write_scalar((message.byte_at(i) ?? 0u8) as u32); }
+    Ok(0)
+}
+
+test fn authenticated_round_trip() {
+    assert(demo());
+}

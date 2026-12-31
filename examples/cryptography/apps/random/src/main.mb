@@ -1,0 +1,47 @@
+use host::cli::random;
+use rng;
+use rng::{Xorshift32, SplitMix64};
+
+use host::cli::io::write_owned as write_str;
+use host::cli::io::write_scalar;
+
+fn write_num(value: u32) {
+    if value >= 10 {
+        write_num(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+fn line(label: string, value: u32) {
+    write_str(label);
+    write_str(": ");
+    write_num(value);
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    if random::Permission::random() {
+        let sample := try random::next_u32() else { return Ok(1); };
+        line("host sample", sample);
+    }
+    var x := Xorshift32 { state: 1u32 };
+    line("xorshift32", x.next());
+    var p := rng::Pcg32::new(42u64, 54u64);
+    line("pcg32", p.next());
+    var q := rng::Pcg32::new(5u64, 5u64);
+    line("failures", rng::check(q.share(), 100, fn(v) => v % 4 != 0));
+    var xs: List<u32> = [9, 3, 7, 1, 8];
+    rng::sort(xs.share());
+    line("sorted first", xs[0]);
+    line("sorted last", xs[4]);
+    Ok(42)
+}
+
+test fn host_access_follows_grant() {
+    assert(random::next_u32().is_ok() == random::Permission::random());
+}
+
+test fn deterministic_without_host() {
+    var g := SplitMix64 { state: 0u64 };
+    assert(g.next() == 0xe220a8397b1dcdaf_u64);
+}

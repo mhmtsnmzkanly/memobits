@@ -94,11 +94,11 @@ fn main() -> i32 {
         &[
             (
                 "base64",
-                include_str!("../../../examples/apps/crc-base64/src/base64.mb"),
+                include_str!("../../../examples/cryptography/libraries/encoding/src/base64.mb"),
             ),
             (
                 "tables",
-                include_str!("../../../examples/apps/crc-base64/src/tables.mb"),
+                include_str!("../../../examples/cryptography/libraries/encoding/src/tables.mb"),
             ),
         ],
         false,

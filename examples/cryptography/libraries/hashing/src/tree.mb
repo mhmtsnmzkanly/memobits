@@ -1,0 +1,123 @@
+// Unkeyed BLAKE3. Each retained left subtree costs eight words.
+// At most 54 levels are needed for a 64-bit byte count and 1024-byte chunks.
+use blake;
+use sha;
+use tables::H0;
+
+pub type Stack = array<u32, 432>;
+
+const {
+    CHUNK_START: u32 = 1,
+    CHUNK_END: u32 = 2,
+    PARENT: u32 = 4,
+    ROOT: u32 = 8,
+};
+
+const PERMUTE: array<u32, 16> = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+
+fn compress(
+    cv: borrow sha::Digest,
+    block: borrow blake::Words,
+    counter: u64,
+    length: u32,
+    flags: u32,
+) -> blake::Words {
+    var v: blake::Words = [0; 16];
+    loop i in 0u32..8 { v[i] = cv[i]; }
+    loop i in 0u32..4 { v[i + 8] = H0[i]; }
+    v[12] = counter as u32;
+    v[13] = (counter >> 32) as u32;
+    v[14] = length;
+    v[15] = flags;
+    var m: blake::Words = [0; 16];
+    loop i in 0u32..16 { m[i] = block[i]; }
+    var next: blake::Words = [0; 16];
+    loop r in 0u32..7 {
+        blake::round(v.share(), m.borrow());
+        if r < 6 {
+            loop i in 0u32..16 { next[i] = m[PERMUTE[i]]; }
+            loop i in 0u32..16 { m[i] = next[i]; }
+        }
+    }
+    loop i in 0u32..8 {
+        v[i] ^= v[i + 8];
+        v[i + 8] ^= cv[i];
+    }
+    v
+}
+
+fn parent(stack: borrow Stack, level: u32, right: borrow blake::Words) -> blake::Words {
+    var pair: blake::Words = [0; 16];
+    loop i in 0u32..8 {
+        pair[i] = stack[level * 8 + i];
+        pair[i + 8] = right[i];
+    }
+    pair
+}
+
+// The caller has seen at least one byte beyond this complete block.
+pub fn absorb(cv: share sha::Digest, block: borrow sha::Buf, count: u64, stack: share Stack) {
+    let chunk := (count - 64) / 1024;
+    var flags := 0u32;
+    if count % 1024 == 64 { flags = CHUNK_START; }
+    if count % 1024 == 0 { flags = CHUNK_END; }
+    let words := blake::message(block);
+    var right := compress(cv, words.borrow(), chunk, 64, flags);
+    if flags != CHUNK_END {
+        loop i in 0u32..8 { cv[i] = right[i]; }
+        return;
+    }
+
+    // Merge one left sibling per trailing one in the previous chunk count.
+    let iv := H0;
+    var occupied := chunk, level := 0u32;
+    loop if (occupied & 1) == 1 {
+        let pair := parent(stack.borrow(), level, right.borrow());
+        right = compress(iv.borrow(), pair.borrow(), 0, 64, PARENT);
+        occupied >>= 1;
+        level++;
+    }
+    loop i in 0u32..8 {
+        stack[level * 8 + i] = right[i];
+        cv[i] = iv[i];
+    }
+}
+
+pub fn finish(
+    cv: share sha::Digest,
+    block: borrow sha::Buf,
+    count: u64,
+    used: u32,
+    stack: borrow Stack,
+    length: u32,
+) -> List<u8> {
+    let previous := count - (used as u64);
+    var counter := previous / 1024;
+    var words := blake::message(block), flags := CHUNK_END, size := used;
+    if previous % 1024 == 0 { flags |= CHUNK_START; }
+    var occupied := counter, level := 0u32;
+    loop if occupied != 0 {
+        if (occupied & 1) == 1 {
+            let right := compress(cv, words.borrow(), counter, size, flags);
+            words = parent(stack, level, right.borrow());
+            loop i in 0u32..8 { cv[i] = H0[i]; }
+            counter = 0;
+            size = 64;
+            flags = PARENT;
+        }
+        occupied >>= 1;
+        level++;
+    }
+    // The root uses the output block counter, including for a single chunk.
+    var out: List<u8> = List::with_capacity(length);
+    var index := 0u64;
+    loop if out.len() < length {
+        let bytes := compress(cv, words.borrow(), index, size, flags | ROOT);
+        loop i in 0u32..64 {
+            if out.len() == length { break; }
+            out.push((bytes[i / 4] >> (8 * (i % 4))) as u8);
+        }
+        index++;
+    }
+    out
+}

@@ -1,0 +1,224 @@
+use legacy::H;
+use wide::{H384, H512, H512_224, H512_256};
+use blake;
+use legacy;
+use sha;
+use sponge;
+use tree;
+use tables::H0;
+use wide;
+
+pub type Algorithm [
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha512_224,
+    Sha512_256,
+    Sha3_224,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+    Shake128,
+    Shake256,
+    Blake2s,
+    Blake2b,
+    Blake3,
+    LegacyMd5,
+    LegacySha1,
+]
+
+pub extend Algorithm {
+    pub fn size(borrow self) -> u32 {
+        match self {
+            LegacyMd5 => 16,
+            LegacySha1 => 20,
+            Sha224 | Sha512_224 | Sha3_224 => 28,
+            Sha256 | Sha512_256 | Sha3_256 | Shake128 | Blake2s | Blake3 => 32,
+            Sha384 | Sha3_384 => 48,
+            Sha512 | Sha3_512 | Shake256 | Blake2b => 64,
+        }
+    }
+
+    fn width(borrow self) -> u32 {
+        match self {
+            Sha224 | Sha256 | LegacyMd5 | LegacySha1 | Blake2s | Blake3 => 64,
+            Sha384 | Sha512 | Sha512_224 | Sha512_256 | Blake2b => 128,
+            Sha3_224 => 144,
+            Sha3_256 | Shake256 => 136,
+            Sha3_384 => 104,
+            Sha3_512 => 72,
+            Shake128 => 168,
+        }
+    }
+}
+
+pub type Hasher {
+    algorithm: Algorithm,
+    width: u32,
+    words: array<u32, 8>,
+    large: array<u64, 8>,
+    lanes: array<u64, 25> = [0; 25],
+    stack: array<u32, 432> = [0; 432],
+    block: array<u8, 168> = [0; 168],
+    used: u32 = 0,
+    count: u64 = 0,
+}
+
+pub extend Hasher {
+    pub fn new(algorithm: Algorithm) -> Self {
+        var words := H0;
+        if algorithm == Sha224 {
+            words = [
+                0xc1059ed8,
+                0x367cd507,
+                0x3070dd17,
+                0xf70e5939,
+                0xffc00b31,
+                0x68581511,
+                0x64f98fa7,
+                0xbefa4fa4,
+            ];
+        }
+        if algorithm == LegacyMd5 || algorithm == LegacySha1 { words = H; }
+        if algorithm == Blake2s { words[0] ^= 0x01010020; }
+        var large := match algorithm {
+            Sha384 => H384,
+            Sha512_224 => H512_224,
+            Sha512_256 => H512_256,
+            _ => H512,
+        };
+        if algorithm == Blake2b { large[0] ^= 0x01010040; }
+        Self { algorithm, width: algorithm.width(), words, large }
+    }
+
+    fn flush(share self) {
+        match self.algorithm {
+            Sha224 | Sha256 => sha::compress(self.words.share(), self.block.borrow()),
+            Sha384 | Sha512 | Sha512_224 | Sha512_256 => wide::compress(
+                self.large.share(),
+                self.block.borrow(),
+            ),
+            LegacyMd5 => legacy::md5(self.words.share(), self.block.borrow()),
+            LegacySha1 => legacy::sha1(self.words.share(), self.block.borrow()),
+            Blake2s => blake::small(self.words.share(), self.block.borrow(), self.count, false),
+            Blake2b => blake::large(self.large.share(), self.block.borrow(), self.count, false),
+            Blake3 => tree::absorb(
+                self.words.share(),
+                self.block.borrow(),
+                self.count,
+                self.stack.share(),
+            ),
+            _ => sponge::absorb(self.lanes.share(), self.block.borrow(), self.width),
+        };
+        self.used = 0;
+    }
+
+    // Retain a complete final block until the next byte or finalization.
+    fn push(share self, byte: u8) {
+        if self.used == self.width { self.flush(); }
+        self.block[self.used] = byte;
+        self.used++;
+        self.count++;
+    }
+
+    pub fn update(share self, bytes: borrow List<u8>) {
+        loop b in bytes { self.push(b); }
+    }
+
+    pub fn update_prefix<const N: u32>(share self, bytes: borrow array<u8, N>, length: u32) {
+        assert(length <= N);
+        loop i in 0..length { self.push(bytes[i]); }
+    }
+
+    pub fn update_text(share self, text: borrow string) {
+        loop i in 0..text.len() { self.push(text.byte_at(i) ?? 0u8); }
+    }
+
+    fn pad(share self) {
+        if self.used == self.width { self.flush(); }
+        self.block[self.used] = 0x80;
+        self.used++;
+        let end := self.width - self.width / 8;
+        if self.used > end {
+            loop i in self.used..self.width { self.block[i] = 0; }
+            self.flush();
+        }
+        loop i in self.used..self.width { self.block[i] = 0; }
+        if self.width == 64 { assert(self.count <= u64::MAX >> 3); }
+        if self.width == 128 { self.block[119] = (self.count >> 61) as u8; }
+        let bits := self.count << 3;
+        loop i in 0u32..8 {
+            let pos := if self.algorithm == LegacyMd5 { 56 + i } else { self.width - 1 - i };
+            self.block[pos] = (bits >> (8 * i)) as u8;
+        }
+        self.flush();
+    }
+
+    fn finalize(share self, n: u32) -> List<u8> {
+        let algorithm := self.algorithm;
+        if algorithm == Blake2s || algorithm == Blake2b || algorithm == Blake3 {
+            loop i in self.used..self.width { self.block[i] = 0; }
+            if algorithm == Blake3 {
+                return tree::finish(
+                    self.words.share(),
+                    self.block.borrow(),
+                    self.count,
+                    self.used,
+                    self.stack.borrow(),
+                    n,
+                );
+            }
+            if algorithm == Blake2s {
+                blake::small(self.words.share(), self.block.borrow(), self.count, true);
+            } else {
+                blake::large(self.large.share(), self.block.borrow(), self.count, true);
+            }
+        } else if self.width != 64 && self.width != 128 {
+            if self.used == self.width { self.flush(); }
+            loop i in self.used..self.width { self.block[i] = 0; }
+            let shake := algorithm == Shake128 || algorithm == Shake256;
+            self.block[self.used] = if shake { 0x1fu8 } else { 0x06u8 };
+            self.block[self.width - 1] |= 0x80;
+            self.flush();
+            return sponge::squeeze(self.lanes.share(), self.width, n);
+        } else {
+            self.pad();
+        }
+        let little := algorithm == Blake2s || algorithm == Blake2b || algorithm == LegacyMd5;
+        var result: List<u8> = List::with_capacity(n);
+        loop i in 0..n {
+            if self.width == 64 {
+                let shift := if little { i % 4 } else { 3 - i % 4 };
+                result.push((self.words[i / 4] >> (8 * shift)) as u8);
+            } else {
+                let shift := if little { i % 8 } else { 7 - i % 8 };
+                result.push((self.large[i / 8] >> (8 * shift)) as u8);
+            }
+        }
+        result
+    }
+
+    pub fn finish(self) -> List<u8> {
+        var state := self;
+        let n := state.algorithm.size();
+        state.finalize(n)
+    }
+
+    pub fn finish_xof(self, length: u32) -> List<u8>? {
+        var state := self;
+        let a := state.algorithm;
+        if a != Shake128 && a != Shake256 && a != Blake3 { return None; }
+        Some(state.finalize(length))
+    }
+}
+
+pub fn hash(algorithm: Algorithm, input: borrow List<u8>) -> List<u8> {
+    var state := Hasher::new(algorithm);
+    state.update(input);
+    state.finish()
+}
+
+pub fn sha256(input: borrow List<u8>) -> List<u8> {
+    hash(Algorithm::Sha256, input)
+}

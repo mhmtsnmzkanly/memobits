@@ -1,0 +1,106 @@
+use chacha;
+
+// Poly1305 specialized to the padded AEAD input. Every block is exactly
+// 16 bytes including padding, so every block receives the bit at 128.
+type Limbs = array<u64, 5>;
+pub type Words = array<u32, 4>;
+const MASK: u64 = 0x3ffffff;
+
+fn split(w: borrow Words) -> Limbs {
+    let low := (w[0] as u64) | ((w[1] as u64) << 32);
+    let high := (w[2] as u64) | ((w[3] as u64) << 32);
+    [
+        low & MASK,
+        (low >> 26) & MASK,
+        ((low >> 52) | (high << 12)) & MASK,
+        (high >> 14) & MASK,
+        high >> 40,
+    ]
+}
+
+fn absorb(h: share Limbs, r: borrow Limbs, words: borrow Words) {
+    let block := split(words);
+    loop i in 0u32..5 { h[i] += block[i]; }
+    h[4] += 1u64 << 24;
+
+    // Radix 2^26. Terms of degree >= 5 fold back using 2^130 = 5 mod p.
+    // Each coefficient is below 5 * 5 * 2^27 * 2^26 and fits u64.
+    var product: Limbs = [0; 5];
+    loop i in 0u32..5 {
+        loop j in 0u32..5 {
+            let factor := if i + j >= 5 { 5u64 } else { 1u64 };
+            product[(i + j) % 5] += h[i] * r[j] * factor;
+        }
+    }
+    // A full carry pass, one for the folded carry, then a final ripple.
+    loop pass in 0..3 {
+        loop i in 0u32..5 {
+            let carry := product[i] >> 26;
+            product[i] &= MASK;
+            if i == 4 { product[0] += carry * 5; } else { product[i + 1] += carry; }
+        }
+    }
+    loop i in 0u32..5 { h[i] = product[i]; }
+}
+
+fn padded(h: share Limbs, r: borrow Limbs, data: borrow List<u8>, n: u32) {
+    var i := 0u32;
+    loop if i < n {
+        var words: Words = [0; 4];
+        loop j in 0u32..16 {
+            if i == n { break; }
+            words[j / 4] |= (data[i] as u32) << (8 * (j % 4));
+            i++;
+        }
+        absorb(h, r, words.borrow());
+    }
+}
+
+fn finish(h: share Limbs, key: borrow chacha::State) -> Words {
+    // Select h - p precisely when h + 5 overflows the 130-bit representation.
+    var reduced: Limbs = [0; 5];
+    var carry := 5u64;
+    loop i in 0u32..5 {
+        carry += h[i];
+        reduced[i] = carry & MASK;
+        carry >>= 26;
+    }
+    let select := carry.wrapping_neg();
+    loop i in 0u32..5 {
+        h[i] = h[i] ^ ((h[i] ^ reduced[i]) & select);
+    }
+    var tag: Words = [
+        (h[0] | (h[1] << 26)) as u32,
+        ((h[1] >> 6) | (h[2] << 20)) as u32,
+        ((h[2] >> 12) | (h[3] << 14)) as u32,
+        ((h[3] >> 18) | (h[4] << 8)) as u32,
+    ];
+    carry = 0;
+    loop i in 0u32..4 {
+        carry += (tag[i] as u64) + (key[4 + i] as u64);
+        tag[i] = carry as u32;
+        carry >>= 32;
+    }
+    tag
+}
+
+pub fn authenticate(
+    key: borrow chacha::State,
+    aad: borrow List<u8>,
+    ciphertext: borrow List<u8>,
+    n: u32,
+) -> Words {
+    let clamped: Words = [
+        key[0] & 0x0fffffff,
+        key[1] & 0x0ffffffc,
+        key[2] & 0x0ffffffc,
+        key[3] & 0x0ffffffc,
+    ];
+    let r := split(clamped.borrow());
+    var h: Limbs = [0; 5];
+    padded(h.share(), r.borrow(), aad, aad.len());
+    padded(h.share(), r.borrow(), ciphertext, n);
+    let lengths: Words = [aad.len(), 0, n, 0];
+    absorb(h.share(), r.borrow(), lengths.borrow());
+    finish(h.share(), key)
+}

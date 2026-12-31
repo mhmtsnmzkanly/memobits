@@ -1,7 +1,0 @@
-[package]
-name = "hashing"
-
-[host.cli]
-allocator = "fixed"
-permissions.required = ["console"]
-entry = "main::main"

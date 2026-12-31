@@ -1,0 +1,15 @@
+[package]
+name = "password"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+
+[dependencies.authentication]
+type = "source"
+path = "../authentication"
+import = []
+memory = "internal"
+
+[exports]
+pbkdf2_sha256 = "derive::pbkdf2_sha256"

@@ -1,0 +1,64 @@
+// IETF ChaCha20, RFC 8439 section 2.3.
+pub type State = array<u32, 16>;
+
+fn quarter(s: share State, a: u32, b: u32, c: u32, d: u32) {
+    s[a] = s[a].wrapping_add(s[b]);
+    s[d] = (s[d] ^ s[a]).rotate_left(16);
+    s[c] = s[c].wrapping_add(s[d]);
+    s[b] = (s[b] ^ s[c]).rotate_left(12);
+    s[a] = s[a].wrapping_add(s[b]);
+    s[d] = (s[d] ^ s[a]).rotate_left(8);
+    s[c] = s[c].wrapping_add(s[d]);
+    s[b] = (s[b] ^ s[c]).rotate_left(7);
+}
+
+fn load(bytes: borrow List<u8>, offset: u32) -> u32 {
+    var word := 0u32;
+    loop j in 0u32..4 { word |= (bytes[offset + j] as u32) << (j * 8); }
+    word
+}
+
+pub fn block(key: borrow List<u8>, nonce: borrow List<u8>, counter: u32) -> State {
+    var initial: State = [0; 16];
+    initial[0] = 0x61707865;
+    initial[1] = 0x3320646e;
+    initial[2] = 0x79622d32;
+    initial[3] = 0x6b206574;
+    loop j in 0u32..8 { initial[4 + j] = load(key, j * 4); }
+    initial[12] = counter;
+    loop j in 0u32..3 { initial[13 + j] = load(nonce, j * 4); }
+    var s: State = [0; 16];
+    loop i in 0u32..16 { s[i] = initial[i]; }
+    loop round in 0..10 {
+        quarter(s.share(), 0, 4, 8, 12);
+        quarter(s.share(), 1, 5, 9, 13);
+        quarter(s.share(), 2, 6, 10, 14);
+        quarter(s.share(), 3, 7, 11, 15);
+        quarter(s.share(), 0, 5, 10, 15);
+        quarter(s.share(), 1, 6, 11, 12);
+        quarter(s.share(), 2, 7, 8, 13);
+        quarter(s.share(), 3, 4, 9, 14);
+    }
+    loop i in 0u32..16 { s[i] = s[i].wrapping_add(initial[i]); }
+    s
+}
+
+pub fn transform(
+    key: borrow List<u8>,
+    nonce: borrow List<u8>,
+    data: borrow List<u8>,
+    n: u32,
+) -> List<u8> {
+    var output: List<u8> = [];
+    var i := 0u32;
+    loop if i < n {
+        let stream := block(key, nonce, 1 + i / 64);
+        loop j in 0u32..64 {
+            if i == n { break; }
+            let mask := (stream[j / 4] >> (8 * (j % 4))) as u8;
+            output.push(data[i] ^ mask);
+            i++;
+        }
+    }
+    output
+}

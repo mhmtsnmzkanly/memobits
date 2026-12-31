@@ -1,0 +1,16 @@
+[package]
+name = "checksums"
+version = "0.1.0"
+
+[exports]
+crc32 = "sums::crc32"
+crc32_update = "sums::crc32_update"
+crc32c = "sums::crc32c"
+crc64 = "sums::crc64"
+adler32 = "sums::adler32"
+fnv1a32 = "sums::fnv1a32"
+fnv1a64 = "sums::fnv1a64"
+djb2 = "sums::djb2"
+murmur3 = "sums::murmur3"
+xxhash32 = "xx::xxhash32"
+xxhash64 = "xx::xxhash64"

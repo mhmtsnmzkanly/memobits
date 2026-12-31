@@ -1,0 +1,32 @@
+use password;
+use encoding;
+use encoding::Format;
+use host::cli::io;
+
+// RFC 7914 section 11. Read no input and use only the public vector.
+fn main() -> i32 ! Error {
+    let pass: List<u8> = [112, 97, 115, 115, 119, 100];
+    let salt: List<u8> = [115, 97, 108, 116];
+    let Some(result) := password::pbkdf2_sha256(pass.borrow(), salt.borrow(), 1, 64) else {
+        return Ok(1);
+    };
+    let hex := encoding::encode(result.borrow(), Format::Hex);
+    loop ch in hex { io::write_scalar(ch as u32); }
+    io::write_scalar(10);
+    Ok(0)
+}
+
+test fn reject_zero_iterations() {
+    let empty: List<u8> = [];
+    assert(password::pbkdf2_sha256(empty.borrow(), empty.borrow(), 0, 1).is_none());
+}
+
+test fn one_byte_output() {
+    let empty: List<u8> = [];
+    let Some(bytes) := password::pbkdf2_sha256(empty.borrow(), empty.borrow(), 1, 1) else {
+        assert(false);
+        return;
+    };
+    assert(bytes.len() == 1);
+    assert(bytes[0] == 0xf7);
+}
