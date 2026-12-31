@@ -1,0 +1,18 @@
+use hashing;
+use common;
+use config;
+use hashing::Hasher;
+
+fn main() -> i32 ! Error {
+    var state := Hasher::new(config::algorithm());
+    let full := config::SIZE / common::CHUNK;
+    if full > 0 {
+        let chunk := common::pattern(common::CHUNK);
+        loop i in 0..full { state.update(chunk.borrow()); }
+    }
+    let tail := common::pattern(config::SIZE % common::CHUNK);
+    state.update(tail.borrow());
+    let digest := state.finish();
+    common::hex(digest.borrow());
+    Ok(0)
+}

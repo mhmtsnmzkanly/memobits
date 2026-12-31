@@ -1,0 +1,13 @@
+use common;
+use config;
+use sha;
+
+fn main() -> i32 ! Error {
+    let text := config::TEXT;
+    var digest: sha::Digest = [0u32; 8];
+    loop i in 0..config::REPEAT {
+        assert(sha::hash(text.borrow(), digest.share()));
+    }
+    loop word in digest { common::word(word); }
+    Ok(0)
+}

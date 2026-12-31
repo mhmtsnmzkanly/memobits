@@ -1,0 +1,54 @@
+// Run the exact Core bytes supplied by run.py on both Chromium threads.
+const {readFileSync} = require("node:fs");
+const {createServer} = require("node:http");
+const {join} = require("node:path");
+const {chromium} = require("playwright");
+
+async function main() {
+    const job = JSON.parse(readFileSync(0, "utf8"));
+    const files = new Map([
+        ["/host.mjs", readFileSync(join(__dirname, "../../../crates/memobits-runner/web/host.mjs"))],
+        ["/probe.mjs", readFileSync(join(__dirname, "probe.mjs"))],
+        ["/guest.wasm", readFileSync(job.artifact)],
+    ]);
+    const server = createServer((req, res) => {
+        if (req.url === "/") return res.end("<!doctype html><title>Memobits</title>");
+        if (!files.has(req.url)) { res.writeHead(404); return res.end(); }
+        const type = req.url.endsWith(".mjs") ? "text/javascript" : "application/wasm";
+        res.writeHead(200, {"Content-Type": type});
+        res.end(files.get(req.url));
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    let browser;
+    try {
+        browser = await chromium.launch(process.env.CHROMIUM_PATH ?
+            {executablePath: process.env.CHROMIUM_PATH} : {});
+        const page = await browser.newPage();
+        await page.goto("http://127.0.0.1:" + server.address().port);
+        const results = await page.evaluate(async job => {
+            const bytes = await (await fetch("/guest.wasm")).arrayBuffer();
+            const input = {...job, bytes};
+            const results = {};
+            if (!job.workerOnly) {
+                const {probe} = await import("/probe.mjs");
+                results.page = await probe(input);
+            }
+            const worker = new Worker("/probe.mjs", {type: "module"});
+            try {
+                results.worker = await new Promise((resolve, reject) => {
+                    worker.onerror = error => reject(Error(error.message));
+                    worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data.result);
+                    worker.postMessage(input, [bytes]);
+                });
+            } finally {
+                worker.terminate();
+            }
+            return results;
+        }, job);
+        console.log(JSON.stringify({chromium: browser.version(), ...results}));
+    } finally {
+        await browser?.close();
+        server.close();
+    }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

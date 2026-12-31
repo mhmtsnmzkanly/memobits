@@ -1,0 +1,15 @@
+use common;
+use config;
+use checksums;
+
+fn main() -> i32 ! Error {
+    var crc := 0u32;
+    let full := config::SIZE / common::CHUNK;
+    if full > 0 {
+        let chunk := common::pattern(common::CHUNK);
+        loop i in 0..full { crc = checksums::crc32_update(crc, chunk.borrow()); }
+    }
+    let tail := common::pattern(config::SIZE % common::CHUNK);
+    common::word(checksums::crc32_update(crc, tail.borrow()));
+    Ok(0)
+}

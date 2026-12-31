@@ -1,0 +1,26 @@
+use config;
+use host::cli::io::write_scalar;
+
+// Multi-chunk runs use a period of 256.
+pub const CHUNK: u32 = 4096;
+
+pub fn pattern(n: u32) -> List<u8> {
+    var data: List<u8> = List::with_capacity(n);
+    loop i in 0..n { data.push((i % config::PERIOD) as u8); }
+    data
+}
+
+fn digit(n: u32) {
+    write_scalar(if n < 10 { n + 48 } else { n + 87 });
+}
+
+pub fn word(n: u32) {
+    loop i in 0u32..8 reversed { digit((n >> (4 * i)) & 15); }
+}
+
+pub fn hex(data: borrow List<u8>) {
+    loop byte in data {
+        digit((byte as u32) >> 4);
+        digit((byte as u32) & 15);
+    }
+}

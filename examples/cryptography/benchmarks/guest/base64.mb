@@ -1,0 +1,12 @@
+use common;
+use encoding::Format;
+use config;
+use encoding;
+use host::cli::io::write_scalar;
+
+fn main() -> i32 ! Error {
+    let data := common::pattern(config::SIZE);
+    let output := encoding::encode(data.borrow(), Format::Base64);
+    loop byte in output { write_scalar(byte as u32); }
+    Ok(0)
+}

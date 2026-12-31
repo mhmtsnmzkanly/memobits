@@ -1,0 +1,11 @@
+use rng;
+use common;
+use config;
+use rng::Xorshift32;
+
+fn main() -> i32 ! Error {
+    var generator := Xorshift32 { state: 1u32 };
+    loop i in 0..config::SIZE { generator.next(); }
+    common::word(generator.state);
+    Ok(0)
+}
