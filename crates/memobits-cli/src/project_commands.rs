@@ -648,6 +648,21 @@ pub(super) fn project_command(
                     "execution profile function count mismatch",
                 ));
             }
+            // Core emission needs source IDs, paths and text for diagnostics
+            // and traps. Component adapters still inspect nominal declarations.
+            // Cache keys, exports and profile revisions are already resolved.
+            if !component_output {
+                for module in result.modules.values_mut() {
+                    module.syntax.items = Vec::new();
+                    module.qualified_overrides.clear();
+                }
+                result.symbols = Default::default();
+                result.module_imports.clear();
+                result.module_preludes.clear();
+                result.module_namespaces.clear();
+                result.module_packages.clear();
+                result.binary_imports.clear();
+            }
             let mut passes = memobits_compiler::passes::select_scalar(&program, fold, prune);
             if inline && memobits_compiler::passes::has_inline_candidate(&program) {
                 passes.push(memobits_compiler::passes::inline_comparisons);
