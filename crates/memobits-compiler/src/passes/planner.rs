@@ -473,6 +473,35 @@ mod tests {
         run(input, remaining).map(|(_, rules)| rules)
     }
     #[test]
+    fn compact_threshold_matches_cold_and_warm_full_analysis() {
+        // Build actual validated revisions. Measure the two padding
+        // shapes instead of depending on a particular lowering of assertions.
+        let source = |padding: &str| lower(&format!("fn main() -> i32 {{ {padding} 6 * 7 }}"));
+        let base = ir_units(&source(""));
+        let plain = ir_units(&source("assert(true);")) - base;
+        let cmp = ir_units(&source("assert(1 == 1);")) - base;
+        let mut cache = OptimizationCache::default();
+        for target in [4095, 4096, 4097, 4096, 4095] {
+            let extra = target - base;
+            let comparisons = (0..=extra / cmp)
+                .find(|n| (extra - n * cmp) % plain == 0)
+                .unwrap();
+            let padding = "assert(true);".repeat((extra - comparisons * cmp) / plain)
+                + &"assert(1 == 1);".repeat(comparisons);
+            let p = source(&padding);
+            assert_eq!(ir_units(&p), target);
+            let (cold, rules) = run_detailed(&p, usize::MAX, None, None, true).unwrap();
+            for _ in 0..2 {
+                let (warm, expected) =
+                    run_detailed(&p, usize::MAX, None, Some(&mut cache), true).unwrap();
+                assert_eq!(rules, expected);
+                assert_eq!(cold.program, warm.program);
+                assert_eq!(cold.decisions, &warm.decisions[..warm.decisions.len() - 1]);
+            }
+        }
+    }
+
+    #[test]
     fn compact_plans_match_full_inspection() {
         for source in [
             "fn main() -> i32 { 42 }",

@@ -562,16 +562,15 @@ impl InstructionKind {
                 ..InstructionEffects::PURE
             },
 
-            Self::AppendString { .. } | Self::StringSlice { .. } | Self::ValidateUtf8 { .. } => {
-                InstructionEffects {
-                    may_trap: true,
-                    allocates: true,
-                    reads_memory: true,
-                    ..InstructionEffects::PURE
-                }
-            }
+            Self::StringSlice { .. } | Self::ValidateUtf8 { .. } => InstructionEffects {
+                may_trap: true,
+                allocates: true,
+                reads_memory: true,
+                ..InstructionEffects::PURE
+            },
 
-            Self::ListPush { .. }
+            Self::AppendString { .. }
+            | Self::ListPush { .. }
             | Self::ListInsert { .. }
             | Self::ListReserve { .. }
             | Self::ListShrink { .. }

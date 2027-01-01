@@ -209,3 +209,32 @@ fn loops_and_loans_survive_a_direct_call() {
     let expected = LOAN | DIVERGE | WRITE;
     assert_eq!(summarize(&p)[main] & expected, expected);
 }
+
+#[test]
+fn both_string_append_forms_mutate_the_borrowed_buffer() {
+    let p = fixture(
+        r#"
+        fn main() -> u32 {
+            var text := "a".concat("b");
+            text.push_str("c");
+            assert(text.try_push_str("d"));
+            text.len()
+        }
+        "#,
+    );
+    p.validate().unwrap();
+    let mut count = 0;
+    for inst in p
+        .functions
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.instructions)
+    {
+        if matches!(inst.kind, Inst::AppendString { .. }) {
+            let e = inst.kind.effects();
+            assert!(e.reads_memory && e.writes_memory && e.allocates, "{e:?}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+}

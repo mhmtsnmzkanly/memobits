@@ -101,7 +101,18 @@ Publication covers the remaining work in diagnostic publication including
 serialization and writing to stdout. Handler time includes applying the
 edit and the timing log write for publication. It excludes queue time.
 Use [editor_latency.py](editor_latency.py) with two ordinary binaries for
-end-to-end comparisons without instrumentation.
+end-to-end comparisons without instrumentation. On Linux, add `--memory`
+to read RSS and the resident high-water mark in KiB after the first versioned
+diagnostic publication and again after 100 edits. The driver skips unversioned
+project publications and rejects unexpected document versions. The first
+publication time starts at didOpen, excluding server initialization. Use
+the same binary twice for a control. Keep the memory run separate from
+latency comparisons.
+
+```sh
+python3 docs/compiler/tools/editor_latency.py --memory target/release/mb target/release/mb
+python3 docs/compiler/tools/editor_burst.py target/release/mb --versions 101 --functions 100 --burst 2 --cancel-every 2
+```
 
 ## Syntax measurements
 

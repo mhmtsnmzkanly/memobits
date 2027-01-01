@@ -385,3 +385,34 @@ fn symbol_import_can_also_name_a_nested_module_prefix() {
         &[("main", main), ("nested", nested)],
     );
 }
+
+#[test]
+fn hundred_provider_edits_keep_unchanged_callers_and_recover_diagnostics() {
+    let consumer = "use model; fn main()->i32 { model::answer() }";
+    let revisions: Vec<_> = (0..=100)
+        .map(|index| {
+            let cycle = index / 10;
+            let (body, valid) = match index % 10 {
+                0 | 1 => ("pub fn answer()->i32 { VALUE }", true),
+                2 => ("pub fn answer()->i32 { VALUE + 1 }", true),
+                3 => ("pub fn answer()->u32 { 41 }", false),
+                4 => ("pub fn answer()->i32 { 41 }", true),
+                5 => ("fn answer()->i32 { 41 }", false),
+                6 => ("pub fn answer(", false),
+                7 => ("pub fn answer()->i32 { 42 }", true),
+                8 => (
+                    "pub fn answer()->i32 { let a := \"x\".concat(\"\"); let b := a; a.len(); 42 }",
+                    false,
+                ),
+                _ => ("pub fn answer()->i32 { VALUE }", true),
+            };
+            let prefix = if index % 2 == 0 { "" } else { "// π 🌙\r\n" };
+            (
+                format!("{prefix}pub const VALUE: i32 = {cycle}; {body}"),
+                valid,
+            )
+        })
+        .collect();
+    let steps: Vec<_> = revisions.iter().map(|(s, v)| (s.as_str(), *v)).collect();
+    compare_modules(&steps, &[("main", consumer)]);
+}

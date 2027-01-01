@@ -131,6 +131,15 @@ targets. Compare diagnostics including secondary labels with a cold build
 after each edit and undo. The [LSP contract](../language/lsp.md) describes
 which open buffers take precedence and when changes become visible.
 
+Run `cargo test --locked -p memobits-compiler --test snapshot hundred_provider_edits`
+to exercise 100 edits after an initial revision with an unchanged importer.
+The [fixture](../../crates/memobits-compiler/tests/snapshot/declarations.rs)
+cycles through public constants, visibility, signature mismatches, syntax
+errors, moved values, Unicode span shifts and repairs. It compares each
+revision with fresh resolution, diagnostics and typed results, then checks
+Core output for valid programs. The [editor probes](../compiler/tools/README.md)
+separately sample resident memory after 100 edits and exercise cancellation.
+
 ## Measurements
 
 Run the [compiler checks](../compiler/verification.md#regression-corpus) and

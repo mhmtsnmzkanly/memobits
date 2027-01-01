@@ -4,12 +4,11 @@ import json
 from pathlib import Path
 import statistics
 import subprocess
-import sys
 import tempfile
 import time
 
 
-def session(binary, root, edits):
+def session(binary, root, edits, *, memory=False):
     with subprocess.Popen([binary, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
         def send(method, params, **other):
             msg = dict(jsonrpc="2.0", method=method, params=params, **other)
@@ -40,10 +39,19 @@ def session(binary, root, edits):
             while True:
                 reply = receive()
                 params = reply.get("params", {})
-                if params.get("uri") == uri and params.get("version") == version:
-                    timings.append((time.perf_counter_ns() - start) / 1e6)
-                    outputs.append(params["diagnostics"])
-                    break
+                if params.get("uri") != uri or params.get("version") is None:
+                    continue
+                if params["version"] != version:
+                    raise RuntimeError(f"unexpected publication for version {params.get('version')}, wanted {version}")
+                timings.append((time.perf_counter_ns() - start) / 1e6)
+                outputs.append(params["diagnostics"])
+                if memory and version in (1, 101):
+                    status = Path(f"/proc/{server.pid}/status").read_text()
+                    fields = {k: int(v.split()[0]) for line in status.splitlines()
+                              for k, _, v in (line.partition(":"),) if k in ("VmRSS", "VmHWM")}
+                    print(json.dumps(dict(binary=str(binary), edits=version-1, responseMs=timings[-1],
+                                          memoryKiB=fields)))
+                break
         send("shutdown", {}, id=2)
         while receive().get("id") != 2:
             pass
@@ -53,7 +61,7 @@ def session(binary, root, edits):
         return outputs, timings
 
 
-def main(before, after):
+def main(before, after, *, memory=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         (root / "src").mkdir()
@@ -67,15 +75,21 @@ def main(before, after):
         timings = {before: [], after: []}
         reference = None
         for binary in [before, after, after, before]:
-            outputs, elapsed = session(binary, root, edits)
+            outputs, elapsed = session(binary, root, edits, memory=memory)
             if reference is None:
                 reference = outputs
             assert outputs == reference
             assert not any(outputs[:103]) and all(outputs[103:106]) and not outputs[-1]
             timings[binary].extend(elapsed[3:103])
         for name, values in timings.items():
-            print(name, "median ms", statistics.median(values), "p95 ms", sorted(values)[189])
+            print(name, "median ms", statistics.median(values), "p95 ms", sorted(values)[len(values) * 95 // 100 - 1])
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before")
+    parser.add_argument("after")
+    parser.add_argument("--memory", action="store_true", help="sample Linux RSS at open and after 100 edits")
+    main(**vars(parser.parse_args()))
