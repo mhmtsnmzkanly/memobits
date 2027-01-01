@@ -428,10 +428,22 @@ large functions keeps its dispatcher. Primitive fields and address-taken
 scalars use validated layout offsets on Wasm loads. Dynamic array indices
 still follow their normal bounds checks.
 
+The emitter classifies IR uses as unused, immediately consumed in the
+same block, single but later, or multiple. It counts terminators and
+unreachable uses. A primitive copy consumed by the next assignment to
+a register or by a direct scalar return can bypass its temporary.
+Source reads never move across calls, writes or cleanup.
+
 The [local compactor](../../crates/memobits-wasm/src/emit/compact.rs)
-reads the final instruction stream before caching it. This includes
-scratch reads introduced by overflow checking and cleanup. Functions
-with fewer than two IR values skip the extra decode, as do debug probes.
+still scans the final instructions because checked arithmetic, control
+labels and cleanup introduce accesses that IR intervals do not describe.
+A wasmparser visitor collects local accesses, control boundaries and
+predicate events. The initial body has an empty declaration vector.
+The emitter writes actual declarations once after allocation. Per-module
+scratch vectors, four separate scalar slot pools and the reader's control
+stack reuse capacity between functions. Contents reset on every use and
+do not enter the body cache. Debug probes and functions with fewer than
+two IR values skip compaction and emit their declarations directly.
 A larger minimum can undo compaction when a prior pass removes one copy.
 A temporary with just one adjacent set/get
 pair can stay on the operand stack. A local can share a slot only if the

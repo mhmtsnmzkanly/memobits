@@ -41,7 +41,11 @@ def run(before, temp, baseline):
     for i, arm in enumerate(ORDER):
         path = temp / f"{arm}-{i}.wasm"
         start = time.perf_counter_ns()
-        subprocess.run([*builds[arm], path], check=True, stdout=subprocess.DEVNULL, timeout=30)
+        # With no pipes, Python's POSIX wait(timeout) polls with exponential
+        # backoff. Read to EOF instead so a 33 ms build does not time as 64 ms.
+        result = subprocess.run([*builds[arm], path], capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError((arm, result.returncode, result.stdout, result.stderr))
         report[arm]["buildMs"].append((time.perf_counter_ns() - start) / 1e6)
         if arm in files and digest(path) != report[arm]["sha256"]:
             raise ValueError(f"non-deterministic build in arm {arm}")
