@@ -86,6 +86,30 @@ async function run() {
         await p.click("#sync");
         await status("identity conflict");
         assert.deepEqual(await queue(),[op]);
+        await p.locator("#discard").waitFor();
+        if (process.env.DEPOT_REVIEW) await p.screenshot({path:process.env.DEPOT_REVIEW,fullPage:true});
+        p.once("dialog", d => d.dismiss());
+        await p.click("#discard");
+        assert.deepEqual(await queue(),[op]);
+        p.once("dialog", d => d.accept());
+        await p.click("#discard");
+        await status("Removed local");
+        assert.deepEqual(await queue(),[]);
+        await p.click("#sync");
+        await status("Synced");
+        await p.waitForSelector("#add:enabled");
+        const other = await start();
+        await Promise.all([p,other].map(async tab => {
+            await tab.selectOption("#product", "1");
+            await tab.fill("#amount", "70");
+        }));
+        await Promise.all([p.click("#add"),other.click("#add")]);
+        for (const tab of [p,other]) {
+            await tab.locator("#count").filter({hasText:"1"}).waitFor();
+            await tab.waitForSelector("#add:enabled");
+            assert.equal(await tab.locator("#cards strong").first().textContent(),"21");
+        }
+        assert.equal((await queue()).length,1);
         const rows = (await (await fetch(backend+"/orders")).json()).rows;
         assert.equal(rows.length,5);
         console.log("Chromium",ctx.browser().version(),"offline restart, refusal, recovery, reference conflict and origin passed");

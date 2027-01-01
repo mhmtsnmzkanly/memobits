@@ -11,5 +11,8 @@
 <label>Units<input required id="amount" type="number" min="1" max="1000000" value="1"></label>
 <button id="add" disabled>＋ &nbsp; Reserve stock</button></form></article>
 <article><h2>Outbox <span id="count">0</span></h2><p>Stored on this device until you sync.</p>
+<div id="review" hidden><strong>Review first reservation</strong>
+<p id="reason"></p><p>Retry with Sync now or reconcile with the server before removing locally.</p>
+<button id="discard">Remove local reservation</button></div>
 <ol id="orders"></ol></article></div>
 <footer>Projected balances include unsent orders. Sync before picking stock.</footer></main></body></html>

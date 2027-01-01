@@ -53,6 +53,24 @@ function render(data) {
     }
     el("product").selectedIndex = Math.max(0,index);
     el("count").textContent = data.queue.length;
+    const head = data.queue[0];
+    const conflict = head && data.review?.reference === head.reference;
+    el("review").hidden = !conflict;
+    if (conflict) {
+        el("reason").textContent = data.review.reason + " · " + head.reference;
+        el("discard").onclick = () => {
+            if (!confirm("Remove this local reservation after checking the server? This cannot undo a server order.")) return;
+            perform(async latest => {
+                if (latest.review?.token !== data.review.token || latest.queue[0]?.reference !== head.reference) {
+                    return show("Ledger changed · Review again");
+                }
+                latest.queue.shift();
+                delete latest.review;
+                await save(latest);
+                show("Removed local reservation · Sync to refresh");
+            });
+        };
+    }
     el("orders").replaceChildren();
     for (const op of data.queue) {
         const row = item("li", data.rows[op.product-1][1]);
@@ -66,7 +84,7 @@ async function exchange(op) {
         method: op ? "POST" : "GET", signal: AbortSignal.timeout(8000),
         ...(op && {headers:{"Content-Type":"application/json"}, body:JSON.stringify(op)})
     });
-    if (response.status === 409) throw Error("Review required · " + (await response.json()).result + ". Order retained.");
+    if (op && response.status === 409) return {reason:(await response.json()).result};
     if (!response.ok) throw Error("Service unavailable");
     const {rows, result} = await response.json();
     if (!Array.isArray(rows) || rows.length !== 3 || !rows.every(([id,name,n], i) =>
@@ -77,8 +95,17 @@ async function exchange(op) {
 async function sync(data) {
     const queue = data?.queue || [];
     let sent = 0, replay = 0;
+    let confirmed = data?.rows;
+    if (data?.review) await save({rows:confirmed, queue});
     do {
-        const {rows,result} = await exchange(queue[0]);
+        const {rows,result,reason} = await exchange(queue[0]);
+        if (reason) {
+            const review = {reference:queue[0].reference, reason, token:crypto.randomUUID()};
+            await save({rows:confirmed, queue, review});
+            return show("Review required · " + reason + ". Order retained.");
+        }
+        if (!rows) throw Error("Unexpected reply");
+        confirmed = rows;
         if (queue.length) { queue.shift(); sent++; }
         if (result === "replayed") replay++;
         await save({rows, queue});

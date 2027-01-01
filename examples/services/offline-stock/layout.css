@@ -22,3 +22,6 @@ form{display:grid;gap:15px}input,select{display:block;width:100%;margin-top:7px;
 ol{padding:0;max-height:238px;overflow:auto}li{border-top:1px solid #dce5dc;padding:14px 0;font-size:14px}
 li b{white-space:nowrap}footer{text-align:center;margin:28px}
 @media(max-width:680px){.columns,#cards{flex-direction:column;gap:10px}main{margin:20px auto}article{padding:18px}header span{display:none}h1{font-size:34px}#cards strong{display:inline;margin:0 12px;font-size:24px}#sync{padding:10px}}
+#review{background:#fff2da;padding:16px;border-radius:10px;overflow-wrap:anywhere}
+#reason{font:13px monospace}
+#discard{background:#81382d}

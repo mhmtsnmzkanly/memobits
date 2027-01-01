@@ -1,6 +1,6 @@
 """Local-only bridge. Use one persistent origin per stock-service database."""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -20,6 +20,7 @@ SERVICE = HERE.parent / "stock-service"
 sys.path.insert(0, str(SERVICE))
 import client
 import policy
+import ledger
 
 
 class Bridge(BaseHTTPRequestHandler):
@@ -57,7 +58,7 @@ class Bridge(BaseHTTPRequestHandler):
             return self.reply(404)
         try:
             self.snapshot("read")
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, sqlite3.Error):
             self.reply(503)
 
     def do_POST(self):
@@ -83,6 +84,16 @@ class Bridge(BaseHTTPRequestHandler):
                 return self.reply(503)
             # A duplicate and insufficient stock both produce 409. Only a
             # confirmed match can retire the operation without operator review.
+            if self.server.database:
+                with closing(ledger.connect(self.server.database)) as db:
+                    found = db.execute(
+                        "SELECT product,-delta,kind FROM movements WHERE reference=?",
+                        (order["reference"],)).fetchone()
+                if found == (order["product"], order["amount"], "order"):
+                    return self.snapshot("replayed")
+                if found:
+                    return self.reply(409, b'{"result":"identity conflict"}')
+                return self.reply(409, b'{"result":"insufficient stock"}')
             for offset in range(0, 500, 50):
                 rows = self.rows(f"/orders?limit=50&offset={offset}")
                 for _, ref, product, amount in rows:
@@ -93,7 +104,7 @@ class Bridge(BaseHTTPRequestHandler):
                 if len(rows) < 50:
                     break
             self.reply(409, b'{"result":"insufficient stock or unconfirmed reference"}')
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, sqlite3.Error):
             self.reply(503)
 
 
@@ -106,14 +117,8 @@ def service(tmp, database):
     if not wasm.exists():
         subprocess.run([sys.executable, ROOT / "examples/libraries/mb-http/build.py", SERVICE, wasm], check=True)
     if database.exists():
-        # Fail closed on an unrelated database. Never truncate an existing file.
-        db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
-        try:
-            if db.execute("SELECT count(*) FROM products WHERE id IN (1,2,3)").fetchone() != (3,):
-                raise ValueError("Unexpected stock database")
-            db.execute("SELECT reference,product,delta,kind FROM movements LIMIT 1")
-        finally:
-            db.close()
+        with closing(ledger.connect(database)) as db:
+            ledger.validate(db)
     config = tmp / "policy.json"
     config.write_text(json.dumps(policy.policy(database, backend)))
     proc = subprocess.Popen([os.getenv("MEMOBITS_RUNTIME", ROOT / "target/debug/mb-runtime"),
@@ -157,6 +162,7 @@ def main():
             for name in ["client.mjs", "offline.js", "layout.css"]:
                 server.files["/" + name] = ((HERE / name).read_bytes(), "text/css" if name.endswith(".css") else "text/javascript")
             url = f"http://127.0.0.1:{server.server_port}/"
+            server.database = args.database
             if args.database:
                 with service(work, args.database.resolve()) as (backend, proc):
                     server.backend = backend
@@ -171,6 +177,7 @@ def main():
                 server.serve_forever()
                 return
             database = work / "db.sqlite"
+            server.database = database
             with service(work, database) as (backend, proc):
                 server.backend = backend
                 threading.Thread(target=server.serve_forever, daemon=True).start()
