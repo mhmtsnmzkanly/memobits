@@ -418,6 +418,30 @@ loop above, warm Wasmi calls took 62.02 µs (61.89–63.92) disabled and
 with overlapping ranges of 7.43–10.68 and 6.31–23.43 µs. The latter
 outlier and small sample preclude a general native speed claim.
 
+## Wasm temporaries and forward control flow
+
+The [function emitter](../../crates/memobits-wasm/src/emit/function.rs)
+omits the dispatcher loop and its entry and invalid-PC labels when the
+table path starts at block zero and every edge goes forward. The proof
+includes switch defaults and edges to block zero. The linear fallback for
+large functions keeps its dispatcher. Primitive fields and address-taken
+scalars use validated layout offsets on Wasm loads. Dynamic array indices
+still follow their normal bounds checks.
+
+The [local compactor](../../crates/memobits-wasm/src/emit/compact.rs)
+reads the final instruction stream before caching it. This includes
+scratch reads introduced by overflow checking and cleanup. Functions
+with fewer than two IR values skip the extra decode, as do debug probes.
+A larger minimum can undo compaction when a prior pass removes one copy.
+A temporary with just one adjacent set/get
+pair can stay on the operand stack. A local can share a slot only if the
+first access writes it, all accesses lie in one straight-line region,
+and the preceding occupant of the same Wasm type has had its last use.
+Parameters, source locals and internal control registers never share
+slots. This changes engine locals, not guest frame allocation. Integer
+predicates followed by an explicit zero test may use the inverse predicate.
+Ordered float comparisons keep their original NaN behavior.
+
 ## Direct loop comparisons
 
 `mb build --core --inline-comparisons` targets direct calls inside a small
@@ -430,6 +454,11 @@ There is no body expansion, recursive application, new local or frame.
 The caller keeps argument evaluation, source spans and the result ID.
 Imports, indirect calls, recursive helpers and trapping bodies stay calls.
 The backend can omit a helper only when no other use or export needs it.
+
+The automatic planner also considers comparisons on pairs of owned
+`u32`, `i64` and `u64` inputs. Saturating operations remain limited to
+32-bit inputs. The automatic pass still requires an approved plan and
+a bounded cycle. The explicit comparison flag retains its original scope.
 
 The [comparison_pass_cost probe](../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
 counts indices below 42 over 1,000 iterations with a 4 KiB stack setting.
@@ -481,10 +510,15 @@ two functions and no linear memory.
 
 | Selection | Core / Component bytes | Instructions | Wasmi fuel | Wasmtime fuel |
 | --- | ---: | ---: | ---: | ---: |
-| Disabled | 466 / 522 | 156 | 124553 | 103062 |
-| Return forwarding | 454 / 510 | 152 | 122467 | 101060 |
+| Disabled | 304 / 360 | 94 | 56387 | 54022 |
+| Return forwarding | 300 / 356 | 92 | 54359 | 52022 |
 
-The [compiler probe](tools/compiler_baseline.py) measured 7.79 ms
+The [cost-decline test](../../crates/memobits-cli/tests/optimizer.rs)
+covers a larger function where the backend independently forwards the
+last temporary. Explicit return forwarding must produce identical bytes
+there. The table above measures the small-helper case after compaction.
+
+An earlier [compiler probe](tools/compiler_baseline.py) measured 7.79 ms
 (6.92–9.08) disabled and 7.82 ms (7.00–86.84) enabled in ten local debug
 trials on one CPU after three warmups. Median peak RSS was 27,508 and
 27,516 KiB. The scheduling outlier limits timing conclusions.

@@ -112,6 +112,41 @@ debug probing. No arithmetic, bounds or lifetime checks are removed.
 Fuel measures the engine's budget. Measure elapsed time separately because
 the fresh process also pays startup, validation and engine translation costs.
 
+### Local compaction and control flow
+
+Using the release CLI from `2220cf3f` as the baseline above and unchanged
+inputs, three series of twelve builds per arm gave identical bytes within
+each arm. The command uses the default pipeline. The separate automatic
+wide comparison inliner is opt-in and did not contribute to these numbers.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Mini Core bytes | 48,068 | 41,105 |
+| Mini declared Wasm locals, all functions | 2,608 | 544 |
+| Mini maximum locals in one function | 1,217 | 165 |
+| Mini minimum Wasmi fuel | 27,179,391 | 23,029,272 |
+| Mini build median (ms) | 64.06 | 65.07 |
+| Mini fresh Wasmi process median (ms) | 5.59 | 5.39 |
+| Mini fresh Wasmtime process median (ms) | 100.02 | 106.05 |
+| CPU raster Core bytes | 30,590 | 28,432 |
+| CPU raster declared Wasm locals, all functions | 1,162 | 302 |
+
+The local counts exclude parameters. They measure declarations rather
+than linear memory or engine RSS. Peak process RSS medians in KiB were
+10,304 to 10,368 for Wasmi and 35,912 to 35,430 for Wasmtime. Fresh-process
+timings varied across series. In particular, Wasmtime startup and execution
+together took longer in this sample. The emitter decodes and repacks
+eligible functions once at build time. See the
+[compaction rules](../../../docs/compiler/research.md#wasm-temporaries-and-forward-control-flow).
+
+A separate release harness reused one instance per arm and engine with
+in-memory console callbacks and no engine fuel meter. It checked the sum
+and success result on every invocation. After 16 warmups per arm it
+alternated 24 batches of 25 calls per arm. Median batch time per call
+went from 702 to 538 µs on Wasmi and from 44.92 to 44.78 µs on Wasmtime.
+These timings include the callbacks and output checks. They exclude module
+loading, translation and instantiation.
+
 ## Integration findings
 
 - In Regatta's OBJ scanner a cursor passed as `share u32` cannot be
