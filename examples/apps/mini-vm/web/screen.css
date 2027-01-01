@@ -1,0 +1,30 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#9fe5bc;--edge:#343847;--muted:#afb4c6}
+body{margin:0;background:#101218;color:#f1f1fa;font:16px system-ui,sans-serif}
+header,.bar,footer,.hero,.stats,.stats div{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{border-bottom:1px solid var(--edge);padding:20px max(5vw,24px);letter-spacing:.06em}
+header span,output,.stats strong,#state{color:var(--accent)}
+header span{font-size:24px;vertical-align:middle}main{width:min(1120px,92%);margin:5vh auto}
+h1{font-size:clamp(28px,4vw,46px);margin:0;letter-spacing:-.045em}
+p,small,label,.bar span,details{color:var(--muted);line-height:1.6}
+p{margin:.45em 0}label{font-size:14px}select,button{padding:12px 19px;border-radius:8px;font:inherit;cursor:pointer}
+select{background:#1b1e29;border:1px solid #555a6c;margin-left:8px}
+.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:18px;margin:28px 0}
+section{background:#1a1d27;border-radius:15px;overflow:hidden;border:1px solid var(--edge);display:flex;flex-direction:column;min-width:0}
+.bar,footer{padding:16px 22px;font-size:14px}
+.bar{border-bottom:1px solid var(--edge)}
+footer{border-top:1px solid var(--edge);margin-top:auto}
+.pad{display:flex;background:#151821;flex:1;min-height:360px;padding:21px 0;overflow:hidden}
+.pad pre,textarea{font:17px/1.65 ui-monospace,monospace;margin:0}
+.pad pre{color:#787f97;overflow:hidden;text-align:right;width:52px;padding-right:14px;height:340px}
+textarea{color:#dbd0ff;background:transparent;border:0;resize:none;flex:1;min-width:0;height:340px;outline-offset:-2px;padding:0 8px}
+button{background:var(--accent);color:#101d16;border:0;font-weight:700;min-width:110px}
+button:disabled{opacity:.4;cursor:default}button:hover:enabled{filter:brightness(1.12)}
+.readout{padding:20px 24px}output{display:block;font:clamp(26px,4vw,54px) monospace;overflow-wrap:anywhere}
+.stats{margin:22px 0;align-items:stretch}.stats div{display:block;background:#242837;flex:1;padding:12px;border-radius:8px;font-size:13px}
+.stats strong{display:block;font:18px monospace;margin-top:6px;overflow-wrap:anywhere}
+.binary{padding:8px 0}#bytes{font:14px/1.55 monospace;color:#c7baff}
+#save{width:100%;background:#302e4b;color:#dcd6ff}
+#message{min-height:24px;font-size:14px;overflow-wrap:anywhere}
+summary{cursor:pointer}code{color:white}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.hero{display:block}.hero label{display:block;margin-top:18px}header small{font-size:11px}.pad{min-height:275px}.pad pre,textarea{height:260px;font-size:15px}}

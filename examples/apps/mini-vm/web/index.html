@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini · Wasm playground</title>
+<link rel="stylesheet" href="screen.css">
+<header><b><span>▰</span> MEMOBITS</b><small>Developer tools / Mini</small></header>
+<main>
+<div class="hero"><div><h1>Mini playground</h1><p>Write a program, compare both engines and take the Wasm with you.</p></div>
+<label>Example <select id="example"><option>Sum of squares</option><option>Factorial</option><option>Array storage</option><option>Budget guard</option></select></label></div>
+<div class="grid">
+<section><div class="bar"><b>main.mini</b><span id="count"></span></div>
+<div class="pad"><pre id="lines" aria-hidden="true"></pre><textarea id="source" aria-label="Mini source" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div>
+<footer><small>Ctrl + Enter</small><button id="run">▶　Run</button></footer></section>
+<section class="result"><div class="bar"><b>Execution</b><span id="state" role="status"></span></div>
+<div class="readout"><small>RESULT</small><output id="value">—</output>
+<p id="message" aria-live="polite"></p>
+<div class="stats"><div>Bytecode VM<strong id="vm">—</strong></div><div>Core Wasm<strong id="native">—</strong></div></div>
+<div class="bar binary"><b>Module preview</b><span id="size"></span></div><pre id="bytes"></pre></div>
+<footer><button id="save" disabled>↓　Save .wasm</button></footer></section>
+</div>
+<details><summary>Language reference</summary>
+<p>Use lowercase single-letter names. Assign with <code>a=4;</code> and return with <code>R a;</code>. Use <code>I a&gt;2 { b=1; }</code> for a branch and <code>W a { a=a-1; }</code> for a loop. Define a function with <code>F f(x){R x*x;}</code>. Arrays use <code>L a[8];</code>. Input is capped at 4,096 bytes and 10,000 VM steps.</p></details>
+</main><script type="module" src="app.mjs"></script>
+</html>

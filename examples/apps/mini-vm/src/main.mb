@@ -1,3 +1,5 @@
+use fold;
+use wasm;
 use host::cli::io;
 
 type Answer { status: i32, offset: u32, value: i32 }
@@ -12,6 +14,10 @@ const RESULT: i32 = 82;
 const BRANCH: i32 = 73;
 const REPEAT: i32 = 87;
 const OPEN: i32 = 40;
+const CALL: i32 = 261;
+const RET: i32 = 262;
+const READ: i32 = 263;
+const WRITE: i32 = 264;
 const CLOSE: i32 = 41;
 
 fn fail(status: i32, offset: u32) -> Answer => Answer { status, offset, value: 0 }
@@ -55,18 +61,49 @@ fn emit(code: share List<i32>, op: i32, arg: i32, pos: u32) {
     code.push(pos as i32);
 }
 
-fn execute(code: borrow List<i32>, fuel: u32) -> Answer {
+fn execute(code: borrow List<i32>, limits: borrow array<u32, 1024>, fuel: u32) -> Answer {
     var vars: array<i32, 26> = [0; 26];
     var ready: array<bool, 26> = [false; 26];
     var stack: array<i32, 128> = [0; 128];
+    var returns: array<u32, 64> = [0; 64];
+    var params: array<i32, 64> = [0; 64];
+    var heap: array<i32, 1024> = [0; 1024];
+    var depth := 0u32;
     var sp := 0u32, pc := 0u32;
     loop i in 0..fuel {
         let op := code[pc], arg := code[pc + 1], pos := code[pc + 2] as u32;
         pc += 3;
         if op == JUMP { pc = arg as u32; continue; }
+        if op == CALL {
+            if depth == 64 { return fail(4, pos); }
+            sp -= 1;
+            params[depth] = stack[sp];
+            returns[depth] = pc;
+            depth += 1;
+            pc = arg as u32;
+            continue;
+        }
+        if op == RET {
+            depth -= 1;
+            pc = returns[depth];
+            continue;
+        }
+        if op == READ || op == WRITE {
+            if op == WRITE { sp -= 1; }
+            let index := stack[sp - 1];
+            if index < 0 || (index as u32) >= limits[arg as u32] { return fail(9, pos); }
+            let slot := (arg as u32) + (index as u32);
+            if op == WRITE {
+                heap[slot] = stack[sp];
+                sp -= 1;
+            } else { stack[sp - 1] = heap[slot]; }
+            continue;
+        }
         if op == NUMBER || op == LOAD {
             if sp == 128 { return fail(4, pos); }
-            if op == LOAD {
+            if op == LOAD && arg == 26 {
+                stack[sp] = params[depth - 1];
+            } else if op == LOAD {
                 if !ready[arg as u32] { return fail(5, pos); }
                 stack[sp] = vars[arg as u32];
             } else { stack[sp] = arg; }
@@ -98,90 +135,24 @@ fn execute(code: borrow List<i32>, fuel: u32) -> Answer {
 }
 
 fn run(data: borrow List<u8>, fuel: u32) -> Answer {
-    if data.len() > 4096 { return fail(4, 4096); }
     var code: List<i32> = [];
-    if !code.try_reserve(data.len() * 3) { return fail(4, 0); }
-    var patch: array<u32, 64> = [0; 64];
-    var target: array<i32, 64> = [0; 64];
-    var ops: array<i32, 128> = [0; 128];
-    var places: array<u32, 128> = [0; 128];
-    var depth := 0u32, at := 0u32;
-    loop {
-        let head := lex(data, at);
-        let kind := head.kind;
-        at = head.end;
-        if kind == 125 {
-            if depth == 0 { return fail(2, head.start); }
-            depth -= 1;
-            if target[depth] >= 0 { emit(code.share(), JUMP, target[depth], head.start); }
-            let end := code.len() as i32;
-            code[patch[depth]] = end;
-            continue;
-        }
-        if kind == LOAD {
-            let eq := lex(data, at);
-            if eq.kind != 61 { return fail(2, eq.start); }
-            at = eq.end;
-        } else if kind == RESULT {
-            if depth != 0 { return fail(2, head.start); }
-        } else if kind != REPEAT && kind != BRANCH { return fail(2, head.start); }
-        let entry := code.len() as i32;
-        let stop := if kind == REPEAT || kind == BRANCH { 123 } else { 59 };
-        var want := true;
-        var top := 0u32;
-        // Shunting yard. Flush pending operators before a weaker or equal one.
-        loop {
-            let t := lex(data, at);
-            at = t.end;
-            let op := t.kind;
-            if op == -1 { return fail(3, t.start); }
-            if want {
-                if op == NUMBER || op == LOAD {
-                    emit(code.share(), op, t.arg, t.start);
-                    want = false;
-                    continue;
-                }
-                if op != OPEN { return fail(2, t.start); }
-            } else {
-                if op != stop && op != CLOSE && precedence(op) == 0 { return fail(2, t.start); }
-                loop if top > 0 {
-                    let prior := ops[top - 1];
-                    if prior == OPEN || precedence(prior) < precedence(op) { break; }
-                    top -= 1;
-                    emit(code.share(), prior, 0, places[top]);
-                }
-                if op == CLOSE {
-                    if top == 0 { return fail(2, t.start); }
-                    top -= 1;
-                    continue;
-                }
-                if op == stop {
-                    if top != 0 { return fail(2, t.start); }
-                    break;
-                }
-                want = true;
-            }
-            if top == 128 { return fail(4, t.start); }
-            ops[top] = op;
-            places[top] = t.start;
-            top += 1;
-        }
-        if kind == RESULT {
-            let tail := lex(data, at);
-            if tail.kind != 0 { return fail(2, tail.start); }
-            emit(code.share(), RESULT, 0, head.start);
-            return execute(code.borrow(), fuel);
-        }
-        if kind == LOAD {
-            emit(code.share(), STORE, head.arg, head.start);
-        } else {
-            if depth == 64 { return fail(4, head.start); }
-            patch[depth] = code.len() + 1;
-            target[depth] = if kind == REPEAT { entry } else { -1 };
-            depth += 1;
-            emit(code.share(), JZ, 0, head.start);
-        }
-    }
+    translate(data, code.share(), fuel)
+}
+
+pub fn evaluate(source: borrow List<u8>) -> List<u32> {
+    let a := run(source, 10000);
+    let bits := if a.value < 0 { 2147483648u32 + ((a.value - i32::MIN) as u32) } else {
+        a.value as u32
+    };
+    [a.status as u32, a.offset, bits]
+}
+
+pub fn compile(source: borrow List<u8>) -> List<u8> {
+    var code: List<i32> = [];
+    let a := translate(source, code.share(), 10000);
+    if a.status != 0 { return []; }
+    fold::constants(code.share());
+    wasm::generate(code.borrow())
 }
 
 fn from_text(text: borrow string) -> List<u8> {
@@ -254,4 +225,335 @@ test fn budget_is_inclusive() {
     let enough := run(bytes.borrow(), 2);
     assert(short.status == 7);
     assert(enough.value == 1);
+}
+
+// An expression ends at its caller's delimiter. Operators and paired
+// delimiters share one bounded stack. Arguments are compiled left to right.
+fn expression(
+    data: borrow List<u8>,
+    start: u32,
+    stop: i32,
+    param: i32,
+    funcs: borrow array<i32, 702>,
+    bases: borrow array<i32, 728>,
+    code: share List<i32>,
+) -> Answer {
+    var ops: array<i32, 128> = [0; 128];
+    var args: array<i32, 128> = [0; 128];
+    var places: array<u32, 128> = [0; 128];
+    var top := 0u32, at := start;
+    var want := true;
+    loop {
+        let t := lex(data, at);
+        at = t.end;
+        var op := t.kind;
+        var operand := 0;
+        if op == -1 { return fail(3, t.start); }
+        if want {
+            if op == NUMBER {
+                emit(code.share(), NUMBER, t.arg, t.start);
+                want = false;
+                continue;
+            }
+            if op == LOAD {
+                let next := lex(data, at);
+                if next.kind == OPEN || next.kind == 46 {
+                    var f := t.arg as u32;
+                    if next.kind == 46 {
+                        let name := lex(data, next.end);
+                        if name.kind != LOAD { return fail(2, name.start); }
+                        let paren := lex(data, name.end);
+                        if paren.kind != OPEN {
+                            let field := bases[52 + f * 26 + (name.arg as u32)];
+                            if field == 0 { return fail(8, name.start); }
+                            emit(code.share(), NUMBER, field - 1, name.start);
+                            emit(code.share(), READ, bases[f] - 1, t.start);
+                            at = name.end;
+                            want = false;
+                            continue;
+                        }
+                        f = (f + 1) * 26 + (name.arg as u32);
+                        at = paren.end;
+                    } else { at = next.end; }
+                    op = CALL;
+                    operand = funcs[f];
+                    if operand == 0 { return fail(8, t.start); }
+                } else if next.kind == 91 {
+                    op = READ;
+                    operand = bases[t.arg as u32] - 1;
+                    if operand < 0 || bases[26 + (t.arg as u32)] == 83 { return fail(8, t.start); }
+                    at = next.end;
+                } else {
+                    emit(code.share(), LOAD, if t.arg == param { 26 } else { t.arg }, t.start);
+                    want = false;
+                    continue;
+                }
+            } else if op != OPEN { return fail(2, t.start); }
+        } else {
+            if op != stop && op != CLOSE && op != 93 && precedence(op) == 0 {
+                return fail(2, t.start);
+            }
+            loop if top > 0 {
+                let prior := ops[top - 1];
+                if precedence(prior) == 0 || precedence(prior) < precedence(op) { break; }
+                top -= 1;
+                emit(code.share(), prior, 0, places[top]);
+            }
+            if op == stop && top == 0 { return Answer { status: 0, offset: at, value: 0 }; }
+            if op == CLOSE || op == 93 {
+                if top == 0 { return fail(2, t.start); }
+                top -= 1;
+                let prior := ops[top];
+                if (prior == READ) != (op == 93) { return fail(2, t.start); }
+                if prior != OPEN { emit(code.share(), prior, args[top], places[top]); }
+                continue;
+            }
+            if op == stop { return fail(2, t.start); }
+            want = true;
+        }
+        if top == 128 { return fail(4, t.start); }
+        ops[top] = op;
+        args[top] = operand;
+        places[top] = t.start;
+        top += 1;
+    }
+    fail(2, at)
+}
+
+fn translate(data: borrow List<u8>, code: share List<i32>, fuel: u32) -> Answer {
+    if data.len() > 4096 { return fail(4, 4096); }
+    if !code.try_reserve(data.len() * 3) { return fail(4, 0); }
+    var funcs: array<i32, 702> = [0; 702];
+    // Each aggregate name has a base, kind and up to 26 field offsets.
+    var bases: array<i32, 728> = [0; 728];
+    var limits: array<u32, 1024> = [0; 1024];
+    var cells := 0u32, namespace := 0u32;
+    var patch: array<u32, 64> = [0; 64];
+    var target: array<i32, 64> = [0; 64];
+    var depth := 0u32, at := 0u32;
+    loop {
+        let head := lex(data, at);
+        let kind := head.kind;
+        at = head.end;
+        if namespace != 0 && kind != 70 && kind != 125 { return fail(2, head.start); }
+        if kind == 125 {
+            if namespace != 0 { namespace = 0; continue; }
+            if depth == 0 { return fail(2, head.start); }
+            depth -= 1;
+            if target[depth] >= 0 { emit(code.share(), JUMP, target[depth], head.start); }
+            let end := code.len() as i32;
+            code[patch[depth]] = end;
+            continue;
+        }
+        if kind == 77 || kind == 70 || kind == 76 || kind == 83 || kind == 84 {
+            if depth != 0 { return fail(2, head.start); }
+            let name := lex(data, at);
+            if name.kind != LOAD { return fail(2, name.start); }
+            let id := name.arg as u32;
+            let open := lex(data, name.end);
+            if kind == 77 {
+                if open.kind != 123 { return fail(2, open.start); }
+                namespace = id + 1;
+                at = open.end;
+                continue;
+            }
+            if kind == 83 || kind == 84 {
+                if bases[id] != 0 { return fail(8, name.start); }
+                let base := cells;
+                if kind == 83 {
+                    if open.kind != 123 { return fail(2, open.start); }
+                    at = open.end;
+                    loop {
+                        let field := lex(data, at);
+                        if field.kind != LOAD { return fail(2, field.start); }
+                        let key := 52 + id * 26 + (field.arg as u32);
+                        if bases[key] != 0 { return fail(8, field.start); }
+                        if cells == 1024 { return fail(4, field.start); }
+                        cells += 1;
+                        bases[key] = (cells - base) as i32;
+                        let sep := lex(data, field.end);
+                        at = sep.end;
+                        if sep.kind == 125 { break; }
+                        if sep.kind != 44 { return fail(2, sep.start); }
+                    }
+                } else {
+                    if open.kind != 61 { return fail(2, open.start); }
+                    let quote := lex(data, open.end);
+                    if quote.kind != 34 { return fail(2, quote.start); }
+                    at = quote.end;
+                    var literal: array<u8, 1024> = [0; 1024];
+                    loop if at < data.len() && data[at] != 34 {
+                        if cells == 1024 { return fail(4, at); }
+                        literal[cells - base] = data[at];
+                        cells += 1;
+                        at += 1;
+                    }
+                    if at == data.len() || cells == base { return fail(2, at); }
+                    let n := cells - base;
+                    if literal.validate_utf8(n as i32).is_err() { return fail(2, quote.end); }
+                    if !code.try_reserve(n * 9 + (data.len() - at) * 3) { return fail(4, at); }
+                    loop i in 0..n {
+                        let pos := quote.end + i;
+                        emit(code.share(), NUMBER, i as i32, pos);
+                        emit(code.share(), NUMBER, data[pos] as i32, pos);
+                        emit(code.share(), WRITE, base as i32, pos);
+                    }
+                    at += 1;
+                }
+                let semi := lex(data, at);
+                if semi.kind != 59 { return fail(2, semi.start); }
+                bases[id] = (base as i32) + 1;
+                bases[id + 26] = kind;
+                limits[base] = cells - base;
+                at = semi.end;
+                continue;
+            }
+            if kind == 76 {
+                if bases[id] != 0 { return fail(8, name.start); }
+                if open.kind != 91 { return fail(2, open.start); }
+                let n := lex(data, open.end);
+                if n.kind != NUMBER || n.arg < 1 { return fail(2, n.start); }
+                if n.arg > 1024 || cells + (n.arg as u32) > 1024 { return fail(4, n.start); }
+                let close := lex(data, n.end);
+                if close.kind != 93 { return fail(2, close.start); }
+                let semi := lex(data, close.end);
+                if semi.kind != 59 { return fail(2, semi.start); }
+                bases[id] = (cells as i32) + 1;
+                limits[cells] = n.arg as u32;
+                cells += n.arg as u32;
+                at = semi.end;
+                continue;
+            }
+            if open.kind != OPEN { return fail(2, open.start); }
+            let param := lex(data, open.end);
+            if param.kind != LOAD { return fail(2, param.start); }
+            let close := lex(data, param.end);
+            if close.kind != CLOSE { return fail(2, close.start); }
+            let begin := lex(data, close.end);
+            if begin.kind != 123 { return fail(2, begin.start); }
+            let ret := lex(data, begin.end);
+            if ret.kind != RESULT { return fail(2, ret.start); }
+            let slot := namespace * 26 + id;
+            if funcs[slot] != 0 { return fail(8, name.start); }
+            let fix := code.len() + 1;
+            emit(code.share(), JUMP, 0, head.start);
+            funcs[slot] = code.len() as i32;
+            let parsed := expression(
+                data,
+                ret.end,
+                59,
+                param.arg,
+                funcs.borrow(),
+                bases.borrow(),
+                code.share(),
+            );
+            if parsed.status != 0 { return parsed; }
+            let end := lex(data, parsed.offset);
+            if end.kind != 125 { return fail(2, end.start); }
+            at = end.end;
+            emit(code.share(), RET, 0, ret.start);
+            let after := code.len() as i32;
+            code[fix] = after;
+            continue;
+        }
+        var base := -1;
+        if kind == LOAD {
+            let next := lex(data, at);
+            let id := head.arg as u32;
+            if next.kind == 46 {
+                let name := lex(data, next.end);
+                if name.kind != LOAD { return fail(2, name.start); }
+                let field := bases[52 + id * 26 + (name.arg as u32)];
+                if field == 0 { return fail(8, name.start); }
+                base = bases[id] - 1;
+                emit(code.share(), NUMBER, field - 1, name.start);
+                at = name.end;
+            } else if next.kind == 91 {
+                if bases[id + 26] != 0 { return fail(8, head.start); }
+                base = bases[head.arg as u32] - 1;
+                if base < 0 { return fail(8, head.start); }
+                let index := expression(
+                    data,
+                    next.end,
+                    93,
+                    -1,
+                    funcs.borrow(),
+                    bases.borrow(),
+                    code.share(),
+                );
+                if index.status != 0 { return index; }
+                at = index.offset;
+            }
+            let eq := lex(data, at);
+            if eq.kind != 61 { return fail(2, eq.start); }
+            at = eq.end;
+        } else if kind == RESULT {
+            if depth != 0 { return fail(2, head.start); }
+        } else if kind != REPEAT && kind != BRANCH { return fail(2, head.start); }
+        let entry := code.len() as i32;
+        let stop := if kind == REPEAT || kind == BRANCH { 123 } else { 59 };
+        let expr := expression(data, at, stop, -1, funcs.borrow(), bases.borrow(), code.share());
+        if expr.status != 0 { return expr; }
+        at = expr.offset;
+        if kind == RESULT {
+            let tail := lex(data, at);
+            if tail.kind != 0 { return fail(2, tail.start); }
+            emit(code.share(), RESULT, 0, head.start);
+            if code.len() > 12288 { return fail(4, head.start); }
+            return execute(code.borrow(), limits.borrow(), fuel);
+        }
+        if kind == LOAD {
+            if base >= 0 {
+                emit(code.share(), WRITE, base, head.start);
+            } else {
+                emit(code.share(), STORE, head.arg, head.start);
+            }
+        } else {
+            if depth == 64 { return fail(4, head.start); }
+            patch[depth] = code.len() + 1;
+            target[depth] = if kind == REPEAT { entry } else { -1 };
+            depth += 1;
+            emit(code.share(), JZ, 0, head.start);
+        }
+    }
+    fail(2, at)
+}
+
+test fn argument_shadows_global_and_nesting_restores_parameters() {
+    let bytes := from_text("F g(x){{R x+1;}} F f(y){{R y+g(y*2)+y;}} x=5;R f(9)+x;");
+    let result := run(bytes.borrow(), 10000);
+    assert(result.status == 0);
+    assert(result.value == 42);
+    let missing := from_text("I 0{{a=q(0);}}R 1;");
+    assert(run(missing.borrow(), 10000).status == 8);
+    let cycle := from_text("F f(x){{R f(x);}}R f(2);");
+    assert(run(cycle.borrow(), 10000).status == 4);
+}
+
+test fn storage_namespaces_and_cleanup() {
+    let bytes := from_text(
+        "M m{{F f(x){{R x*x;}}}} S p{{x,y}}; L a[4]; a[1]=2; a[a[1]]=6; p.x=m.f(a[2]); R p.x+a[2]+p.y;",
+    );
+    loop i in 0..30 {
+        let result := run(bytes.borrow(), 10000);
+        assert(result.status == 0);
+        assert(result.value == 42);
+    }
+    let broken := from_text("L a[3]; R a[3];");
+    assert(run(broken.borrow(), 10000).status == 9);
+    let excess := from_text("L a[1024]; L b[1]; R 1;");
+    assert(run(excess.borrow(), 10000).status == 4);
+}
+
+test fn validate_text_and_preserve_signed_export_bits() {
+    let bytes := from_text("T s=\"é\"; R s[0]+s[1];");
+    assert(run(bytes.borrow(), 10000).value == 364);
+    let invalid: List<u8> = [84, 32, 115, 61, 34, 255, 34, 59, 82, 32, 49, 59];
+    assert(run(invalid.borrow(), 10000).status == 2);
+    let change := from_text("T s=\"a\";s[0]=1;R 0;");
+    assert(run(change.borrow(), 10000).status == 8);
+    let negative := from_text("R 0-2147483647-1;");
+    let result := evaluate(negative.borrow());
+    assert(result[0] == 0);
+    assert(result[2] == 2147483648);
 }

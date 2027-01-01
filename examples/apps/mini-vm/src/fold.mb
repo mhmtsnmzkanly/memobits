@@ -1,0 +1,61 @@
+// Build an indexed expression forest over postfix instruction triples.
+// Unknown terms (including reads and calls) are boundaries. Only binary
+// nodes with two literal children can replace their complete subtree.
+type Node { pc: u32, left: u32, right: u32 }
+
+fn value(op: i32, a: i32, b: i32) -> i32? {
+    match op {
+        43 => a.checked_add(b),
+        45 => a.checked_sub(b),
+        42 => a.checked_mul(b),
+        47 => a.checked_div(b),
+        37 => a.checked_rem(b),
+        60 => Some(if a < b { 1 } else { 0 }),
+        62 => Some(if a > b { 1 } else { 0 }),
+        _ => None,
+    }
+}
+
+pub fn constants(code: share List<i32>) -> u32 {
+    var nodes: List<Node> = [];
+    var roots: List<u32> = [];
+    let n := code.len() / 3;
+    if !nodes.try_reserve(n) || !roots.try_reserve(n) { return 0; }
+    loop i in 0..n {
+        let pc := 3 * i;
+        let op := code[pc];
+        if op == 256 {
+            let id := nodes.len();
+            nodes.push(Node { pc, left: id, right: id });
+            roots.push(id);
+        } else if op == 43 || op == 45 || op == 42 || op == 47 || op == 37 || op == 60 || op == 62 {
+            if roots.len() < 2 { roots.clear(); continue; }
+            let Some(right) := roots.pop() else { return 0; };
+            let Some(left) := roots.pop() else { return 0; };
+            roots.push(nodes.len());
+            nodes.push(Node { pc, left, right });
+        } else { roots.clear(); }
+    }
+    var folded := 0u32;
+    loop i in 0..nodes.len() {
+        if nodes[i].left == i { continue; }
+        let l := nodes[nodes[i].left].pc, r := nodes[nodes[i].right].pc, p := nodes[i].pc;
+        if code[l] != 256 || code[r] != 256 { continue; }
+        let Some(v) := value(code[p], code[l + 1], code[r + 1]) else { continue; };
+        code[l] = 265;
+        code[r] = 265;
+        code[p] = 256;
+        code[p + 1] = v;
+        folded += 1;
+    }
+    folded
+}
+
+test fn preserve_errors_and_addresses() {
+    var c: List<i32> = [256, 2, 0, 256, 3, 2, 256, 4, 4, 42, 0, 3, 43, 0, 1, 256, 0, 6, 47, 0, 5];
+    assert(constants(c.share()) == 2);
+    assert(c[12] == 256);
+    assert(c[13] == 14);
+    assert(c[18] == 47);
+    assert(c[20] == 5);
+}

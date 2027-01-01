@@ -1,0 +1,227 @@
+// Translate private, VM-checked, closed Mini programs. This is not a
+// bytecode loader. Reject any instruction outside the compiler's subset.
+fn size(buf: share List<u8>, value: u32) {
+    var n := value;
+    loop if n >= 128 {
+        buf.push(((n & 127) | 128) as u8);
+        n = n >> 7;
+    }
+    buf.push(n as u8);
+}
+
+fn literal(buf: share List<u8>, value: i32) {
+    buf.push(65);
+    var n := value;
+    loop {
+        let b := n & 127;
+        n = n >> 7;
+        if (n == 0 && b < 64) || (n == -1 && b >= 64) {
+            buf.push(b as u8);
+            break;
+        }
+        buf.push((b | 128) as u8);
+    }
+}
+
+fn append(buf: share List<u8>, bytes: borrow List<u8>) {
+    loop byte in bytes { buf.push(byte); }
+}
+
+fn pack(buf: share List<u8>, bytes: borrow List<u8>) {
+    size(buf.share(), bytes.len());
+    append(buf.share(), bytes);
+}
+
+fn binary(op: i32) -> u8 {
+    match op {
+        43 => 106,
+        45 => 107,
+        42 => 108,
+        47 => 109,
+        37 => 111,
+        60 => 72,
+        62 => 74,
+        _ => 0,
+    }
+}
+
+// main has no parameters. Each unary function uses local 0 for its
+// argument. One scratch local preserves the value during indexed stores.
+fn emit(
+    body: share List<u8>,
+    code: borrow List<i32>,
+    entries: borrow List<u32>,
+    loops: borrow List<u8>,
+    first: u32,
+    end: u32,
+    scratch: u8,
+) -> bool {
+    body.push(1);
+    body.push(1);
+    body.push(127);
+    if first == 0 {
+        // A new call has the same zeroed state as a fresh interpreter.
+        loop i in 0u32..26 {
+            literal(body.share(), 0);
+            body.push(36);
+            body.push(i as u8);
+        }
+        literal(body.share(), 0);
+        literal(body.share(), 0);
+        literal(body.share(), 4096);
+        body.push(252);
+        body.push(11);
+        body.push(0);
+    }
+    var ends: array<u32, 64> = [0; 64];
+    var depth := 0u32, pc := first;
+    loop if pc < end {
+        loop if depth > 0 && ends[depth - 1] == pc {
+            body.push(11);
+            depth -= 1;
+        }
+        // A complete folded false condition leaves only padding, zero
+        // and JZ. Skip the structured body before opening a loop block.
+        // No Mini statement can jump into the interior of this region.
+        if code[pc] == 256 || (code[pc] == 265 && (pc == first || code[pc - 3] != 265)) {
+            var last := pc;
+            loop if last < end && code[last] == 265 { last += 3; }
+            if last + 3 < end && code[last] == 256 && code[last + 1] == 0 && code[last + 3] == 259 {
+                pc = code[last + 4] as u32;
+                continue;
+            }
+        }
+        if loops[pc / 3] != 0 {
+            body.push(2);
+            body.push(64);
+            body.push(3);
+            body.push(64);
+        }
+        let op := code[pc], arg := code[pc + 1];
+        if op == 260 && arg > (pc as i32) {
+            pc = arg as u32;
+            continue;
+        }
+        if op == 256 {
+            literal(body.share(), arg);
+        } else if op == 257 && arg == 26 {
+            body.push(32);
+            body.push(0);
+        } else if op == 257 || op == 258 {
+            body.push(if op == 257 { 35u8 } else { 36u8 });
+            body.push(arg as u8);
+        } else if op == 259 {
+            let after := arg as u32;
+            if code[after - 3] == 260 && code[after - 2] <= (pc as i32) {
+                body.push(69);
+                body.push(13);
+                body.push(1);
+            } else {
+                if depth == 64 { return false; }
+                ends[depth] = after;
+                depth += 1;
+                body.push(4);
+                body.push(64);
+            }
+        } else if op == 260 {
+            body.push(12);
+            body.push(0);
+            body.push(11);
+            body.push(11);
+        } else if op == 261 {
+            var index := 0u32;
+            loop if index < entries.len() && entries[index] != (arg as u32) { index += 1; }
+            if index == entries.len() { return false; }
+            body.push(16);
+            size(body.share(), index + 1);
+        } else if op == 263 || op == 264 {
+            if op == 264 { body.push(33); body.push(scratch); }
+            literal(body.share(), 2);
+            body.push(116);
+            if op == 264 { body.push(32); body.push(scratch); }
+            body.push(if op == 263 { 40u8 } else { 54u8 });
+            body.push(2);
+            size(body.share(), (arg as u32) * 4);
+        } else if op == 82 || op == 262 {
+            body.push(15);
+        } else if op != 265 {
+            let byte := binary(op);
+            if byte == 0 { return false; }
+            body.push(byte);
+        }
+        pc += 3;
+    }
+    body.push(11);
+    depth == 0
+}
+
+pub fn generate(code: borrow List<i32>) -> List<u8> {
+    if code.len() == 0 || code.len() % 3 != 0 || code.len() > 12288 { return []; }
+    var entries: List<u32> = [];
+    var loops: List<u8> = [];
+    if !loops.try_reserve(code.len() / 3) { return []; }
+    loop i in 0..(code.len() / 3) { loops.push(0); }
+    var pc := 0u32;
+    loop if pc < code.len() {
+        if code[pc] == 260 {
+            let dest := code[pc + 1] as u32;
+            if dest > pc { entries.push(pc + 3); } else { loops[dest / 3] = 1; }
+        }
+        pc += 3;
+    }
+    // Magic, version, two function types, then the function section.
+    var out: List<u8> = [
+        0,
+        97,
+        115,
+        109,
+        1,
+        0,
+        0,
+        0,
+        1,
+        10,
+        2,
+        96,
+        0,
+        1,
+        127,
+        96,
+        1,
+        127,
+        1,
+        127,
+        3,
+    ];
+    let n := entries.len() + 1;
+    var section: List<u8> = [];
+    size(section.share(), n);
+    section.push(0);
+    loop i in 1..n { section.push(1); }
+    pack(out.share(), section.borrow());
+    // Private one-page memory and 26 mutable i32 globals.
+    let header: List<u8> = [5, 4, 1, 1, 1, 1, 6, 131, 1, 26];
+    append(out.share(), header.borrow());
+    loop i in 0..26 {
+        out.push(127);
+        out.push(1);
+        out.push(65);
+        out.push(0);
+        out.push(11);
+    }
+    let exports: List<u8> = [7, 8, 1, 4, 109, 97, 105, 110, 0, 0, 10];
+    append(out.share(), exports.borrow());
+    section.clear();
+    size(section.share(), n);
+    var body: List<u8> = [];
+    if !emit(body.share(), code, entries.borrow(), loops.borrow(), 0, code.len(), 0) { return []; }
+    pack(section.share(), body.borrow());
+    loop first in entries {
+        body.clear();
+        let end := code[first - 2] as u32;
+        if !emit(body.share(), code, entries.borrow(), loops.borrow(), first, end, 1) { return []; }
+        pack(section.share(), body.borrow());
+    }
+    pack(out.share(), section.borrow());
+    out
+}

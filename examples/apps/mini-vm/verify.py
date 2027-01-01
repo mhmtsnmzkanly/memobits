@@ -1,5 +1,7 @@
 """Compare identical Core bytes on both engines with Python integer arithmetic."""
+import argparse
 import hashlib
+import json
 from pathlib import Path
 import random
 import subprocess
@@ -39,8 +41,38 @@ def programs():
     yield b"R " + b"("*129 + b"1" + b")"*129 + b";", 4, 130
     yield b"I 1{"*65 + b"}"*65 + b"R 0;", 4, 256
 
+    yield b"F g(x){R x+1;} F f(y){R y+g(y*2)+y;} x=5;R f(9)+x;", 0, 42
+    yield b"M m{F f(x){R x*x;}} S p{x,y}; L a[4]; a[1]=2; a[a[1]]=6; p.x=m.f(a[2]); R p.x+a[2]+p.y;", 0, 42
+    yield b'L a[2];a[0]=1;W a[0]<6{a[1]=a[1]+a[0];a[0]=a[0]+1;}R a[1];', 0, 15
+    yield 'T a="é";R a[0]+a[1];'.encode(), 0, 364
+    yield b'T a="\xff"; R 1;', 2, 5
+    yield b'T a="x";a[0]=1;R 2;', 8, 8
+    yield b'F f(x){R f(x);}R f(2);', 4, 9
+    yield b'S p{x,y}; R p.z;', 8, 14
+    yield b'F f(x){R x;} F f(y){R y;} R 1;', 8, 15
+    yield b'L a[3]; R a[3];', 9, 10
+    yield b'L a[3]; a[0-1]=1;R 1;', 9, 8
+    yield b'L a[1024]; L b[1]; R 1;', 4, 15
+    yield b'M n{ F f(x){R x+1;} } R m.f(3);', 8, 24
+    yield b'W 0 {a=1/0;} I 0 {a=z;} R 8*(3+4)-14;', 0, 42
+    yield b'F f(x){R x+1;} R f((f(f(39))));', 0, 42
+    yield b'T a="'+b'x'*1024+b'"; R a[1023];', 0, 120
+    yield (ROOT / "programs/map.mini").read_bytes(), 0, 42
+    bootstrap = (ROOT / "programs/bootstrap.mini").read_bytes()
+    for text, value in [(b"3+4*9+3", 42), (b"2+3*4", 14), (b"7", 7), (b"2*3*4+8*2", 40)]:
+        yield bootstrap.replace(b"3+4*9+3", text), 0, value
+
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--wasm", action="store_true", help="test emitted standalone modules with Node")
+    args = parser.parse_args()
+    if args.wasm:
+        subprocess.run(["bash", "build.sh"], cwd=ROOT, check=True)
+        vectors = [(list(data or b"a=0; W a<6 { a=a+1; } R a*7;"), code, number)
+                   for data, code, number in programs()]
+        subprocess.run(["node", "verify-compiler.mjs"], input=json.dumps(vectors).encode(),
+                       cwd=ROOT, timeout=60, check=True)
     with tempfile.TemporaryDirectory() as temp:
         core = Path(temp) / "mini.wasm"
         subprocess.run(["mb", "build", "--core", "--output", core], cwd=ROOT, check=True)
