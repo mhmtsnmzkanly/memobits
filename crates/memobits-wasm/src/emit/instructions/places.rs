@@ -244,9 +244,7 @@ pub(super) fn compile(
             match struct_layout.fields[*field as usize] {
                 FieldStorage::Primitive(kind) => {
                     emit_operand(body, function, param_count, base, layout, frame)?;
-                    body.instruction(&WasmInstruction::I32Const(offset as i32));
-                    body.instruction(&WasmInstruction::I32Add);
-                    emit_load(body, kind);
+                    emit_load_at(body, kind, offset);
                     body.instruction(&WasmInstruction::LocalSet(output));
                 }
                 FieldStorage::Aggregate(size) => {
@@ -339,9 +337,7 @@ pub(super) fn compile(
             match variant_layout.fields[*field as usize] {
                 FieldStorage::Primitive(kind) => {
                     emit_operand(body, function, param_count, base, layout, frame)?;
-                    body.instruction(&WasmInstruction::I32Const(offset as i32));
-                    body.instruction(&WasmInstruction::I32Add);
-                    emit_load(body, kind);
+                    emit_load_at(body, kind, offset);
                     body.instruction(&WasmInstruction::LocalSet(output));
                 }
                 FieldStorage::Aggregate(size) => {

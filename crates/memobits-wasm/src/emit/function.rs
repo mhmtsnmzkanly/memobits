@@ -182,7 +182,7 @@ pub(crate) fn compile_function(
     let cleanup_base =
         power_count + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
     // Group consecutive locals of the same type without renumbering them.
-    let mut wasm = WasmFunction::new_with_locals_types(local_types);
+    let mut wasm = WasmFunction::new_with_locals_types(local_types.iter().copied());
     if let Some(index) = counter {
         wasm.instruction(&WasmInstruction::GlobalGet(index));
         wasm.instruction(&WasmInstruction::I64Const(1));
@@ -272,7 +272,16 @@ pub(crate) fn compile_function(
     // invalid PCs instead of selecting a valid block.
     let table = (2..=MAX_LABELS).contains(&function.blocks.len());
     let mut incoming = [0u8; MAX_LABELS];
-    if !direct {
+    let route = if table {
+        routing(function, &mut incoming)
+    } else {
+        None
+    };
+    // Some(0) excludes nonzero entries and nonzero backedge targets.
+    // Also rule out jumps back to entry, including a self-loop. Forward
+    // edges need only the successor labels, with unchanged branch depths.
+    let forward = route == Some(0) && incoming[0] == 0;
+    if !direct && !forward {
         // The dedicated dispatcher local starts at zero on every call.
         if function.entry.0 != 0 {
             body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
@@ -282,10 +291,11 @@ pub(crate) fn compile_function(
     }
     if table {
         let count = function.blocks.len() as u32;
-        for _ in 0..=count {
+        let labels = if forward { count - 1 } else { count + 1 };
+        for _ in 0..labels {
             body.instruction(&WasmInstruction::Block(BlockType::Empty));
         }
-        match routing(function, &mut incoming) {
+        match route {
             Some(0) => {}
             Some(target) => {
                 body.instructions().local_get(pc).br_if(target);
@@ -308,7 +318,7 @@ pub(crate) fn compile_function(
             None
         };
         if table {
-            if !in_loop_body {
+            if !in_loop_body && !(forward && block_id == 0) {
                 body.instruction(&WasmInstruction::End);
             }
             if header.is_some() {
@@ -450,15 +460,22 @@ pub(crate) fn compile_function(
             body.instruction(&WasmInstruction::End);
         }
     }
-    if table {
+    if table && !forward {
         body.instruction(&WasmInstruction::End);
     }
-    if !direct {
+    if !direct && !forward {
         body.instruction(&WasmInstruction::Unreachable);
         body.instruction(&WasmInstruction::End);
         body.instruction(&WasmInstruction::Unreachable);
     }
     body.instruction(&WasmInstruction::End);
+    // With fewer than two values there is no pair of temporary lifetimes
+    // to coalesce. A larger threshold can undo compaction when an IR
+    // pass removes a single copy (see return_copy_pass_cost).
+    if debug_sites.is_none() && function.values.len() >= 2 {
+        let first = param_count + function.locals.len() as u32;
+        return compact::rewrite(wasm, &local_types, param_count, first..pc);
+    }
     Ok(wasm)
 }
 

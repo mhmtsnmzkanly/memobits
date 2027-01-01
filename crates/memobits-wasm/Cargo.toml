@@ -10,6 +10,7 @@ memobits-diagnostics = { path = "../memobits-diagnostics" }
 memobits-ir = { path = "../memobits-ir" }
 memobits-ownership = { path = "../memobits-ownership" }
 wasm-encoder = "0.263.0"
+wasmparser = "0.263.0"
 sha2 = "0.10.9"
 
 [dev-dependencies]
@@ -17,4 +18,3 @@ memobits-analysis = { path = "../memobits-analysis" }
 memobits-syntax = { path = "../memobits-syntax" }
 wasmi = "2.0.0"
 wat = "1.263.0"
-wasmparser = "0.263.0"

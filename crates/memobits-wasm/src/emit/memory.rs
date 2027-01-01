@@ -33,7 +33,14 @@ pub(crate) fn emit_load(body: &mut WasmFunction, kind: Primitive) {
     // References are created only from live owner cells and never cross the
     // export ABI. Private memory receives only validated typed stores, so Bool
     // cells remain 0/1 and reference addresses need no host-pointer checks.
-    let arg = memory_arg(kind);
+    emit_load_at(body, kind, 0);
+}
+
+// Only use static offsets from validated layouts. Wasm effective addresses
+// do not wrap like i32.add, so arbitrary dynamic offsets must stay explicit.
+pub(crate) fn emit_load_at(body: &mut WasmFunction, kind: Primitive, offset: u32) {
+    let mut arg = memory_arg(kind);
+    arg.offset = u64::from(offset);
     body.instruction(&match kind {
         Primitive::Bool | Primitive::U8 => WasmInstruction::I32Load8U(arg),
         Primitive::I8 => WasmInstruction::I32Load8S(arg),

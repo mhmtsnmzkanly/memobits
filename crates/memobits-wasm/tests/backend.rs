@@ -1281,27 +1281,33 @@ fn dispatch_boundaries_preserve_forward_edges_and_nonzero_entry() {
 fn scalar_assignments_skip_single_use_temporaries_by_default() {
     let program = lower("fn main() -> i32 { let x := 40; let y := x + 2; y }");
     let function = &program.functions[0];
-    let mut forwarded = Vec::new();
-    for pair in function.blocks[0].instructions.windows(2) {
-        let (Some(id), InstructionKind::Assign { value, .. }) = (pair[0].output, &pair[1].kind)
-        else {
-            continue;
-        };
-        if value.source == Source::Value(id) {
-            forwarded.push(function.locals.len() as u32 + id.0);
-        }
-    }
-    assert_eq!(forwarded.len(), 2);
-    let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
-    for op in first_body(&wasm).get_operators_reader().unwrap() {
-        match op.unwrap() {
-            wasmparser::Operator::LocalSet { local_index }
-            | wasmparser::Operator::LocalTee { local_index } => {
-                assert!(!forwarded.contains(&local_index));
+    let targets: Vec<_> = function.blocks[0]
+        .instructions
+        .iter()
+        .filter_map(|inst| {
+            if let InstructionKind::Assign { target, .. } = inst.kind {
+                Some(target.0)
+            } else {
+                None
             }
-            _ => {}
-        }
-    }
+        })
+        .collect();
+    assert_eq!(targets.len(), 2);
+    let wasm = memobits_wasm::compile(&program, &exports("main", 0)).unwrap();
+    // Temporary indices can be reused. Check the actual producer and
+    // destination of each assignment instead of reserving old SSA indices.
+    use wasmparser::Operator::*;
+    let body = first_body(&wasm);
+    let ops = body
+        .get_operators_reader()
+        .unwrap()
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(ops.windows(2).any(|w| matches!(w,
+        [I32Const { value: 40 }, LocalSet { local_index }] if *local_index == targets[0])));
+    assert!(ops.windows(2).any(|w| matches!(w,
+        [I32WrapI64, LocalSet { local_index }] if *local_index == targets[1])));
     let (_, mut store, instance) = instantiate(&wasm);
     let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
     assert_eq!(main.call(&mut store, ()).unwrap(), 42);

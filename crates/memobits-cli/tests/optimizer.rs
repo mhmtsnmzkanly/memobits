@@ -277,7 +277,10 @@ fn cost_decline_keeps_the_original_code_and_explains_the_tradeoff() {
     assert_eq!(build(&flags), (auto.clone(), log));
     // This probe has no opportunities for the separate Wasm policy.
     assert_eq!(auto, plain);
-    assert!(build(&["--return-copies"]).0.len() < plain.len());
+    // The backend also forwards the adjacent set/get of the final copy.
+    // Require identical code here. The separate return_copy_pass_cost
+    // fixture still requires an instruction saving on a tiny helper.
+    assert_eq!(build(&["--return-copies"]).0, plain);
 }
 
 #[test]

@@ -785,6 +785,32 @@ mod activation_tests {
     }
 
     #[test]
+    fn forward_only_branches_do_not_enter_a_dispatch_loop() {
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        for (body, needs_loop) in [
+            ("if x == 0 { 42 } else { 0 }", false),
+            ("var y := x; loop if y < 42 { y = y + 1; } y", true),
+        ] {
+            let program = lower(&format!("fn main(x: i32) -> i32 {{ {body} }}"));
+            let wasm = compile(&program, &exports).unwrap();
+            let mut has_loop = false;
+            for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
+                if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+                    has_loop |= body
+                        .get_operators_reader()
+                        .unwrap()
+                        .into_iter()
+                        .any(|op| matches!(op.unwrap(), wasmparser::Operator::Loop { .. }));
+                }
+            }
+            assert_eq!(has_loop, needs_loop);
+            let (mut store, instance) = instance(&wasm);
+            let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
+            assert_eq!(main.call(&mut store, 0).unwrap(), 42);
+        }
+    }
+
+    #[test]
     fn comparison_feeds_branch_without_temporary_locals() {
         let program = lower("fn main(x: i32) -> i32 { if x < 17 { 11 } else { 22 } }");
         let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
@@ -802,12 +828,7 @@ mod activation_tests {
                 found |= ops.windows(4).any(|ops| {
                     matches!(
                         ops,
-                        [
-                            LocalGet { .. },
-                            I32Const { value: 17 },
-                            I32LtS,
-                            I32Eqz | BrIf { .. } | If { .. }
-                        ]
+                        [LocalGet { .. }, I32Const { value: 17 }, I32GeS, BrIf { .. }]
                     )
                 });
             }

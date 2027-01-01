@@ -331,7 +331,16 @@ fn scalar_return_copy_preserves_traps_and_excludes_owners() {
     assert!(passes::has_return_copy(&p));
     let baseline = emit(&p, &[]).unwrap();
     let optimized = emit(&p, &[passes::return_copies]).unwrap();
-    assert!(optimized.bytes.len() < baseline.bytes.len());
+    // Check the IR saving directly. The backend independently removes
+    // the matching temporary even when the IR pass is disabled.
+    let mut forwarded = p.clone();
+    passes::return_copies(&mut forwarded);
+    assert!(!passes::has_return_copy(&forwarded));
+    assert_eq!(
+        forwarded.functions[0].values.len() + 1,
+        p.functions[0].values.len()
+    );
+    assert_eq!(optimized.bytes, baseline.bytes);
     assert_eq!(optimized.trap_sites, baseline.trap_sites);
     for source in [
         "fn main() -> i32 { let s := \"a\".concat(\"b\"); let n := s.len() as i32; n }",

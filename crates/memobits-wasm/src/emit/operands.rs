@@ -11,8 +11,9 @@ pub(crate) fn emit_operand(
 ) -> Result<(), String> {
     if let Source::Local(local) = operand.source {
         if let Some(slot) = layout.slots.get(&local.0) {
-            emit_address(body, frame.ok_or("owner cell requires frame")?, slot.offset);
-            emit_load(body, slot.ty);
+            let frame = frame.ok_or("owner cell requires frame")?;
+            body.instruction(&WasmInstruction::LocalGet(frame.base));
+            emit_load_at(body, slot.ty, slot.offset);
             return Ok(());
         }
     }

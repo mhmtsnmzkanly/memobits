@@ -4,6 +4,7 @@ use super::*;
 mod arithmetic;
 mod bulk;
 mod cleanup;
+mod compact;
 mod control;
 mod function;
 mod instructions;
