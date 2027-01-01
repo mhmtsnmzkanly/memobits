@@ -3,7 +3,27 @@
 //! source locals, the dispatcher, frame base and scratch registers distinct.
 use super::*;
 use std::ops::Range;
-use wasmparser::{BinaryReader, FunctionBody, Operator};
+use wasmparser::{
+    BinaryReader, FunctionBody, Operator, OperatorsReader, OperatorsReaderAllocations,
+    VisitOperator,
+};
+
+// Per module, never shared between compilations or stored in the body cache.
+#[derive(Default)]
+pub(crate) struct EmissionScratch {
+    pub(super) types: Vec<ValType>,
+    pub(super) uses: Vec<super::function::IrLife>,
+    pub(super) plan: Plan,
+}
+
+#[derive(Default)]
+pub(super) struct Plan {
+    allocations: OperatorsReaderAllocations,
+    edits: Vec<Edit>,
+    lives: Vec<Lifetime>,
+    free: [Vec<u32>; 4],
+    compact: Vec<ValType>,
+}
 
 #[derive(Default)]
 struct Lifetime {
@@ -19,7 +39,7 @@ enum Action {
     Get(u32),
     Set(u32),
     Tee(u32),
-    Replace(WasmInstruction<'static>),
+    Replace(&'static WasmInstruction<'static>),
     Skip,
 }
 
@@ -30,23 +50,71 @@ struct Edit {
 
 // Logical inversion is sound for integer predicates. An unordered floating
 // point comparison is not equivalent to its opposite ordered predicate.
-fn inverse(op: &Operator<'_>) -> Option<WasmInstruction<'static>> {
+fn inverse(op: &Operator<'_>) -> Option<&'static WasmInstruction<'static>> {
     use WasmInstruction as W;
     Some(match op {
-        Operator::I32Eq => W::I32Ne,
-        Operator::I32Ne => W::I32Eq,
-        Operator::I32LtS => W::I32GeS,
-        Operator::I32LtU => W::I32GeU,
-        Operator::I32GtS => W::I32LeS,
-        Operator::I32GtU => W::I32LeU,
-        Operator::I32LeS => W::I32GtS,
-        Operator::I32LeU => W::I32GtU,
-        Operator::I32GeS => W::I32LtS,
-        Operator::I32GeU => W::I32LtU,
-        Operator::I64Eq => W::I64Ne,
-        Operator::I64Ne => W::I64Eq,
+        Operator::I32Eq => &W::I32Ne,
+        Operator::I32Ne => &W::I32Eq,
+        Operator::I32LtS => &W::I32GeS,
+        Operator::I32LtU => &W::I32GeU,
+        Operator::I32GtS => &W::I32LeS,
+        Operator::I32GtU => &W::I32LeU,
+        Operator::I32LeS => &W::I32GtS,
+        Operator::I32LeU => &W::I32GtU,
+        Operator::I32GeS => &W::I32LtS,
+        Operator::I32GeU => &W::I32LtU,
+        Operator::I64Eq => &W::I64Ne,
+        Operator::I64Ne => &W::I64Eq,
         _ => return None,
     })
+}
+
+// Decode directly into the events used by the allocator. Most Wasm
+// instructions have no local effect. Let wasmparser consume immediates
+// and track control frames instead of parsing variable-length bytes here.
+struct Scan;
+enum Event {
+    Local(u32, Action),
+    Boundary,
+    Invert(&'static WasmInstruction<'static>),
+    Eqz,
+    Other,
+}
+
+#[inline(always)]
+fn classify(op: Operator<'_>) -> Event {
+    match op {
+        Operator::LocalGet { local_index: i } => Event::Local(i, Action::Get(i)),
+        Operator::LocalSet { local_index: i } => Event::Local(i, Action::Set(i)),
+        Operator::LocalTee { local_index: i } => Event::Local(i, Action::Tee(i)),
+        Operator::Block { .. }
+        | Operator::Loop { .. }
+        | Operator::If { .. }
+        | Operator::Else
+        | Operator::End
+        | Operator::Br { .. }
+        | Operator::BrIf { .. }
+        | Operator::BrTable { .. }
+        | Operator::Return
+        | Operator::Unreachable => Event::Boundary,
+        Operator::I32Eqz => Event::Eqz,
+        _ => inverse(&op).map_or(Event::Other, Event::Invert),
+    }
+}
+
+macro_rules! visit {
+    ($(@$proposal:ident $op:ident $({ $($arg:ident: $argty:ty),* })? => $method:ident ($($ann:tt)*))*) => {
+        $(
+            fn $method(&mut self $($(,$arg: $argty)*)?) -> Event {
+                classify(Operator::$op $({ $($arg),* })?)
+            }
+        )*
+    };
+}
+
+impl<'a> VisitOperator<'a> for Scan {
+    type Output = Event;
+    wasmparser::for_each_visit_operator!(visit);
 }
 
 pub(super) fn rewrite(
@@ -54,51 +122,67 @@ pub(super) fn rewrite(
     types: &[ValType],
     params: u32,
     values: Range<u32>,
+    plan: &mut Plan,
 ) -> Result<WasmFunction, String> {
     let bytes = body.into_raw_body();
     let parsed = FunctionBody::new(BinaryReader::new(&bytes, 0));
-    let mut reader = parsed.get_operators_reader().map_err(|e| e.to_string())?;
+    let input = parsed
+        .get_binary_reader_for_operators()
+        .map_err(|e| e.to_string())?;
+    let mut reader = OperatorsReader::new_with_allocs(input, std::mem::take(&mut plan.allocations));
     let start = reader.original_position() as usize;
-    let mut edits = Vec::new();
-    let mut lives: Vec<Lifetime> = types.iter().map(|_| Lifetime::default()).collect();
+    let Plan {
+        edits,
+        lives,
+        compact,
+        free,
+        ..
+    } = plan;
+    edits.clear();
+    lives.clear();
+    lives.resize_with(
+        types.len() - (values.start - params) as usize,
+        Lifetime::default,
+    );
+    compact.clear();
+    compact.extend_from_slice(&types[..(values.start - params) as usize]);
+    for pool in free.iter_mut() {
+        pool.clear();
+    }
     let mut region = 0;
     let mut previous = None;
     while !reader.eof() {
-        let (op, at) = reader.read_with_offset().map_err(|e| e.to_string())?;
-        let at = at as usize;
+        let at = reader.original_position() as usize;
+        let event = reader
+            .visit_operator(&mut Scan)
+            .map_err(|e| e.to_string())?;
         let end = reader.original_position() as usize;
-        if let (Operator::I32Eqz, Some((from, inverted))) = (&op, previous.take()) {
-            edits.push(Edit {
-                range: from..end,
-                action: Action::Replace(inverted),
-            });
-        }
-        previous = inverse(&op).map(|inv| (at, inv));
-        let (index, action) = match op {
-            Operator::LocalGet { local_index: i } => (i, Action::Get(i)),
-            Operator::LocalSet { local_index: i } => (i, Action::Set(i)),
-            Operator::LocalTee { local_index: i } => (i, Action::Tee(i)),
-            // No jump can enter a straight-line region. Split at every
-            // structured label, even when the current block has no branches.
-            Operator::Block { .. }
-            | Operator::Loop { .. }
-            | Operator::If { .. }
-            | Operator::Else
-            | Operator::End
-            | Operator::Br { .. }
-            | Operator::BrIf { .. }
-            | Operator::BrTable { .. }
-            | Operator::Return
-            | Operator::Unreachable => {
+        let preceding = previous.take();
+        let (index, action) = match event {
+            Event::Local(i, action) => (i, action),
+            Event::Boundary => {
                 region += 1;
                 continue;
             }
-            _ => continue,
+            Event::Invert(op) => {
+                previous = Some((at, op));
+                continue;
+            }
+            Event::Eqz => {
+                if let Some((from, op)) = preceding {
+                    edits.push(Edit {
+                        range: from..end,
+                        action: Action::Replace(op),
+                    });
+                }
+                continue;
+            }
+            Event::Other => continue,
         };
         if index < values.start {
             continue;
         }
-        let life = &mut lives[(index - params) as usize];
+        let life = &mut lives[(index - values.start) as usize];
         if life.count == 0 {
             life.first = edits.len();
             life.region = region;
@@ -112,9 +196,10 @@ pub(super) fn rewrite(
             action,
         });
     }
+    plan.allocations = reader.into_allocations();
     // With no intervening instruction the value is already on the stack.
     for i in values.clone() {
-        let life = &mut lives[(i - params) as usize];
+        let life = &mut lives[(i - values.start) as usize];
         if life.count == 2
             && edits[life.first].range.end == edits[life.last].range.start
             && matches!(edits[life.first].action, Action::Set(_))
@@ -125,42 +210,46 @@ pub(super) fn rewrite(
             life.count = 0;
         }
     }
-    let mut compact = types[..(values.start - params) as usize].to_vec();
-    let mut free: HashMap<ValType, Vec<u32>> = HashMap::new();
     for (position, edit) in edits.iter().enumerate() {
         let i = match edit.action {
             Action::Get(i) | Action::Set(i) | Action::Tee(i) => i,
             _ => continue,
         };
         let id = (i - params) as usize;
-        let life = &mut lives[id];
+        let life = &mut lives[(i - values.start) as usize];
         let ty = types[id];
+        let pool = match ty {
+            ValType::I32 => &mut free[0],
+            ValType::I64 => &mut free[1],
+            ValType::F32 => &mut free[2],
+            ValType::F64 => &mut free[3],
+            _ => return Err("unsupported temporary local type".into()),
+        };
         if position == life.first {
-            let available = if life.reusable {
-                free.get_mut(&ty).and_then(Vec::pop)
-            } else {
-                None
-            };
+            let available = if life.reusable { pool.pop() } else { None };
             life.slot = available.unwrap_or_else(|| {
                 compact.push(ty);
                 params + compact.len() as u32 - 1
             });
         }
         if position == life.last && life.reusable {
-            free.entry(ty).or_default().push(life.slot);
+            pool.push(life.slot);
         }
     }
-    let mut result = WasmFunction::new_with_locals_types(compact);
-    let slot = |i: u32| lives[(i - params) as usize].slot;
+    let mut result = WasmFunction::new_with_locals_types(compact.iter().copied());
+    let slot = |i: u32| lives[(i - values.start) as usize].slot;
     let mut cursor = start;
-    for edit in edits {
+    for edit in edits.drain(..) {
         result.raw(bytes[cursor..edit.range.start].iter().copied());
         cursor = edit.range.end;
         result.instruction(&match edit.action {
             Action::Get(i) => WasmInstruction::LocalGet(slot(i)),
             Action::Set(i) => WasmInstruction::LocalSet(slot(i)),
             Action::Tee(i) => WasmInstruction::LocalTee(slot(i)),
-            Action::Replace(op) => op,
+            Action::Replace(op) => {
+                result.instruction(op);
+                continue;
+            }
             Action::Skip => continue,
         });
     }
@@ -173,8 +262,90 @@ mod tests {
     use super::*;
 
     fn check(types: &[ValType], input: WasmFunction, expected: WasmFunction) {
-        let actual = rewrite(input, types, 0, 0..types.len() as u32).unwrap();
+        let actual = rewrite(input, types, 0, 0..types.len() as u32, &mut Plan::default()).unwrap();
         assert_eq!(actual.into_raw_body(), expected.into_raw_body());
+    }
+
+    #[test]
+    fn scratch_reuse_preserves_parameter_offsets_and_resets_pools() {
+        let mut plan = Plan::default();
+        // Each input has a placeholder declaration vector, just like the
+        // emitter. Index 0 is a parameter, 1 is a source local and the
+        // final index is a private scratch register.
+        for n in [130, 2, 65, 2] {
+            let mut types = vec![ValType::I32; n + 1];
+            types.push(ValType::I64);
+            let mut input = WasmFunction::new([]);
+            input.instructions().local_get(0).local_set(1);
+            for i in 2..n as u32 + 2 {
+                input
+                    .instructions()
+                    .local_get(1)
+                    .local_set(i)
+                    .nop()
+                    .local_get(i)
+                    .drop();
+            }
+            input
+                .instructions()
+                .i64_const(7)
+                .local_set(n as u32 + 2)
+                .end();
+            let actual = rewrite(input, &types, 1, 2..n as u32 + 2, &mut plan).unwrap();
+            let mut expected = WasmFunction::new([(2, ValType::I32), (1, ValType::I64)]);
+            expected.instructions().local_get(0).local_set(1);
+            for _ in 0..n {
+                expected
+                    .instructions()
+                    .local_get(1)
+                    .local_set(2)
+                    .nop()
+                    .local_get(2)
+                    .drop();
+            }
+            expected.instructions().i64_const(7).local_set(3).end();
+            assert_eq!(actual.into_raw_body(), expected.into_raw_body());
+        }
+    }
+
+    #[test]
+    fn consecutive_predicates_do_not_fold_across_boundaries() {
+        let mut input = WasmFunction::new([]);
+        input
+            .instructions()
+            .i32_const(1)
+            .i32_const(2)
+            .i32_ne()
+            .nop()
+            .i32_eqz()
+            .drop()
+            .i32_const(0)
+            .if_(BlockType::Empty)
+            .i32_const(2)
+            .i32_const(3)
+            .i32_ge_u()
+            .i32_eqz()
+            .drop()
+            .end()
+            .end();
+        let mut expected = WasmFunction::new([]);
+        expected
+            .instructions()
+            .i32_const(1)
+            .i32_const(2)
+            .i32_ne()
+            .nop()
+            .i32_eqz()
+            .drop()
+            .i32_const(0)
+            .if_(BlockType::Empty)
+            .i32_const(2)
+            .i32_const(3)
+            .i32_lt_u()
+            .drop()
+            .end()
+            .end();
+        check(&[], input, expected);
     }
 
     #[test]

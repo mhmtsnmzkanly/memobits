@@ -115,6 +115,7 @@ fn loop_header<'a>(
 }
 
 pub(crate) fn compile_function(
+    scratch: &mut EmissionScratch,
     program: &Program,
     function: &Function,
     indices: &BTreeMap<u32, u32>,
@@ -141,11 +142,9 @@ pub(crate) fn compile_function(
     let param_count = function.signature.parameters.len() as u32
         + u32::from(result_is_array)
         + u32::from(returns_borrowed_view);
-    let mut local_types = function
-        .locals
-        .iter()
-        .map(|local| wasm_type(&local.ty))
-        .collect::<Vec<_>>();
+    let local_types = &mut scratch.types;
+    local_types.clear();
+    local_types.extend(function.locals.iter().map(|local| wasm_type(&local.ty)));
     local_types.extend(function.values.iter().map(wasm_type));
     let max_array_depth = function
         .locals
@@ -181,8 +180,13 @@ pub(crate) fn compile_function(
     let search_scratch = power_count + 1;
     let cleanup_base =
         power_count + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
-    // Group consecutive locals of the same type without renumbering them.
-    let mut wasm = WasmFunction::new_with_locals_types(local_types.iter().copied());
+    // A compacted body gets its real local declarations only after allocation.
+    let compact = debug_sites.is_none() && function.values.len() >= 2;
+    let mut wasm = if compact {
+        WasmFunction::new([])
+    } else {
+        WasmFunction::new_with_locals_types(local_types.iter().copied())
+    };
     if let Some(index) = counter {
         wasm.instruction(&WasmInstruction::GlobalGet(index));
         wasm.instruction(&WasmInstruction::I64Const(1));
@@ -309,7 +313,9 @@ pub(crate) fn compile_function(
             }
         }
     }
-    let uses = debug_sites.is_none().then(|| use_counts(function));
+    let uses = debug_sites
+        .is_none()
+        .then(|| lifetimes(function, &mut scratch.uses));
     let mut in_loop_body = false;
     for (block_id, block) in function.blocks.iter().enumerate() {
         let header = if table && !in_loop_body {
@@ -366,9 +372,13 @@ pub(crate) fn compile_function(
         let comparison = uses.as_ref().and_then(|counts| {
             branch_comparison(&block.instructions, &block.terminator.kind, counts)
         });
-        let prefix = comparison
-            .as_ref()
-            .map_or(block.instructions.len(), |c| c.start);
+        let forwarded = uses
+            .filter(|_| compact)
+            .and_then(|lives| forwarded_return(block, function, lives));
+        let prefix = comparison.as_ref().map_or(
+            block.instructions.len() - usize::from(forwarded.is_some()),
+            |c| c.start,
+        );
         let mut instructions = block.instructions[..prefix].iter().peekable();
         while let Some(instruction) = instructions.next() {
             probe(body, instruction.span)?;
@@ -445,7 +455,7 @@ pub(crate) fn compile_function(
         }
         compile_terminator(
             body,
-            &block.terminator.kind,
+            forwarded.as_ref().unwrap_or(&block.terminator.kind),
             function,
             pc,
             table.then_some(block_id as u32),
@@ -472,9 +482,9 @@ pub(crate) fn compile_function(
     // With fewer than two values there is no pair of temporary lifetimes
     // to coalesce. A larger threshold can undo compaction when an IR
     // pass removes a single copy (see return_copy_pass_cost).
-    if debug_sites.is_none() && function.values.len() >= 2 {
+    if compact {
         let first = param_count + function.locals.len() as u32;
-        return compact::rewrite(wasm, &local_types, param_count, first..pc);
+        return compact::rewrite(wasm, local_types, param_count, first..pc, &mut scratch.plan);
     }
     Ok(wasm)
 }
@@ -490,7 +500,7 @@ struct BranchComparison<'a> {
 fn branch_comparison<'a>(
     instructions: &'a [Instruction],
     terminator: &TerminatorKind,
-    counts: &[u8],
+    counts: &[IrLife],
 ) -> Option<BranchComparison<'a>> {
     let TerminatorKind::Branch { condition, .. } = terminator else {
         return None;
@@ -500,8 +510,10 @@ fn branch_comparison<'a>(
         return None;
     };
     let single = |inst: &Instruction, operand: &Operand| {
-        inst.output
-            .is_some_and(|id| operand.source == Source::Value(id) && counts[id.0 as usize] == 1)
+        inst.output.is_some_and(|id| {
+            operand.source == Source::Value(id)
+                && matches!(counts[id.0 as usize], IrLife::Next | IrLife::Single)
+        })
     };
     if !single(last, condition)
         || !matches!(
@@ -542,23 +554,64 @@ fn branch_comparison<'a>(
     })
 }
 
-// Count all uses, including edge arguments and unreachable blocks. Two
-// means multiple uses. A pristine SSA binding cannot escape this function.
-fn use_counts(function: &Function) -> Vec<u8> {
-    let mut counts = vec![0u8; function.values.len()];
-    let mut count = |operand: &Operand| {
-        if let Source::Value(id) = operand.source {
-            let n = &mut counts[id.0 as usize];
-            *n = (*n + 1).min(2);
-        }
-    };
+// Only the shortest intervals can bypass materialization before lowering.
+// Count edge arguments and unreachable uses too. A value with a later use
+// can never become Next again, even across a loop or a different block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum IrLife {
+    Unused,
+    Next,
+    Single,
+    Multiple,
+}
+
+fn lifetimes<'a>(function: &Function, lives: &'a mut Vec<IrLife>) -> &'a [IrLife] {
+    lives.clear();
+    lives.resize(function.values.len(), IrLife::Unused);
     for block in &function.blocks {
+        let mut previous = None;
+        let mut visit = |operand: &Operand, previous| {
+            if let Source::Value(id) = operand.source {
+                let life = &mut lives[id.0 as usize];
+                *life = match *life {
+                    IrLife::Unused if previous == Some(id) => IrLife::Next,
+                    IrLife::Unused => IrLife::Single,
+                    _ => IrLife::Multiple,
+                };
+            }
+        };
         for inst in &block.instructions {
-            inst.kind.for_each_operand(&mut count);
+            inst.kind.for_each_operand(|op| visit(op, previous));
+            previous = inst.output;
         }
-        block.terminator.kind.for_each_operand(&mut count);
+        block
+            .terminator
+            .kind
+            .for_each_operand(|op| visit(op, previous));
     }
-    counts
+    lives
+}
+
+fn forwarded_return(
+    block: &memobits_ir::Block,
+    function: &Function,
+    lives: &[IrLife],
+) -> Option<TerminatorKind> {
+    let TerminatorKind::Return(Some(value)) = &block.terminator.kind else {
+        return None;
+    };
+    let last = block.instructions.last()?;
+    let id = last.output?;
+    if value.source != Source::Value(id)
+        || lives[id.0 as usize] != IrLife::Next
+        || !matches!(function.values[id.0 as usize], Type::Primitive(p) if p != Primitive::Unit)
+    {
+        return None;
+    }
+    let InstructionKind::Copy { source } = last.kind else {
+        return None;
+    };
+    Some(TerminatorKind::Return(Some(source)))
 }
 
 // Write a single-use scalar directly to the following assignment's Wasm
@@ -568,7 +621,7 @@ fn binding_destination(
     next: &Instruction,
     function: &Function,
     layout: &FrameLayout,
-    counts: &[u8],
+    counts: &[IrLife],
     optimize_dispatch: bool,
 ) -> Option<LocalId> {
     let InstructionKind::Assign {
@@ -581,7 +634,7 @@ fn binding_destination(
     };
     let id = read.output?;
     if value.source != Source::Value(id)
-        || counts[id.0 as usize] != 1
+        || counts[id.0 as usize] != IrLife::Next
         || !matches!(function.locals[target.0 as usize].ty, Type::Primitive(_))
         || layout.slots.contains_key(&target.0)
         || layout.arrays.contains_key(&Slot::Local(target.0))
@@ -589,6 +642,9 @@ fn binding_destination(
         return None;
     }
     match &read.kind {
+        // The copy's entire IR lifetime is this pair. A primitive read
+        // completes before the destination is written, even for x = x.
+        InstructionKind::Copy { .. } if function.values.len() >= 2 => Some(target),
         InstructionKind::Constant(
             Constant::Integer(_) | Constant::Float(_) | Constant::Bool(_),
         )

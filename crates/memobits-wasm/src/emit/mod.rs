@@ -5,6 +5,7 @@ mod arithmetic;
 mod bulk;
 mod cleanup;
 mod compact;
+pub(crate) use compact::EmissionScratch;
 mod control;
 mod function;
 mod instructions;

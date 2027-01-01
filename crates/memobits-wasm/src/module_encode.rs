@@ -944,6 +944,7 @@ pub(super) fn encode_frames_traced(
     // This fixes the first counter index before trap sites are discovered.
     let mut counters = Vec::with_capacity(counter_count as usize);
     let counter_base = traps.global + 1 + if heap_helpers.is_some() { 2 } else { 0 };
+    let mut scratch = EmissionScratch::default();
     let empty_calls = BTreeMap::new();
     for id in &reachable {
         if host_import(&program.functions[*id as usize]).is_some() {
@@ -981,6 +982,7 @@ pub(super) fn encode_frames_traced(
             }
         }
         let body = compile_function(
+            &mut scratch,
             program,
             function,
             &indices,
