@@ -395,3 +395,14 @@ performance thresholds.
 | Size short syntax lists and share path lookup | 25.34 / 19630 / 18.24 → 25.94 / 19652 / 18.01 | 16.98 / 17920 / 11.27 → 17.12 / 17920 / 11.17 | 39.44 / 24876 / 37.77 → 39.53 / 24660 / 37.39 |
 | Reuse encoding storage | 23.14 / 19524 / 18.01 → 23.16 / 19780 / 18.01 | 14.97 / 18176 / 11.17 → 14.87 / 18176 / 11.16 | 35.30 / 24404 / 37.39 → 35.91 / 24660 / 37.37 |
 | Release syntax before emission | 23.86 / 19524 / 18.01 → 22.66 / 18500 / 18.01 | 15.99 / 17920 / 11.16 → 15.85 / 17920 / 11.16 | 37.86 / 24404 / 37.37 → 37.27 / 24404 / 37.37 |
+| Final vs initial | 24.26 / 19688 / 18.85 → 22.76 / 18500 / 18.01 | 16.85 / 17920 / 11.53 → 16.40 / 17920 / 11.16 | 41.42 / 24876 / 39.46 → 39.54 / 24404 / 37.37 |
+
+Early release applies to Core builds after export selection. Diagnostics
+and trap metadata still need the source text, IDs and paths. Component
+adapters retain the syntax for nominal type lookup. Peak heap measured
+separately fell from 5.32 to 4.07 MB on Mini, 3.51 to 3.41 MB on Art and
+10.35 to 9.97 MB on Gelgit across the series. Elapsed medians in that
+order changed from 25.53 to 23.78 ms, 18.08 to 17.64 ms and 42.63 to
+40.93 ms. RSS includes the process launcher's inherited high-water mark
+on Linux and can mask small changes. These builds preserve the guest
+instructions. No guest execution speedup is inferred.

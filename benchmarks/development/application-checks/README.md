@@ -249,3 +249,60 @@ them before replay. This trades some overlapping storage for less copying.
 Median peak process RSS in KiB changed from 19,944 to 19,816 for Mini,
 remained at 18,176 for Art and changed from 24,876 to 25,004 for Gelgit.
 These local timings do not set a portability or performance threshold.
+
+## Synthetic compiler scaling
+
+On Linux with GNU time, keep two plain release binaries at separate paths.
+Use the same path twice for a control. Run each size separately.
+
+```sh
+for units in 1 25 50 100; do
+  python3 -B benchmarks/development/application-checks/scale.py "$BEFORE" "$AFTER" \
+    --units "$units" --rounds 6 > "scale-$units.json" || exit 1
+done
+```
+
+[The driver](scale.py) generates temporary source projects. At 100 units it
+builds a tiny constant, 10,000 reachable helper functions plus main,
+100,001 lines of arithmetic and function scaffolding, 4,000 branch diamonds,
+5,000 shared writes with borrowed inputs and a 1,000-module fan-out including
+main. The cases are independent. The tiny control is constant at all sizes.
+These are regular synthetic shapes, not estimates of typical project costs.
+
+Each pair reverses the preceding order. Two warmup pairs are excluded
+from the samples but included in the byte equality check. Any Core SHA-256
+mismatch fails the comparison. JSON lists before then after, with wall
+milliseconds including GNU time startup and file output, and peak compiler
+RSS in KiB. No guest executes here. Use the
+[application checks](#application-acceptance-checks) above for real data,
+[guest pairs](../guest-pairs/run.py) for guest execution and the
+[editor probes](../../../docs/development/editor.md) for single-function edits.
+
+### Local scale comparison
+
+Linux x86-64 release builds from dcdf2028 and 31f6b8fe, four measured
+pairs per size after two warmups. Each cell is before → after. Peak RSS
+uses the full size. All artifact hashes matched.
+
+| Shape | 50 units ms | 100 units ms | 100 units KiB |
+| --- | --- | --- | --- |
+| Tiny | 3.89 → 3.98 | 5.12 → 4.88 | 13504 → 13184 |
+| Functions | 146.87 → 148.00 | 308.78 → 331.74 | 120824 → 118456 |
+| Lines | 571.94 → 579.63 | 1154.97 → 1159.72 | 224720 → 209404 |
+| Branches | 67.68 → 55.00 | 152.21 → 127.79 | 70492 → 56128 |
+| Loans | 59.84 → 56.53 | 129.85 → 122.56 | 47336 → 45160 |
+| Modules | 35.13 → 34.93 | 88.03 → 86.88 | 34280 → 30924 |
+
+Treat small timing differences cautiously. Direct process timings without
+GNU time for 16 repetitions at full size gave 330.14 → 339.46 ms for
+functions and 1135.07 → 1113.31 ms for lines. A separate 32-run function
+comparison in alternating order gave 287.19 ms initially, 287.19 ms before
+early syntax release and 285.31 ms after it. The slowdown was inconsistent.
+Memory savings were repeatable. Doubling module fan-out took more than
+twice the time on both builds. This fixture also doubles the work in main.
+
+The [edit matrix](../../optimizer/edit_matrix.py) with disk cache, case
+`end`, 12 changes and one edit per build measured 5.08 → 4.94 ms for
+10 functions and 7.77 → 7.84 ms for 100. Neither shows a large change.
+See the [build comparison](../../../docs/compiler/verification.md#release-build-measurements-from-dcdf2028)
+for application CPU and memory measurements by pass.
