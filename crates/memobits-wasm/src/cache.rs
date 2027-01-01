@@ -119,15 +119,21 @@ impl BodyCache {
     const MAGIC: &'static [u8] = b"MB-body-2";
 
     pub fn snapshot(&self, compiler: Key) -> Option<Vec<u8>> {
-        let mut out = Self::MAGIC.to_vec();
-        out.extend(compiler);
-        for (&id, entry) in &self.entries {
-            let extra = 44usize
+        // Include the compiler key and trailing digest before allocating.
+        let mut size = Self::MAGIC.len() + 64;
+        for entry in self.entries.values() {
+            size = size
+                .checked_add(44)?
                 .checked_add(entry.bytes.len())?
                 .checked_add(entry.sites.len().checked_mul(20)?)?;
-            if out.len().checked_add(extra)?.checked_add(32)? > Self::MAX_BYTES {
+            if size > Self::MAX_BYTES {
                 return None;
             }
+        }
+        let mut out = Vec::with_capacity(size);
+        out.extend_from_slice(Self::MAGIC);
+        out.extend(compiler);
+        for (&id, entry) in &self.entries {
             out.extend(id.to_le_bytes());
             out.extend(entry.key);
             out.extend((entry.bytes.len() as u32).to_le_bytes());
@@ -140,6 +146,7 @@ impl BodyCache {
             }
         }
         out.extend(Sha256::digest(&out));
+        debug_assert_eq!(out.len(), size);
         Some(out)
     }
 
@@ -194,4 +201,33 @@ impl BodyCache {
             ..Self::default()
         })
     }
+}
+
+#[test]
+fn snapshot_size_includes_sites_and_both_keys() {
+    let mut cache = BodyCache::default();
+    let compiler = [7; 32];
+    let site = Span {
+        source: memobits_diagnostics::SourceId(3),
+        start: 2,
+        end: 9,
+    };
+    for id in 0..2 {
+        cache.entries.insert(
+            id,
+            Entry {
+                key: [9; 32],
+                bytes: vec![1; 17],
+                sites: vec![site; 3],
+            },
+        );
+    }
+    let bytes = cache.snapshot(compiler).unwrap();
+    assert_eq!(
+        bytes.len(),
+        BodyCache::MAGIC.len() + 64 + 2 * (44 + 17 + 60)
+    );
+    let restored = BodyCache::from_trusted_snapshot(&bytes, compiler).unwrap();
+    assert_eq!(restored.snapshot(compiler).unwrap(), bytes);
+    assert!(BodyCache::from_trusted_snapshot(&bytes, [0; 32]).is_none());
 }

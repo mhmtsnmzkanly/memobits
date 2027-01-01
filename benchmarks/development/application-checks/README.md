@@ -481,3 +481,24 @@ whole-process results. The deterministic change removes two unconditional
 per-function table allocations for programs without indirect calls and
 indexes distinct signatures above the small linear scan threshold. Pass
 order and invalidation are unchanged.
+
+### Disk cache crossover
+
+The body snapshot writer checks the complete size before allocating once.
+The format, trusted-directory requirement and invalidation policy stay fixed.
+Run `benchmarks/optimizer/edit_matrix.py` with the two release binaries
+(`--disk NEW --reference OLD --sizes 10 100 300 --repeat 10`).
+Fresh-process medians for editing the last function, in ms, follow.
+
+| Size | Empty before → after | Off | Exact | Changed before → after | Required exact hits |
+|---|---|---|---|---|---|
+|10|4.29 → 4.36|3.95|3.21|4.34 → 4.33|33%|
+|100|8.27 → 7.87|6.52|4.54|7.64 → 7.52|34%|
+|300|20.51 → 19.78|15.79|9.24|19.64 → 20.25|41%|
+
+For exact < off < changed, estimate (changed − off) / (changed − exact)
+from unrounded candidate medians. This models a mix of two events, excluding
+first use. At 300 the candidate median RSS was 19,914 / 11,538 / 20,052 KiB
+(off / exact / changed). These process measurements include filesystem and
+startup costs. They do not isolate digest or serialization time. Keep caching
+explicit. Continuous edits can cost more than rebuilding.
