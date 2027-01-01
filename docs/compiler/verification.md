@@ -8,6 +8,14 @@ See the [Full CI workflow](../../.github/workflows/full-ci.yml),
 [smoke script](../../.github/scripts/cli-smoke.sh), and
 [repository guidance](../../AGENTS.md).
 
+For compiler performance changes, use the
+[phase measurements](../../benchmarks/development/application-checks/README.md#compiler-phase-measurements)
+to locate expensive passes. Record cumulative allocation requests separately
+from peak process RSS. Compare elapsed times with the default release CLI
+on both revisions, keeping copies outside Cargo's output directory before
+switching features. Check the [documented examples](../../examples/README.md#how-examples-are-verified)
+even if application benchmarks produce identical bytes.
+
 ## Regression corpus
 
 For numeric changes run the [independent comparisons](../development/numerics.md#reproduce-the-checks)
@@ -365,3 +373,20 @@ lifetimes, framing, generic dispatch and malformed syntax. Add another
 workload only for a failure mode these checks cannot expose.
 
 See the [measurement tools](refactor/README.md) for the workloads and comparison procedure.
+
+### Release build measurements from dcdf2028
+
+The rows compare successive local changes on Linux x86-64. Each cell
+reports **CPU ms / peak RSS KiB / cumulative heap MB**, before → after.
+Use the three projects and flags in the phase measurements above, a fresh
+default release CLI process per build and an alternating ABBA BAAB order.
+Discard one cycle and take medians over 24 runs per executable using
+wait4. Sample glibc libmemusage separately once per executable for requested
+heap bytes, including reallocations. CPU excludes scheduler delays but sums
+worker time. Small differences can be noise. Every pair required identical
+Core Wasm bytes for each application. These are local observations, not
+performance thresholds.
+
+| Change | Mini VM | RGB Art | Gelgit V2 |
+| --- | --- | --- | --- |
+| Borrow loan facts | 25.48 / 19944 / 18.85 → 23.45 / 19816 / 18.33 | 16.15 / 18176 / 11.53 → 16.36 / 18176 / 11.36 | 44.44 / 25010 / 39.46 → 42.34 / 25086 / 38.04 |

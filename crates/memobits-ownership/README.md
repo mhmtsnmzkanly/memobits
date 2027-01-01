@@ -147,6 +147,9 @@ remains available for the current diagnostic. Active entries borrow the
 converged loan metadata. They track direct reachability separately from
 ancestor membership and visit conflicts in loan identity order. The first
 overlap wins regardless of hash seeding or insertion order.
+Read-only checks borrow operand facts. Ancestor traversal borrows the loan
+set when it already contains every parent and expands a private copy only
+for missing ancestors. Cycles cannot enqueue a loan twice.
 
 Each edge reads all arguments from the unchanged predecessor. Validated
 block parameters have distinct destinations and can arrive in any slot

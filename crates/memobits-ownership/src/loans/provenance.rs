@@ -33,20 +33,25 @@ pub(super) struct LoanInfo {
     pub(super) origin: Option<Span>,
 }
 
-pub(super) fn operand_provenance(
+pub(super) fn operand_provenance<'a>(
     function: &Function,
-    state: &State,
+    state: &'a State,
     operand: &Operand,
-) -> Provenance {
+) -> &'a Provenance {
+    static EMPTY: Provenance = Provenance {
+        roots: BTreeSet::new(),
+        loans: BTreeSet::new(),
+        own: BTreeSet::new(),
+    };
     slot(operand.source, function)
         .and_then(|slot| state.get(&slot))
-        .map(|value| (**value).clone())
-        .unwrap_or_default()
+        .map(Rc::as_ref)
+        .unwrap_or(&EMPTY)
 }
 
 pub(super) fn roots_for_owner(function: &Function, state: &State, operand: &Operand) -> Provenance {
     if type_at(function, operand.source).is_some_and(is_reference) {
-        let mut provenance = operand_provenance(function, state, operand);
+        let mut provenance = operand_provenance(function, state, operand).clone();
         if provenance.roots.is_empty() {
             provenance.roots.insert(Place::whole(Root::External));
         }
@@ -512,19 +517,19 @@ pub(super) fn plan_update(
                     && matches!(&instruction.kind, InstructionKind::Borrow { owner, .. }
                         if type_at(function, owner.source).is_some_and(|ty| is_borrow_option(program, ty)));
                 if !writes_views {
-                    new.roots.extend(held.roots);
+                    new.roots.extend(held.roots.iter().cloned());
                 }
-                new.loans.extend(held.loans);
-                new.own.extend(held.own);
+                new.loans.extend(held.loans.iter().copied());
+                new.own.extend(held.own.iter().copied());
             }
             new
         }
-        InstructionKind::Capture(operand) => operand_provenance(function, state, operand),
+        InstructionKind::Capture(operand) => operand_provenance(function, state, operand).clone(),
         InstructionKind::Copy { source }
             if is_function(&function.values[output.0 as usize])
                 || is_borrow_option(program, &function.values[output.0 as usize]) =>
         {
-            operand_provenance(function, state, source)
+            operand_provenance(function, state, source).clone()
         }
         // Aggregate values retain all loans carried by their elements.
         InstructionKind::StructNew { fields, .. }
@@ -534,9 +539,9 @@ pub(super) fn plan_update(
             let mut held = Provenance::default();
             for field in fields {
                 let provenance = operand_provenance(function, state, field);
-                held.roots.extend(provenance.roots);
-                held.loans.extend(provenance.loans);
-                held.own.extend(provenance.own);
+                held.roots.extend(provenance.roots.iter().cloned());
+                held.loans.extend(provenance.loans.iter().copied());
+                held.own.extend(provenance.own.iter().copied());
             }
             held
         }
@@ -545,9 +550,9 @@ pub(super) fn plan_update(
             let mut held = Provenance::default();
             for capture in captures {
                 let provenance = operand_provenance(function, state, capture);
-                held.roots.extend(provenance.roots);
-                held.loans.extend(provenance.loans);
-                held.own.extend(provenance.own);
+                held.roots.extend(provenance.roots.iter().cloned());
+                held.loans.extend(provenance.loans.iter().copied());
+                held.own.extend(provenance.own.iter().copied());
             }
             held
         }
@@ -560,9 +565,9 @@ pub(super) fn plan_update(
                     .is_some_and(|ty| is_reference(ty) || is_borrow_option(program, ty))
                 {
                     let provenance = operand_provenance(function, state, operand);
-                    held.roots.extend(provenance.roots);
-                    held.loans.extend(provenance.loans);
-                    held.own.extend(provenance.own);
+                    held.roots.extend(provenance.roots.iter().cloned());
+                    held.loans.extend(provenance.loans.iter().copied());
+                    held.own.extend(provenance.own.iter().copied());
                 }
             }
             held
@@ -571,13 +576,13 @@ pub(super) fn plan_update(
             if is_reference(&function.values[output.0 as usize])
                 || is_borrow_option(program, &function.values[output.0 as usize]) =>
         {
-            operand_provenance(function, state, base)
+            operand_provenance(function, state, base).clone()
         }
         InstructionKind::Load { reference }
             if is_reference(&function.values[output.0 as usize])
                 || is_borrow_option(program, &function.values[output.0 as usize]) =>
         {
-            operand_provenance(function, state, reference)
+            operand_provenance(function, state, reference).clone()
         }
         InstructionKind::Call { .. } if is_reference(&function.values[output.0 as usize]) => {
             Provenance {
@@ -596,7 +601,7 @@ pub(super) fn plan_update(
                         .and_then(|source| arguments.get(source))
                 })
                 .map_or_else(Provenance::default, |source| {
-                    operand_provenance(function, state, source)
+                    operand_provenance(function, state, source).clone()
                 })
         }
         _ => Provenance::default(),

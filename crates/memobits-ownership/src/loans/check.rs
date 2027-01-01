@@ -13,6 +13,7 @@ use memobits_ir::{
     Access, Block, Function, Instruction, InstructionKind, Operand, Program, Source,
     TerminatorKind, Type, UseMode, ValueId,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 pub(super) fn check_terminator(
@@ -136,23 +137,27 @@ fn loan_conflicts(new_access: Access, active_access: Access) -> bool {
     new_access == Access::Share || active_access == Access::Share
 }
 
-fn parent_closure(
-    roots: &BTreeSet<LoanKey>,
+fn parent_closure<'r>(
+    roots: &'r BTreeSet<LoanKey>,
     infos: &HashMap<LoanKey, LoanInfo>,
-) -> BTreeSet<LoanKey> {
+) -> Cow<'r, BTreeSet<LoanKey>> {
     parent_closure_by(roots, |key| infos.get(key))
 }
 
-fn parent_closure_by<'a>(
-    roots: &BTreeSet<LoanKey>,
+fn parent_closure_by<'a, 'r>(
+    roots: &'r BTreeSet<LoanKey>,
     lookup: impl Fn(&LoanKey) -> Option<&'a LoanInfo>,
-) -> BTreeSet<LoanKey> {
-    let mut result = roots.clone();
-    let mut queue = VecDeque::from_iter(roots.iter().copied());
-    while let Some(key) = queue.pop_front() {
+) -> Cow<'r, BTreeSet<LoanKey>> {
+    // Provenance often contains every ancestor already. Allocate only
+    // when convergence supplied extra parents, and visit each key once.
+    let mut result = Cow::Borrowed(roots);
+    let mut queue = VecDeque::new();
+    let mut initial = roots.iter().copied();
+    while let Some(key) = initial.next().or_else(|| queue.pop_front()) {
         if let Some(info) = lookup(&key) {
             for parent in &info.parents {
-                if result.insert(*parent) {
+                if !result.contains(parent) {
+                    result.to_mut().insert(*parent);
                     queue.push_back(*parent);
                 }
             }
@@ -215,11 +220,15 @@ fn first_overlap<'a>(
     })
 }
 
-fn source_provenance(function: &Function, state: &State, operand: &Operand) -> Provenance {
+fn source_provenance<'a>(
+    function: &Function,
+    state: &'a State,
+    operand: &Operand,
+) -> Cow<'a, Provenance> {
     if type_at(function, operand.source).is_some_and(is_reference) {
-        operand_provenance(function, state, operand)
+        Cow::Borrowed(operand_provenance(function, state, operand))
     } else {
-        roots_for_owner(function, state, operand)
+        Cow::Owned(roots_for_owner(function, state, operand))
     }
 }
 
@@ -420,7 +429,9 @@ pub(super) fn check_instruction(
                 if let Some(partner) = swap_partner_operand(function, instruction.output) {
                     let partner_prov = operand_provenance(function, state, &partner);
                     if has_dynamic_step(&partner_prov.roots) {
-                        ignore.extend(parent_closure(&partner_prov.loans, infos));
+                        ignore
+                            .to_mut()
+                            .extend(parent_closure(&partner_prov.loans, infos).iter().copied());
                     }
                 }
             }
@@ -611,7 +622,7 @@ pub(super) fn check_instruction(
             let right_prov = operand_provenance(function, state, right);
             let dynamic_pair =
                 has_dynamic_step(&left_prov.roots) && has_dynamic_step(&right_prov.roots);
-            for (provenance, other_prov) in [(&left_prov, &right_prov), (&right_prov, &left_prov)] {
+            for (provenance, other_prov) in [(left_prov, right_prov), (right_prov, left_prov)] {
                 if immutable_root(function, &provenance.roots) {
                     diagnostics.push(diagnostic(
                         5,
@@ -621,7 +632,8 @@ pub(super) fn check_instruction(
                 }
                 let mut own = parent_closure(&provenance.loans, infos);
                 if dynamic_pair {
-                    own.extend(parent_closure(&other_prov.loans, infos));
+                    own.to_mut()
+                        .extend(parent_closure(&other_prov.loans, infos).iter().copied());
                 }
                 if let Some(conflict) =
                     active_conflict(&provenance.roots, Access::Share, active_before, &own)
@@ -830,9 +842,11 @@ fn check_call(
     // Conflicts between the arguments themselves are reported pairwise below.
     let mut own = BTreeSet::new();
     for (_, _, other) in &call_loans {
-        own.extend(parent_closure_by(&other.loans, |key| {
-            active.get(key).map(|loan| loan.info)
-        }));
+        own.extend(
+            parent_closure_by(&other.loans, |key| active.get(key).map(|loan| loan.info))
+                .iter()
+                .copied(),
+        );
     }
     for index in 0..call_loans.len() {
         let (argument, access, provenance) = &call_loans[index];
@@ -896,4 +910,36 @@ fn swap_partner_operand(function: &Function, output: Option<ValueId>) -> Option<
             }
             _ => None,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parent_closure_borrows_complete_cycles_and_expands_partial_sets() {
+        let keys = [LoanKey::Site(0), LoanKey::Site(1), LoanKey::Site(2)];
+        let infos = HashMap::from(keys.map(|key| {
+            let LoanKey::Site(index) = key else {
+                unreachable!()
+            };
+            (
+                key,
+                LoanInfo {
+                    roots: BTreeSet::new(),
+                    parents: BTreeSet::from([keys[(index as usize + 1) % keys.len()]]),
+                    access: Access::Borrow,
+                    origin: None,
+                },
+            )
+        }));
+        let complete = BTreeSet::from(keys);
+        assert!(matches!(
+            parent_closure(&complete, &infos),
+            Cow::Borrowed(_)
+        ));
+        let partial = BTreeSet::from([keys[0]]);
+        assert_eq!(parent_closure(&partial, &infos).as_ref(), &complete);
+        assert_eq!(partial.len(), 1);
+    }
 }

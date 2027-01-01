@@ -278,14 +278,20 @@ ranges and error propagation.
 ## How examples are verified
 
 [The CLI integration suite](../crates/memobits-cli/tests/examples_documented.rs)
-checks the guide and each direct project under `topics/` and `apps/`.
-Every project must have at least one `test fn`. Its README supplies two
+checks the guide and each direct project under `topics/`, `apps/` and
+`cryptography/apps/`. Each of these projects must have at least one
+`test fn`. Its README supplies two
 expectations in fenced `text` blocks.
 
 - Under `## Expected output`, give the complete stdout for both the source
   and standalone Wasm runs. Both runs must also have empty stderr.
 - Under `## Tests` (or `## Running the guide's tests` for the guide), give
   the exact final `mb test` summary.
+
+The suite also compares each library under `cryptography/libraries/` with
+the test summary in its README. Libraries need no standalone output block.
+Run these checks from the repository root with
+`cargo test --locked -p memobits-cli --test examples_documented`.
 
 A separate test builds the [binary package](apps/binary-package/README.md)
 in a clean directory, locks the dependency and runs the bundle after
