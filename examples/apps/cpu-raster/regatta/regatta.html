@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regatta · Beacon</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f2e7;color:#112f41;font:16px system-ui}
+main{width:min(92%,1100px);margin:4vh auto}header,section,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:1em}
+header{margin-bottom:1.4em}h1{font:italic 62px Georgia;letter-spacing:-3px;margin:0}small,output,nav{font:12px monospace;letter-spacing:1px}a{color:inherit}small{color:#a33b24}
+canvas{width:100%;display:block;cursor:grab;touch-action:none;background:#1c4959}
+canvas:active{cursor:grabbing}section{background:#112f41;padding:22px;color:white;gap:2em}label{flex:1;display:grid;gap:10px;font:12px monospace;letter-spacing:1px}
+input{width:100%;accent-color:#ffa174}
+button,select{padding:12px;border:none;border-radius:5px;background:#285269;color:white;font:600 14px system-ui;cursor:pointer}
+button{min-width:100px;background:#ff865f;color:#112f41}footer{margin-top:1em}
+@media(max-width:680px){section,header,footer{flex-wrap:wrap}section{gap:14px}label{min-width:38%}h1{font-size:44px}small,output{font-size:11px}}
+</style>
+<main>
+<header><div><small>BEACON &nbsp; / &nbsp; SCENE 02</small><h1>Regatta</h1></div><nav><a href="index.html">← LIGHTHOUSE</a> &nbsp; <b>OBJ · CPU RASTER</b></nav></header>
+<canvas width="1280" height="720" aria-label="Orbit a sailing yacht by dragging or using the controls"></canvas>
+<section>
+<button id="spin">Orbit ▶</button>
+<label>AZIMUTH<input type="range" id="angle" min="0" max="255" value="27"></label>
+<label>DISTANCE<input type="range" id="zoom" min="32" max="400" value="205"></label>
+<select aria-label="Resolution"><option value="0">640 × 480</option><option selected value="1">1280 × 720</option></select>
+</section>
+<footer><small>DRAG TO ORBIT · SCROLL TO ZOOM</small><output>Loading…</output></footer>
+</main>
+<script type="module" src="regatta.mjs"></script>
+</html>

@@ -57,3 +57,51 @@ test result: ok. 3 passed; 0 failed; 0 filtered out
 ```text
 Result: i32(42)
 ```
+
+## Regatta
+
+Open the Regatta link after running the same build and local server.
+Drag across the canvas to orbit the camera, scroll to change camera
+distance, or use the labeled sliders. Orbit starts continuous rotation.
+The second scene uses a separate growable Core library. The original
+320 × 200 project's fixed heap, exports and CLI remain unchanged.
+
+```sh
+mb test --project regatta/project.toml
+mb check --lib --project regatta/project.toml
+bash build.sh
+node verify-regatta.cjs
+```
+
+[Regatta](regatta/src/main.mb) reads the [sloop](regatta/sloop.obj)
+from embedded bytes on each frame. The OBJ subset accepts LF-terminated
+lines with single spaces and no comments or empty lines. Use integer
+vertices `v x y z` with each component from -128 to 128, up to 128
+vertices, triangles `f a b c` with positive one-based indices into
+preceding vertices, and numeric `usemtl n` from 1 through 4.
+There is no external material file, UV parser or arbitrary upload.
+This original fixture uses 84 vertices and 100 triangles. Rebuild after
+editing it. Only trusted fixtures should be used. Invalid data fails a
+guest assertion and requires a fresh session.
+
+Call `start(0)` for 640 × 480 or `start(1)` for 1280 × 720.
+Call `frame(turn, distance, state)` with an unsigned turn modulo 256 and
+distance 32 through 400. The state contains one packed RGBA8 plane
+followed by a reciprocal-depth plane. Invalid distance or length
+returns the state unchanged. Vertex positions rotate into camera space.
+Triangles are clipped at camera depth 32 before perspective projection.
+A viewport-clamped bounding box limits raster work. Interpolation uses
+reciprocal depth for visibility and perspective-correct object-space
+coordinates for a repeating 4 × 4 weave texture. A two-sided directional
+light shades each face. The sky and sea are screen-space backgrounds.
+The trusted browser demo uses little-endian typed arrays on the page
+thread. Regatta does not export PNGs.
+
+The verification script compares full frame hashes in Node and Chromium,
+checks repeatability after near-plane crossings and exercises camera
+controls and resolution changes. It prints Node medians from 24 calls
+after three warmups at turn 27 and distance 205. That interval includes
+OBJ parsing and drawing, excluding pixel transfer and display. Stable
+linear memory capacity across the replay does not measure live bytes.
+Browser timing includes the synchronous library step only. Both browser
+checks accept a screenshot path as the first argument.

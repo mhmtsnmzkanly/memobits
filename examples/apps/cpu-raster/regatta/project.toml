@@ -1,0 +1,8 @@
+[package]
+name = "regatta"
+version = "0.1.0"
+[host.cli]
+allocator = "growable"
+[exports]
+start = "main::start"
+frame = "main::frame"
