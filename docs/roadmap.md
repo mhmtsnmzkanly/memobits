@@ -16,29 +16,29 @@ both engines. See the [performance checks](compiler/refactor/README.md) and
 
 ## Compiler scaling experiments
 
-These are proposed experiments after the [module graph comparison](../benchmarks/development/application-checks/README.md#module-graph-comparison).
+Track the following experiments after the [module graph comparison](../benchmarks/development/application-checks/README.md#module-graph-comparison).
 Keep stable source IDs, diagnostics, dependency visibility, ownership, and
 artifact bytes as acceptance gates. For each experiment, retain the old
 implementation as a test oracle until equivalence is established. Reject a
 repeatable regression on the tiny control or real applications unless its
 trade-off is explicitly approved.
 
-1. **Resolution cost.** Separate directory traversal, source reads, parsing,
-   alias expansion and visibility checks. Count distinct modules, references,
-   path segments and direct imports. Compare stars, trees, shared leaves,
-   package re-exports and deep names with fixed main bodies. Include missing
-   and cyclic imports. Compare a sorted index with a per-session name table
-   only if string comparison dominates. Avoid interning unbounded inputs
-   across sessions. [Clang modules](https://clang.llvm.org/docs/Modules.html)
-   illustrate the cost of repeated processing across importers.
-2. **Residual IR and loan costs.** Compare reverse destination indexes with
-   forward suffix scans for long blocks containing owned aggregates and
-   read-only captures. Compare dense liveness rows with sparse changed-slot
-   sets on loops, swaps, branch joins and a long block with one loan. Use
+1. **P0 · Resolution.** [Fixed-body probes](../benchmarks/development/application-checks/README.md#fixed-body-dependency-and-loan-probes)
+   isolate shared edges, direct imports and deep aliases. Each reachable
+   source was already read once. Share Core fallback names within one
+   resolution and classify provider conflicts once per module. The cyclic
+   diamond tests cover visibility and incremental diagnostics. Directory
+   traversal and reference checking remain separate costs. Revisit name
+   interning only with evidence that string comparisons dominate.
+2. **P1 · IR and loan costs.** [Boundary replay](../crates/memobits-ownership/README.md)
+   stores one live row and reversible changes within each block. Dense rows
+   remain the test oracle. Long capture suffixes use a consuming-use index,
+   retaining the original eligibility checks. Remaining questions include
+   block-level fixed-point memory, scans of many active loans and the
+   break-even point for small capture lists. Compare
    [sparse liveness](https://rustc-dev-guide.rust-lang.org/borrow-check/region-inference/constraint-propagation.html)
    and [worklists](https://clang.llvm.org/docs/DataFlowAnalysisIntro.html)
-   as alternative representations. Test errors and secondary labels, peak
-   bytes and CPU on both sparse and dense inputs before choosing.
+   if measurements show material residual costs.
 3. **Many small functions.** Hold instruction count constant while varying
    function count and signature diversity. Record per-function setup, pass
    invalidations and encoding time. Compare adjacent pass grouping with

@@ -88,6 +88,10 @@ emission. Nominal Error ancestry is tracked on struct definitions.
   - `escapes.rs`: read-only provenance and escape checks. Capture destination
     scans apply only to heap locals and read-only operands. Other captures
     cannot trigger either escape diagnostic and still undergo shape checks.
+    For long suffixes, a block-local index narrows destination searches to
+    later consuming uses of the captured value. The original destination
+    checks still decide ownership. Storage is sized by actual uses, never
+    by a supplied value ID.
   - `validate/scoped_string.rs`: lexical heap-String scope validation across CFG edges.
 
 ## Adding a new IR instruction

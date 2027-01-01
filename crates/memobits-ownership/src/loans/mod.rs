@@ -12,7 +12,7 @@ use check::{check_instruction, check_terminator, InstructionContext};
 use diagnostics::{diagnostic, Explain, Pending};
 #[cfg(test)]
 use liveness::block_liveness;
-use liveness::{fill_boundaries, is_reference, liveness, reachable};
+use liveness::{is_reference, liveness, reachable, Boundaries};
 use memobits_diagnostics::{Diagnostic, Span};
 use memobits_ir::{Function, InstructionKind, Program};
 use provenance::{active_loans, constants, intermediate_addresses, plan_update, provenance};
@@ -104,7 +104,7 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
     };
     let mut diagnostics: Vec<Pending> = Vec::new();
 
-    let mut rows = Vec::new();
+    let mut rows = Boundaries::default();
     for (block_index, block) in function.blocks.iter().enumerate() {
         if !reachable[block_index] {
             continue;
@@ -113,28 +113,31 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
         // active entry requires a converged LoanInfo, so without any sites
         // the active sets are empty regardless of the live bits. Keep
         // replaying transport, provenance and borrowed-return checks.
-        let boundaries = (!infos.is_empty())
-            .then(|| fill_boundaries(function, &liveness, block_index, &mut rows));
+        let initial = (!infos.is_empty()).then(|| rows.start(function, &liveness, block_index));
         #[cfg(test)]
         metrics::record(|m| {
-            m.live_slots += boundaries
+            m.live_slots += initial
                 .unwrap_or_default()
                 .iter()
-                .map(|boundary| boundary.iter().filter(|live| **live).count())
-                .sum::<usize>();
+                .filter(|live| **live)
+                .count();
         });
         #[cfg(test)]
         metrics::record(|m| m.cloned_state_entries += inputs[block_index].len());
         let mut state = inputs[block_index].clone();
-        let mut before = boundaries.map_or_else(Default::default, |rows| {
-            active_loans(&state, &rows[0], &infos)
-        });
+        let mut before =
+            initial.map_or_else(Default::default, |live| active_loans(&state, live, &infos));
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             let mut update = plan_update(program, function, instruction, &state, None, &consts);
             update.exchange(&mut state);
-            let after = boundaries.map_or_else(Default::default, |rows| {
-                active_loans(&state, &rows[instruction_index + 1], &infos)
-            });
+            let after = if infos.is_empty() {
+                Default::default()
+            } else {
+                let live = rows.advance();
+                #[cfg(test)]
+                metrics::record(|m| m.live_slots += live.iter().filter(|bit| **bit).count());
+                active_loans(&state, live, &infos)
+            };
             update.exchange(&mut state);
             let first = diagnostics.len();
             check_instruction(
@@ -195,8 +198,7 @@ mod tests {
     use memobits_diagnostics::{SourceId, Span};
     use memobits_ir::*;
 
-    #[test]
-    fn adjacent_boundaries_and_test_counts() {
+    fn boundary_function() -> Function {
         let span = Span {
             source: SourceId(0),
             start: 0,
@@ -208,7 +210,7 @@ mod tests {
             mode: UseMode::Read,
             span: Some(span),
         };
-        let function = Function {
+        Function {
             path: CanonicalFunction {
                 package: "test".into(),
                 module: vec!["main".into()],
@@ -256,10 +258,68 @@ mod tests {
                 },
             }],
             entry: BlockId(0),
+        }
+    }
+
+    #[test]
+    fn replay_restores_self_assignment_and_implicit_list_receiver() {
+        let mut function = boundary_function();
+        function.values.clear();
+        function.locals[0].mutable = true;
+        let mut list = function.locals[0].clone();
+        list.ty = Type::List(Box::new(list.ty));
+        list.name = "items".into();
+        function.locals.push(list);
+        let block = &mut function.blocks[0];
+        block.instructions[0] = Instruction {
+            span: None,
+            output: None,
+            kind: InstructionKind::Assign {
+                target: LocalId(0),
+                value: Operand {
+                    source: Source::Local(LocalId(0)),
+                    mode: UseMode::Read,
+                    span: None,
+                },
+                initialize: false,
+            },
         };
+        block.instructions[1] = Instruction {
+            span: None,
+            output: None,
+            kind: InstructionKind::ListClear { target: LocalId(1) },
+        };
+        let mut replay = super::Boundaries::default();
+        for looping in [false, true] {
+            if looping {
+                function.blocks[0].terminator.kind = TerminatorKind::Goto(Edge {
+                    target: BlockId(0),
+                    arguments: vec![],
+                });
+            }
+            let live = super::liveness(&function, &super::reachable(&function));
+            let dense = super::block_liveness(&function, &live, 0);
+            assert_eq!(dense[0], [true, true]);
+            assert_eq!(dense[1], [looping, true]);
+            assert_eq!(dense[2], [looping, looping]);
+            assert_eq!(replay.start(&function, &live, 0), dense[0]);
+            for expected in &dense[1..] {
+                assert_eq!(replay.advance(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn adjacent_boundaries_and_test_counts() {
+        let function = boundary_function();
         let reachable = super::reachable(&function);
         let liveness = super::liveness(&function, &reachable);
         let boundaries = super::block_liveness(&function, &liveness, 0);
+        let mut replay = super::Boundaries::default();
+        assert_eq!(replay.start(&function, &liveness, 0), boundaries[0]);
+        for expected in &boundaries[1..] {
+            assert_eq!(replay.advance(), expected);
+        }
         assert_eq!(boundaries[0], [true, false, false]);
         assert_eq!(boundaries[1], [false, true, false]);
         assert_eq!(boundaries[2], [false, false, false]);

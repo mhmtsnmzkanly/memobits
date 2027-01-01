@@ -289,6 +289,30 @@ struct EscapeChecker<'a> {
     borrowed_payload_extractions: Vec<BlockId>,
 }
 
+// A sparse list avoids sizing any allocation from an unvalidated SSA ID.
+// Sort by ID then position so later consumers retain program order.
+fn consuming_uses(instructions: &[Instruction]) -> Vec<(u32, usize)> {
+    let mut uses = Vec::new();
+    for (position, instruction) in instructions.iter().enumerate() {
+        instruction.kind.for_each_operand(|operand| {
+            if let Source::Value(id) = operand.source {
+                if operand.mode == UseMode::Consume {
+                    uses.push((id.0, position));
+                }
+            }
+        });
+    }
+    uses.sort_unstable();
+    uses.dedup();
+    uses
+}
+
+fn later_uses(uses: &[(u32, usize)], id: u32, position: usize) -> &[(u32, usize)] {
+    let start = uses.partition_point(|&entry| entry <= (id, position));
+    let end = uses.partition_point(|&(key, _)| key <= id);
+    &uses[start..end]
+}
+
 impl EscapeChecker<'_> {
     fn heap_locals(&self) -> &HashSet<LocalId> {
         &self.heap_strings[self.id.0 as usize].locals
@@ -309,6 +333,7 @@ impl EscapeChecker<'_> {
     }
 
     fn check_block(&mut self, block_id: BlockId, block: &Block) {
+        let mut uses = None;
         let return_capture = return_capture(block);
         let tuple_extractions = tuple_destructure_extractions(self.program, self.function, block);
 
@@ -319,9 +344,10 @@ impl EscapeChecker<'_> {
                         block_id,
                         block,
                         position,
-                        instruction,
+                        instruction.output,
                         value,
                         return_capture,
+                        &mut uses,
                     );
                 }
                 InstructionKind::Borrow {
@@ -426,14 +452,16 @@ impl EscapeChecker<'_> {
         self.check_terminator(block_id, &block.terminator);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_capture(
         &mut self,
         block_id: BlockId,
         block: &Block,
         position: usize,
-        instruction: &Instruction,
+        output: Option<crate::ids::ValueId>,
         value: &Operand,
         return_capture: Option<(usize, LocalId)>,
+        uses: &mut Option<Vec<(u32, usize)>>,
     ) {
         // The destination patterns below only exempt operands from report().
         // Ordinary scalar captures cannot trigger either escape diagnostic.
@@ -443,45 +471,61 @@ impl EscapeChecker<'_> {
         {
             return;
         }
+        // Keep short suffixes allocation-free. Build the index only once,
+        // after encountering a capture requiring destination checks.
+        if output.is_some() && uses.is_none() && block.instructions.len() - position > 64 {
+            *uses = Some(consuming_uses(&block.instructions));
+        }
+        let positions = uses
+            .as_deref()
+            .zip(output)
+            .map(|(entries, id)| later_uses(entries, id.0, position));
+        let count = positions.map_or(block.instructions.len() - position - 1, |p| p.len());
+        let candidates = || {
+            (0..count).map(|i| {
+                let index = positions.map_or(position + 1 + i, |p| p[i].1);
+                (index, &block.instructions[index])
+            })
+        };
         let returns_owner =
             owner_model::owns_string_storage(self.program, self.function.signature.result.as_ref());
-        let feeds_owned_enum_payload = instruction.output.is_some_and(|output| {
-            block.instructions[position + 1..]
-                .iter()
-                .enumerate()
-                .any(|(offset, candidate)| {
-                    let InstructionKind::EnumNew {
-                        ty,
-                        variant,
-                        payload,
-                    } = &candidate.kind
-                    else {
-                        return false;
-                    };
-                    (enum_binding(self.function, &block.instructions[position + 1 + offset..])
-                        .is_some()
-                        || matches!(
-                            block.terminator.kind,
-                            TerminatorKind::Return(Some(Operand {
-                                source: Source::Value(returned),
-                                mode: UseMode::Consume,
-                                ..
-                            })) if candidate.output == Some(returned)
-                        ))
-                        && payload.iter().enumerate().any(|(field, operand)| {
-                            operand.source == Source::Value(output)
-                                && operand.mode == UseMode::Consume
-                                && self.program.types.get(ty.0 as usize).is_some_and(|definition| {
-                                    matches!(&definition.kind, TypeDefKind::Enum { variants }
-                                        if variants.get(*variant as usize).is_some_and(|item|
-                                            item.payload.get(field).is_some_and(|payload_ty| {
-                                                owner_model::owns_string_storage(self.program, payload_ty)
-                                            })))
-                                })
-                        })
-                })
+        let feeds_owned_enum_payload = output.is_some_and(|output| {
+            candidates().any(|(index, candidate)| {
+                let InstructionKind::EnumNew {
+                    ty,
+                    variant,
+                    payload,
+                } = &candidate.kind
+                else {
+                    return false;
+                };
+                (enum_binding(self.function, &block.instructions[index..]).is_some()
+                    || matches!(
+                        block.terminator.kind,
+                        TerminatorKind::Return(Some(Operand {
+                            source: Source::Value(returned),
+                            mode: UseMode::Consume,
+                            ..
+                        })) if candidate.output == Some(returned)
+                    ))
+                    && payload.iter().enumerate().any(|(field, operand)| {
+                        operand.source == Source::Value(output)
+                        && operand.mode == UseMode::Consume
+                        && self
+                            .program
+                            .types
+                            .get(ty.0 as usize)
+                            .is_some_and(|definition| {
+                                matches!(&definition.kind, TypeDefKind::Enum { variants }
+                                if variants.get(*variant as usize).is_some_and(|item|
+                                    item.payload.get(field).is_some_and(|payload_ty| {
+                                        owner_model::owns_string_storage(self.program, payload_ty)
+                                    })))
+                            })
+                    })
+            })
         });
-        let feeds_owned_call_argument = instruction.output.is_some_and(|output| {
+        let feeds_owned_call_argument = output.is_some_and(|output| {
             let Source::Local(source) = value.source else {
                 return false;
             };
@@ -493,7 +537,7 @@ impl EscapeChecker<'_> {
             else {
                 return false;
             };
-            block.instructions[position + 1..].iter().any(|candidate| {
+            candidates().any(|(_, candidate)| {
                 let InstructionKind::Call { callee, arguments } = &candidate.kind else {
                     return false;
                 };
@@ -515,7 +559,7 @@ impl EscapeChecker<'_> {
                     })
             })
         });
-        let feeds_owned_array_element = instruction.output.is_some_and(|output| {
+        let feeds_owned_array_element = output.is_some_and(|output| {
             let Source::Local(source) = value.source else {
                 return false;
             };
@@ -527,46 +571,41 @@ impl EscapeChecker<'_> {
             else {
                 return false;
             };
-            block.instructions[position + 1..]
-                .iter()
-                .enumerate()
-                .any(|(offset, candidate)| {
-                    let InstructionKind::ArrayNew {
-                        init: ArrayInit::Elements(elements),
-                    } = &candidate.kind
-                    else {
-                        return false;
-                    };
-                    let destination =
-                        array_binding(self.function, &block.instructions[position + 1 + offset..])
-                            .is_some()
-                            || matches!(
-                                &block.terminator.kind,
-                                TerminatorKind::Return(Some(Operand {
-                                    source: Source::Value(returned),
-                                    mode: UseMode::Consume,
-                                    ..
-                                })) if candidate.output == Some(*returned)
-                            );
-                    destination
-                        && candidate
-                            .output
-                            .and_then(|id| self.function.values.get(id.0 as usize))
-                            .is_some_and(|ty| {
-                                matches!(
-                                    ty,
-                                    Type::Array { element, .. }
-                                        if **element == *source_ty
-                                            && owner_model::owns_string_storage(self.program, element)
-                                )
-                            })
-                        && elements.iter().any(|element| {
-                            element.source == Source::Value(output)
-                                && element.mode == UseMode::Consume
+            candidates().any(|(index, candidate)| {
+                let InstructionKind::ArrayNew {
+                    init: ArrayInit::Elements(elements),
+                } = &candidate.kind
+                else {
+                    return false;
+                };
+                let destination = array_binding(self.function, &block.instructions[index..])
+                    .is_some()
+                    || matches!(
+                        &block.terminator.kind,
+                        TerminatorKind::Return(Some(Operand {
+                            source: Source::Value(returned),
+                            mode: UseMode::Consume,
+                            ..
+                        })) if candidate.output == Some(*returned)
+                    );
+                destination
+                    && candidate
+                        .output
+                        .and_then(|id| self.function.values.get(id.0 as usize))
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty,
+                                Type::Array { element, .. }
+                                    if **element == *source_ty
+                                        && owner_model::owns_string_storage(self.program, element)
+                            )
                         })
-                })
+                    && elements.iter().any(|element| {
+                        element.source == Source::Value(output) && element.mode == UseMode::Consume
+                    })
+            })
         });
-        let feeds_owned_list_push = instruction.output.is_some_and(|output| {
+        let feeds_owned_list_push = output.is_some_and(|output| {
             let Source::Local(source) = value.source else {
                 return false;
             };
@@ -579,7 +618,7 @@ impl EscapeChecker<'_> {
                 return false;
             };
             owner_model::owns_string_storage(self.program, source_ty)
-                && block.instructions[position + 1..].iter().any(|candidate| {
+                && candidates().any(|(_, candidate)| {
                     matches!(
                         &candidate.kind,
                         InstructionKind::ListPush { target, value: pushed }
@@ -1057,4 +1096,96 @@ fn operand_type_of(function: &Function, source: Source) -> Option<&Type> {
 
 fn operand_is_read_only(operand: &Operand, read_only: &[bool]) -> bool {
     matches!(operand.source, Source::Value(value) if read_only.get(value.0 as usize) == Some(&true))
+}
+
+#[test]
+fn consuming_uses_match_suffix_scan_for_duplicate_and_invalid_ids() {
+    use crate::ids::ValueId;
+    let mut instructions = Vec::new();
+    for i in 0..90 {
+        let id = if i % 3 == 0 { u32::MAX } else { i % 5 };
+        let operand = Operand {
+            source: Source::Value(ValueId(id)),
+            mode: if i % 7 == 0 {
+                UseMode::Read
+            } else {
+                UseMode::Consume
+            },
+            span: None,
+        };
+        instructions.push(Instruction {
+            output: None,
+            span: None,
+            kind: InstructionKind::Call {
+                callee: Operand {
+                    source: Source::Function(FunctionId(0)),
+                    mode: UseMode::Read,
+                    span: None,
+                },
+                arguments: vec![operand, operand],
+            },
+        });
+    }
+    let uses = consuming_uses(&instructions);
+    for id in [0, 3, 99, u32::MAX] {
+        for start in 0..instructions.len() {
+            let expected = instructions
+                .iter()
+                .enumerate()
+                .skip(start + 1)
+                .filter_map(|(index, instruction)| {
+                    let InstructionKind::Call { arguments, .. } = &instruction.kind else {
+                        unreachable!()
+                    };
+                    arguments
+                        .iter()
+                        .any(|v| {
+                            v.mode == UseMode::Consume && v.source == Source::Value(ValueId(id))
+                        })
+                        .then_some((id, index))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(later_uses(&uses, id, start), expected);
+        }
+    }
+}
+
+#[test]
+fn indexed_aggregate_and_list_destinations_retain_instruction_order() {
+    use crate::ids::ValueId;
+    let value = Operand {
+        source: Source::Value(ValueId(12)),
+        mode: UseMode::Consume,
+        span: None,
+    };
+    let kinds = [
+        InstructionKind::EnumNew {
+            ty: TypeId(0),
+            variant: 1,
+            payload: vec![value, value],
+        },
+        InstructionKind::ArrayNew {
+            init: ArrayInit::Elements(vec![value]),
+        },
+        InstructionKind::ListPush {
+            target: LocalId(0),
+            value,
+        },
+        InstructionKind::ListInsert {
+            target: LocalId(0),
+            index: Operand {
+                mode: UseMode::Read,
+                ..value
+            },
+            value,
+        },
+    ];
+    let instructions = kinds.map(|kind| Instruction {
+        kind,
+        output: None,
+        span: None,
+    });
+    let uses = consuming_uses(&instructions);
+    assert_eq!(uses, [(12, 0), (12, 1), (12, 2), (12, 3)]);
+    assert_eq!(later_uses(&uses, 12, 1), [(12, 2), (12, 3)]);
 }

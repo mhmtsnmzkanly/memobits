@@ -133,8 +133,21 @@ fn mark_source(live: &mut [bool], function: &Function, source: Source) {
     }
 }
 
-fn mark_instruction_uses(live: &mut [bool], function: &Function, kind: &InstructionKind) {
-    kind.for_each_operand(|operand| mark_operand(live, function, operand));
+/// Backwards transfer. Kill first so an assignment reading its own
+/// destination leaves that slot live before the instruction.
+fn transfer(function: &Function, instruction: &Instruction, mut set: impl FnMut(usize, bool)) {
+    if let Some(output) = instruction.output {
+        set(function.locals.len() + output.0 as usize, false);
+    }
+    let kind = &instruction.kind;
+    if let InstructionKind::Assign { target, .. } = kind {
+        set(target.0 as usize, false);
+    }
+    kind.for_each_operand(|operand| {
+        if let Some(slot) = slot(operand.source, function) {
+            set(slot, true);
+        }
+    });
     // List mutations address the receiver directly by local slot.
     if let InstructionKind::ListPush { target, .. }
     | InstructionKind::ListPop { target }
@@ -145,20 +158,7 @@ fn mark_instruction_uses(live: &mut [bool], function: &Function, kind: &Instruct
     | InstructionKind::ListRemove { target, .. }
     | InstructionKind::ListInsert { target, .. } = kind
     {
-        mark_source(live, function, Source::Local(*target));
-    }
-}
-
-fn kill_instruction_def(function: &Function, instruction: &Instruction, live: &mut [bool]) {
-    if let Some(output) = instruction.output {
-        if let Some(slot) = live.get_mut(function.locals.len() + output.0 as usize) {
-            *slot = false;
-        }
-    }
-    if let InstructionKind::Assign { target, .. } = instruction.kind {
-        if let Some(slot) = live.get_mut(target.0 as usize) {
-            *slot = false;
-        }
+        set(target.0 as usize, true);
     }
 }
 
@@ -183,8 +183,11 @@ fn compute_block_entry(function: &Function, block: &Block, live: &mut [bool]) {
         .kind
         .for_each_operand(|operand| mark_operand(live, function, operand));
     for instruction in block.instructions.iter().rev() {
-        kill_instruction_def(function, instruction, live);
-        mark_instruction_uses(live, function, &instruction.kind);
+        transfer(function, instruction, |index, value| {
+            if let Some(bit) = live.get_mut(index) {
+                *bit = value;
+            }
+        });
     }
 }
 
@@ -235,6 +238,88 @@ pub(super) fn liveness(function: &Function, reachable: &[bool]) -> Liveness {
     Liveness { outs, entries }
 }
 
+/// A single boundary and an undo stack for forward replay. Storage
+/// scales with slots plus instructions and changed operands, even when
+/// one loan spans a long block. Allocations are reused between blocks.
+#[derive(Default)]
+pub(super) struct Boundaries {
+    live: Vec<bool>,
+    changes: Vec<usize>,
+}
+
+impl Boundaries {
+    pub(super) fn start(
+        &mut self,
+        function: &Function,
+        liveness: &Liveness,
+        index: usize,
+    ) -> &[bool] {
+        let block = &function.blocks[index];
+        self.live.clone_from(&liveness.outs[index]);
+        block
+            .terminator
+            .kind
+            .for_each_operand(|op| mark_operand(&mut self.live, function, op));
+        self.changes.clear();
+        self.changes.reserve(block.instructions.len());
+        for instruction in block.instructions.iter().rev() {
+            let start = self.changes.len();
+            transfer(function, instruction, |index, value| {
+                if let Some(bit) = self.live.get_mut(index) {
+                    if *bit != value {
+                        self.changes.push(index);
+                        *bit = value;
+                    }
+                }
+            });
+            // Keep both flips when the instruction kills and reads a slot.
+            self.changes.push(self.changes.len() - start);
+        }
+        &self.live
+    }
+
+    pub(super) fn advance(&mut self) -> &[bool] {
+        let count = self.changes.pop().expect("one delta per instruction");
+        for _ in 0..count {
+            let index = self.changes.pop().expect("recorded change");
+            self.live[index] ^= true;
+        }
+        &self.live
+    }
+}
+
+#[cfg(test)]
+fn mark_instruction_uses(live: &mut [bool], function: &Function, kind: &InstructionKind) {
+    kind.for_each_operand(|operand| mark_operand(live, function, operand));
+    // List mutations address the receiver directly by local slot.
+    if let InstructionKind::ListPush { target, .. }
+    | InstructionKind::ListPop { target }
+    | InstructionKind::ListClear { target }
+    | InstructionKind::ListReserve { target, .. }
+    | InstructionKind::ListTryReserve { target, .. }
+    | InstructionKind::ListShrink { target }
+    | InstructionKind::ListRemove { target, .. }
+    | InstructionKind::ListInsert { target, .. } = kind
+    {
+        mark_source(live, function, Source::Local(*target));
+    }
+}
+
+#[cfg(test)]
+fn kill_instruction_def(function: &Function, instruction: &Instruction, live: &mut [bool]) {
+    if let Some(output) = instruction.output {
+        if let Some(slot) = live.get_mut(function.locals.len() + output.0 as usize) {
+            *slot = false;
+        }
+    }
+    if let InstructionKind::Assign { target, .. } = instruction.kind {
+        if let Some(slot) = live.get_mut(target.0 as usize) {
+            *slot = false;
+        }
+    }
+}
+
+#[cfg(test)]
 /// Boundary i is before instruction i and after instruction i - 1.
 /// Reuse rows within a function. Every returned row is overwritten, including
 /// the terminator row for an empty block following a larger one.

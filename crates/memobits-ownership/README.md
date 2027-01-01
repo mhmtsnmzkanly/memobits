@@ -138,9 +138,14 @@ before diagnostic replay.
 When converged loan metadata is empty, no live slot can produce an
 active loan. Replay skips the instruction boundary matrix in this case.
 It still checks provenance, moves, transport and borrowed returns. Otherwise
-replay reuses a per-function pool of instruction boundary rows. Every row
-used by a block is overwritten from the current outgoing set or the next
-boundary. Move analysis reuses independent buffers for the incoming snapshot
+replay starts at the block's outgoing row and marks terminator uses.
+Walking backward, it records each bit that changed and the number of
+changes per instruction. Forward replay reverses those flips in order,
+including both changes when a statement reads its own destination.
+The reusable storage holds one live row, instruction counts and flips.
+The fixed-point solver still needs block entry and exit rows. Tests
+compare forward replay with a dense per-boundary oracle.
+Move analysis reuses independent buffers for the incoming snapshot
 and alternative edges. Each branch or switch arm starts with a fresh copy
 of the state after evaluating the condition or tag.
 A block with N instructions has N + 1 boundaries. The last boundary includes

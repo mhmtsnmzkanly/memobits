@@ -250,15 +250,30 @@ fn consuming_a_loaded_scalar_capture_is_rejected_even_when_unused() {
         kind: InstructionKind::Constant(Constant::Integer("42".into())),
     });
     f.blocks[0].terminator.kind = TerminatorKind::Return(Some(val(2, UseMode::Consume)));
-    let errors = Program {
-        functions: vec![f],
-        ..Program::default()
+    // Exercise both the suffix scan and the indexed path. Later unrelated
+    // definitions must not suppress or reorder the invalid capture.
+    let validate = |function| {
+        Program {
+            functions: vec![function],
+            ..Program::default()
+        }
+        .validate()
+        .unwrap_err()
+    };
+    let errors = validate(f.clone());
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0]
+        .message
+        .contains("read-only and cannot be consumed"));
+    for id in 3..100 {
+        f.values.push(i32_ty());
+        f.blocks[0].instructions.push(Instruction {
+            span: Some(span()),
+            output: Some(ValueId(id)),
+            kind: InstructionKind::Constant(Constant::Integer("0".into())),
+        });
     }
-    .validate()
-    .unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|error| error.message.contains("read-only and cannot be consumed")));
+    assert_eq!(validate(f), errors);
 }
 
 #[test]

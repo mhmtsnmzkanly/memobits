@@ -1088,12 +1088,13 @@ mod tests {
             active_loans(&sparse[1], &boundaries[0], &loans)
         );
 
-        let mut rows = Vec::new();
+        let mut rows = super::super::liveness::Boundaries::default();
         for index in [0, 1, 0] {
             let fresh = super::super::liveness::block_liveness(&function, &live, index);
-            let reused =
-                super::super::liveness::fill_boundaries(&function, &live, index, &mut rows);
-            assert_eq!(reused, fresh);
+            assert_eq!(rows.start(&function, &live, index), fresh[0]);
+            for expected in &fresh[1..] {
+                assert_eq!(rows.advance(), expected);
+            }
         }
 
         // A source read by a successor remains live even if it is not

@@ -419,3 +419,47 @@ requests. The savings come from sharing Core names and avoiding repeated
 provider classification. The existing visited set already prevented
 duplicate module reads. A cyclic diamond regression compares cached and
 fresh resolution, including alias shadowing and private or missing symbols.
+
+The loans argument selects 8–2,000 straight-line steps. Zero, one, few
+and dense keep 0, 1, 4 and up to 64 borrows alive around repeated additions.
+Short creates a fresh borrow per call. Readonly forwards one borrowed value.
+Heap builds a fresh local containing a string and passes it by ownership on
+each step. Every case returns the step count. Avoid large baseline runs on
+memory-constrained hosts. The old replay allocated a row per instruction.
+
+The following Linux x86-64 measurements isolate the loan and escape changes
+against c2ae967a. Each row uses 1,000 steps, two warmup pairs and eight
+measured pairs with alternating order. All Core hashes matched.
+
+| Shape | Median elapsed ms | Median peak RSS KiB |
+| --- | --- | --- |
+| zero | 10.17 → 10.31 | 15172 → 15300 |
+| one | 21.05 → 10.77 | 25064 → 15272 |
+| few | 21.96 → 11.22 | 25204 → 15412 |
+| dense | 39.47 → 22.64 | 29216 → 15906 |
+| short | 60.94 → 32.07 | 48172 → 19116 |
+| readonly | 45.77 → 22.04 | 36236 → 17228 |
+| heap | 169.99 → 72.59 | 146768 → 24708 |
+
+In 16 reversed pairs timed directly with wait4, median CPU ms changed
+from 20.91 to 9.46 for one and 166.66 to 69.92 for heap. The zero control
+changed from 9.94 to 10.02. The zero-loan path already skipped the matrix.
+In separate instrumented builds, ownership requests for one totaled
+15,291,434 → 3,339,662 bytes. The dense control uses a bounded number
+of loans. It does not establish the cost for unbounded simultaneous loans.
+
+A separate release IR probe validated repeated captures of one loaded i32.
+At 4,000 captures the valid case took 3.30 → 0.14 ms and the invalid case
+3.45 → 0.49 ms, preserving one diagnostic per invalid consumption. Medians
+cover 20 validations per revision, excluding IR construction and warmup.
+At 100 invalid captures the index cost about two extra microseconds. The
+64-instruction cutoff is a heuristic. The compiler still checks original
+destination patterns and operand ownership for every indexed candidate.
+
+Across both changes versus 6fc7b463, the original 2,000-module shared case
+took 177.37 → 148.23 ms over 12 pairs. At 1,000 it took 61.09 → 53.75 ms.
+Absolute timings vary with system load. In a reversed 48-sample application
+comparison, Mini took 22.48 → 22.55 ms, RGB Art 15.72 → 15.49 ms and
+Gelgit 36.36 → 35.98 ms. Peak heap stayed constant in these applications.
+At sizes 10 and 100, all eleven probes also produced the expected results
+through source execution, Core Wasmi, Core Wasmtime and Component Wasmtime.
