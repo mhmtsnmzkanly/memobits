@@ -17,7 +17,11 @@ fn operation(f: &Function, automatic: bool) -> Option<BinaryOp> {
     };
     let ty = &f.signature.parameters.first()?.ty;
     if !(matches!(ty, Type::Primitive(Primitive::I32))
-        || automatic && matches!(ty, Type::Primitive(Primitive::U32)))
+        || automatic
+            && matches!(
+                ty,
+                Type::Primitive(Primitive::U32 | Primitive::I64 | Primitive::U64)
+            ))
         || f.signature.parameters.len() != 2
         || f.signature
             .parameters
@@ -52,7 +56,13 @@ fn operation(f: &Function, automatic: bool) -> Option<BinaryOp> {
         {
             Some(op)
         }
-        Saturating(_) if automatic && f.signature.result.as_ref() == ty => Some(op),
+        Saturating(_)
+            if automatic
+                && matches!(ty, Type::Primitive(Primitive::I32 | Primitive::U32))
+                && f.signature.result.as_ref() == ty =>
+        {
+            Some(op)
+        }
         _ => None,
     }
 }
@@ -195,5 +205,21 @@ fn automatic_inlining_preserves_the_manual_subset() {
         automatic_inline(&mut program);
         super::verify(&program).unwrap();
         assert!(!automatic_candidate(&program));
+    }
+}
+
+#[test]
+fn automatic_wide_comparisons_keep_the_manual_pass_narrow() {
+    for ty in ["i64", "u64"] {
+        let mut p = super::repeated::lower(&format!(
+            "fn main() -> i32 {{ var n := 0; loop i in 0..4u32 {{
+              if less(i as {ty}, 3{ty}) {{ n = n + 1; }}
+            }} n }} fn less(x:{ty},y:{ty}) -> bool {{ x < y }}"
+        ));
+        assert!(!has_inline_candidate(&p));
+        assert!(automatic_candidate(&p));
+        automatic_inline(&mut p);
+        super::verify(&p).unwrap();
+        assert!(!automatic_candidate(&p));
     }
 }
