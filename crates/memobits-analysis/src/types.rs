@@ -8810,22 +8810,18 @@ impl Checker {
                         return Ty::Primitive("u32");
                     }
                 }
-                let generic = if path.len() == 1 {
-                    (self.lookup(&path[0]).is_none() && !self.functions.contains_key(&path[0]))
-                        .then(|| self.generic_functions.get(&path[0]).cloned())
-                        .flatten()
+                if path.len() == 1 {
+                    if self.lookup(&path[0]).is_none() && !self.functions.contains_key(&path[0]) {
+                        if let Some(template) = self.generic_functions.get(&path[0]).cloned() {
+                            return self.generic_function_value(expr, id, template, expected);
+                        }
+                    }
                 } else {
                     let expanded = self.qualified_function_path(path);
-                    self.generic_functions
-                        .get(expanded.strip_prefix("self::").unwrap_or(&expanded))
-                        .cloned()
-                };
-                if let Some(template) = generic {
-                    return self.generic_function_value(expr, id, template, expected);
-                }
-                if path.len() != 1 {
-                    let expanded = self.qualified_function_path(path);
                     let key = expanded.strip_prefix("self::").unwrap_or(&expanded);
+                    if let Some(template) = self.generic_functions.get(key).cloned() {
+                        return self.generic_function_value(expr, id, template, expected);
+                    }
                     if let (Some(facts), Some(expression), Some(function)) = (
                         self.facts.as_mut(),
                         id,

@@ -311,10 +311,13 @@ impl Parser {
                     }
                     names.push(named);
                 }
+                let argument = p.expr(0)?;
+                // A non-trailing comma means at least two arguments.
+                // Avoid growing a one-element allocation on the second push.
                 if arguments.is_empty() {
-                    arguments.reserve_exact(1);
+                    arguments.reserve_exact(if p.at(",") && !p.next_at(")") { 2 } else { 1 });
                 }
-                arguments.push(p.expr(0)?);
+                arguments.push(argument);
                 if !p.eat(",") {
                     break;
                 }

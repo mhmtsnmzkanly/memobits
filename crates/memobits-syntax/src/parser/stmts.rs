@@ -37,7 +37,13 @@ impl Parser {
             let before = self.pos;
             let checkpoint = statements.len();
             match self.statement(&mut statements) {
-                Ok((Some(s), _)) => statements.push(s),
+                Ok((Some(s), _)) => {
+                    // A singleton block has no subsequent statement to grow for.
+                    if statements.is_empty() && self.at("}") {
+                        statements.reserve_exact(1);
+                    }
+                    statements.push(s);
+                }
                 Ok((None, Some(e))) => {
                     tail = Some(Box::new(e));
                     break;
