@@ -1,0 +1,79 @@
+// Relative centre offset, displacement during one step, and sum of radii.
+type Contact [Invalid, Miss, Hit(f64)]
+
+fn bounded(x: f64) -> bool {
+    let m := x.abs();
+    m == 0.0 || (m >= 0.000000000001 && m <= 1000000000000.0)
+}
+
+fn sweep(x: f64, y: f64, dx: f64, dy: f64, r: f64) -> Contact {
+    if !bounded(x) || !bounded(y) || !bounded(dx) || !bounded(dy) || !bounded(r) || r <= 0.0 {
+        return Contact::Invalid;
+    }
+    let c := x * x + y * y - r * r;
+    if c <= 0.0 {
+        return Contact::Hit(0.0);
+    }
+    let inward := -(x * dx + y * dy);
+    if inward <= 0.0 {
+        return Contact::Miss;
+    }
+    // One quarter of the discriminant, using the 2D cross product.
+    let a := dx * dx + dy * dy;
+    let cross := x * dy - y * dx;
+    let disc := a * r * r - cross * cross;
+    if disc < 0.0 {
+        return Contact::Miss;
+    }
+    // Rationalize the smaller root to avoid subtracting near equals.
+    let t := c / (inward + disc.sqrt());
+    if t > 1.0 {
+        return Contact::Miss;
+    }
+    Contact::Hit(t)
+}
+
+fn main() -> i32 ! Error {
+    match sweep(10.0, 0.0, -20.0, 0.0, 2.0) {
+        Contact::Hit(t) => Ok((1000.0f64 * t).nearest() as i32),
+        Contact::Miss => Err(Error { code: 1 }),
+        Contact::Invalid => Err(Error { code: 2 }),
+    }
+}
+
+fn time(hit: Contact) -> f64 {
+    match hit {
+        Contact::Hit(t) => t,
+        Contact::Miss => -1.0,
+        Contact::Invalid => -2.0,
+    }
+}
+
+test fn tunneling_and_endpoint() {
+    assert(time(sweep(10.0, 0.0, -20.0, 0.0, 2.0)) == 0.4);
+    assert(time(sweep(-10.0, 0.0, 20.0, 0.0, 2.0)) == 0.4);
+    assert(time(sweep(3.0, 0.0, -1.0, 0.0, 2.0)) == 1.0);
+    assert(time(sweep(3.0, 0.0, -0.5, 0.0, 2.0)) == -1.0);
+}
+
+test fn grazing_and_stationary() {
+    assert(time(sweep(4.0, 1.0, -8.0, 0.0, 1.0)) == 0.5);
+    assert(time(sweep(4.0, 1.001, -8.0, 0.0, 1.0)) == -1.0);
+    assert(time(sweep(0.0, 0.0, 0.0, 0.0, 1.0)) == 0.0);
+    assert(time(sweep(0.0, 2.0, 0.0, 0.0, 1.0)) == -1.0);
+    assert(time(sweep(0.0, 2.0, 0.0, 1.0, 1.0)) == -1.0);
+}
+
+test fn precision_and_scale() {
+    let t := time(sweep(1000000000.0, 0.0, -2000000000.0, 0.0, 1.0));
+    assert((t - 0.4999999995).abs() < 0.000000000000001);
+    assert(time(sweep(3.0, 4.0, -3.0, -4.0, 2.5)) == 0.5);
+    assert((time(sweep(0.003, 0.004, -0.003, -0.004, 0.0025)) - 0.5).abs() < 0.000000000000001);
+}
+
+test fn invalid_domain() {
+    let zero := 0.0f64;
+    assert(time(sweep(zero / zero, 0.0, 1.0, 0.0, 1.0)) == -2.0);
+    assert(time(sweep(1.0 / zero, 0.0, 1.0, 0.0, 1.0)) == -2.0);
+    assert(time(sweep(0.0, 0.0, 1.0, 0.0, -1.0)) == -2.0);
+}

@@ -225,6 +225,7 @@ PBKDF2, authenticated encryption and public signature verification.
 | [life](apps/life/README.md) | Life, HighLife and forest fire with a shared closure-based renderer | `Result: Ok(i32(0))` |
 | [monte-carlo](apps/monte-carlo/README.md) | Monte Carlo estimation of pi plus histogram and running-statistics helpers | `Result: Ok(i32(0))` |
 | [nagel-schreckenberg](apps/nagel-schreckenberg/README.md) | Nagel-Schreckenberg highway traffic cellular automaton on a 30-cell ring | `Result: Ok(i32(0))` |
+| [disk-sweep](apps/disk-sweep/README.md) | Continuous disk collision with a rationalized quadratic root | `Result: Ok(i32(400))` |
 | [nbody](apps/nbody/README.md) | Fixed-point (Q43.20) 3D N-body gravity simulation | `Result: Ok(i32(0))` |
 | [pid-robot](apps/pid-robot/README.md) | PID line-follower with a noisy 5-channel sensor array | `Result: Ok(i32(0))` |
 | [predator-prey](apps/predator-prey/README.md) | Toroidal predator-prey ecosystem simulation | `Result: Ok(i32(0))` |
