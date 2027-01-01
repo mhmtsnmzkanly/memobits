@@ -1,0 +1,24 @@
+*{box-sizing:border-box}body{margin:0;background:#f2f4ef;color:#1b3730;font:16px system-ui}
+header,.bar,.columns,#cards,li{display:flex;align-items:center;gap:18px}
+header{background:#153b34;color:white;padding:20px max(5%,calc((100% - 1000px)/2));letter-spacing:2px}
+header i{color:#ceec80;font-size:26px;vertical-align:middle}
+header span,small,header b,#count{font:bold 12px monospace;letter-spacing:1px}
+header span{border-left:1px solid #668076;padding-left:20px;color:#c5d8cc}
+header b{margin-left:auto;color:#d5f48d}
+main{width:90%;max-width:1000px;margin:48px auto}
+.bar,li{justify-content:space-between}h1{font-size:46px;letter-spacing:-2px;margin:6px 0}
+h2{font-size:21px;margin:0 0 18px}
+button{background:#17604f;color:white;padding:14px 22px;border:0;border-radius:8px;font:bold 15px system-ui;cursor:pointer}
+button:hover{background:#10362e}button:disabled{opacity:.55;cursor:wait}
+#sync{border:1px solid #c5d3be;background:white;color:#164e42}
+p,footer,label{font-size:14px;color:#47685e}
+#message{background:#e3ecd3;padding:13px 18px;border-radius:8px;color:#294a3b}
+.columns,#cards{align-items:stretch;margin:20px 0}
+article{flex:1;background:white;border-radius:14px;border:1px solid #d8e0d7;padding:25px;min-width:0}
+#cards article{border-top:4px solid #53a086}#cards article:nth-child(2){border-top-color:#c49245}#cards article:last-child{border-top-color:#708cb5}
+#cards strong{display:block;font-size:40px;margin:12px 0 4px;letter-spacing:-2px}
+#count{background:#e4edda;padding:6px 9px;border-radius:18px;vertical-align:middle}
+form{display:grid;gap:15px}input,select{display:block;width:100%;margin-top:7px;padding:12px;border:1px solid #becdc4;border-radius:7px;font:16px system-ui;color:inherit;background:white}
+ol{padding:0;max-height:238px;overflow:auto}li{border-top:1px solid #dce5dc;padding:14px 0;font-size:14px}
+li b{white-space:nowrap}footer{text-align:center;margin:28px}
+@media(max-width:680px){.columns,#cards{flex-direction:column;gap:10px}main{margin:20px auto}article{padding:18px}header span{display:none}h1{font-size:34px}#cards strong{display:inline;margin:0 12px;font-size:24px}#sync{padding:10px}}

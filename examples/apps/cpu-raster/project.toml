@@ -1,0 +1,12 @@
+[package]
+name = "cpu-raster"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"
+fixed_heap_pages = 16
+
+[exports]
+start = "main::start"
+frame = "main::frame"

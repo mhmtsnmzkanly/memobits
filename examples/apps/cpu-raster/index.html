@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beacon · Memobits</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101222;color:#fcf3e8;font:15px system-ui;min-height:100vh;display:grid;place-items:center}
+main{width:min(92vw,928px);margin:32px auto}
+header,footer,section{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{margin-bottom:22px}
+h1{margin:0;font:italic 50px Georgia;letter-spacing:-2px}
+small,output{font:12px monospace;letter-spacing:1.3px;color:#b3b1d0}
+b{color:#ffaf81}
+canvas{display:block;width:100%;image-rendering:pixelated;border-radius:14px 14px 0 0}
+section{background:#20233d;border-radius:0 0 14px 14px;padding:18px}
+input{min-width:20px;flex:1;accent-color:#ffac83}
+button{font:600 14px system-ui;border:0;border-radius:7px;padding:10px 15px;cursor:pointer;color:#19192e;background:#ffba90}
+#play{width:85px;background:#383d60;color:#fff}
+footer{margin-top:18px}
+@media(max-width:580px){small,output{font-size:10px;letter-spacing:0}section{flex-wrap:wrap}input{order:5;flex-basis:100%}h1{font-size:36px}}
+</style>
+<main>
+<header><h1>Beacon</h1><small><b>◆</b> MEMOBITS / CPU RASTER</small></header>
+<canvas width="320" height="200" aria-label="Orbiting an island lighthouse at sunset"></canvas>
+<section>
+<button id="play">Pause</button>
+<input aria-label="Orbit angle" type="range" min="0" max="255">
+<output></output>
+<button id="save">Save PNG ↓</button>
+</section>
+<footer><small>320 × 200 &nbsp; · &nbsp; RGBA8 + DEPTH</small><small id="status" role="status">Loading…</small></footer>
+</main>
+<script type="module" src="view.mjs"></script>
+</html>

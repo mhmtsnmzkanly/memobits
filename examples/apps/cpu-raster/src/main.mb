@@ -1,0 +1,189 @@
+// Beacon. One RGBA plane followed by one unsigned depth plane.
+type Point { x: i32, y: i32, z: i32 }
+
+fn low(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+fn high(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+
+fn edge(a: borrow Point, b: borrow Point, x: i32, y: i32) -> i32 {
+    (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+}
+
+fn triangle(buf: share List<u32>, a: borrow Point, b: borrow Point, c: borrow Point, color: u32) {
+    let area := edge(a, b, c.x, c.y);
+    if area == 0 { return; }
+    let sign := if area < 0 { -1 } else { 1 };
+    let x0 := high(0, low(a.x, low(b.x, c.x))), x1 := low(320, high(a.x, high(b.x, c.x)) + 1);
+    let y0 := high(0, low(a.y, low(b.y, c.y))), y1 := low(200, high(a.y, high(b.y, c.y)) + 1);
+    if x1 <= x0 || y1 <= y0 { return; }
+    loop y in y0..y1 {
+        var u := edge(b, c, x0, y) * sign, v := edge(c, a, x0, y) * sign;
+        loop x in x0..x1 {
+            let w := area * sign - u - v;
+            if u >= 0 && v >= 0 && w >= 0 {
+                let z := ((u * a.z + v * b.z + w * c.z) / (area * sign)) as u32;
+                let i := (y * 320 + x) as u32;
+                if z > buf[i + 64000] {
+                    buf[i + 64000] = z;
+                    buf[i] = color;
+                }
+            }
+            u += (b.y - c.y) * sign;
+            v += (c.y - a.y) * sign;
+        }
+    }
+}
+
+// Fixed-point sine in 256 steps per turn, integer arithmetic across engines.
+fn wave(t: u32) -> i32 {
+    let x := (t % 128) as i32;
+    let q := x * (128 - x);
+    let s := (4096 * q) / (20480 - q);
+    if t % 256 < 128 { s } else { -s }
+}
+
+fn point(t: u32, x: i32, z: i32, h: i32, r: i32, j: u32) -> Point {
+    let u := x + r * wave(j + 64) / 1024, v := z + r * wave(j) / 1024;
+    let side := (u * wave(t + 64) - v * wave(t)) / 1024;
+    let front := (u * wave(t) + v * wave(t + 64)) / 1024;
+    Point { x: 160 + side, y: 119 + front / 3 - h, z: 1024 + front * 3 + h }
+}
+
+fn rgb(r: i32, g: i32, b: i32) -> u32 {
+    0xff000000u32 | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
+}
+
+fn band(
+    buf: share List<u32>,
+    t: u32,
+    x: i32,
+    z: i32,
+    bottom: i32,
+    top: i32,
+    r: i32,
+    s: i32,
+    color: u32,
+) {
+    let cap := point(t, x, z, top, 0, 0);
+    loop j in 0u32..12 {
+        let p := j * 256 / 12, q := (j + 1) * 256 / 12;
+        let a := point(t, x, z, bottom, r, p), b := point(t, x, z, bottom, r, q);
+        let c := point(t, x, z, top, s, q), d := point(t, x, z, top, s, p);
+        let light := 172 + wave(t + p + 90) * 73 / 1024;
+        let tint := rgb(
+            ((color >> 16) as i32) * light / 256,
+            (((color >> 8) & 255) as i32) * light / 256,
+            ((color & 255) as i32) * light / 256,
+        );
+        triangle(buf.share(), a.borrow(), b.borrow(), c.borrow(), tint);
+        triangle(buf.share(), a.borrow(), c.borrow(), d.borrow(), tint);
+        triangle(
+            buf.share(),
+            d.borrow(),
+            c.borrow(),
+            cap.borrow(),
+            rgb((color >> 16) as i32, ((color >> 8) & 255) as i32, (color & 255) as i32),
+        );
+    }
+}
+
+pub fn start() -> List<u32> {
+    var buf: List<u32> = List::with_capacity(128000);
+    loop i in 0..128000 { buf.push(0); }
+    buf
+}
+
+pub fn frame(turn: u32, state: List<u32>) -> List<u32> {
+    var buf := state;
+    if buf.len() != 128000 { return buf; }
+    let t := turn % 256;
+    loop y in 0..200 {
+        loop x in 0..320 {
+            let i := (y * 320 + x) as u32;
+            var color := rgb(62 + y * 2, 43 + y, 111 + y / 3);
+            let dx := x - 81, dy := y - 78;
+            if y < 64 && (x * 41 + y * 119 + x * y) % 823 == 2 { color = rgb(255, 211, 174); }
+            if y == 69 || y == 70 || y == 73 {
+                if x > 25 && x < 76 { color = rgb(246, 164, 130); }
+            }
+            if y == 53 || y == 54 || y == 57 {
+                if x > 216 && x < 275 { color = rgb(240, 146, 138); }
+            }
+            if dx * dx + dy * dy < 900 { color = rgb(255, 231, 163); }
+            if y >= 95 {
+                let k := 200 - y;
+                color = rgb(22 + k / 2, 29 + k / 2, 68 + k / 2);
+                let ripple := wave((y * 73 + x / 3) as u32 + t * 2) / 55;
+                if (y * 51 + x / 7) % 19 == 1 && y % 2 == 0 { color = rgb(96, 115, 158); }
+                if dx + ripple < k / 4 && dx + ripple > -k / 4 && y % 4 < 2 {
+                    color = rgb(239, 134 + k / 3, 99);
+                }
+            }
+            buf[i] = color;
+            buf[i + 64000] = 0;
+        }
+    }
+    band(buf.share(), t, 0, 0, -15, 0, 86, 71, 0x544872);
+    band(buf.share(), t, 0, 0, 0, 7, 71, 60, 0x53b3a1);
+    band(buf.share(), t, 0, 0, 7, 36, 24, 21, 0xffe8c8);
+    band(buf.share(), t, 0, 0, 36, 53, 21, 19, 0xff5943);
+    band(buf.share(), t, 0, 0, 53, 76, 19, 16, 0xffe8c8);
+    band(buf.share(), t, 0, 0, 76, 81, 22, 22, 0x45365d);
+    band(buf.share(), t, 0, 0, 81, 95, 13, 13, 0xffdc72);
+    band(buf.share(), t, 0, 0, 95, 107, 18, 0, 0xfd5440);
+    loop j in 0u32..6 {
+        let k := j * 256 / 6;
+        let x := 13 * wave(k) / 1024, z := 13 * wave(k + 64) / 1024;
+        band(buf.share(), t, x, z, 81, 95, 1, 1, 0x493958);
+        band(buf.share(), t, x * 3 / 2, z * 3 / 2, 59, 69, 2, 2, 0x283045);
+    }
+    band(buf.share(), t, 0, 0, 106, 114, 1, 1, 0x45365d);
+    loop i in 0u32..9 {
+        let a := i * 29, x := 46 * wave(a) / 1024, z := 46 * wave(a + 64) / 1024;
+        let h := 24 + ((i * 13 % 21) as i32);
+        band(buf.share(), t, x, z, 7, 16, 3, 3, 0x493958);
+        band(buf.share(), t, x, z, 13, h, 12, 0, 0x146d78);
+        band(buf.share(), t, x, z, h - 9, h + 9, 9, 0, 0x2ea894);
+    }
+    buf
+}
+
+fn main() -> i32 {
+    let image := frame(0, start());
+    if image[64000 + 320 * 60 + 160] > 0 { 42 } else { 0 }
+}
+
+test fn depth_and_clipping() {
+    var image := start();
+    let a := Point { x: -3, y: -2, z: 10 }, b := Point { x: 4, y: 0, z: 24 }, c := Point {
+        x: 0,
+        y: 4,
+        z: 24,
+    };
+    triangle(image.share(), a.borrow(), b.borrow(), c.borrow(), 1);
+    assert(image[0] == 1);
+    assert(image[64000] == 17);
+    assert(image[64000 + 2 * 320 + 2] == 24);
+    assert(image[3 * 320 + 3] == 0);
+    let near := Point { x: -3, y: -2, z: 100 };
+    triangle(image.share(), near.borrow(), c.borrow(), b.borrow(), 2);
+    assert(image[0] == 2);
+    triangle(image.share(), a.borrow(), b.borrow(), c.borrow(), 1);
+    assert(image[0] == 2);
+    triangle(image.share(), near.borrow(), near.borrow(), near.borrow(), 3);
+    assert(image[0] == 2);
+}
+
+test fn bounded_turn() {
+    let image := frame(256, start());
+    assert(image.len() == 128000);
+    assert(image[320 * 60 + 160] == 4281081369);
+    assert(image[64000] == 0);
+    assert(image[64000 + 320 * 60 + 160] > 0);
+}
+
+test fn malformed_state() {
+    let data: List<u32> = [42];
+    let result := frame(u32::MAX, data);
+    assert(result.len() == 1);
+    assert(result[0] == 42);
+}

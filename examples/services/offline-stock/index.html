@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Depot · Stock desk</title><link rel="stylesheet" href="/layout.css"><script type="module" src="/client.mjs"></script></head>
+<body><header><strong><i>▩</i> DEPOT</strong><span>STOCK DESK</span><b id="network"></b></header>
+<main><div class="bar"><div><small>WAREHOUSE 01 &nbsp; / &nbsp; PARTS</small><h1>Inventory</h1></div>
+<button id="sync" disabled>↻ &nbsp; Sync now</button></div>
+<p id="message" role="status">Opening ledger…</p>
+<section id="cards"></section>
+<div class="columns"><article><h2>New order</h2><form>
+<label>Product<select id="product"></select></label>
+<label>Units<input required id="amount" type="number" min="1" max="1000000" value="1"></label>
+<button id="add" disabled>＋ &nbsp; Reserve stock</button></form></article>
+<article><h2>Outbox <span id="count">0</span></h2><p>Stored on this device until you sync.</p>
+<ol id="orders"></ol></article></div>
+<footer>Projected balances include unsent orders. Sync before picking stock.</footer></main></body></html>

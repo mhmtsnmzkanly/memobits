@@ -1,0 +1,58 @@
+// The first three words are confirmed balances. Each pair after them
+// reserves units against a product until its order is acknowledged.
+pub fn available(product: u32, ledger: borrow List<u32>) -> u32 {
+    if product < 1
+        || product > 3
+        || ledger
+        .len() < 3
+        || ledger
+        .len() > 515
+        || ledger
+        .len() % 2 == 0 {
+        return u32::MAX;
+    }
+    var balance := ledger[product - 1];
+    if balance > 1000000 { return u32::MAX; }
+    var i := 3u32;
+    loop if i < ledger.len() {
+        let id := ledger[i], units := ledger[i + 1];
+        if id < 1 || id > 3 || units == 0 || units > 1000000 { return u32::MAX; }
+        if id == product {
+            if units > balance { return u32::MAX; }
+            balance -= units;
+        }
+        i += 2;
+    }
+    balance
+}
+
+pub fn admit(product: u32, amount: u32, ledger: borrow List<u32>) -> u32 {
+    if ledger.len() >= 515 { return 3; }
+    let stock := available(product, ledger);
+    if stock == u32::MAX || amount == 0 || amount > 1000000 { return 1; }
+    if amount > stock { return 2; }
+    0
+}
+
+test fn reserve_multiple_products() {
+    let l: List<u32> = [100, 50, 20, 1, 7, 2, 50, 1, 3];
+    assert(available(1, l.borrow()) == 90);
+    assert(available(2, l.borrow()) == 0);
+    assert(admit(1, 90, l.borrow()) == 0);
+    assert(admit(1, 91, l.borrow()) == 2);
+    assert(admit(3, 0, l.borrow()) == 1);
+}
+
+test fn refuse_partial_or_conflicting_ledgers() {
+    let broken: List<u32> = [1, 2, 3, 1];
+    let stale: List<u32> = [1, 2, 3, 1, 2];
+    assert(available(1, broken.borrow()) == u32::MAX);
+    assert(available(1, stale.borrow()) == u32::MAX);
+    assert(admit(0, 1, stale.borrow()) == 1);
+}
+
+test fn bound_offline_backlog() {
+    var l: List<u32> = [1000, 0, 0];
+    loop i in 0..256 { l.push(1); l.push(1); }
+    assert(admit(1, 1, l.borrow()) == 3);
+}
