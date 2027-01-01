@@ -283,22 +283,9 @@ pub(super) fn encode_frames_traced(
         }
     };
     let strings = StringData::collect(&selected, &mut static_layout)?;
-    let mut signatures = Vec::new();
-    let function_types = selected
-        .iter()
-        .map(|function| {
-            let signature = &function.signature;
-            if let Some(index) = signatures.iter().position(|known| known == signature) {
-                index as u32
-            } else {
-                let index = signatures.len() as u32;
-                signatures.push(signature.clone());
-                index
-            }
-        })
-        .collect::<Vec<_>>();
-    // Signatures of indirect calls get a Wasm type too (often shared).
-    let mut call_types: Vec<HashMap<u32, u32>> = vec![HashMap::new(); program.functions.len()];
+    let (mut signatures, function_types) = direct_signatures(selected.iter().map(|f| &f.signature));
+    // The borrowed erasure path has no indirect calls or per-function rows.
+    let mut call_types = vec![HashMap::new(); calls.len()];
     for id in &reachable {
         for (value, signature) in calls.get(*id as usize).into_iter().flatten() {
             let signature = function_values::with_environment(signature);
@@ -949,16 +936,18 @@ pub(super) fn encode_frames_traced(
     let counter_base = traps.global + 1 + if heap_helpers.is_some() { 2 } else { 0 };
     let mut scratch = EmissionScratch::default();
     let empty_calls = BTreeMap::new();
+    let empty_types = HashMap::new();
     for id in &reachable {
         if host_import(&program.functions[*id as usize]).is_some() {
             continue;
         }
         let function = &program.functions[*id as usize];
         let indirect_calls = calls.get(*id as usize).unwrap_or(&empty_calls);
+        let local_types = call_types.get(*id as usize).unwrap_or(&empty_types);
         let borrowed_result_calls = borrowed_result_calls(program, function, indirect_calls);
         let first_site = traps.spans.len();
         let fingerprint = cache.as_ref().map(|(_, shared)| {
-            let ordered_calls = call_types[*id as usize].iter().collect::<BTreeMap<_, _>>();
+            let ordered_calls = local_types.iter().collect::<BTreeMap<_, _>>();
             let mut borrowed = borrowed_result_calls.iter().copied().collect::<Vec<_>>();
             borrowed.sort_unstable();
             let mut heap = heap_strings[*id as usize]
@@ -991,7 +980,7 @@ pub(super) fn encode_frames_traced(
             &indices,
             &FunctionValues {
                 slots: &slots,
-                calls: &call_types[*id as usize],
+                calls: local_types,
                 borrowed_result_calls: &borrowed_result_calls,
             },
             sizes[*id as usize],
@@ -1498,4 +1487,59 @@ fn qualified(package: &str, module: &[String], name: &str) -> String {
         .collect::<Vec<_>>()
         .join("::")
         .replace('\0', "$")
+}
+
+// Keep the common small table linear. For diverse signatures the auxiliary
+// index borrows the IR and never determines the order of emitted types.
+fn direct_signatures<'a>(
+    input: impl ExactSizeIterator<Item = &'a memobits_ir::Signature>,
+) -> (Vec<memobits_ir::Signature>, Vec<u32>) {
+    const LINEAR_LIMIT: usize = 16;
+    let mut distinct = Vec::new();
+    let mut ids = Vec::with_capacity(input.len());
+    let mut index = HashMap::new();
+    for signature in input {
+        let existing = if distinct.len() < LINEAR_LIMIT {
+            distinct
+                .iter()
+                .position(|known| *known == signature)
+                .map(|i| i as u32)
+        } else {
+            index.get(signature).copied()
+        };
+        let id = existing.unwrap_or_else(|| {
+            let id = distinct.len() as u32;
+            distinct.push(signature);
+            if distinct.len() == LINEAR_LIMIT {
+                index.extend(distinct.iter().enumerate().map(|(i, s)| (*s, i as u32)));
+            } else if distinct.len() > LINEAR_LIMIT {
+                index.insert(signature, id);
+            }
+            id
+        });
+        ids.push(id);
+    }
+    (distinct.into_iter().cloned().collect(), ids)
+}
+
+#[test]
+fn signature_indices_follow_first_encounter_across_the_lookup_transition() {
+    let inputs = (0..40)
+        .chain((0..40).rev())
+        .map(|id| memobits_ir::Signature {
+            parameters: Vec::new(),
+            result: Box::new(Type::Struct(memobits_ir::TypeId(id))),
+            borrowed_result_source: None,
+        })
+        .collect::<Vec<_>>();
+    for n in [0, 1, 15, 16, 17, 80] {
+        let (types, ids) = direct_signatures(inputs[..n].iter());
+        assert_eq!(types, inputs[..n.min(40)]);
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(
+                id as usize,
+                inputs.iter().position(|v| *v == inputs[i]).unwrap()
+            );
+        }
+    }
 }

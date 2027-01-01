@@ -27,7 +27,8 @@ use std::borrow::Cow;
 /// indirect call (per function: output value to erased signature).
 pub(super) struct Erased<'a> {
     pub(super) program: Cow<'a, Program>,
-    // Encoding assigns Wasm type indices in output value order.
+    // Empty for the borrowed program. Otherwise indexed by function ID,
+    // with Wasm type indices assigned in output value order.
     pub(super) calls: Vec<BTreeMap<u32, Signature>>,
 }
 
@@ -147,7 +148,7 @@ pub(super) fn erase(program: &Program) -> Erased<'_> {
     if !needs_erasure(program) {
         return Erased {
             program: Cow::Borrowed(program),
-            calls: vec![BTreeMap::new(); program.functions.len()],
+            calls: Vec::new(),
         };
     }
     let mut erased = program.clone();
@@ -313,14 +314,20 @@ pub(super) fn verify_erasure(input: &Program, erased: &Erased<'_>) {
             }
         }
     }
-    assert_eq!(input.functions.len(), erased.calls.len());
+    if matches!(erased.program, Cow::Borrowed(_)) {
+        assert!(erased.calls.is_empty());
+    } else {
+        assert_eq!(input.functions.len(), erased.calls.len());
+    }
+    let empty = BTreeMap::new();
     assert_eq!(input.functions.len(), erased.program.functions.len());
-    for ((before, after), calls) in input
+    for (index, (before, after)) in input
         .functions
         .iter()
         .zip(&erased.program.functions)
-        .zip(&erased.calls)
+        .enumerate()
     {
+        let calls = erased.calls.get(index).unwrap_or(&empty);
         assert_eq!(before.blocks, after.blocks);
         assert_eq!(before.entry, after.entry);
         assert_eq!(before.span, after.span);

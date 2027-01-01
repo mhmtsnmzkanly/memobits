@@ -463,3 +463,21 @@ comparison, Mini took 22.48 → 22.55 ms, RGB Art 15.72 → 15.49 ms and
 Gelgit 36.36 → 35.98 ms. Peak heap stayed constant in these applications.
 At sizes 10 and 100, all eleven probes also produced the expected results
 through source execution, Core Wasmi, Core Wasmtime and Component Wasmtime.
+
+### Function count and signature diversity
+
+Use scale.py with `--functions 100`, 1000 or 10000. Scalar additions stay
+fixed at 10,000, but calls and the entry body grow. Six balanced release
+pairs against a3f33e08 gave these elapsed milliseconds (same / varied).
+
+| Functions | Before | Sparse call tables and signature interning |
+|---|---|---|
+|100|54.76 / 55.97|53.58 / 53.58|
+|1000|125.68 / 125.89|128.77 / 124.36|
+|10000|2033.34 / 2046.45|1989.32 / 2009.12|
+
+Bytes matched. At 10k peak RSS stayed near 224,000 KiB. These are mixed
+whole-process results. The deterministic change removes two unconditional
+per-function table allocations for programs without indirect calls and
+indexes distinct signatures above the small linear scan threshold. Pass
+order and invalidation are unchanged.

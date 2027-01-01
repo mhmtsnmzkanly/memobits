@@ -86,6 +86,23 @@ def module_fixtures(count):
     yield "extensions", extensions
 
 
+def function_fixtures(n):
+    """Keep 10,000 additions and the same number of parameters per helper."""
+    types = ("i32", "u32", "i64", "u64", "i16", "u16")
+    for name in ("same", "varied"):
+        code = []
+        calls = []
+        for i in range(n):
+            shape = i if name == "varied" else 0
+            params = ", ".join(f"p{j}: {types[shape // 6**j % 6]}" for j in range(4))
+            code.append(f"fn step{i}(v: i32, {params}) -> i32 {{ var x := v;")
+            code.extend(["x += 1;"] * (10000 // n))
+            code.append("x }")
+            calls.append(f"x = step{i}(x, 0, 0, 0, 0);")
+        code.extend(["fn main() -> i32 { var x := 0;", *calls, "x }"])
+        yield name, {"main": "\n".join(code) + "\n"}
+
+
 def fan_in_fixtures(n):
     """Hub reaches every module independently of the consumer-to-leaf edges."""
     consumers = (n - 2) // 2
@@ -173,12 +190,17 @@ def main():
     size.add_argument("--units", type=int, default=100)
     size.add_argument("--modules", type=int, help="only graph probes, 4–2000 modules including main")
     size.add_argument("--fan-in", type=int, help="fixed main and varied graph edges, 10–4000 modules")
+    size.add_argument("--functions", type=int, choices=(100, 1000, 10000),
+                      help="fixed arithmetic work with uniform and varied signatures")
     size.add_argument("--loans", type=int, help="loan density probes, 8–2000 steps")
     parser.add_argument("--rounds", type=int, default=6)
     args = parser.parse_args()
     if not 1 <= args.units <= 100 or args.rounds < 2 or args.rounds % 2:
         parser.error("choose 1–100 units and a positive even number of rounds")
-    if args.fan_in is not None:
+    if args.functions is not None:
+        probes = function_fixtures(args.functions)
+        size_info = dict(functions=args.functions)
+    elif args.fan_in is not None:
         if not 10 <= args.fan_in <= 4000:
             parser.error("choose 10–4000 modules for fan-in")
         probes = fan_in_fixtures(args.fan_in)
