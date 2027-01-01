@@ -23,6 +23,7 @@ pub(super) struct Plan {
     lives: Vec<Lifetime>,
     free: [Vec<u32>; 4],
     compact: Vec<ValType>,
+    pub(super) runs: Vec<(u32, ValType)>,
 }
 
 #[derive(Default)]
@@ -115,6 +116,18 @@ macro_rules! visit {
 impl<'a> VisitOperator<'a> for Scan {
     type Output = Event;
     wasmparser::for_each_visit_operator!(visit);
+}
+
+// Preserve wasm-encoder's grouping of consecutive equal types, but reuse
+// the declaration buffer across compacted and unmodified functions.
+pub(super) fn declare_locals(types: &[ValType], runs: &mut Vec<(u32, ValType)>) -> WasmFunction {
+    runs.clear();
+    runs.extend(
+        types
+            .chunk_by(|a, b| a == b)
+            .map(|run| (run.len() as u32, run[0])),
+    );
+    WasmFunction::new(runs.iter().copied())
 }
 
 pub(super) fn rewrite(
@@ -236,7 +249,7 @@ pub(super) fn rewrite(
             pool.push(life.slot);
         }
     }
-    let mut result = WasmFunction::new_with_locals_types(compact.iter().copied());
+    let mut result = declare_locals(compact, &mut plan.runs);
     let slot = |i: u32| lives[(i - values.start) as usize].slot;
     let mut cursor = start;
     for edit in edits.drain(..) {
@@ -260,6 +273,18 @@ pub(super) fn rewrite(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reused_local_runs_match_encoder_across_function_boundaries() {
+        let mut runs = Vec::new();
+        let mixed = [ValType::I32, ValType::I64, ValType::I64, ValType::I32];
+        for types in [mixed.as_slice(), &[], &[ValType::F32; 128], &mixed] {
+            assert_eq!(
+                declare_locals(types, &mut runs).into_raw_body(),
+                WasmFunction::new_with_locals_types(types.iter().copied()).into_raw_body()
+            );
+        }
+    }
 
     fn check(types: &[ValType], input: WasmFunction, expected: WasmFunction) {
         let actual = rewrite(input, types, 0, 0..types.len() as u32, &mut Plan::default()).unwrap();

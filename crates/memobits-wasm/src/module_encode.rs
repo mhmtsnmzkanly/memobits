@@ -103,23 +103,12 @@ impl<'a> StringData<'a> {
         };
         for function in functions {
             for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-                let texts: Vec<&'a [u8]> = match &instruction.kind {
-                    InstructionKind::Constant(Constant::String(text)) => vec![text.as_bytes()],
-                    InstructionKind::Constant(Constant::Bytes(bytes)) => vec![bytes.as_ref()],
-                    InstructionKind::InitInterpolatedString { parts, .. } => parts
-                        .iter()
-                        .filter_map(|part| match part {
-                            memobits_ir::InterpolationPart::Text(text) => Some(text.as_bytes()),
-                            memobits_ir::InterpolationPart::Value(_)
-                            | memobits_ir::InterpolationPart::FormattedValue(_, _) => None,
-                        })
-                        .collect(),
-                    _ => continue,
-                };
-                for text in texts {
-                    if data.offsets.contains_key(text) {
-                        continue;
-                    }
+                let mut append = |text: &'a [u8]| -> Result<(), String> {
+                    let std::collections::btree_map::Entry::Vacant(entry) =
+                        data.offsets.entry(text)
+                    else {
+                        return Ok(());
+                    };
                     let layout_error = match &instruction.kind {
                         InstructionKind::Constant(Constant::Bytes(_)) => {
                             "Embedded bytes exceed the supported Wasm memory size"
@@ -133,9 +122,22 @@ impl<'a> StringData<'a> {
                     let descriptor = layout.reserve(size).map_err(|_| layout_error)?;
                     let address = descriptor + string_descriptor::SIZE;
                     data.start.get_or_insert(descriptor);
-                    data.offsets.insert(text, descriptor);
+                    entry.insert(descriptor);
                     data.bytes.extend(string_descriptor::encode(address, len));
-                    data.bytes.extend(text);
+                    data.bytes.extend_from_slice(text);
+                    Ok(())
+                };
+                match &instruction.kind {
+                    InstructionKind::Constant(Constant::String(text)) => append(text.as_bytes())?,
+                    InstructionKind::Constant(Constant::Bytes(bytes)) => append(bytes.as_ref())?,
+                    InstructionKind::InitInterpolatedString { parts, .. } => {
+                        for part in parts.iter() {
+                            if let memobits_ir::InterpolationPart::Text(text) = part {
+                                append(text.as_bytes())?;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -285,12 +287,12 @@ pub(super) fn encode_frames_traced(
     let function_types = selected
         .iter()
         .map(|function| {
-            let signature = function.signature.clone();
-            if let Some(index) = signatures.iter().position(|known| known == &signature) {
+            let signature = &function.signature;
+            if let Some(index) = signatures.iter().position(|known| known == signature) {
                 index as u32
             } else {
                 let index = signatures.len() as u32;
-                signatures.push(signature);
+                signatures.push(signature.clone());
                 index
             }
         })
@@ -304,7 +306,7 @@ pub(super) fn encode_frames_traced(
                 .iter()
                 .position(|known| known == &signature)
                 .unwrap_or_else(|| {
-                    signatures.push(signature.clone());
+                    signatures.push(signature);
                     signatures.len() - 1
                 });
             call_types[*id as usize].insert(*value, index as u32);
@@ -321,7 +323,7 @@ pub(super) fn encode_frames_traced(
             .iter()
             .position(|known| known == &signature)
             .unwrap_or_else(|| {
-                signatures.push(signature.clone());
+                signatures.push(signature);
                 signatures.len() - 1
             });
         thunk_types.insert(*target, index as u32);
@@ -351,9 +353,9 @@ pub(super) fn encode_frames_traced(
         let results = if matches!(signature.result.as_ref(), Type::Primitive(Primitive::Unit))
             || is_aggregate(signature.result.as_ref())
         {
-            Vec::new()
+            None
         } else {
-            vec![wasm_type(&signature.result)]
+            Some(wasm_type(&signature.result))
         };
         types.ty().function(params, results);
     }

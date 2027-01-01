@@ -5,6 +5,9 @@ This crate contains an experimental Wasm backend for validated typed IR.
 rejects move-analysis errors, then emits a Wasm module. The caller chooses the
 application entry export or library export aliases; the backend does not infer
 project visibility or roots.
+Function emission reuses a module-local buffer for consecutive equal local
+types. Static strings and embedded bytes share descriptors by byte content
+and retain first-encounter order, including interpolation fragments.
 
 `compile_application_traced` exports the selected entry as `main`. A zero-argument
 entry returning primitive `T?`, scalar options nested through thirty-two levels, or `T ! E` / `T ?! E` with supported success payloads uses

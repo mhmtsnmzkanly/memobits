@@ -185,7 +185,7 @@ pub(crate) fn compile_function(
     let mut wasm = if compact {
         WasmFunction::new([])
     } else {
-        WasmFunction::new_with_locals_types(local_types.iter().copied())
+        compact::declare_locals(local_types, &mut scratch.plan.runs)
     };
     if let Some(index) = counter {
         wasm.instruction(&WasmInstruction::GlobalGet(index));
