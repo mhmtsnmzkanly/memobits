@@ -85,7 +85,9 @@ emission. Nominal Error ancestry is tracked on struct definitions.
   - `types.rs`: type-table, signature, and type-shape validation.
   - `cfg.rs`: edge and terminator validation.
   - `inst/`: instruction validation split by feature domain (`scalar.rs`, `string.rs`, `list.rs`, `aggregate.rs`, `memory.rs`, `call.rs`).
-  - `escapes.rs`: read-only provenance and escape checks.
+  - `escapes.rs`: read-only provenance and escape checks. Capture destination
+    scans apply only to heap locals and read-only operands. Other captures
+    cannot trigger either escape diagnostic and still undergo shape checks.
   - `validate/scoped_string.rs`: lexical heap-String scope validation across CFG edges.
 
 ## Adding a new IR instruction

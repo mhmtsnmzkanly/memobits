@@ -109,10 +109,16 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
         if !reachable[block_index] {
             continue;
         }
-        let boundaries = fill_boundaries(function, &liveness, block_index, &mut rows);
+        // Only active_loans consumes instruction boundary liveness. Every
+        // active entry requires a converged LoanInfo, so without any sites
+        // the active sets are empty regardless of the live bits. Keep
+        // replaying transport, provenance and borrowed-return checks.
+        let boundaries = (!infos.is_empty())
+            .then(|| fill_boundaries(function, &liveness, block_index, &mut rows));
         #[cfg(test)]
         metrics::record(|m| {
             m.live_slots += boundaries
+                .unwrap_or_default()
                 .iter()
                 .map(|boundary| boundary.iter().filter(|live| **live).count())
                 .sum::<usize>();
@@ -120,15 +126,15 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
         #[cfg(test)]
         metrics::record(|m| m.cloned_state_entries += inputs[block_index].len());
         let mut state = inputs[block_index].clone();
-        let mut before = if block.instructions.is_empty() {
-            Default::default()
-        } else {
-            active_loans(&state, &boundaries[0], &infos)
-        };
+        let mut before = boundaries.map_or_else(Default::default, |rows| {
+            active_loans(&state, &rows[0], &infos)
+        });
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             let mut update = plan_update(program, function, instruction, &state, None, &consts);
             update.exchange(&mut state);
-            let after = active_loans(&state, &boundaries[instruction_index + 1], &infos);
+            let after = boundaries.map_or_else(Default::default, |rows| {
+                active_loans(&state, &rows[instruction_index + 1], &infos)
+            });
             update.exchange(&mut state);
             let first = diagnostics.len();
             check_instruction(
@@ -151,7 +157,7 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
             function,
             block,
             &state,
-            &boundaries[block.instructions.len()],
+            before,
             &infos,
             &mut diagnostics,
         );
@@ -262,7 +268,8 @@ mod tests {
         super::metrics::take();
         assert!(super::check_function(&Program::default(), &function).is_empty());
         let counts = super::metrics::take();
-        assert_eq!(counts.live_slots, 2);
+        // The two live bits above do not require stored rows during replay.
+        assert_eq!(counts.live_slots, 0);
         assert_eq!(counts.convergence_rounds, 1);
         // Scalar liveness needs no reference facts, even at the terminator.
         assert_eq!(counts.cloned_state_entries, 0);

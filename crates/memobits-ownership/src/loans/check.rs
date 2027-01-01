@@ -5,8 +5,8 @@ use super::diagnostics::{
 use super::liveness::{is_borrow_option, is_reference, type_at};
 use super::place::{places_may_overlap, LoanKey, Place, Root, Step};
 use super::provenance::{
-    active_loans, address_provenance, operand_provenance, roots_for_owner, ActiveLoans, LoanInfo,
-    Provenance, State,
+    address_provenance, operand_provenance, roots_for_owner, ActiveLoans, LoanInfo, Provenance,
+    State,
 };
 use memobits_diagnostics::{Label, Span};
 use memobits_ir::{
@@ -21,11 +21,10 @@ pub(super) fn check_terminator(
     function: &Function,
     block: &Block,
     state: &State,
-    live: &[bool],
+    active: ActiveLoans<'_>,
     infos: &HashMap<LoanKey, LoanInfo>,
     diagnostics: &mut Vec<Pending>,
 ) {
-    let active = active_loans(state, live, infos);
     if let (Some(source_index), TerminatorKind::Return(Some(value))) = (
         function.signature.borrowed_result_source,
         &block.terminator.kind,

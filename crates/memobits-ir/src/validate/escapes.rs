@@ -435,6 +435,14 @@ impl EscapeChecker<'_> {
         value: &Operand,
         return_capture: Option<(usize, LocalId)>,
     ) {
+        // The destination patterns below only exempt operands from report().
+        // Ordinary scalar captures cannot trigger either escape diagnostic.
+        // Scanning the remaining calls for each such capture is quadratic.
+        if !matches!(value.source, Source::Local(local) if self.heap_locals().contains(&local))
+            && !operand_is_read_only(value, self.read_only)
+        {
+            return;
+        }
         let returns_owner =
             owner_model::owns_string_storage(self.program, self.function.signature.result.as_ref());
         let feeds_owned_enum_payload = instruction.output.is_some_and(|output| {

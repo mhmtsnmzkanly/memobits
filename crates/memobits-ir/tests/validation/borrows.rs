@@ -239,6 +239,29 @@ fn copy_function(source_ty: Type, output_ty: Type, mode: UseMode) -> Function {
 }
 
 #[test]
+fn consuming_a_loaded_scalar_capture_is_rejected_even_when_unused() {
+    let mut f = copy_function(i32_ty(), i32_ty(), UseMode::Read);
+    f.blocks[0].instructions[1].kind = InstructionKind::Capture(val(0, UseMode::Consume));
+    // Return an unrelated constant so the only escape is the capture itself.
+    f.values.push(i32_ty());
+    f.blocks[0].instructions.push(Instruction {
+        span: Some(span()),
+        output: Some(ValueId(2)),
+        kind: InstructionKind::Constant(Constant::Integer("42".into())),
+    });
+    f.blocks[0].terminator.kind = TerminatorKind::Return(Some(val(2, UseMode::Consume)));
+    let errors = Program {
+        functions: vec![f],
+        ..Program::default()
+    }
+    .validate()
+    .unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|error| error.message.contains("read-only and cannot be consumed")));
+}
+
+#[test]
 fn copy_turns_a_loaded_read_only_value_into_an_owned_value() {
     let f = copy_function(i32_ty(), i32_ty(), UseMode::Read);
     Program {

@@ -778,6 +778,69 @@ fn malformed_control_flow_is_rejected_before_loan_analysis() {
 }
 
 #[test]
+fn empty_block_terminator_rejects_consuming_owner_after_loan_transfer() {
+    let (param, owner) = owned_i32("owner", true);
+    let f = function(
+        "empty_transfer",
+        vec![param],
+        vec![owner],
+        vec![
+            reference(Access::Borrow),
+            reference(Access::Borrow),
+            i32_ty(),
+            i32_ty(),
+        ],
+        vec![
+            block(
+                &[],
+                vec![ins(
+                    90,
+                    Some(0),
+                    InstructionKind::Borrow {
+                        loan: LoanId(0),
+                        owner: local(0, UseMode::Borrow, 90),
+                        access: Access::Borrow,
+                    },
+                )],
+                TerminatorKind::Goto(edge(1, vec![value(0, UseMode::Consume, 91)])),
+            ),
+            // No instruction supplies the final active set. The incoming
+            // loan is still live through the load in the successor.
+            block(
+                &[1],
+                vec![],
+                TerminatorKind::Goto(edge(2, vec![local(0, UseMode::Consume, 92)])),
+            ),
+            block(
+                &[2],
+                vec![ins(
+                    93,
+                    Some(3),
+                    InstructionKind::Load {
+                        reference: value(1, UseMode::Borrow, 93),
+                    },
+                )],
+                TerminatorKind::Return(None),
+            ),
+        ],
+    );
+    let mut program = Program {
+        functions: vec![f],
+        ..Program::default()
+    };
+    program.validate().unwrap();
+    let diagnostics = check_loans(&program);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code.to_string(), "BE005");
+    assert_eq!(diagnostics[0].span, Some(span(92)));
+
+    // Reading the same owner under a shared read-only loan is allowed.
+    program.functions[0].blocks[1].terminator.kind =
+        TerminatorKind::Goto(edge(2, vec![local(0, UseMode::Read, 92)]));
+    assert!(check_loans(&program).is_empty());
+}
+
+#[test]
 fn branch_operand_cannot_read_owner_during_live_share_loan() {
     let owner_ty = bool_ty();
     let owner_param = ParameterType {

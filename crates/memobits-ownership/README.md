@@ -135,7 +135,10 @@ on a self-edge. A plain assignment shares immutable provenance until a
 join or partial update needs its own copy. The entry masks are released
 before diagnostic replay.
 
-Replay reuses a per-function pool of instruction boundary rows. Every row
+When converged loan metadata is empty, no live slot can produce an
+active loan. Replay skips the instruction boundary matrix in this case.
+It still checks provenance, moves, transport and borrowed returns. Otherwise
+replay reuses a per-function pool of instruction boundary rows. Every row
 used by a block is overwritten from the current outgoing set or the next
 boundary. Move analysis reuses independent buffers for the incoming snapshot
 and alternative edges. Each branch or switch arm starts with a fresh copy
