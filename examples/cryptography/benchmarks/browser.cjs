@@ -37,6 +37,7 @@ async function main() {
                 const {probe} = await import("/probe.mjs");
                 results.page = await probe(input);
             }
+            if (job.profilePage) return results;
             const worker = new Worker("/probe.mjs", {type: "module"});
             try {
                 results.worker = await new Promise((resolve, reject) => {
@@ -50,7 +51,24 @@ async function main() {
             return results;
         }, input);
         const runs = [];
-        for (const input of jobs) runs.push(await run(input));
+        for (const input of jobs) {
+            if (!input.profilePage) {
+                runs.push(await run(input));
+                continue;
+            }
+            if (input.workerOnly) throw Error("CPU samples require a page job");
+            const cdp = await page.context().newCDPSession(page);
+            try {
+                await cdp.send("Profiler.enable");
+                await cdp.send("Profiler.start");
+                await run(input);
+                const {profile} = await cdp.send("Profiler.stop");
+                const frames = profile.nodes.filter(n => n.hitCount && n.callFrame.url.startsWith("wasm:"))
+                    .map(n => [n.callFrame.functionName, n.hitCount]);
+                if (!frames.length) throw Error("No Wasm frames sampled");
+                runs.push({frames, samples:profile.samples.length});
+            } finally { await cdp.detach(); }
+        }
         console.log(JSON.stringify({chromium: browser.version(), ...(Array.isArray(job) ? {runs} : runs[0])}));
     } finally {
         await browser?.close();

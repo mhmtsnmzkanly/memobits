@@ -50,13 +50,38 @@ def stage(root, source, mb):
     return result
 
 
+def pixel_hashes(rgb, patterns):
+    # Instrument a disposable copy outside the timing/RSS samples.
+    driver = (rgb / "tools/bench.cjs").read_text()
+    marker = "return [id,elapsed,Math.round(out.genMs),out.pages||0];"
+    if driver.count(marker) != 1:
+        raise ValueError("RGB benchmark no longer matches the pixel probe")
+    probe = rgb / "tools/frame-probe.cjs"
+    probe.write_text(driver.replace(marker, """
+        const hash = await crypto.subtle.digest("SHA-256", out.buffer);
+        return [id, Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("")];
+    """))
+    lines = run(rgb, "node", probe, *patterns).splitlines()[1:]
+    if [line.split(",")[0] for line in lines] != patterns:
+        raise ValueError("incomplete pixel checks")
+    frames = {key: digest for key, digest, _rss in (line.split(",") for line in lines)}
+    if any(len(bytes.fromhex(value)) != 32 for value in frames.values()):
+        raise ValueError("invalid pixel hash")
+    return frames
+
+
 def measure(args, temp):
     tools = [p.resolve(strict=True) for p in (args.before, args.after)]
     roots = [temp / name for name in ("before", "after")]
     rows = [{"compiler": digest(mb), "artifacts": stage(root, args.fixtures, mb),
              "build_ms": {"gelgit2": [], "art": []}, "rgb": {}}
             for root, mb in zip(roots, tools)]
-    for n in range(-2, 16):
+    if args.check_pixels:
+        for row, root in zip(rows, roots):
+            row["pixel_sha256"] = pixel_hashes(root / "rgb-studio", args.patterns)
+        if rows[0]["pixel_sha256"] != rows[1]["pixel_sha256"]:
+            raise ValueError("RGB pixel mismatch")
+    for n in range(-4, 16):
         for i in (n % 2, 1 - n % 2):
             for key, name, project, path in (
                 ("gelgit2", "gelgit-v2", "game", "site/gelgit2.wasm"),
@@ -102,6 +127,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--check-pixels", action="store_true",
+                        help="compare full frame hashes for deterministic patterns separately")
     parser.add_argument("--fixtures", type=Path, default=Path(".local-design"))
     parser.add_argument("--pairs", type=int, default=4)
     parser.add_argument("--patterns", nargs="+", default=[

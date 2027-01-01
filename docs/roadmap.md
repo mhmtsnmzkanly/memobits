@@ -14,6 +14,19 @@ both engines. See the [performance checks](compiler/refactor/README.md) and
 | What must a change preserve? | [Compatibility](compatibility.md), [compiler architecture](compiler/architecture.md) and [verification](compiler/verification.md) |
 | How do I measure a change? | [Tools](compiler/tools/README.md), [incremental builds](development/syntax-reuse.md) and [application checks](development/maturity/README.md) |
 
+## Local development checks
+
+- Compare [source layouts](compiler/tools/README.md) and the
+  [100-edit replay](development/syntax-reuse.md) before changing cache policy.
+- Rehearse [local source and binary packages](../benchmarks/development/packages/README.md)
+  before changing export support. Optional lists and callbacks remain limited.
+- Run the [application checks](../benchmarks/development/application-checks/README.md)
+  and the [PNG and Worker checks](../examples/data/png-tool/README.md).
+  A short service soak does not establish overnight stability.
+- Keep optimization opt-in. Use the [measurement controls](compiler/refactor/README.md)
+  to separate cold launch, static instruction counts and sampled execution.
+  The human trials and compatibility decisions above are still open.
+
 ## Core and Component delivery
 
 The [shared emitter](compiler/architecture.md#shared-export-abi) supplies

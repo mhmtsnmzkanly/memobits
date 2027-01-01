@@ -1,5 +1,44 @@
 # Compiler and runtime measurements
 
+## Reproduce local application and boundary checks
+
+Keep one copy of each release CLI. Run from the source root on Linux
+with Playwright resolvable from Node. Use a new output directory.
+The [application pair driver](../../../benchmarks/development/guest-pairs/run.py)
+requires the optional local RGB Studio and Gelgit V2 fixtures. The pixel
+probe checks deterministic frames in separate Chromium processes. It edits
+only the staged copy, fails on an unknown probe layout and never adds
+hashing time to the timing samples. The Gelgit replay checks every word of
+the state. Use the same executable twice for an A/A control.
+
+```sh
+python3 -B benchmarks/development/guest-pairs/run.py "$BEFORE" "$AFTER" \
+  --pairs 10 --patterns sequential mirror_tiles --check-pixels
+python3 -B docs/compiler/tools/source_shapes.py "$BEFORE" "$AFTER"
+node benchmarks/development/codegen/run.cjs "$BEFORE" "$AFTER"
+"$AFTER" build --lib --core --project benchmarks/state-session/project.toml \
+  --output "$OUT/state.wasm"
+node benchmarks/state-session/transfer.cjs "$OUT/state.wasm"
+```
+
+The [transfer probe](../../../benchmarks/state-session/transfer.cjs)
+compares 1, 16, 256 and 4096 elements using one trusted Core file on a
+page and in a dedicated Worker. A scalar peek crosses the boundary once per
+element. A projection calls the guest once and copies a list. A snapshot
+reads the existing state into an owned copy. Each arm verifies a checksum,
+adapter calls and payload bytes. It then checks range failure, growth and
+retirement after a trap. Three warmups precede twelve samples. Timer
+resolution can make short operations appear to take zero time. Use the
+counters for those cases. These measurements exclude network and Worker
+startup and do not model arbitrary untrusted modules.
+
+For the [CPU and instruction probes](../../../examples/cryptography/benchmarks/README.md#follow-a-sampled-function),
+keep the IR effects conservative. An append through a shared String mutates
+the buffer even when a Boolean reports allocation success. The planner
+tests cover the compact prefilter boundary at 4095, 4096 and 4097 units
+in both directions, comparing cold, incremental and repeated plans.
+No pass is enabled by default by these checks.
+
 ## Bulk numeric append and trusted list calls
 
 Release builds `974507dc` → `3629bb01`, Linux x86-64, Chromium 161.

@@ -314,3 +314,30 @@ and the first Worker interval crossed 1. Smaller modules improved cold
 Wasmtime and Component runs in both sessions. This does not isolate JIT
 time or prove a warm streaming improvement. The 16 and 100 MiB Worker
 screens passed with 1,376,256 bytes at entry and exit under concurrent load.
+
+### Follow a sampled function
+
+Build the two development tools sequentially from the same checkout as
+the release CLI. Use the same browser prerequisites as the paired driver.
+
+```sh
+cargo build --locked -p memobits-compiler --example ir_cost
+cargo build --locked -p memobits-wasm --example core_cost
+python3 -B examples/cryptography/benchmarks/hotpath.py --mb target/release/mb > profile.jsonl
+```
+
+This is a separate Chromium page run with function names enabled.
+Each 1 MiB case verifies its transcript on all 27 calls, including three
+warmups. The DevTools CPU profile includes initial setup and warmup.
+The report joins sampled names with all matching pre-pass application
+IR functions and Core function indices. Empty matches are possible for
+helpers and renamed functions. Require a unique match before comparing
+one body. The two compilers must have the same source revision.
+
+The IR summary counts instruction sites. Flags are conservative for calls
+and exclude terminators, local lifetime and operand access modes. The Core
+summary counts body bytes excluding the length prefix, declared locals
+excluding arguments, direct and indirect calls, if/br/br_if/br_table,
+non-atomic scalar loads/stores and bulk copy/fill sites. Neither count gives
+the number of dynamic calls, live allocations or bytes copied. Sample hits
+are observations of the executing frame. Do not use these runs for timings.
