@@ -218,14 +218,22 @@ pub(crate) fn emit_compare(
     right: u32,
     ty: &Type,
 ) -> Result<(), String> {
+    body.instruction(&WasmInstruction::LocalGet(left));
+    body.instruction(&WasmInstruction::LocalGet(right));
+    emit_stack_compare(body, op, ty)
+}
+
+pub(super) fn emit_stack_compare(
+    body: &mut WasmFunction,
+    op: BinaryOp,
+    ty: &Type,
+) -> Result<(), String> {
     let Type::Primitive(kind) = ty else {
         return Err("comparison requires primitive operands".into());
     };
     if *kind == Primitive::Char && !matches!(op, BinaryOp::Equal | BinaryOp::NotEqual) {
         return Err("Char supports equality comparisons only".into());
     }
-    body.instruction(&WasmInstruction::LocalGet(left));
-    body.instruction(&WasmInstruction::LocalGet(right));
     let signed = matches!(
         kind,
         Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64

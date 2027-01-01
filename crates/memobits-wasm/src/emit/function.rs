@@ -353,7 +353,13 @@ pub(crate) fn compile_function(
             && matches!(&block.terminator.kind,
             TerminatorKind::Goto(edge) if edge.target.0 <= block_id as u32);
         let mut bounds = CheckedIndex::default();
-        let mut instructions = block.instructions.iter().peekable();
+        let comparison = uses.as_ref().and_then(|counts| {
+            branch_comparison(&block.instructions, &block.terminator.kind, counts)
+        });
+        let prefix = comparison
+            .as_ref()
+            .map_or(block.instructions.len(), |c| c.start);
+        let mut instructions = block.instructions[..prefix].iter().peekable();
         while let Some(instruction) = instructions.next() {
             probe(body, instruction.span)?;
             let destination = uses.as_ref().and_then(|uses| {
@@ -398,8 +404,24 @@ pub(crate) fn compile_function(
             )?;
         }
         probe(body, block.terminator.span)?;
+        if let Some(c) = &comparison {
+            for (operand, producer) in c.inputs {
+                match producer {
+                    Some(InstructionKind::Constant(value)) => {
+                        emit_constant(body, value, value_type(function, operand)?.clone())?;
+                    }
+                    Some(InstructionKind::Copy { source }) => {
+                        emit_operand(body, function, param_count, source, &layout, frame)?;
+                    }
+                    _ => emit_operand(body, function, param_count, operand, &layout, frame)?,
+                }
+            }
+            emit_stack_compare(body, c.op, value_type(function, c.inputs[0].0)?)?;
+        }
         if let Some((condition, exit_depth)) = header {
-            emit_operand(body, function, param_count, condition, &layout, frame)?;
+            if comparison.is_none() {
+                emit_operand(body, function, param_count, condition, &layout, frame)?;
+            }
             body.instructions().i32_eqz().br_if(exit_depth);
             in_loop_body = true;
             continue;
@@ -417,6 +439,7 @@ pub(crate) fn compile_function(
             function,
             pc,
             table.then_some(block_id as u32),
+            comparison.is_some(),
             optimize_dispatch,
             param_count,
             frame,
@@ -437,6 +460,69 @@ pub(crate) fn compile_function(
     }
     body.instruction(&WasmInstruction::End);
     Ok(wasm)
+}
+
+struct BranchComparison<'a> {
+    start: usize,
+    op: BinaryOp,
+    inputs: [(&'a Operand, Option<&'a InstructionKind>); 2],
+}
+
+// Only peel an uninterrupted suffix of pure scalar producers. Never move
+// a read across a store, a call, a trap or another control-flow edge.
+fn branch_comparison<'a>(
+    instructions: &'a [Instruction],
+    terminator: &TerminatorKind,
+    counts: &[u8],
+) -> Option<BranchComparison<'a>> {
+    let TerminatorKind::Branch { condition, .. } = terminator else {
+        return None;
+    };
+    let (last, prefix) = instructions.split_last()?;
+    let InstructionKind::Binary { op, left, right } = &last.kind else {
+        return None;
+    };
+    let single = |inst: &Instruction, operand: &Operand| {
+        inst.output
+            .is_some_and(|id| operand.source == Source::Value(id) && counts[id.0 as usize] == 1)
+    };
+    if !single(last, condition)
+        || !matches!(
+            op,
+            BinaryOp::Equal
+                | BinaryOp::NotEqual
+                | BinaryOp::Less
+                | BinaryOp::LessEqual
+                | BinaryOp::Greater
+                | BinaryOp::GreaterEqual
+        )
+    {
+        return None;
+    }
+    let mut start = prefix.len();
+    let mut inputs = [(left, None), (right, None)];
+    for (operand, producer) in inputs.iter_mut().rev() {
+        let Some(inst) = instructions[..start].last() else {
+            break;
+        };
+        if single(inst, operand)
+            && matches!(
+                inst.kind,
+                InstructionKind::Copy { .. }
+                    | InstructionKind::Constant(
+                        Constant::Integer(_) | Constant::Bool(_) | Constant::Float(_)
+                    )
+            )
+        {
+            *producer = Some(&inst.kind);
+            start -= 1;
+        }
+    }
+    Some(BranchComparison {
+        start,
+        op: *op,
+        inputs,
+    })
 }
 
 // Count all uses, including edge arguments and unreachable blocks. Two

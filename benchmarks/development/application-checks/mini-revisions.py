@@ -1,9 +1,10 @@
-"""Compare two Mini source trees with a single release compiler on Linux."""
+"""Compare Mini source or compiler revisions with one fixed runner on Linux."""
 import argparse
 import json
 from pathlib import Path
 import tempfile
 import subprocess
+import time
 from statistics import median
 
 from compute import MB, ORDER, ROOT, CASES, digest, trial
@@ -27,17 +28,28 @@ def fuel(path, case):
     return high
 
 
-def run(before, temp):
+def run(before, temp, baseline):
     case = CASES["mini-vm"][0]
-    report = dict(compiler=digest(MB), order=ORDER, input=case[0].decode())
+    report = dict(compiler=digest(MB), runner=digest(MB), order=ORDER, input=case[0].decode())
     files = {}
+    builds = {}
     for arm, folder in [("A", before), ("B", ROOT / "examples/apps/mini-vm")]:
-        path = temp / (arm + ".wasm")
-        subprocess.run([MB, "build", "--project", folder / "project.toml", "--core",
-                        "--output", path], check=True, stdout=subprocess.DEVNULL)
-        report[arm] = dict(sha256=digest(path), bytes=path.stat().st_size,
-                           minimumFuel=fuel(path,case))
+        compiler = baseline if arm == "A" else MB
+        builds[arm] = [compiler, "build", "--project", folder / "project.toml",
+                       "--core", "--output"]
+        report[arm] = dict(compiler=digest(compiler), buildMs=[])
+    for i, arm in enumerate(ORDER):
+        path = temp / f"{arm}-{i}.wasm"
+        start = time.perf_counter_ns()
+        subprocess.run([*builds[arm], path], check=True, stdout=subprocess.DEVNULL, timeout=30)
+        report[arm]["buildMs"].append((time.perf_counter_ns() - start) / 1e6)
+        if arm in files and digest(path) != report[arm]["sha256"]:
+            raise ValueError(f"non-deterministic build in arm {arm}")
+        report[arm].update(sha256=digest(path), bytes=path.stat().st_size)
         files[arm] = path
+    for arm, path in files.items():
+        report[arm].update(minimumFuel=fuel(path, case),
+                           medianBuildMs=median(report[arm]["buildMs"]))
     for engine in ("wasmi","wasmtime"):
         samples = {"A": [], "B": []}
         for arm in ORDER:
@@ -52,6 +64,7 @@ def run(before, temp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
+    parser.add_argument("--baseline-mb", type=Path, default=MB)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        run(args.before.resolve(), Path(tmp))
+        run(args.before.resolve(), Path(tmp), args.baseline_mb.resolve(strict=True))

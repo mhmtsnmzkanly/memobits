@@ -23,6 +23,7 @@ pub(crate) fn compile_terminator(
     function: &Function,
     pc: u32,
     table_block: Option<u32>,
+    condition_on_stack: bool,
     optimize_dispatch: bool,
     param_count: u32,
     frame: Option<FrameState>,
@@ -70,7 +71,9 @@ pub(crate) fn compile_terminator(
             then_edge,
             else_edge,
         } => {
-            emit_operand(body, function, param_count, condition, layout, frame)?;
+            if !condition_on_stack {
+                emit_operand(body, function, param_count, condition, layout, frame)?;
+            }
             // Branch directly when the taken path has no edge assignments.
             // Keep the other path's moves after br_if so they remain conditional.
             if let Some(i) = table_block {

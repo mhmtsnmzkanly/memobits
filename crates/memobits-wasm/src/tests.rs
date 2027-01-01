@@ -785,6 +785,55 @@ mod activation_tests {
     }
 
     #[test]
+    fn comparison_feeds_branch_without_temporary_locals() {
+        let program = lower("fn main(x: i32) -> i32 { if x < 17 { 11 } else { 22 } }");
+        let exports = BTreeMap::from([("main".into(), FunctionId(0))]);
+        let wasm = compile(&program, &exports).unwrap();
+        let mut found = false;
+        for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
+            if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+                use wasmparser::Operator::*;
+                let ops = body
+                    .get_operators_reader()
+                    .unwrap()
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                found |= ops.windows(4).any(|ops| {
+                    matches!(
+                        ops,
+                        [
+                            LocalGet { .. },
+                            I32Const { value: 17 },
+                            I32LtS,
+                            I32Eqz | BrIf { .. } | If { .. }
+                        ]
+                    )
+                });
+            }
+        }
+        assert!(found);
+        let (mut store, instance) = instance(&wasm);
+        let main = instance.get_typed_func::<i32, i32>(&store, "main").unwrap();
+        for (x, result) in [(i32::MIN, 11), (16, 11), (17, 22), (i32::MAX, 22)] {
+            assert_eq!(main.call(&mut store, x).unwrap(), result);
+        }
+    }
+
+    #[test]
+    fn comparison_keeps_snapshot_before_mutating_rhs() {
+        let program = lower(
+            "fn bump(x: share i32) -> i32 { x = x + 1; x }
+             fn main() -> i32 { var x: i32 = 41; if x < bump(x.share()) { x } else { 0 } }",
+        );
+        let exports = BTreeMap::from([("main".into(), FunctionId(1))]);
+        let wasm = compile(&program, &exports).unwrap();
+        let (mut store, instance) = instance(&wasm);
+        let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+        assert_eq!(main.call(&mut store, ()).unwrap(), 42);
+    }
+
+    #[test]
     fn dense_dispatch_executes_all_arms_and_separates_cache_entries() {
         let program = lower(
             "type State [ Start, Waiting, Ready, Closed, Cancelled ]
