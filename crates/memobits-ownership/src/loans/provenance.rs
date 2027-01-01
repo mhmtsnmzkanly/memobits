@@ -260,12 +260,18 @@ fn join_slot(state: &mut State, slot: usize, incoming: &Rc<Provenance>) -> bool 
 // Every replacement reads the original predecessor, including swaps and
 // self-edges. Parameter destinations shadow even a nonempty incoming slot
 // when the corresponding argument carries no provenance.
-fn join_edge(target: &mut State, state: &State, replacements: &[(usize, Option<usize>)]) -> bool {
+fn join_edge(
+    target: &mut State,
+    state: &State,
+    replacements: &[(usize, Option<usize>)],
+    keep: impl Fn(usize) -> bool,
+) -> bool {
     let mut changed = false;
     for (&index, value) in state {
-        if replacements
-            .binary_search_by_key(&index, |(i, _)| *i)
-            .is_err()
+        if keep(index)
+            && replacements
+                .binary_search_by_key(&index, |(i, _)| *i)
+                .is_err()
         {
             changed |= join_slot(target, index, value);
         }
@@ -437,8 +443,10 @@ pub(super) fn plan_update(
         }
         if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
             let target_index = target.0 as usize;
-            let new = operand_provenance(function, state, value);
-            return Update::replace(target_index, new);
+            let next = slot(value.source, function)
+                .and_then(|i| state.get(&i))
+                .cloned();
+            return Update::Replace(target_index, next);
         }
         return Update::None;
     };
@@ -605,6 +613,7 @@ pub(super) fn provenance(
     function: &Function,
     reachable: &[bool],
     consts: &[Option<u128>],
+    live: Option<&super::liveness::Liveness>,
 ) -> (Vec<State>, HashMap<LoanKey, LoanInfo>) {
     let mut inputs = vec![State::new(); function.blocks.len()];
     let mut infos = HashMap::new();
@@ -685,7 +694,13 @@ pub(super) fn provenance(
                     .collect();
                 replacements.sort_unstable_by_key(|(index, _)| *index);
                 let index = edge.target.0 as usize;
-                let grew = join_edge(&mut inputs[index], &state, &replacements);
+                // Only omit SSA facts dead at this specific successor entry.
+                // Locals can be read indirectly through a view holder. Keep
+                // them all. Edge replacements always read the full predecessor,
+                // including simultaneous swaps and loop-carried arguments.
+                let grew = join_edge(&mut inputs[index], &state, &replacements, |slot| {
+                    slot < function.locals.len() || live.is_none_or(|l| l.entries[index][slot])
+                });
                 pending[index] |= !delivered[index] || grew;
                 delivered[index] = true;
             }
@@ -894,8 +909,11 @@ mod tests {
                 for (slot, next) in expected.iter_mut().zip(edge) {
                     *slot |= next;
                 }
-                assert_eq!(join_edge(&mut target, &input, &args), before != expected);
-                assert!(!join_edge(&mut target, &input, &args));
+                assert_eq!(
+                    join_edge(&mut target, &input, &args, |_| true),
+                    before != expected
+                );
+                assert!(!join_edge(&mut target, &input, &args, |_| true));
                 for (i, bits) in expected.iter().enumerate() {
                     let loans: BTreeSet<_> = (0..5)
                         .filter(|j| bits & (1 << j) != 0)
@@ -1004,7 +1022,7 @@ mod tests {
         let reachable = super::super::liveness::reachable(&function);
         let program = Program::default();
         let consts = constants(&function);
-        let (inputs, infos) = provenance(&program, &function, &reachable, &consts);
+        let (inputs, infos) = provenance(&program, &function, &reachable, &consts, None);
         let mut state = inputs[0].clone();
         for (index, instruction) in function.blocks[0].instructions.iter().enumerate() {
             // Each borrow creates one independent loan rooted at its owner.
@@ -1050,6 +1068,45 @@ mod tests {
         assert_eq!(boundaries.len(), 1);
         assert!(boundaries[0][4] && boundaries[0][5]);
 
+        // Dense propagation is the oracle. Only the two dead SSA source
+        // facts may disappear. The simultaneous, swapped arguments and
+        // metadata must agree even after the loop reaches its fixed point.
+        let (sparse, loans) = provenance(&program, &function, &reachable, &consts, Some(&live));
+        assert_eq!(loans, infos);
+        assert_eq!(sparse[1].len(), 2);
+        assert!(inputs[1].len() > sparse[1].len());
+        for slot in [4, 5] {
+            assert_eq!(sparse[1][&slot], inputs[1][&slot]);
+        }
+        assert_eq!(
+            active_loans(&inputs[1], &boundaries[0], &infos),
+            active_loans(&sparse[1], &boundaries[0], &loans)
+        );
+
+        let mut rows = Vec::new();
+        for index in [0, 1, 0] {
+            let fresh = super::super::liveness::block_liveness(&function, &live, index);
+            let reused =
+                super::super::liveness::fill_boundaries(&function, &live, index, &mut rows);
+            assert_eq!(reused, fresh);
+        }
+
+        // A source read by a successor remains live even if it is not
+        // passed as a block argument.
+        let mut extended = function.clone();
+        extended.blocks[1].terminator.kind =
+            TerminatorKind::Return(Some(operand(Source::Value(ValueId(0)), UseMode::Consume)));
+        let extended_live = super::super::liveness::liveness(&extended, &reachable);
+        let (extended_inputs, _) = provenance(
+            &program,
+            &extended,
+            &reachable,
+            &consts,
+            Some(&extended_live),
+        );
+        assert!(extended_inputs[1].contains_key(&2));
+        assert!(!extended_inputs[1].contains_key(&3));
+
         // Empty input is still a first delivery, including on backward
         // edges to blocks which create their own loans.
         let mut with_prefix = function;
@@ -1068,7 +1125,7 @@ mod tests {
         }
         with_prefix.entry = BlockId(3);
         let reachable = super::super::liveness::reachable(&with_prefix);
-        let (prefixed, metadata) = provenance(&program, &with_prefix, &reachable, &consts);
+        let (prefixed, metadata) = provenance(&program, &with_prefix, &reachable, &consts, None);
         assert_eq!(metadata, infos);
         assert_eq!(prefixed[..2], inputs);
     }

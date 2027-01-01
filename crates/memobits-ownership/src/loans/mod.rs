@@ -10,7 +10,9 @@ mod provenance;
 
 use check::{check_instruction, check_terminator, InstructionContext};
 use diagnostics::{diagnostic, Explain, Pending};
-use liveness::{block_liveness, is_reference, liveness, reachable};
+#[cfg(test)]
+use liveness::block_liveness;
+use liveness::{fill_boundaries, is_reference, liveness, reachable};
 use memobits_diagnostics::{Diagnostic, Span};
 use memobits_ir::{Function, InstructionKind, Program};
 use provenance::{active_loans, constants, intermediate_addresses, plan_update, provenance};
@@ -80,10 +82,12 @@ pub(super) fn loans_in(checked: memobits_ir::ValidatedProgram<'_>) -> Vec<Diagno
 
 pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
     let reachable = reachable(function);
-    let liveness = liveness(function, &reachable);
+    let mut liveness = liveness(function, &reachable);
     let consts = constants(function);
     let intermediates = intermediate_addresses(function);
-    let (inputs, infos) = provenance(program, function, &reachable, &consts);
+    let (inputs, infos) = provenance(program, function, &reachable, &consts, Some(&liveness));
+    // Entry masks are only needed while propagating facts.
+    liveness.entries.clear();
     let context = InstructionContext {
         program,
         function,
@@ -100,11 +104,12 @@ pub(super) fn check_function(program: &Program, function: &Function) -> Vec<Diag
     };
     let mut diagnostics: Vec<Pending> = Vec::new();
 
+    let mut rows = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         if !reachable[block_index] {
             continue;
         }
-        let boundaries = block_liveness(function, &liveness, block_index);
+        let boundaries = fill_boundaries(function, &liveness, block_index, &mut rows);
         #[cfg(test)]
         metrics::record(|m| {
             m.live_slots += boundaries

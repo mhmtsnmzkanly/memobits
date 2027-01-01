@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, VecDeque};
 #[derive(Clone, Default)]
 pub(super) struct Liveness {
     outs: Vec<Vec<bool>>,
+    pub(super) entries: Vec<Vec<bool>>,
 }
 
 pub(super) fn reachable(function: &Function) -> Vec<bool> {
@@ -231,30 +232,47 @@ pub(super) fn liveness(function: &Function, reachable: &[bool]) -> Liveness {
         }
     }
 
-    Liveness { outs }
+    Liveness { outs, entries }
 }
 
-/// Materialize only the current block. Boundary i is before instruction i
-/// and after instruction i - 1. The final boundary includes terminator uses.
+/// Boundary i is before instruction i and after instruction i - 1.
+/// Reuse rows within a function. Every returned row is overwritten, including
+/// the terminator row for an empty block following a larger one.
+pub(super) fn fill_boundaries<'a>(
+    function: &Function,
+    liveness: &Liveness,
+    index: usize,
+    storage: &'a mut Vec<Vec<bool>>,
+) -> &'a [Vec<bool>] {
+    let block = &function.blocks[index];
+    let n = block.instructions.len();
+    let out = &liveness.outs[index];
+    if storage.len() <= n {
+        storage.resize_with(n + 1, || vec![false; out.len()]);
+    }
+    let rows = &mut storage[..=n];
+    rows[n].copy_from_slice(out);
+    block
+        .terminator
+        .kind
+        .for_each_operand(|op| mark_operand(&mut rows[n], function, op));
+    for (i, inst) in block.instructions.iter().enumerate().rev() {
+        let (prefix, suffix) = rows.split_at_mut(i + 1);
+        let row = &mut prefix[i];
+        row.copy_from_slice(&suffix[0]);
+        kill_instruction_def(function, inst, row);
+        mark_instruction_uses(row, function, &inst.kind);
+    }
+    rows
+}
+
+#[cfg(test)]
 pub(super) fn block_liveness(
     function: &Function,
     liveness: &Liveness,
     index: usize,
 ) -> Vec<Vec<bool>> {
-    let block = &function.blocks[index];
-    // The fixed-point out set is the union of the mapped successor entries.
-    let mut live = liveness.outs[index].clone();
-    block
-        .terminator
-        .kind
-        .for_each_operand(|operand| mark_operand(&mut live, function, operand));
-    let mut boundaries = vec![Vec::new(); block.instructions.len() + 1];
-    boundaries[block.instructions.len()] = live.clone();
-    for instruction_index in (0..block.instructions.len()).rev() {
-        let instruction = &block.instructions[instruction_index];
-        kill_instruction_def(function, instruction, &mut live);
-        mark_instruction_uses(&mut live, function, &instruction.kind);
-        boundaries[instruction_index] = live.clone();
-    }
-    boundaries
+    let mut rows = Vec::new();
+    fill_boundaries(function, liveness, index, &mut rows);
+    rows
 }

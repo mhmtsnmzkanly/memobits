@@ -227,3 +227,25 @@ Each allocation, zeroed allocation and resize counts one request at its
 requested size. Frees do not subtract bytes. The byte count is neither
 resident memory nor peak heap. Counter overhead affects elapsed time,
 especially in parallel code. Compare plain release binaries separately.
+
+### Ownership allocation comparison
+
+Compared with `59ac5c4a` plus the same probes, the ownership changes
+preserved all three Core digests. Counts below are medians of 12 paired
+instrumented builds. Requested MB are decimal cumulative requests, including
+the full new size of each resize. The final column uses 24 separate
+uninstrumented builds per arm after four warmups, timed through process
+exit on Linux. They include compiler startup and output writes.
+
+| Project | Ownership requests | All requests | All requested MB | Plain elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Mini CLI | 127,436 → 43,039 | 195,424 → 111,027 | 46.39 → 22.03 | 30.14 → 23.18 |
+| RGB Studio Art | 31,373 → 20,940 | 76,202 → 65,769 | 16.40 → 14.20 | 16.41 → 15.85 |
+| Gelgit V2 | 165,124 → 103,425 | 293,664 → 231,965 | 63.08 → 46.58 | 41.42 → 36.61 |
+
+The [loan pass](../../../crates/memobits-ownership/README.md) now keeps
+the converged entry rows during provenance propagation, then releases
+them before replay. This trades some overlapping storage for less copying.
+Median peak process RSS in KiB changed from 19,944 to 19,816 for Mini,
+remained at 18,176 for Art and changed from 24,876 to 25,004 for Gelgit.
+These local timings do not set a portability or performance threshold.

@@ -126,7 +126,20 @@ The first successor initializes the outgoing row. Later edges remap
 parameters in a scratch row before union. The same scratch row then
 computes the block entry. Only changed entries feed the next sweep.
 A terminal block keeps an empty outgoing row.
-It materializes the current block's instruction boundaries during replay.
+The converged successor entry masks also bound forward propagation.
+An SSA temporary absent from a successor's live-in set need not be copied
+into that block. All local facts are retained because a write can reach
+a container indirectly through a view. Parameter replacements read the
+entire predecessor state before filtering. This includes swapped arguments
+on a self-edge. A plain assignment shares immutable provenance until a
+join or partial update needs its own copy. The entry masks are released
+before diagnostic replay.
+
+Replay reuses a per-function pool of instruction boundary rows. Every row
+used by a block is overwritten from the current outgoing set or the next
+boundary. Move analysis reuses independent buffers for the incoming snapshot
+and alternative edges. Each branch or switch arm starts with a fresh copy
+of the state after evaluating the condition or tag.
 A block with N instructions has N + 1 boundaries. The last boundary includes
 terminator operands even in an empty block. The next instruction uses the
 preceding instruction's outgoing active loans while the older provenance

@@ -90,6 +90,7 @@ enum Availability {
 
 fn check_function(function: &Function) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    let mut edge_scratch = Vec::new();
     for (block, state) in function
         .blocks
         .iter()
@@ -100,6 +101,7 @@ fn check_function(function: &Function) -> Vec<Diagnostic> {
                 function,
                 block,
                 &mut state,
+                &mut edge_scratch,
                 Some(&mut diagnostics),
                 |_, _| {},
             );
@@ -123,15 +125,20 @@ fn block_entry_availability(function: &Function) -> Vec<Option<Vec<Availability>
     let mut pending = VecDeque::from([entry]);
     let mut queued = vec![false; function.blocks.len()];
     queued[entry] = true;
+    let mut edge_scratch = Vec::new();
+    let mut state = Vec::new();
     while let Some(index) = pending.pop_front() {
         queued[index] = false;
-        let mut state = states[index]
-            .clone()
-            .expect("queued block has incoming facts");
+        state.clone_from(
+            states[index]
+                .as_ref()
+                .expect("queued block has incoming facts"),
+        );
         transfer_block(
             function,
             &function.blocks[index],
             &mut state,
+            &mut edge_scratch,
             None,
             |edge, after| {
                 let target = edge.target.0 as usize;
@@ -159,6 +166,7 @@ fn transfer_block(
     function: &Function,
     block: &Block,
     state: &mut [Availability],
+    edge_scratch: &mut Vec<Availability>,
     mut diagnostics: Option<&mut Vec<Diagnostic>>,
     mut successor: impl FnMut(&Edge, &[Availability]),
 ) {
@@ -179,8 +187,9 @@ fn transfer_block(
             else_edge,
         } => {
             transfer_operand(condition, state, diagnostics.as_deref_mut(), function);
-            let mut then_state = state.to_vec();
-            transfer_successor(then_edge, &mut then_state, &mut diagnostics);
+            edge_scratch.clear();
+            edge_scratch.extend_from_slice(state);
+            transfer_successor(then_edge, edge_scratch, &mut diagnostics);
             transfer_successor(else_edge, state, &mut diagnostics);
         }
         TerminatorKind::Switch {
@@ -191,8 +200,9 @@ fn transfer_block(
         } => {
             transfer_operand(tag, state, diagnostics.as_deref_mut(), function);
             for edge in targets.iter().map(|(_, edge)| edge).chain(default) {
-                let mut edge_state = state.to_vec();
-                transfer_successor(edge, &mut edge_state, &mut diagnostics);
+                edge_scratch.clear();
+                edge_scratch.extend_from_slice(state);
+                transfer_successor(edge, edge_scratch, &mut diagnostics);
             }
         }
         TerminatorKind::Return(Some(value)) => {
