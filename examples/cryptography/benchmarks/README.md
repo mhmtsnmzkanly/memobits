@@ -262,3 +262,55 @@ At 1 GiB the dedicated call took 28.122 s and the generic call took
 19.777 s. These long runs used separate batches on a shared host, with
 only one sample per size. Use the interleaved runs above to compare
 startup and repeated calls.
+
+## Balanced SHA-256 pairs
+
+On Linux with GNU time at `/usr/bin/time`, run these commands with the release
+compiler on PATH. Keep other heavy jobs idle. A full 16 MiB paired Worker
+experiment is also available by passing 16777216 to paired.py.
+
+```sh
+bench=examples/cryptography/benchmarks
+python3 "$bench/paired.py" 119 1048576 > pairs.jsonl
+for case in sha256 stream; do
+    python3 "$bench/run.py" "$case" 16777216 104857600 --worker-only --warmup 1 --samples 1
+done
+```
+
+The short drivers hash 256 independent messages each and print only the last
+digest. The streaming drivers reuse a generated 4096-byte chunk and finalize
+once. All use the same 64 scalar writes and four fixed heap pages. Each case
+is compiled once per format. Its result and output must match hashlib on
+every measured invocation. The browser checks the Core descriptor. Component
+bytes have their own identity.
+
+Arm A uses Hasher. Arm B uses Sha256 except in the control where both arms
+run exactly the A artifact. Two consecutive sessions reverse starting order
+and swap the control and comparison blocks. Each block contains twelve
+adjacent pairs. CLI times include fresh processes, loading and engine
+compilation. GNU time records one extra process per arm outside the comparison.
+Worker samples use a fresh Worker and instance per arm per pair in one
+browser per block. Each observation is the median of three calls after three
+warmups. Setup and first-call times are separate. Initial and final memory
+are linear capacities, not live bytes. Neither guest allocation counts nor
+peak guest memory are measured.
+
+Read `medianRatio` as the median of twelve within-pair B/A ratios, with a
+descriptive percentile interval from 4000 pair resamples (seed 42). Check both
+sessions and A/A noise before attributing a change. The longer one-shot
+screens are correctness checks and cannot establish a performance trend.
+
+At 40c1ecb0 on Linux x86-64, release mb and Chromium 161.0.8219.4,
+the two sessions gave these median paired time ratios (dedicated / generic).
+This compares API choices under one compiler, with no change to defaults.
+
+| Work | Wasmi | Wasmtime | Component | Worker |
+| --- | --- | --- | --- | --- |
+| 256 × 119 bytes | 0.926 / 0.918 | 0.366 / 0.352 | 0.353 / 0.362 | 0.894 / 0.889 |
+| 1 MiB | 1.015 / 1.017 | 0.453 / 0.637 | 0.573 / 0.423 | 0.964 / 0.933 |
+
+A/A median ratios spanned 0.976–1.034. At 1 MiB both Wasmi intervals
+and the first Worker interval crossed 1. Smaller modules improved cold
+Wasmtime and Component runs in both sessions. This does not isolate JIT
+time or prove a warm streaming improvement. The 16 and 100 MiB Worker
+screens passed with 1,376,256 bytes at entry and exit under concurrent load.

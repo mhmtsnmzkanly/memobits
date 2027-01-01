@@ -9,8 +9,12 @@ async function main() {
     const files = new Map([
         ["/host.mjs", readFileSync(join(__dirname, "../../../crates/memobits-runner/web/host.mjs"))],
         ["/probe.mjs", readFileSync(join(__dirname, "probe.mjs"))],
-        ["/guest.wasm", readFileSync(job.artifact)],
     ]);
+    const jobs = Array.isArray(job) ? job : [job];
+    for (const [i, input] of jobs.entries()) {
+        input.url = "/guest-" + i + ".wasm";
+        files.set(input.url, readFileSync(input.artifact));
+    }
     const server = createServer((req, res) => {
         if (req.url === "/") return res.end("<!doctype html><title>Memobits</title>");
         if (!files.has(req.url)) { res.writeHead(404); return res.end(); }
@@ -25,8 +29,8 @@ async function main() {
             {executablePath: process.env.CHROMIUM_PATH} : {});
         const page = await browser.newPage();
         await page.goto("http://127.0.0.1:" + server.address().port);
-        const results = await page.evaluate(async job => {
-            const bytes = await (await fetch("/guest.wasm")).arrayBuffer();
+        const run = input => page.evaluate(async job => {
+            const bytes = await (await fetch(job.url)).arrayBuffer();
             const input = {...job, bytes};
             const results = {};
             if (!job.workerOnly) {
@@ -44,8 +48,10 @@ async function main() {
                 worker.terminate();
             }
             return results;
-        }, job);
-        console.log(JSON.stringify({chromium: browser.version(), ...results}));
+        }, input);
+        const runs = [];
+        for (const input of jobs) runs.push(await run(input));
+        console.log(JSON.stringify({chromium: browser.version(), ...(Array.isArray(job) ? {runs} : runs[0])}));
     } finally {
         await browser?.close();
         server.close();
