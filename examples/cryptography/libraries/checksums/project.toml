@@ -4,6 +4,7 @@ version = "0.1.0"
 
 [exports]
 crc32 = "sums::crc32"
+crc32_range = "sums::crc32_range"
 crc32_update = "sums::crc32_update"
 crc32c = "sums::crc32c"
 crc64 = "sums::crc64"

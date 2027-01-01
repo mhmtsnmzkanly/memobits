@@ -7,6 +7,7 @@ builders and original game assets come from the repository.
 
 | Library | Use | Public API |
 | --- | --- | --- |
+| [png](png/README.md) | Bounded RGBA8 and zlib with a shared checksum dependency | [Source API](png/src/codec.mb), [CLI and Worker](../data/png-tool/README.md) |
 | [mb-http](mb-http/README.md) | Portable HTTP routing and validation with a separate native event adapter | [Exports](mb-http/project.toml), [adapter](mb-http/adapter/) |
 | [mb-game](mb-game/README.md) | Portable simulation and presentation data with a trusted Web shell | [Exports](mb-game/project.toml), [Web host](mb-game/web/README.md) |
 

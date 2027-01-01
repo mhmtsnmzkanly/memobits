@@ -1,0 +1,68 @@
+use png;
+use host::cli::{args, io};
+
+fn write(data: borrow List<u8>) -> i32 {
+    if data.len() == 0 {
+        io::write_error("Invalid, unsupported or over-budget image\n");
+        return 3;
+    }
+    loop b in data { io::write_byte(b as u32); }
+    io::flush(1);
+    0
+}
+
+fn main() -> i32 ! Error {
+    if !args::Permission::args() {
+        io::write_error("Grant args and select encode or decode\n");
+        return Ok(2);
+    }
+    let count := try args::count() else { return Ok(2); };
+    if count != 1 { return Ok(2); }
+    let arg := try args::get(0) else { return Ok(2); };
+    let Some(mode) := arg else { return Ok(2); };
+    if mode.len() != 6 || (!mode.starts_with("encode") && !mode.starts_with("decode")) {
+        return Ok(2);
+    }
+    var data: List<u8> = [];
+    var block: array<u8, 1024> = [0; 1024];
+    loop {
+        let n := io::read_into(block.share());
+        if n == 0 { break; }
+        if data.len() + n > 2097152 || !data.try_reserve(n) { return Ok(3); }
+        loop i in 0..n { data.push(block[i]); }
+    }
+    if mode.starts_with("encode") {
+        let encoded := png::encode(data.borrow());
+        return Ok(write(encoded.borrow()));
+    }
+    let decoded := png::decode(data.borrow());
+    Ok(write(decoded.borrow()))
+}
+
+test fn round_trip_rgba() {
+    let image: List<u8> = [0, 0, 0, 1, 0, 0, 0, 1, 255, 3, 2, 128];
+    let bytes := png::encode(image.borrow());
+    let decoded := png::decode(bytes.borrow());
+    assert(decoded.len() == 12);
+    loop i in 0..12u32 { assert(decoded[i] == image[i]); }
+}
+
+test fn reject_truncation() {
+    let data: List<u8> = [0, 0, 0, 1, 0, 0, 0, 1];
+    let encoded := png::encode(data.borrow());
+    let decoded := png::decode(data.borrow());
+    assert(encoded.len() == 0);
+    assert(decoded.len() == 0);
+}
+
+test fn stored_block_boundary() {
+    var data: List<u8> = [];
+    loop i in 0u32..65536 { data.push((i & 255) as u8); }
+    let compressed := png::store(data.borrow());
+    var out: List<u8> = [];
+    assert(!png::inflate(compressed.borrow(), 65535, out.share()));
+    out.clear();
+    assert(png::inflate(compressed.borrow(), 65536, out.share()));
+    assert(out.len() == 65536);
+    assert(out[65535] == 255);
+}

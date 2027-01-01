@@ -1,0 +1,14 @@
+[package]
+name = "png_tool"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"
+permissions.required = ["console"]
+permissions.optional = ["args"]
+
+[dependencies.png]
+type = "source"
+path = "../../libraries/png"
+import = []
+memory = "internal"

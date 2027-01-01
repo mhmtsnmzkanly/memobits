@@ -15,7 +15,12 @@ can catch accidental corruption. Use a separate authentication scheme for advers
 
 For incremental IEEE CRC, start with `0u32` and call
 `crc32_update(previous, chunk.borrow())` on each chunk. Each return value
-is already finalized. The other functions consume a complete buffer in one call.
+is already finalized. For a checked subrange, use
+`crc32_range(data.borrow(), start, end)` with an exclusive end. It returns
+a zero-extended CRC in a `u64`, or `u64::MAX` for reversed or out-of-bounds
+ranges. Check before narrowing. This preserves all CRC values and keeps
+the binary library buildable with borrowed inputs, which cannot currently
+be paired with an optional result.
 See [checksum routines](src/sums.mb) and [xxHash](src/xx.mb).
 The [array example](src/checksums.mb) also checks logical prefixes of fixed buffers.
 
@@ -29,5 +34,5 @@ mb test --project examples/cryptography/libraries/checksums/project.toml
 ```
 
 ```text
-test result: ok. 11 passed; 0 failed; 0 filtered out
+test result: ok. 12 passed; 0 failed; 0 filtered out
 ```

@@ -11,10 +11,10 @@ examples/
   guide/      the runnable language guide, one project split into topic modules
   topics/     small projects that each teach one area
   apps/       larger programs built from several features
-  libraries/  shared HTTP and game source packages
+  libraries/  shared HTTP, game and image source packages
   services/   local HTTP and SQLite services
   games/      browser games and replay fixtures
-  data/       streaming data applications
+  data/       streaming import and image conversion
   cryptography/  algorithm libraries, CLI consumers and measurement drivers
   analysis/   single-file inputs for the analyze and ownership commands
 ```
@@ -66,7 +66,13 @@ All three require SQLite and a trusted native policy granting loopback
 network access, storage and timers. Their examples create a private policy
 and database. Authentication and TLS are outside these demonstrations.
 
-### Streaming data
+### Data and images
+
+The [PNG converter](data/png-tool/README.md) and its dedicated Worker use
+the same [Memobits source library](libraries/png/README.md). They accept
+bounded non-interlaced RGBA8 images with IHDR, IDAT and IEND only.
+The encoder writes stored blocks. The decoder also accepts fixed and
+dynamic Huffman blocks.
 
 [Streaming import](data/import-stream/README.md) reads bounded CSV, JSON or binary
 input and checks a portable parser across native and browser hosts. Its optional

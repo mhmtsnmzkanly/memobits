@@ -1,0 +1,15 @@
+[package]
+name = "png"
+version = "0.1.0"
+
+[exports]
+decode = "codec::decode"
+encode = "codec::encode"
+inflate = "codec::inflate"
+store = "codec::store"
+
+[dependencies.checksums]
+type = "source"
+path = "../../cryptography/libraries/checksums"
+import = []
+memory = "internal"

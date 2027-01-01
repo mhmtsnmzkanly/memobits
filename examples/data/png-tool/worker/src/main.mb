@@ -1,0 +1,4 @@
+use png;
+
+pub fn encode(image: borrow List<u8>) -> List<u8> => png::encode(image);
+pub fn decode(image: borrow List<u8>) -> List<u8> => png::decode(image);

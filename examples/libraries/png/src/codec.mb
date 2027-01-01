@@ -1,0 +1,350 @@
+use checksums;
+
+fn be(data: borrow List<u8>, pos: u32) -> u32 {
+    var v := 0u32;
+    loop i in pos..(pos + 4) { v = (v << 8) | (data[i] as u32); }
+    v
+}
+
+fn put(out: share List<u8>, v: u32) {
+    loop i in 0u32..4 reversed { out.push(((v >> (8 * i)) & 255) as u8); }
+}
+
+// The last four bytes are the Adler trailer. Never read them as bits.
+fn bits(data: borrow List<u8>, pos: share u32, n: u32) -> u32 {
+    if pos + n > (data.len() - 4) * 8 { return 65536; }
+    var v := 0u32;
+    loop i in 0..n {
+        v |= (((data[pos / 8] as u32) >> (pos % 8)) & 1) << i;
+        pos += 1;
+    }
+    v
+}
+
+// Slots 1..15 hold length counts, followed by symbols in canonical order.
+fn build(
+    lens: borrow array<u32, 320>,
+    start: u32,
+    n: u32,
+    table: share array<u32, 304>,
+    strict: bool,
+) -> bool {
+    var free := 1u32, slot := 16u32;
+    loop k in 1u32..16 {
+        let base := slot;
+        loop i in 0..n {
+            if lens[start + i] == k { table[slot] = i; slot += 1; }
+        }
+        table[k] = slot - base;
+        free *= 2;
+        if free < table[k] { return false; }
+        free -= table[k];
+    }
+    free == 0 || (!strict && slot == 16 + table[1])
+}
+
+fn symbol(data: borrow List<u8>, pos: share u32, table: borrow array<u32, 304>) -> u32 {
+    var code := 0u32, offset := 16u32;
+    loop k in 1u32..16 {
+        let bit := bits(data, pos.share(), 1);
+        if bit > 1 { return 65536; }
+        code = code * 2 + bit;
+        if code < table[k] { return table[offset + code]; }
+        code -= table[k];
+        offset += table[k];
+    }
+    65536
+}
+
+fn tables(
+    data: borrow List<u8>,
+    pos: share u32,
+    mode: u32,
+    lit: share array<u32, 304>,
+    dist: share array<u32, 304>,
+) -> bool {
+    var lens: array<u32, 320> = [0; 320];
+    var n := 288u32, m := 32u32;
+    if mode == 1 {
+        loop i in 0u32..144 { lens[i] = 8; }
+        loop i in 144u32..256 { lens[i] = 9; }
+        loop i in 256u32..280 { lens[i] = 7; }
+        loop i in 280u32..288 { lens[i] = 8; }
+        loop i in 288u32..320 { lens[i] = 5; }
+    } else {
+        n = 257 + bits(data, pos.share(), 5);
+        m = 1 + bits(data, pos.share(), 5);
+        let h := 4 + bits(data, pos.share(), 4);
+        if n > 286 || m > 32 || h > 19 { return false; }
+        let order: array<u32, 19> = [
+            16,
+            17,
+            18,
+            0,
+            8,
+            7,
+            9,
+            6,
+            10,
+            5,
+            11,
+            4,
+            12,
+            3,
+            13,
+            2,
+            14,
+            1,
+            15,
+        ];
+        loop i in 0..h {
+            let k := bits(data, pos.share(), 3);
+            if k > 7 { return false; }
+            lens[order[i]] = k;
+        }
+        if !build(lens.borrow(), 0, 19, lit.share(), true) { return false; }
+        var used := 0u32;
+        loop {
+            if used == n + m { break; }
+            var value := symbol(data, pos.share(), lit.borrow());
+            var count := 1u32;
+            if value == 16 {
+                if used == 0 { return false; }
+                value = lens[used - 1];
+                count = 3 + bits(data, pos.share(), 2);
+            } else if value == 17 {
+                value = 0;
+                count = 3 + bits(data, pos.share(), 3);
+            } else if value == 18 {
+                value = 0;
+                count = 11 + bits(data, pos.share(), 7);
+            }
+            if value > 15 || used + count > n + m { return false; }
+            loop i in 0..count { lens[used] = value; used += 1; }
+        }
+    }
+    lens[256] != 0
+        && build(lens.borrow(), 0, n, lit.share(), false)
+        && build(lens.borrow(), n, m, dist.share(), false)
+}
+
+// Output is scratch until true. A failed stream may leave a partial prefix.
+pub fn inflate(data: borrow List<u8>, limit: u32, out: share List<u8>) -> bool {
+    if out.len() != 0 || limit > 1048576 || data.len() < 8 || data.len() > 2097152 { return false; }
+    let cmf := data[0] as u32, flg := data[1] as u32;
+    if (cmf & 15) != 8 || cmf > 120 || (flg & 32) != 0 || (256 * cmf + flg) % 31 != 0 {
+        return false;
+    }
+    let window := 256u32 << (cmf >> 4);
+    if !out.try_reserve(limit) { return false; }
+    var pos := 16u32;
+    var lit: array<u32, 304> = [0; 304];
+    var dist: array<u32, 304> = [0; 304];
+    let lengths: array<u32, 29> = [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        13,
+        15,
+        17,
+        19,
+        23,
+        27,
+        31,
+        35,
+        43,
+        51,
+        59,
+        67,
+        83,
+        99,
+        115,
+        131,
+        163,
+        195,
+        227,
+        258,
+    ];
+    loop {
+        let last := bits(data, pos.share(), 1);
+        let mode := bits(data, pos.share(), 2);
+        if mode > 2 { return false; }
+        if mode == 0 {
+            pos = (pos + 7) / 8 * 8;
+            let n := bits(data, pos.share(), 16);
+            let inv := bits(data, pos.share(), 16);
+            if n + inv != 65535 || n + out.len() > limit || pos / 8 + n > data.len() - 4 {
+                return false;
+            }
+            loop i in 0..n { out.push(data[pos / 8]); pos += 8; }
+        } else {
+            if !tables(data, pos.share(), mode, lit.share(), dist.share()) { return false; }
+            loop {
+                let code := symbol(data, pos.share(), lit.borrow());
+                if code == 256 { break; }
+                if code < 256 {
+                    if out.len() == limit { return false; }
+                    out.push(code as u8);
+                } else {
+                    if code > 285 { return false; }
+                    let index := code - 257;
+                    var len := lengths[index];
+                    if index >= 8 && index < 28 { len += bits(data, pos.share(), index / 4 - 1); }
+                    if len > 258 || out.len() + len > limit { return false; }
+                    let dc := symbol(data, pos.share(), dist.borrow());
+                    if dc > 29 { return false; }
+                    var back := dc + 1;
+                    if dc >= 4 {
+                        let extra := dc / 2 - 1;
+                        back = ((2u32 + dc % 2) << extra) + 1 + bits(data, pos.share(), extra);
+                    }
+                    if back > out.len() || back > window { return false; }
+                    loop j in 0..len {
+                        let v := out[out.len() - back];
+                        out.push(v);
+                    }
+                }
+            }
+        }
+        if last == 1 { break; }
+    }
+    (pos + 7) / 8 == data.len() - 4 && checksums::adler32(out.borrow()) == be(data, data.len() - 4)
+}
+
+pub fn store(data: borrow List<u8>) -> List<u8> {
+    var out: List<u8> = [];
+    if data.len() > 1048576 || !out.try_reserve(data.len() + 91) { return out; }
+    out.push(120);
+    out.push(1);
+    var offset := 0u32;
+    loop {
+        var n := data.len() - offset;
+        if n > 65535 { n = 65535; }
+        let last := offset + n == data.len();
+        out.push(if last { 1u8 } else { 0u8 });
+        out.push((n & 255) as u8);
+        out.push((n >> 8) as u8);
+        out.push((255 - (n & 255)) as u8);
+        out.push((255 - (n >> 8)) as u8);
+        loop i in offset..(offset + n) { out.push(data[i]); }
+        offset += n;
+        if last { break; }
+    }
+    put(out.share(), checksums::adler32(data));
+    out
+}
+
+fn chunk(out: share List<u8>, kind: u32, payload: borrow List<u8>) -> bool {
+    put(out.share(), payload.len());
+    let start := out.len();
+    put(out.share(), kind);
+    loop b in payload { out.push(b); }
+    let end := out.len();
+    let crc := checksums::crc32_range(out.borrow(), start, end);
+    if crc == u64::MAX { return false; }
+    put(out.share(), crc as u32);
+    true
+}
+
+fn fits(w: u32, h: u32) -> bool {
+    w > 0 && h > 0 && w <= 65535 && h <= 65535 && h <= 1048576 / (4 * w + 1)
+}
+
+// Raw images are two big-endian u32 dimensions and packed RGBA pixels.
+pub fn encode(raw: borrow List<u8>) -> List<u8> {
+    var empty: List<u8> = [];
+    if raw.len() < 8 { return empty; }
+    let w := be(raw, 0), h := be(raw, 4);
+    if !fits(w, h) || raw.len() != 8 + w * h * 4 { return empty; }
+    var head: List<u8> = [];
+    if !head.try_reserve(13) { return empty; }
+    put(head.share(), w);
+    put(head.share(), h);
+    head.push(8);
+    head.push(6);
+    loop i in 0..3 { head.push(0); }
+    var rows: List<u8> = [];
+    if !rows.try_reserve((w * 4 + 1) * h) { return empty; }
+    loop y in 0..h {
+        rows.push(0);
+        loop x in 0..(w * 4) { rows.push(raw[8 + y * w * 4 + x]); }
+    }
+    let z := store(rows.borrow());
+    var out: List<u8> = [];
+    if z.len() == 0 || !out.try_reserve(z.len() + 57) { return empty; }
+    put(out.share(), 0x89504e47);
+    put(out.share(), 0x0d0a1a0a);
+    if !chunk(out.share(), 0x49484452, head.borrow()) { return empty; }
+    if !chunk(out.share(), 0x49444154, z.borrow()) { return empty; }
+    if !chunk(out.share(), 0x49454e44, empty.borrow()) { return empty; }
+    out
+}
+
+fn distance(a: u32, b: u32) -> u32 => if a > b { a - b } else { b - a };
+
+fn predict(filter: u32, a: u32, b: u32, c: u32) -> u32 {
+    if filter == 0 { return 0; }
+    if filter == 1 { return a; }
+    if filter == 2 { return b; }
+    if filter == 3 { return (a + b) / 2; }
+    let da := distance(b, c), db := distance(a, c), dc := distance(a + b, c * 2);
+    if da <= db && da <= dc { return a; }
+    if db <= dc { return b; }
+    c
+}
+
+pub fn decode(data: borrow List<u8>) -> List<u8> {
+    let empty: List<u8> = [];
+    if data.len() < 57 || data.len() > 2097152 { return empty; }
+    if be(data, 0) != 0x89504e47 || be(data, 4) != 0x0d0a1a0a { return empty; }
+    var z: List<u8> = [];
+    if !z.try_reserve(data.len()) { return empty; }
+    var pos := 8u32, w := 0u32, h := 0u32;
+    loop {
+        if pos + 12 > data.len() { return empty; }
+        let n := be(data, pos), kind := be(data, pos + 4);
+        if n > data.len() - pos - 12 { return empty; }
+        let crc := checksums::crc32_range(data, pos + 4, pos + 8 + n);
+        if crc != (be(data, pos + 8 + n) as u64) { return empty; }
+        if pos == 8 {
+            if kind != 0x49484452 || n != 13 { return empty; }
+            w = be(data, 16);
+            h = be(data, 20);
+            if !fits(w, h) || be(data, 24) != 0x08060000 || data[28] != 0 { return empty; }
+        } else if kind == 0x49444154 {
+            loop i in 0..n { z.push(data[pos + 8 + i]); }
+        } else if kind == 0x49454e44 {
+            if n != 0 || pos + 12 != data.len() { return empty; }
+            break;
+        } else { return empty; }
+        pos += n + 12;
+    }
+    let stride := w * 4, size := h * (stride + 1);
+    var rows: List<u8> = [];
+    if !inflate(z.borrow(), size, rows.share()) || rows.len() != size { return empty; }
+    var out: List<u8> = [];
+    if !out.try_reserve(8 + stride * h) { return empty; }
+    put(out.share(), w);
+    put(out.share(), h);
+    loop y in 0..h {
+        let start := y * (stride + 1);
+        let filter := rows[start] as u32;
+        if filter > 4 { return empty; }
+        loop x in 0..stride {
+            let p := out.len();
+            var a := 0u32, b := 0u32, c := 0u32;
+            if x >= 4 { a = out[p - 4] as u32; }
+            if y > 0 { b = out[p - stride] as u32; }
+            if y > 0 && x >= 4 { c = out[p - stride - 4] as u32; }
+            let v := predict(filter, a, b, c) + (rows[start + x + 1] as u32);
+            out.push((v & 255) as u8);
+        }
+    }
+    out
+}

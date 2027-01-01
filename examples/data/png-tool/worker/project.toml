@@ -1,0 +1,13 @@
+[package]
+name = "pixel_worker"
+version = "0.1.0"
+
+[exports]
+encode = "main::encode"
+decode = "main::decode"
+
+[dependencies.png]
+type = "source"
+path = "../../../libraries/png"
+import = []
+memory = "internal"

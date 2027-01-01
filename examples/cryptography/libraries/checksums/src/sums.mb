@@ -103,3 +103,22 @@ test fn incremental_crc() {
     let foo: List<u8> = [102, 111, 111];
     assert(murmur3(foo.borrow(), 0) == 0xf6a5c420);
 }
+
+// IEEE CRC-32 over a half-open byte range. Invalid ranges return u64::MAX.
+pub fn crc32_range(data: borrow List<u8>, start: u32, end: u32) -> u64 {
+    if start > end || end > data.len() { return u64::MAX; }
+    var crc := u32::MAX;
+    loop i in start..end {
+        crc = (crc >> 8) ^ tables::lookup((crc ^ (data[i] as u32)) & 255);
+    }
+    (crc ^ u32::MAX) as u64
+}
+
+test fn range_crc() {
+    let sample: List<u8> = [0, 97, 98, 99, 255];
+    assert(crc32_range(sample.borrow(), 1, 4) == 0x352441c2);
+    assert(crc32_range(sample.borrow(), 5, 5) == 0);
+    assert(crc32_range(sample.borrow(), 0, 5) == (crc32(sample.borrow()) as u64));
+    assert(crc32_range(sample.borrow(), 4, 3) == u64::MAX);
+    assert(crc32_range(sample.borrow(), 0, u32::MAX) == u64::MAX);
+}
