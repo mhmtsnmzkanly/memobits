@@ -90,3 +90,8 @@ persistence, failed SQL initialization, reads and writes, and graceful shutdown
 with rejection of subsequent requests. It also prints
 a small sequential request timing. The port reservation is released before
 the listener starts, so another process could occasionally claim it.
+
+The [application checks](../../../benchmarks/development/application-checks/README.md)
+also exercise an abrupt process kill after an acknowledged movement, replay
+after restart, write recovery with corrected SQL and SQLite integrity checks.
+Pass `--soak 600` to `verify.py` for ten extra minutes of verified reads.

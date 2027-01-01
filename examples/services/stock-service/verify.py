@@ -2,6 +2,7 @@
 """Verify the real native guest against a temporary database and loopback listener."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 from pathlib import Path
 import socket
@@ -19,7 +20,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--wasm", required=True, type=Path)
     parser.add_argument("--runtime", default="target/debug/mb-runtime")
+    parser.add_argument("--soak", type=int, default=0, help="additional seconds of verified reads")
     args = parser.parse_args()
+    if args.soak < 0:
+        parser.error("negative soak time")
     runtime = str(Path(args.runtime).resolve())
     wasm = str(args.wasm.resolve())
     with tempfile.TemporaryDirectory(prefix="mb-stock-test-") as temp:
@@ -113,13 +117,42 @@ def main():
         finally:
             stop(process, log)
         assert process.returncode == 0, (process.returncode, (root / "server.log").read_text())
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn:
             assert conn.execute("SELECT sum(delta) FROM movements WHERE product=1").fetchone()[0] == 96
             assert conn.execute("SELECT count(*) FROM movements WHERE reference='order-1'").fetchone()[0] == 1
             assert conn.execute("SELECT count(*) FROM movements WHERE reference LIKE 'race-%'").fetchone()[0] == 1
             assert conn.execute("SELECT count(*) FROM movements WHERE reference IN ('too-large','bad-adjust','unknown')").fetchone()[0] == 0
         process, log = start(config)
         try:
+            # Kill after acknowledgement without the application's shutdown path.
+            move("acknowledged", 2, product=3)
+            process.kill()
+            process.wait(timeout=10)
+        finally:
+            stop(process, log)
+        process, log = start(config)
+        try:
+            move("acknowledged", 2, product=3, expected=409)
+            assert struct.unpack(">II", call("GET", "/export/3")) == (3, 18)
+            started = time.monotonic()
+            reads = 0
+            times = []
+            while time.monotonic() - started < args.soak:
+                for _ in range(5 if reads % 60 == 0 else 1):
+                    before = time.monotonic_ns()
+                    assert struct.unpack(">II", call("GET", "/export/3")) == (3, 18)
+                    times.append((time.monotonic_ns() - before) / 1e6)
+                if reads % 60 == 0:
+                    status = Path(f"/proc/{process.pid}/status")
+                    rss = next((s for s in status.read_text().splitlines()
+                                if s.startswith("VmRSS:")), None) if status.exists() else None
+                    print(f"elapsed={time.monotonic() - started:.1f}s {rss}", flush=True)
+                reads += 1
+                time.sleep(1)
+            if len(times) >= 100:
+                times.sort()
+                print(f"GET /export/3 n={len(times)} p50={times[(len(times)-1)//2]:.3f}ms "
+                      f"p95={times[(95*len(times)-1)//100]:.3f}ms")
             call("POST", "/shutdown", {"confirm": "shutdown"})
             try:
                 status, _ = client.request(port, "POST", "/orders",
@@ -130,7 +163,7 @@ def main():
             assert process.wait(timeout=10) == 0
         finally:
             stop(process, log)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn:
             assert conn.execute("SELECT count(*) FROM movements WHERE reference='after-close'").fetchone()[0] == 0
         process, log = start(config)
         try:
@@ -155,8 +188,17 @@ def main():
             assert struct.unpack(">II", call("GET", "/export/1")) == (1, 96)
         finally:
             stop(process, log)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn:
             assert conn.execute("SELECT count(*) FROM movements WHERE reference='failed-write'").fetchone()[0] == 0
+        process, log = start(config)
+        try:
+            move("failed-write", 2)
+            assert struct.unpack(">II", call("GET", "/export/1")) == (1, 94)
+        finally:
+            stop(process, log)
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert conn.execute("SELECT count(*) FROM movements WHERE reference='acknowledged'").fetchone() == (1,)
     print("Stock REST, validation, limits, contention, persistence, binary export and DB failure passed")
 
 
