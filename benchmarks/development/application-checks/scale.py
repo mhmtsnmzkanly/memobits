@@ -86,6 +86,51 @@ def module_fixtures(count):
     yield "extensions", extensions
 
 
+def fan_in_fixtures(n):
+    """Hub reaches every module independently of the consumer-to-leaf edges."""
+    consumers = (n - 2) // 2
+    leaves = n - 2 - consumers
+    for case in ("unique", "shared", "four", "deep"):
+        prefix = "pkg::data::inner::" if case == "deep" else ""
+        sources = {f"{prefix}leaf{i}": "pub fn zero() -> i32 { 0 }\n" for i in range(leaves)}
+        for i in range(consumers):
+            targets = [0] if case == "shared" else [i]
+            if case == "four":
+                targets = [(i + j) % leaves for j in range(4)]
+            imports = "".join(f"use {prefix}leaf{target}::zero as z{j};\n"
+                              for j, target in enumerate(targets))
+            # Fix the number of calls while varying the number of dependency edges.
+            calls = " + ".join(f"z{j % len(targets)}()" for j in range(4))
+            sources[f"consumer{i}"] = imports + f"pub fn value() -> i32 {{ {calls} }}\n"
+        header = "".join(f"use {name};\n" for name in sources)
+        sources["hub"] = header + "pub fn result() -> i32 { consumer0::value() + 42 }\n"
+        sources["main"] = "use hub;\nfn main() -> i32 { hub::result() }\n"
+        yield case, sources
+
+
+def loan_fixtures(n):
+    """Vary live loans around the same straight-line scalar work."""
+    for case, width in (("zero", 0), ("one", 1), ("few", 4), ("dense", min(n, 64))):
+        code = ["fn main() -> i32 {", "var x := 0;"]
+        for i in range(width):
+            code.extend([f"let v{i} := 0;", f"let b{i} := v{i}.borrow();"])
+        code.extend(["x += 1;"] * n)
+        code.extend(f"x += b{i}.copy();" for i in range(width))
+        yield case, {"main": "\n".join([*code, "x", "}"]) + "\n"}
+
+    for case, setup, step in (
+        ("short", "let v := 1;", "x += read(v.borrow());"),
+        ("readonly", "let v := 1; let b := v.borrow();", "x += read(b);"),
+        ("heap", "", 'let itemINDEX := Label { text: "a".concat("") }; x += size(itemINDEX);'),
+    ):
+        code = ["type Label { text: string }",
+                "fn size(v: Label) -> i32 { v.text.len() as i32 }",
+                "fn read(v: borrow i32) -> i32 { v.copy() }",
+                "fn main() -> i32 {", "var x := 0;", setup]
+        code.extend(step.replace("INDEX", str(i)) for i in range(n))
+        yield case, {"main": "\n".join([*code, "x", "}"]) + "\n"}
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -94,7 +139,10 @@ def probe(tools, root, sources, rounds):
     src = root / "src"
     src.mkdir(parents=True)
     for name, source in sources.items():
-        (src / f"{name}.mb").write_text(source)
+        path = src / (name.replace("::", "/") + ".mb")
+        if path.parent != src:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
     manifest = root / "project.toml"
     manifest.write_text('[package]\nname = "stress"\n[host.cli]\nentry = "main::main"\n')
     rss = root / "rss"
@@ -124,11 +172,23 @@ def main():
     size = parser.add_mutually_exclusive_group()
     size.add_argument("--units", type=int, default=100)
     size.add_argument("--modules", type=int, help="only graph probes, 4–2000 modules including main")
+    size.add_argument("--fan-in", type=int, help="fixed main and varied graph edges, 10–4000 modules")
+    size.add_argument("--loans", type=int, help="loan density probes, 8–2000 steps")
     parser.add_argument("--rounds", type=int, default=6)
     args = parser.parse_args()
     if not 1 <= args.units <= 100 or args.rounds < 2 or args.rounds % 2:
         parser.error("choose 1–100 units and a positive even number of rounds")
-    if args.modules is not None:
+    if args.fan_in is not None:
+        if not 10 <= args.fan_in <= 4000:
+            parser.error("choose 10–4000 modules for fan-in")
+        probes = fan_in_fixtures(args.fan_in)
+        size_info = dict(fan_in=args.fan_in)
+    elif args.loans is not None:
+        if not 8 <= args.loans <= 2000:
+            parser.error("choose 8–2000 steps")
+        probes = loan_fixtures(args.loans)
+        size_info = dict(loans=args.loans)
+    elif args.modules is not None:
         if not 4 <= args.modules <= 2000:
             parser.error("choose 4–2000 modules")
         probes = module_fixtures(args.modules)

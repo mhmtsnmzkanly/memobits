@@ -14,7 +14,11 @@ fn nodes(value: &CVal) -> usize {
 impl Folder<'_> {
     pub(super) fn member_key(&self, module: &str, path: &[String]) -> Option<Key> {
         let expand = |origin: &str, name: &str| {
-            crate::expand_member(name, origin, self.type_imports.get(module))
+            crate::expand_member(
+                name,
+                origin,
+                self.type_imports.get(module).map(std::rc::Rc::as_ref),
+            )
         };
         if let [owner, rest @ ..] = path {
             let name = rest.join("::");

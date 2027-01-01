@@ -379,3 +379,43 @@ took 4.77 → 4.78 ms and monolith 4.46 → 4.64 ms. The small monolith
 warrants further sampling. These observations do not establish linear
 scaling. At 10 and 100 units all six controls returned their expected i32
 on source execution, Core Wasmi, Core Wasmtime and Component Wasmtime.
+
+### Fixed-body dependency and loan probes
+
+Use separate plain release CLIs as above. Each command generates temporary
+sources, measures elapsed time and peak RSS and requires equal Core hashes.
+Run the following from the repository root.
+
+```sh
+python3 -B benchmarks/development/application-checks/scale.py "$BEFORE" "$AFTER" --fan-in 2000 --rounds 6
+python3 -B benchmarks/development/application-checks/scale.py "$BEFORE" "$AFTER" --loans 500 --rounds 6
+```
+
+The fan-in argument counts all modules (10–4,000). Main calls one hub
+function. The hub imports every leaf and consumer, keeping reachability
+fixed, but calls only the first consumer. Each consumer makes four calls.
+The unique and shared cases use one distinct leaf per consumer or a single
+common leaf respectively. The four case imports four adjacent leaves per
+consumer. Deep nests unique targets under three extra path components.
+All return 42. These comparisons hold main fixed while the hub import
+list grows. They measure the compiler, including unreachable function
+checks, independently of guest runtime.
+
+On Linux x86-64 against 6fc7b463, the fixed-body shared fixture at 2,000
+modules took 104.06 → 92.29 ms and 35,304 → 33,638 KiB in 12 reversed
+pairs measured with wait4. The original growing-body shared fixture took
+127.66 → 109.00 ms over ten pairs. A separate six-pair GNU time run at
+4,000 fixed-body modules measured 272.95 → 252.56 ms and 59,596 → 56,068
+KiB. Times were noisy. At 500 modules the four-target case initially
+regressed from 44.03 to 60.02 ms, then took 28.07 → 25.57 ms in 32
+reversed pairs. At 10 modules all four controls differed by under 0.1 ms
+in the repeat. Do not extrapolate a universal slope from these runs.
+
+A separate strace run on each 500-module shape saw 500 source opens on
+both revisions. Unique and shared each have 748 imports, four has 1,495.
+Deep keeps 748 imports but increases path segments from 997 to 2,491.
+The 2,000-module shared case fell from 631,390 to 411,375 resolver allocation
+requests. The savings come from sharing Core names and avoiding repeated
+provider classification. The existing visited set already prevented
+duplicate module reads. A cyclic diamond regression compares cached and
+fresh resolution, including alias shadowing and private or missing symbols.

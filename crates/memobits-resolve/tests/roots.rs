@@ -1241,3 +1241,67 @@ mod module_cache {
             .unwrap();
     }
 }
+
+#[test]
+fn cyclic_diamond_parses_once_and_preserves_per_caller_visibility() {
+    use memobits_project::PackageGraph;
+    use memobits_resolve::{resolve_packages_with_source_overrides, ParseCache};
+    use std::collections::BTreeMap;
+
+    let f = Fixture::new("use left; fn hidden() -> i32 { 20 } pub fn add() -> i32 { hidden() }");
+    fs::write(
+        f.0.join("src/main.mb"),
+        "use left; use right; fn main() -> i32 { left::value() + right::value() }",
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("src/left.mb"),
+        "use math::add as sum; pub fn value() -> i32 { let sum := sum(); sum }",
+    )
+    .unwrap();
+    let right = f.0.join("src/right.mb");
+    fs::write(
+        &right,
+        "use math; fn sum() -> i32 { 2 } pub fn value() -> i32 { math::add() + sum() }",
+    )
+    .unwrap();
+    let graph = PackageGraph::load(Project::load(&f.0, None).unwrap())
+        .unwrap()
+        .compilation();
+    let mut cache = ParseCache::default();
+    let target = Target::Application;
+    let cold = cache.resolve(&graph, target, &BTreeMap::new());
+    assert!(cold.diagnostics.is_empty(), "{:?}", cold.diagnostics);
+    assert_eq!(cold.modules.len(), 4);
+    assert_eq!(cache.hits(), 0);
+    assert!(cold == cache.resolve(&graph, target, &BTreeMap::new()));
+    assert_eq!(cache.hits(), 4);
+    let uses = |module, name| {
+        let id = cold.symbols.lookup(module, name).unwrap();
+        cold.symbols
+            .references()
+            .iter()
+            .filter(|r| r.target == id)
+            .count()
+    };
+    assert_eq!(uses("math", "add"), 2);
+    assert_eq!(uses("right", "sum"), 1);
+
+    let path = right.canonicalize().unwrap();
+    for (member, code) in [("hidden", "ME007"), ("absent", "ME006")] {
+        let edits = BTreeMap::from([(
+            path.clone(),
+            format!("use math; pub fn value() -> i32 {{ math::{member}() }}"),
+        )]);
+        let edited = cache.resolve(&graph, target, &edits);
+        assert_eq!(cache.hits(), 3);
+        assert_eq!(edited.diagnostics.len(), 1, "{:?}", edited.diagnostics);
+        let diagnostic = &edited.diagnostics[0];
+        assert_eq!(diagnostic.code.to_string(), code);
+        assert_eq!(diagnostic.span.unwrap().source, cold.modules["right"].id);
+        assert!(edited == resolve_packages_with_source_overrides(&graph, target, &edits));
+        assert!(edited == cache.resolve(&graph, target, &edits));
+        assert_eq!(cache.hits(), 4);
+    }
+    assert!(cold == cache.resolve(&graph, target, &BTreeMap::new()));
+}

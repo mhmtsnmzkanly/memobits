@@ -219,7 +219,7 @@ struct Folder<'a> {
     decls: HashMap<Key, Decl>,
     shapes: HashMap<Key, TypeDefinition>,
     imports: HashMap<Key, Key>,
-    type_imports: &'a BTreeMap<String, BTreeMap<String, String>>,
+    type_imports: &'a BTreeMap<String, crate::ImportMap>,
     /// Per module: value names that resolve to a constant.
     bindings: HashMap<String, HashMap<String, Key>>,
     /// Per module: global names that are not constants (for the "not a
@@ -239,7 +239,7 @@ pub(crate) fn fold(
     modules: &mut [(String, &mut Module)],
     split: &dyn Fn(&str) -> Option<(String, String)>,
     prelude: &BTreeSet<String>,
-    type_imports: &BTreeMap<String, BTreeMap<String, String>>,
+    type_imports: &BTreeMap<String, crate::ImportMap>,
     packages: Option<&super::PackageCompilation>,
 ) -> Vec<Diagnostic> {
     let mut folder = Folder {

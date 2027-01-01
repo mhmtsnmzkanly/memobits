@@ -30,6 +30,8 @@ use memobits_syntax::{
     TypeDefinition,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::rc::Rc;
+type ImportMap = Rc<BTreeMap<String, String>>;
 pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolReference, SymbolTable};
 
 pub use memobits_core::host::{console_api, provider, provider_path, CONSOLE_PATH, PROVIDERS};
@@ -419,7 +421,7 @@ fn variant_definition<'a>(
     mut name: String,
     project: &ModuleIndex<'_>,
     modules: &'a BTreeMap<String, SourceModule>,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
+    imports: &BTreeMap<String, ImportMap>,
 ) -> Result<Option<&'a TypeDefinition>, AliasCycle> {
     let mut seen = BTreeSet::new();
     loop {
@@ -490,7 +492,7 @@ fn variant_exists(
     variant: &str,
     project: &ModuleIndex<'_>,
     modules: &BTreeMap<String, SourceModule>,
-    imports: &BTreeMap<String, BTreeMap<String, String>>,
+    imports: &BTreeMap<String, ImportMap>,
 ) -> bool {
     match variant_definition(module, name, project, modules, imports) {
         Err(AliasCycle) => true,
@@ -639,6 +641,52 @@ impl ParseSource for ParseCache {
     }
 }
 
+fn scoped_prelude(
+    fallback: &ImportMap,
+    names: &BTreeSet<String>,
+    aliases: &BTreeMap<String, String>,
+) -> ImportMap {
+    let mut scoped = Rc::clone(fallback);
+    for name in names {
+        if scoped.contains_key(name) {
+            Rc::make_mut(&mut scoped).remove(name);
+        }
+    }
+    if !aliases.is_empty() {
+        Rc::make_mut(&mut scoped).extend(aliases.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    scoped
+}
+
+#[test]
+fn scoped_preludes_match_independent_maps_without_leaking_shadows_or_aliases() {
+    let fallback = Rc::new(BTreeMap::from([
+        ("A".to_owned(), "core::A".to_owned()),
+        ("B".to_owned(), "core::B".to_owned()),
+    ]));
+    for names in [
+        BTreeSet::from(["other".to_owned()]),
+        BTreeSet::from(["A".to_owned()]),
+    ] {
+        for aliases in [
+            BTreeMap::new(),
+            BTreeMap::from([("B".to_owned(), "pkg::B".to_owned())]),
+        ] {
+            let mut expected = aliases.clone();
+            for (name, path) in fallback.iter() {
+                if !names.contains(name) {
+                    expected.entry(name.clone()).or_insert_with(|| path.clone());
+                }
+            }
+            let mut actual = scoped_prelude(&fallback, &names, &aliases);
+            assert_eq!(*actual, expected);
+            assert_eq!(Rc::ptr_eq(&actual, &fallback), expected == *fallback);
+            Rc::make_mut(&mut actual).insert("A".to_owned(), "local::A".to_owned());
+            assert_eq!(fallback["A"], "core::A");
+        }
+    }
+}
+
 fn resolve_with_packages(
     project: &Project,
     target: Target,
@@ -692,11 +740,18 @@ fn resolve_with_packages(
         ));
         return result;
     }
+    // Classify each project module once. Diagnose in provider order even
+    // when the first source conflict belongs to a later provider.
+    let mut reserved = BTreeSet::new();
+    let mut has_host_module = false;
+    for module in &project.modules {
+        has_host_module |= module.name == "host" || module.name.starts_with("host::");
+        if let Some((provider, _)) = provider_path(&module.name) {
+            reserved.insert(provider.path);
+        }
+    }
     for p in PROVIDERS {
-        if project
-            .modules
-            .iter()
-            .any(|m| provider_path(&m.name).is_some_and(|(owner, _)| owner.path == p.path))
+        if reserved.contains(p.path)
             || packages.is_some_and(|packages| packages.exports.contains_key(p.path))
         {
             result.diagnostics.push(error(
@@ -792,6 +847,17 @@ fn resolve_with_packages(
     let mut imports = BTreeMap::new();
     let loader = SourceLoader::new(project, packages, source_overrides, target);
     let index = &loader.index;
+    // Most modules have the same Core fallback names. Only local shadows,
+    // package preludes and explicit symbol imports require a private map.
+    let mut fallback = BTreeMap::new();
+    for library in library::MODULES.iter() {
+        for &name in library.names {
+            fallback
+                .entry(name.to_owned())
+                .or_insert_with(|| format!("{}::{name}", library.path));
+        }
+    }
+    let fallback = Rc::new(fallback);
     let mut missing_services = BTreeSet::new();
     while let Some(reference) = pending.pop() {
         if let Some((provider, _)) = provider_path(&reference.path) {
@@ -812,10 +878,7 @@ fn resolve_with_packages(
             PROVIDERS
                 .iter()
                 .any(|p| path.split("::").next() == Some(p.capability))
-                || (!project
-                    .modules
-                    .iter()
-                    .any(|m| m.name == "host" || m.name.starts_with("host::"))
+                || (!has_host_module
                     && !packages.is_some_and(|p| p.package_namespaces.contains("host")))
         }) {
             let target = project.manifest.host_name().unwrap_or("none");
@@ -1011,14 +1074,7 @@ fn resolve_with_packages(
         };
         // Offer Core names to the checker without loading any library. Project
         // bindings, imports and manifest aliases always take precedence.
-        let mut checker_prelude = module_prelude.clone();
-        for library in library::MODULES.iter() {
-            for &name in library.names {
-                if !names.contains(name) && !checker_prelude.contains_key(name) {
-                    checker_prelude.insert(name.to_owned(), format!("{}::{name}", library.path));
-                }
-            }
-        }
+        let checker_prelude = scoped_prelude(&fallback, &names, &module_prelude);
         for (alias, path) in &module_prelude {
             if !names.insert(alias.clone()) {
                 result.diagnostics.push(error(
@@ -1066,7 +1122,7 @@ fn resolve_with_packages(
                     continue;
                 }
                 if let Some(name) = alias.as_ref().or(path.last()) {
-                    type_imports.insert(name.clone(), expanded);
+                    Rc::make_mut(&mut type_imports).insert(name.clone(), expanded);
                 }
             }
         }
@@ -1221,9 +1277,7 @@ fn resolve_with_packages(
         let mut unresolved = Vec::new();
         let (diagnostics, mut qualified) = names::check(
             &parsed.module,
-            checker_prelude
-                .iter()
-                .map(|(alias, path)| (alias.clone(), path.clone())),
+            checker_prelude,
             packages.map(|p| &p.package_namespaces),
             is_core_module(&module),
             project.manifest.alloc(),
@@ -1411,7 +1465,11 @@ fn resolve_with_packages(
         let name = expand_member(
             &name,
             &module,
-            reference.from.as_ref().and_then(|from| imports.get(from)),
+            reference
+                .from
+                .as_ref()
+                .and_then(|from| imports.get(from))
+                .map(Rc::as_ref),
         );
         // `Type::name` may name an associated function, which the module
         // declares as a function called `Type::name`.

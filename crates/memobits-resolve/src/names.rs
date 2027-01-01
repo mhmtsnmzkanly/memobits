@@ -35,7 +35,7 @@ type Qualified = (String, UseSite, Requires);
 /// module loader for visibility checking and dependency discovery.
 pub(crate) fn check(
     module: &Module,
-    prelude: impl Iterator<Item = (String, String)>,
+    prelude: super::ImportMap,
     package_namespaces: Option<&BTreeSet<String>>,
     allow_self_type: bool,
     alloc_enabled: bool,
@@ -48,7 +48,6 @@ pub(crate) fn check(
     let namespace_import = |path: &[String]| {
         path.len() == 1 || package_namespaces.is_some_and(|names| names.contains(&path.join("::")))
     };
-    let prelude: BTreeMap<String, String> = prelude.collect();
     let mut imports = prelude.clone();
     let mut globals: BTreeSet<String> = prelude.keys().cloned().collect();
     let mut test_names = BTreeSet::new();
@@ -74,7 +73,7 @@ pub(crate) fn check(
                 }
                 if let Some(name) = alias.as_ref().or(path.last()) {
                     globals.insert(name.clone());
-                    imports.insert(name.clone(), path.join("::"));
+                    std::rc::Rc::make_mut(&mut imports).insert(name.clone(), path.join("::"));
                 }
             }
             ItemKind::Extension { .. } | ItemKind::InherentExtension { .. } => {}
@@ -508,7 +507,7 @@ struct Checker<'a> {
     alloc_module_imported: bool,
     types: BTreeSet<String>,
     declared_types: BTreeSet<String>,
-    imports: BTreeMap<String, String>,
+    imports: super::ImportMap,
     local_globals: BTreeSet<String>,
     variants: BTreeMap<String, BTreeSet<String>>,
     /// Local `type Name = path;` aliases, followed when a variant path starts
@@ -1258,7 +1257,7 @@ fn check_module(module: &Module) -> (Vec<Diagnostic>, Vec<Qualified>) {
     let mut unresolved = Vec::new();
     let (mut diagnostics, paths) = check(
         module,
-        std::iter::empty(),
+        Default::default(),
         None,
         false,
         true,

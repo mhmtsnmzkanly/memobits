@@ -13,6 +13,13 @@ prefixes are probed at component boundaries from longest to shortest after
 reserved namespaces. Package exports use exact lookup before shorter
 component prefixes. Neither index grants visibility or host permissions.
 
+Resolution constructs the Core fallback bindings once per invocation.
+A module shares them until it shadows a name, supplies a package prelude
+or adds explicit imports. The name checker and constant folder retain
+their own scoped view. Provider conflicts are classified once per source
+and reported in provider order. A visited module can still be the target
+of a new reference that requires its own visibility check.
+
 Reachability is currently module-level. The resolver loads reachable modules
 and checks their declarations, including unused functions. The
 [project loader](../memobits-project/README.md) separately checks selected
