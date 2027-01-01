@@ -22,6 +22,7 @@ impl Program {
     /// Check shape, indices, edge arguments, and basic operand types. This is
     /// not a complete type, dominance, or ownership proof.
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
+        memobits_diagnostics::compiler_phase!(Verify);
         self.validate_functions(&self.heap_strings(), &self.address_taken(), &[])
     }
 

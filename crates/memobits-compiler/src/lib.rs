@@ -29,6 +29,7 @@ pub struct Checked<'a> {
 
 impl<'a> Request<'a> {
     pub fn resolve(&self) -> Resolution {
+        memobits_diagnostics::compiler_phase!(Resolve);
         memobits_resolve::resolve_packages_with_source_overrides(
             self.compilation,
             self.target,

@@ -7,6 +7,8 @@ mod args;
 mod artifacts;
 mod build_cache;
 mod compiler;
+#[cfg(feature = "compiler-metrics")]
+mod compiler_metrics;
 mod component;
 mod diagnostics;
 mod doctor;
@@ -285,6 +287,10 @@ fn main() -> ExitCode {
 }
 
 fn run(mut args: Vec<OsString>) -> ExitCode {
+    #[cfg(feature = "compiler-metrics")]
+    let _metrics = (args.first().is_some_and(|s| s == "build")
+        && std::env::var_os("MEMOBITS_PHASES").is_some_and(|s| s == "1"))
+    .then(memobits_diagnostics::metrics::start);
     if args.first().is_some_and(|command| command == "lsp") {
         args.remove(0);
         if args.len() == 1 && is_help(&args[0]) {

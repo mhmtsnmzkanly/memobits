@@ -101,6 +101,7 @@ impl Program {
     /// let _ = facts.strings();
     /// ```
     pub fn validated_heap(&self) -> Result<ValidatedHeap<'_>, Vec<ValidationError>> {
+        memobits_diagnostics::compiler_phase!(Verify);
         let globals = check_revision(self, None, &[], &mut Vec::new(), &mut Vec::new())?;
         Ok(ValidatedHeap {
             checked: ValidatedProgram(self),

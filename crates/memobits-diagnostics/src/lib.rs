@@ -308,3 +308,21 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "compiler-metrics")]
+pub mod metrics;
+
+/// Measure a compiler scope only in the instrumented build.
+#[cfg(feature = "compiler-metrics")]
+#[macro_export]
+macro_rules! compiler_phase {
+    ($phase:ident) => {
+        let _phase = $crate::metrics::enter($crate::metrics::Phase::$phase);
+    };
+}
+
+#[cfg(not(feature = "compiler-metrics"))]
+#[macro_export]
+macro_rules! compiler_phase {
+    ($phase:ident) => {};
+}

@@ -24,6 +24,7 @@ pub fn check_ownership(program: &Program) -> Vec<Diagnostic> {
 
 /// Run both ownership analyses on the exact revision validated by the caller.
 pub fn check_validated_ownership(checked: ValidatedProgram<'_>) -> Vec<Diagnostic> {
+    memobits_diagnostics::compiler_phase!(Ownership);
     if let Some(diagnostics) = parallel::check(checked.program()) {
         return diagnostics;
     }

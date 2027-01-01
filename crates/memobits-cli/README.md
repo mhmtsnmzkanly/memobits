@@ -40,6 +40,17 @@ The report exits 0 even when optional files are missing because `mb run`
 can still execute Core. Invalid arguments or failure to locate the current
 executable exit 1. Use `mb doctor --help` for CLI help.
 
+## Measuring source builds
+
+For development only, build with
+`cargo build --locked --release -p memobits-cli --features compiler-metrics`.
+Set `MEMOBITS_PHASES=1` on `mb build` to append exclusive phase measurements
+to stderr. Each `mb-phase` row gives the phase name, elapsed nanoseconds,
+allocation requests and requested bytes. The default build has no counting
+allocator or timers. Use it for independent timing comparisons. See the
+[paired probe](../../benchmarks/development/application-checks/README.md#compiler-phase-measurements)
+for scope boundaries and exclusions.
+
 ## Starter projects
 
 Create each starter in a separate directory. Run the remaining commands

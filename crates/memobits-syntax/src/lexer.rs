@@ -36,6 +36,7 @@ pub fn lex(source: SourceId, text: &str) -> LexResult {
 }
 
 pub(crate) fn lex_from(source: SourceId, text: &str, start: usize) -> LexResult {
+    memobits_diagnostics::compiler_phase!(Lex);
     // Avoid reserving a full token array for large comments or literals.
     let mut tokens = Vec::with_capacity(((text.len() - start) / 4).min(16384));
     let mut diagnostics = Vec::new();

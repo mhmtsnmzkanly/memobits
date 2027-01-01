@@ -704,6 +704,7 @@ pub(super) fn project_command(
                 },
                 bodies,
             )?;
+            memobits_diagnostics::compiler_phase!(Package);
             let bytes = if session {
                 super::session::attach(bytes, &program, &exports)?
             } else {

@@ -192,3 +192,38 @@ policy until a repeatable cause emerges.
 - Depot's sparse balance benchmark times SQL reads on one open connection.
   Measure full history replay and HTTP separately before attributing a
   service speedup to the covering index.
+
+## Compiler phase measurements
+
+Run from the checkout root. Keep a copy of the instrumented baseline CLI
+for comparisons. With one executable this measures just the current build.
+
+```sh
+cargo build --locked --release -p memobits-cli --features compiler-metrics
+python3 -B benchmarks/development/application-checks/phases.py target/release/mb
+```
+
+For two revisions pass both executables in order. Add `--fixtures .local-design`
+only when the local RGB Studio and Gelgit V2 sources are available. The
+probe alternates order, discards two warmups per compiler, and compares
+the complete Wasm digest across all builds. It measures normal fresh Core
+builds with unique outputs. Avoid cache hits for this breakdown.
+
+- Driver covers the command outside measured scopes, including project
+  loading. It excludes process startup and launching the compiler thread.
+- Resolve excludes lexing and parsing. Parse includes syntax rewrites.
+  Semantics covers resolved project type analysis. Lower includes IR
+  construction. Verify measures program validation and heap verification.
+- Ownership covers move and loan checking on validated IR. Wasm covers
+  backend work outside the nested checks and module encoder. Encode includes
+  function body emission and local compaction.
+- Package covers post-emission metadata, dependency handling and release
+  of project state. Publish measures the artifact write path.
+
+Each scope stops charging time and allocations while a child runs.
+Elapsed time is wall time on the compiler thread. Process-wide atomic
+counters include concurrent worker allocations during the active scope.
+Each allocation, zeroed allocation and resize counts one request at its
+requested size. Frees do not subtract bytes. The byte count is neither
+resident memory nor peak heap. Counter overhead affects elapsed time,
+especially in parallel code. Compare plain release binaries separately.

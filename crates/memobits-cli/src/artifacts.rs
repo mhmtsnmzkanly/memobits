@@ -137,6 +137,7 @@ pub(super) fn publish_build(
     dependencies: &[BinaryPackageArtifact],
     split_debug: bool,
 ) -> CliResult<usize> {
+    memobits_diagnostics::compiler_phase!(Publish);
     if split_debug {
         let (stripped, locations) = memobits_runner::debug_file::split(wasm)?;
         write_set(path, &stripped, dependencies, Some(&locations))?;

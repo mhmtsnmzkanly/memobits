@@ -15,6 +15,7 @@ pub(super) fn encode(
     emission: Emission<'_>,
     cache: Option<&mut BodyCache>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
+    memobits_diagnostics::compiler_phase!(Encode);
     let structs = struct_layouts(&program.types)?;
     let sizes = program
         .functions

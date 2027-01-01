@@ -569,6 +569,7 @@ fn compile_with_dispatch(
     cache: Option<&mut BodyCache>,
     emission: Emission<'_>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    memobits_diagnostics::compiler_phase!(Wasm);
     let session = matches!(output, Output::Session(_));
     if session && abi != ExportAbi::Package {
         return Err(vec![diagnostic(

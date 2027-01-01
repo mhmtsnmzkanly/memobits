@@ -11662,6 +11662,7 @@ pub(crate) fn check_resolved_for_diagnostics(
     project: &Project,
     resolution: &Resolution,
 ) -> (Result<TypedModule, Vec<Diagnostic>>, Vec<Diagnostic>) {
+    memobits_diagnostics::compiler_phase!(Semantics);
     let mut diagnostics = Vec::new();
     let typed = with_wrappers(|| {
         check_resolved_mode_once(

@@ -395,6 +395,7 @@ fn lower_checked_project(
     skipped: &std::collections::HashSet<memobits_ir::FunctionId>,
     reused: HashMap<memobits_ir::FunctionId, Function>,
 ) -> Result<Program, Vec<Diagnostic>> {
+    memobits_diagnostics::compiler_phase!(Lower);
     let program = assemble_checked_project(project, resolution, typed, skipped, reused)?;
     if let Err(errors) = program.validate() {
         let fallback = program

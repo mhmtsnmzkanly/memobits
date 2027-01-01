@@ -53,6 +53,7 @@ fn parse_with(
     text: &str,
     rewrite: bool,
 ) -> (ParseResult, Vec<usize>, Vec<Token>) {
+    memobits_diagnostics::compiler_phase!(Parse);
     #[cfg(feature = "editor-timings")]
     let started = std::time::Instant::now();
     // A complete source can disprove both Self substitution and
