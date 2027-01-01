@@ -32,3 +32,38 @@ Further evidence needed includes exact importer error offsets, grapheme
 segmentation, partial writes, a real full disk, transaction interruption
 before acknowledgement, schema migration, browser eviction, cross-version
 offline upgrades, concurrent edit resolution, and long simulation runs.
+
+## Rendering, bytecode and offline orders
+
+Run these independent probes from the repository root with the release
+compiler on PATH. The compute comparison needs GNU time on Linux. The
+browser checks need Node and Playwright with Chromium. Use the default
+build of mb-runtime for Depot.
+
+```sh
+python3 -B benchmarks/development/application-checks/compute.py
+node benchmarks/development/application-checks/raster-png.mjs
+python3 -B examples/apps/mini-vm/verify.py
+python3 -B examples/services/offline-stock/serve.py --verify
+```
+
+[compute.py](compute.py) builds the same project twice per configuration,
+checks deterministic artifacts and compares source, Core on Wasmi and
+Wasmtime, and Component on Wasmtime. A uses the default compiler settings.
+B adds `--optimize`. Each pair of successful runs starts fresh processes.
+The twelve samples per arm include process launch, engine preparation,
+guest execution and shutdown. The first number is elapsed milliseconds,
+the second peak process RSS in KiB. Failures are checked separately. One
+session is a screening run. Recheck with A/A controls before attributing
+small differences to an optimization.
+
+The [raster and PNG check](raster-png.mjs) renders turn 38 in Node, checks
+that the image changes and returns after 256 turns, encodes it through
+the Memobits CLI on Wasmtime, then compares all 64,000 pixels using Wasmi
+and Chromium's built-in PNG decoder. Pass an unused output filename as
+the first argument to keep the PNG. The [Beacon](../../../examples/apps/cpu-raster/README.md)
+browser check also tests animation and export via the codec Worker.
+The [interpreter](../../../examples/apps/mini-vm/README.md) has an
+independent arithmetic oracle and byte-position checks.
+[Depot](../../../examples/services/offline-stock/README.md) uses a private
+temporary database and Chromium profile for its verification.

@@ -58,11 +58,12 @@ deployment configuration.
 
 | Application | Start here |
 | --- | --- |
+| [Depot](services/offline-stock/README.md) | Offline reservations, an IndexedDB outbox and replay to the stock service |
 | [Stock service](services/stock-service/README.md) | REST inventory, validation, SQL transactions and binary export |
 | [Relay board](services/board/README.md) | HTML/CSS task board, bounded server-sent events and reconnect |
 | [Fieldnotes event catalog](services/catalog/README.md) | Server-rendered calendar with filtering, editing and protected forms |
 
-All three require SQLite and a trusted native policy granting loopback
+These examples require SQLite and a trusted native policy granting loopback
 network access, storage and timers. Their examples create a private policy
 and database. Authentication and TLS are outside these demonstrations.
 
@@ -169,6 +170,7 @@ Interactive examples read standard input. The results below use empty input
 | [http11-parser](apps/http11-parser/README.md) | Zero-copy HTTP/1.1 request-head parser under `[host.cli] allocator = "fixed"` with the CLI host (interactive) | `Result: i32(0)` |
 | [ini-config](apps/ini-config/README.md) | INI configuration reader, layered resolver, editor, and schema validator (error tour) | `Result: Ok(i32(0))` |
 | [log-analyzer](apps/log-analyzer/README.md) | Structured log parser and UNIX-style `grep / sort / uniq -c` pipeline over `List<string>` | `Result: Ok(i32(0))` |
+| [mini-vm](apps/mini-vm/README.md) | Integer language, patched bytecode jumps and bounded stack execution from standard input | `Result: Ok(i32(0))` |
 | [markdown](apps/markdown/README.md) | Markdown to HTML converter with block and inline ASTs, HTML escaping, AST transforms, and strict error reporting | `Result: Ok(i32(0))` |
 | [regex-dfa](apps/regex-dfa/README.md) | Interactive minimized DFA and bounded ASCII NFA with leftmost-longest search | `Result: i32(0)` |
 | [reading-parser](apps/reading-parser/README.md) | Bounded UTF-8 sensor batch parser with checked decimal arithmetic | `Result: i32(42)` |
@@ -233,6 +235,7 @@ PBKDF2, authenticated encryption and public signature verification.
 
 | Example | What it shows | Result line |
 |---|---|---|
+| [cpu-raster](apps/cpu-raster/README.md) | Depth-tested 3D triangles and PNG export, with a fixed-memory animation in Chromium | `Result: i32(42)` |
 | [ascii-flow](apps/ascii-flow/README.md) | Mermaid-like flowchart lines rendered as ASCII boxes; `T ! E` with an `Error`-derived struct (interactive) | `Result: i32(0)` |
 | [astar](apps/astar/README.md) | Fixed-grid A* checked against a Core Queue breadth-first search | `Result: Ok(i32(12))` |
 | [genetic-vm](apps/genetic-vm/README.md) | Genetic string evolver with a fixed-seed xorshift32, crossover and elitism (interactive) | `Result: i32(0)` |
