@@ -2074,7 +2074,12 @@ impl<'a> Builder<'a> {
     }
 
     fn set_terminator(&mut self, block: BlockId, kind: TerminatorKind, span: Option<Span>) {
-        self.function.blocks[block.0 as usize].terminator = Terminator { span, kind };
+        let completed = &mut self.function.blocks[block.0 as usize];
+        completed.terminator = Terminator { span, kind };
+        // Finished blocks stay live through analysis. Release unused instruction slots.
+        if completed.instructions.capacity() - completed.instructions.len() >= 2 {
+            completed.instructions.shrink_to_fit();
+        }
         if self.current == Some(block) {
             self.current = None;
         }

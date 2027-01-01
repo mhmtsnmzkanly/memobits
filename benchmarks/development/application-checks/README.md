@@ -502,3 +502,23 @@ first use. At 300 the candidate median RSS was 19,914 / 11,538 / 20,052 KiB
 (off / exact / changed). These process measurements include filesystem and
 startup costs. They do not isolate digest or serialization time. Keep caching
 explicit. Continuous edits can cost more than rebuilding.
+
+### Lowering peak and execution controls
+
+When installing a terminator, release spare instruction capacity if at
+least two slots are unused. No operands, spans or declarations are removed.
+Massif 3.22 (`--time-unit=B --peak-inaccuracy=0.1`) reported the following
+useful heap bytes at the recorded peak, with and without this change.
+Separate uninstrumented release process pairs compare the complete series
+against a3f33e08 (median elapsed ms and peak RSS in KiB).
+
+| Build | Heap before → after | Elapsed before → after | RSS before → after |
+|---|---|---|---|
+| Mini VM | 4,068,675 → 3,624,261 | 22.18 → 21.03 | 18,304 → 18,240 |
+| RGB Studio art | 3,411,940 → 3,012,820 | 15.70 → 15.43 | 18,176 → 18,176 |
+| Gelgit V2 game | 9,970,169 → 8,651,129 | 35.86 → 33.36 | 24,260 → 23,364 |
+
+Core builds used default options for Mini VM and stripped libraries for
+the two local applications. Bytes matched. Shrinking can cost a reallocation.
+The isolated Mini VM pair moved from 22.90 to 23.80 ms, so the memory
+improvement is stronger evidence than timing on that control.
