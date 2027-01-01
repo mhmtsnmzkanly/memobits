@@ -108,6 +108,47 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
 }
 
 #[test]
+fn sparse_extension_scope_preserves_full_scan_order() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/guide");
+    let project = Project::load(&manifest, None).unwrap();
+    let compilation = memobits_project::PackageGraph::load(project)
+        .unwrap()
+        .compilation();
+    let mut resolution =
+        memobits_resolve::resolve_packages(&compilation, memobits_resolve::Target::Test);
+    assert!(resolution.diagnostics.is_empty());
+    let owners = extension_declarations(&resolution)
+        .by_module
+        .keys()
+        .map(|s| s.to_string())
+        .collect::<BTreeSet<_>>();
+    let mut owners = owners.iter();
+    let caller = owners.next().unwrap().as_str();
+    let direct = owners.next().unwrap();
+    let indirect = owners.next().unwrap();
+    resolution.module_imports.insert(
+        caller.into(),
+        BTreeSet::from([caller.into(), direct.clone()]),
+    );
+    resolution
+        .module_imports
+        .insert(direct.clone(), BTreeSet::from([indirect.clone()]));
+    let index = extension_declarations(&resolution);
+    let actual: Vec<_> = index
+        .scoped(caller, &resolution)
+        .map(|d| d.item.span)
+        .collect();
+    let expected: Vec<_> = index
+        .ordered
+        .iter()
+        .filter(|d| d.module == caller || resolution.inherent_scope(caller, d.module))
+        .map(|d| d.item.span)
+        .collect();
+    assert!(actual.len() < index.ordered.len());
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn resolver_candidates_keep_package_in_method_lookup() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/guide");
     let project = Project::load(&manifest, None).unwrap();

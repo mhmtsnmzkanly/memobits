@@ -32,7 +32,39 @@ pub(crate) struct LoadedModule {
     pub(crate) warnings: Vec<Diagnostic>,
 }
 
+/// Discovered modules are sorted. Synthetic projects may have a different
+/// order, which must still determine source IDs and duplicate precedence.
+pub(crate) enum ModuleIndex<'a> {
+    Sorted(&'a [memobits_project::Module]),
+    Other(BTreeMap<&'a str, usize>),
+}
+
+impl<'a> ModuleIndex<'a> {
+    fn new(project: &'a Project) -> Self {
+        if project.modules.is_sorted_by(|a, b| a.name <= b.name) {
+            Self::Sorted(&project.modules)
+        } else {
+            let mut positions = BTreeMap::new();
+            for (position, module) in project.modules.iter().enumerate() {
+                positions.entry(module.name.as_str()).or_insert(position);
+            }
+            Self::Other(positions)
+        }
+    }
+
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        match self {
+            Self::Sorted(modules) => {
+                let i = modules.partition_point(|m| m.name.as_str() < name);
+                modules.get(i).filter(|m| m.name == name).map(|_| i)
+            }
+            Self::Other(positions) => positions.get(name).copied(),
+        }
+    }
+}
+
 pub(crate) struct SourceLoader<'a> {
+    pub(crate) index: ModuleIndex<'a>,
     project: &'a Project,
     packages: Option<&'a PackageCompilation>,
     overrides: &'a BTreeMap<PathBuf, String>,
@@ -47,6 +79,7 @@ impl<'a> SourceLoader<'a> {
         target: Target,
     ) -> Self {
         Self {
+            index: ModuleIndex::new(project),
             project,
             packages,
             overrides,
@@ -59,38 +92,37 @@ impl<'a> SourceLoader<'a> {
         module: &str,
         cache: Option<&mut (dyn crate::ParseSource + '_)>,
     ) -> Result<LoadedModule, Diagnostic> {
-        let candidate = self.project.modules.iter().find(|m| m.name == module);
-        let id = SourceId(
-            if let Some(position) = self.project.modules.iter().position(|m| m.name == module) {
-                position as u32
-            } else {
-                self.project.modules.len() as u32
-                    + match module {
-                        "core::ops" => 0,
-                        templates::ALLOC_MODULE => 1,
-                        _ => {
-                            2 + library::MODULES
-                                .iter()
-                                .position(|m| m.path == module)
-                                .unwrap_or_else(|| {
-                                    library::MODULES.len()
-                                        + crate::PROVIDERS
-                                            .iter()
-                                            .position(|p| p.path == module)
-                                            .unwrap_or_else(|| {
-                                                crate::PROVIDERS.len()
-                                                    + memobits_core::host::CLI_MODULES
-                                                        .iter()
-                                                        .position(|&m| m == module)
-                                                        .unwrap_or(
-                                                            memobits_core::host::CLI_MODULES.len(),
-                                                        )
-                                            })
-                                }) as u32
-                        }
+        let position = self.index.position(module);
+        let candidate = position.map(|i| &self.project.modules[i]);
+        let id = SourceId(if let Some(position) = position {
+            position as u32
+        } else {
+            self.project.modules.len() as u32
+                + match module {
+                    "core::ops" => 0,
+                    templates::ALLOC_MODULE => 1,
+                    _ => {
+                        2 + library::MODULES
+                            .iter()
+                            .position(|m| m.path == module)
+                            .unwrap_or_else(|| {
+                                library::MODULES.len()
+                                    + crate::PROVIDERS
+                                        .iter()
+                                        .position(|p| p.path == module)
+                                        .unwrap_or_else(|| {
+                                            crate::PROVIDERS.len()
+                                                + memobits_core::host::CLI_MODULES
+                                                    .iter()
+                                                    .position(|&m| m == module)
+                                                    .unwrap_or(
+                                                        memobits_core::host::CLI_MODULES.len(),
+                                                    )
+                                        })
+                            }) as u32
                     }
-            },
-        );
+                }
+        });
         let (text, mut parsed) = if let Some(provider) = crate::provider(module) {
             let optional = self.project.manifest.host.as_ref().is_some_and(|h| {
                 h.permissions
@@ -215,6 +247,35 @@ mod tests {
                 name: "main".into(),
                 path: module_path,
             }],
+        }
+    }
+
+    #[test]
+    fn module_lookup_preserves_positions_and_longest_path_boundaries() {
+        for names in [["a", "a", "a::b", "aa"], ["aa", "a", "a::b", "a"]] {
+            let mut project = test_project(PathBuf::new());
+            project.modules = names
+                .iter()
+                .map(|name| ProjectModule {
+                    name: name.to_string(),
+                    path: PathBuf::new(),
+                })
+                .collect();
+            let index = ModuleIndex::new(&project);
+            for name in ["a", "aa", "a::b", "a::bb", "missing"] {
+                assert_eq!(index.position(name), names.iter().position(|n| *n == name));
+            }
+            for (path, module, member) in [
+                ("self::a::b::Type::Case", "a::b", "Type::Case"),
+                ("a::bb::Case", "a", "bb::Case"),
+                ("aaa::b::Case", "aaa::b", "Case"),
+                ("a::b", "a", "b"),
+            ] {
+                assert_eq!(
+                    crate::split(path, &index),
+                    Some((module.into(), member.into()))
+                );
+            }
         }
     }
 

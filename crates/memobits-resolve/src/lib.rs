@@ -22,7 +22,7 @@ mod names;
 mod permissions;
 pub use permissions::{operation_name, RAW_CONSOLE};
 mod symbols;
-use loader::{virtual_source, SourceLoader};
+use loader::{virtual_source, ModuleIndex, SourceLoader};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{
@@ -240,7 +240,7 @@ pub(crate) fn error(number: u16, message: String, span: Option<Span>) -> Diagnos
     d.span = span;
     d
 }
-pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
+pub(crate) fn split(path: &str, project: &ModuleIndex<'_>) -> Option<(String, String)> {
     let path = path.strip_prefix("self::").unwrap_or(path);
     if let Some((module, member)) = memobits_core::host::cli_module(path) {
         return Some((module.into(), member.into()));
@@ -265,16 +265,10 @@ pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     }
     // Prefer the longest known module prefix; remaining segments may name an
     // enum variant rather than another module.
-    if let Some(module) = project
-        .modules
-        .iter()
-        .filter(|m| {
-            path.strip_prefix(&m.name)
-                .is_some_and(|tail| tail.starts_with("::"))
-        })
-        .max_by_key(|m| m.name.len())
-    {
-        return Some((module.name.clone(), path[module.name.len() + 2..].into()));
+    for (end, _) in path.rmatch_indices("::") {
+        if project.position(&path[..end]).is_some() {
+            return Some((path[..end].into(), path[end + 2..].into()));
+        }
     }
     let (module, name) = path.rsplit_once("::")?;
     Some((module.into(), name.into()))
@@ -297,6 +291,45 @@ fn unselected_package_path(module: &str, path: &[String], packages: &PackageComp
         && !packages
             .exports
             .contains_key(&format!("{namespace}::{name}"))
+}
+
+// Only an exact path or a complete component prefix can be exported.
+// Check longest first so a nested export shadows its parent.
+fn exported_prefix<'a, 'b>(
+    path: &'a str,
+    exports: &'b BTreeMap<String, String>,
+) -> Option<(&'b str, &'a str)> {
+    if exports.is_empty() {
+        return None;
+    }
+    std::iter::once(path.len())
+        .chain(path.rmatch_indices("::").map(|(end, _)| end))
+        .find_map(|end| {
+            exports
+                .get(&path[..end])
+                .map(|target| (target.as_str(), &path[end..]))
+        })
+}
+
+#[test]
+fn exported_prefix_prefers_the_longest_complete_component() {
+    let exports = BTreeMap::from([
+        ("lib::item".into(), "outer".into()),
+        ("lib::item::Name".into(), "inner".into()),
+    ]);
+    assert_eq!(
+        exported_prefix("lib::item::Name", &exports),
+        Some(("inner", ""))
+    );
+    assert_eq!(
+        exported_prefix("lib::item::Name::Tag", &exports),
+        Some(("inner", "::Tag"))
+    );
+    assert_eq!(
+        exported_prefix("lib::item::Names", &exports),
+        Some(("outer", "::Names"))
+    );
+    assert_eq!(exported_prefix("lib::items", &exports), None);
 }
 
 /// Qualify a source path in the importing module's package namespace.
@@ -329,19 +362,11 @@ pub fn expand_package_path(
         return path.to_vec();
     }
     let candidate = if namespace.is_empty() {
-        joined.clone()
+        joined
     } else {
         format!("{namespace}::{joined}")
     };
-    if let Some((export, target)) = packages
-        .exports
-        .iter()
-        .filter(|(export, _)| {
-            candidate == export.as_str() || candidate.starts_with(&format!("{export}::"))
-        })
-        .max_by_key(|(export, _)| export.len())
-    {
-        let suffix = candidate.strip_prefix(export).unwrap_or_default();
+    if let Some((target, suffix)) = exported_prefix(&candidate, &packages.exports) {
         return format!("{target}{suffix}")
             .split("::")
             .map(str::to_owned)
@@ -379,12 +404,12 @@ fn expand_member(
 pub(crate) fn is_core_module(name: &str) -> bool {
     name == "core::ops" || library::lookup(name).is_some()
 }
-pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
+pub(crate) fn is_project_module(project: &ModuleIndex<'_>, name: &str) -> bool {
     memobits_core::host::CLI_MODULES.contains(&name)
         || provider(name).is_some()
         || library::lookup(name).is_some()
         || virtual_source(name).is_some()
-        || project.modules.iter().any(|item| item.name == name)
+        || project.position(name).is_some()
 }
 
 /// Follow a variant's type aliases in their defining modules. The references
@@ -392,7 +417,7 @@ pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
 fn variant_definition<'a>(
     mut module: String,
     mut name: String,
-    project: &Project,
+    project: &ModuleIndex<'_>,
     modules: &'a BTreeMap<String, SourceModule>,
     imports: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> Result<Option<&'a TypeDefinition>, AliasCycle> {
@@ -463,7 +488,7 @@ fn variant_exists(
     module: String,
     name: String,
     variant: &str,
-    project: &Project,
+    project: &ModuleIndex<'_>,
     modules: &BTreeMap<String, SourceModule>,
     imports: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> bool {
@@ -766,6 +791,7 @@ fn resolve_with_packages(
     let mut defaults = field_defaults::Defaults::default();
     let mut imports = BTreeMap::new();
     let loader = SourceLoader::new(project, packages, source_overrides, target);
+    let index = &loader.index;
     let mut missing_services = BTreeSet::new();
     while let Some(reference) = pending.pop() {
         if let Some((provider, _)) = provider_path(&reference.path) {
@@ -830,7 +856,7 @@ fn resolve_with_packages(
             }
         }
         let module = if reference.module_only {
-            if is_project_module(project, &reference.path)
+            if is_project_module(index, &reference.path)
                 || packages
                     .is_some_and(|packages| packages.package_namespaces.contains(&reference.path))
             {
@@ -839,7 +865,7 @@ fn resolve_with_packages(
                 None
             }
         } else {
-            split(&reference.path, project).map(|(module, _)| module)
+            split(&reference.path, index).map(|(module, _)| module)
         };
         let Some(module) = module else {
             result.diagnostics.push(error(
@@ -947,7 +973,7 @@ fn resolve_with_packages(
                         .unwrap_or_else(|| path.clone())
                         .join("::");
                     let module_only = expanded == "core::ops"
-                        || is_project_module(project, &expanded)
+                        || is_project_module(index, &expanded)
                         || packages.is_some_and(|packages| {
                             packages.package_namespaces.contains(&expanded)
                         });
@@ -1033,7 +1059,7 @@ fn resolve_with_packages(
                     .map(|packages| expand_package_path(&module, path, packages))
                     .unwrap_or_else(|| path.clone())
                     .join("::");
-                if is_project_module(project, &expanded)
+                if is_project_module(index, &expanded)
                     || packages
                         .is_some_and(|packages| packages.package_namespaces.contains(&expanded))
                 {
@@ -1245,9 +1271,9 @@ fn resolve_with_packages(
         for (site, name) in direct_uses {
             // An associated function is a local symbol named Type::name.
             let target = if let Some(path) = type_imports.get(&name) {
-                split(path, project)
+                split(path, index)
             } else if name.contains("::") && !names.contains(&name) {
-                split(&expand(name), project)
+                split(&expand(name), index)
             } else {
                 Some((module.clone(), name))
             };
@@ -1268,8 +1294,8 @@ fn resolve_with_packages(
             }
             let name = if let Some((head, _)) = item.split_once("::") {
                 let original = expand(item.to_owned());
-                if split(&original, project)
-                    .is_some_and(|(owner, _)| is_project_module(project, &owner))
+                if split(&original, index)
+                    .is_some_and(|(owner, _)| is_project_module(index, &owner))
                     || packages.is_some_and(|p| {
                         unselected_package_path(
                             &module,
@@ -1327,7 +1353,7 @@ fn resolve_with_packages(
                 target
             };
             if !site.shadowed {
-                if let Some(target) = split(&path, project) {
+                if let Some(target) = split(&path, index) {
                     symbol_uses.push((site, target));
                 }
             }
@@ -1358,11 +1384,11 @@ fn resolve_with_packages(
     for (module, unresolved) in unresolved_by_module {
         let mut candidates = BTreeSet::new();
         for path in imports[&module].values() {
-            let Some((owner, ty)) = split(path, project) else {
+            let Some((owner, ty)) = split(path, index) else {
                 continue;
             };
             if let Ok(Some(TypeDefinition::Enum(variants))) =
-                variant_definition(owner, ty, project, &result.modules, &imports)
+                variant_definition(owner, ty, index, &result.modules, &imports)
             {
                 candidates.extend(
                     variants
@@ -1378,7 +1404,7 @@ fn resolve_with_packages(
         }
     }
     for reference in references {
-        let (module, name) = split(&reference.path, project).unwrap();
+        let (module, name) = split(&reference.path, index).unwrap();
         let Some(source) = result.modules.get(&module) else {
             continue;
         };
@@ -1446,7 +1472,7 @@ fn resolve_with_packages(
                             resolved_module.clone(),
                             resolved_def_name.clone(),
                             variant,
-                            project,
+                            index,
                             &result.modules,
                             &imports,
                         )
@@ -1506,7 +1532,7 @@ fn resolve_with_packages(
             .collect();
         let diagnostics = consts::fold(
             &mut modules,
-            &|path| split(path, project),
+            &|path| split(path, index),
             &prelude,
             &imports,
             packages,
@@ -1515,7 +1541,7 @@ fn resolve_with_packages(
     }
     result.modules.remove(templates::ALLOC_MODULE);
     let default_owners = calls::desugar_named_and_default_calls(&mut result, &defaults);
-    extensions::check_extension_conformance(project, &mut result);
+    extensions::check_extension_conformance(index, &mut result);
     // Constant signatures participate in conformance, never in receiver dispatch.
     for source in result.modules.values_mut() {
         for item in &mut source.syntax.items {

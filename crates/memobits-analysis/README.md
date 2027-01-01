@@ -4,6 +4,11 @@ This crate provides parsing-independent semantic checks and lowering for the
 implemented language subset. Run `cargo test --offline -p memobits-analysis` for
 its unit and integration coverage.
 
+Extension lookup indexes declarations by owning module. Sparse callers
+consider local declarations, direct imports and Core, keeping the original
+interface-first order and all visibility checks. A wide caller can scan the
+ordered declarations instead. Transitive imports alone grant no access.
+
 The compiler-known `T?`, `T ! E` and `T ?! E` (`T? ! E`) types instantiate owned
 enum payloads. Analysis checks the nominal Error bound and supports ancestor
 borrow/share coercions on direct internal call arguments. The narrow borrowed

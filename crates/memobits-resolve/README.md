@@ -6,6 +6,13 @@ annotation names, duplicate declarations/members, and enum variant paths.
 Diagnostics retain source spans for the CLI renderer. Application entries must
 refer to functions; library roots must be public.
 
+One index per resolution locates a module and its original source ID.
+Sorted inputs use a lower bound on the borrowed module slice. Unsorted
+inputs use a map retaining the first position of duplicate names. Module
+prefixes are probed at component boundaries from longest to shortest after
+reserved namespaces. Package exports use exact lookup before shorter
+component prefixes. Neither index grants visibility or host permissions.
+
 Reachability is currently module-level. The resolver loads reachable modules
 and checks their declarations, including unused functions. The
 [project loader](../memobits-project/README.md) separately checks selected

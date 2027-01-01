@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use memobits_project::Project;
 use memobits_syntax::{
     templates, GenericParameterKind, InterfaceMethod, ItemKind, Type, TypeArgument, TypeDefinition,
 };
 
-use crate::{error, split, Resolution};
+use crate::{error, split, ModuleIndex, Resolution};
 
-pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
+pub(crate) fn check_extension_conformance(project: &ModuleIndex<'_>, resolution: &mut Resolution) {
     let mut arities = BTreeMap::new();
     for (module, source) in &resolution.modules {
         for item in &source.syntax.items {
@@ -311,7 +310,7 @@ pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Re
 }
 
 fn canonical_type(
-    project: &Project,
+    project: &ModuleIndex<'_>,
     resolution: &Resolution,
     module: &str,
     imports: &BTreeMap<String, String>,
@@ -333,7 +332,7 @@ fn canonical_type(
 }
 
 fn canonical_interface_type(
-    project: &Project,
+    project: &ModuleIndex<'_>,
     resolution: &Resolution,
     module: &str,
     imports: &BTreeMap<String, String>,
@@ -419,7 +418,7 @@ fn normalize_method_type_in_place(
 }
 
 fn canonical_method_type(
-    project: &Project,
+    project: &ModuleIndex<'_>,
     resolution: &Resolution,
     module: &str,
     imports: &BTreeMap<String, String>,
@@ -431,7 +430,7 @@ fn canonical_method_type(
 }
 
 fn generic_method_parameters_match(
-    project: &Project,
+    project: &ModuleIndex<'_>,
     resolution: &Resolution,
     actual_module: &str,
     actual_imports: &BTreeMap<String, String>,
@@ -536,7 +535,7 @@ fn generic_method_parameters_match(
 }
 
 fn canonical_type_inner(
-    project: &Project,
+    project: &ModuleIndex<'_>,
     resolution: &Resolution,
     module: &str,
     imports: &BTreeMap<String, String>,
@@ -722,7 +721,7 @@ fn canonical_type_inner(
 fn module_imports(
     resolution: &Resolution,
     module: &str,
-    project: &Project,
+    project: &ModuleIndex<'_>,
 ) -> BTreeMap<String, String> {
     resolution.modules[module]
         .syntax
@@ -730,7 +729,7 @@ fn module_imports(
         .iter()
         .filter_map(|item| match &item.kind {
             ItemKind::Use { path, alias, .. }
-                if !(path.len() == 1 && project.modules.iter().any(|m| m.name == path[0])) =>
+                if !(path.len() == 1 && project.position(&path[0]).is_some()) =>
             {
                 alias
                     .as_ref()

@@ -10875,7 +10875,46 @@ struct ExtensionDecl<'a> {
     retained: Rc<[memobits_syntax::InterfaceMethod]>,
 }
 
-fn extension_declarations(resolution: &Resolution) -> Vec<ExtensionDecl<'_>> {
+struct ExtensionIndex<'a> {
+    ordered: Vec<ExtensionDecl<'a>>,
+    by_module: HashMap<&'a str, Vec<usize>>,
+    core: Vec<usize>,
+}
+
+impl<'a> ExtensionIndex<'a> {
+    fn scoped<'b>(
+        &'b self,
+        caller: &str,
+        resolution: &Resolution,
+    ) -> impl Iterator<Item = &'b ExtensionDecl<'a>> {
+        let imports = resolution.module_imports.get(caller);
+        let mut selected = Vec::new();
+        // A wide caller can scan the ordered arena more cheaply than
+        // probing every import. Sparse callers visit only possible owners.
+        let dense = self.ordered.len() - self.core.len() <= 1 + imports.map_or(0, BTreeSet::len);
+        if !dense {
+            selected.extend_from_slice(&self.core);
+            for owner in
+                std::iter::once(caller).chain(imports.into_iter().flatten().map(String::as_str))
+            {
+                if let Some(ids) = self.by_module.get(owner) {
+                    selected.extend_from_slice(ids);
+                }
+            }
+            // Restore interface-first declaration order even for self imports.
+            selected.sort_unstable();
+            selected.dedup();
+        }
+        let count = if dense {
+            self.ordered.len()
+        } else {
+            selected.len()
+        };
+        (0..count).map(move |i| &self.ordered[if dense { i } else { selected[i] }])
+    }
+}
+
+fn extension_declarations(resolution: &Resolution) -> ExtensionIndex<'_> {
     let mut interfaces = Vec::new();
     let mut inherent = Vec::new();
     for (module, source) in &resolution.modules {
@@ -10904,7 +10943,22 @@ fn extension_declarations(resolution: &Resolution) -> Vec<ExtensionDecl<'_>> {
     }
     // Preserve the resolver's interface-first order and method IDs.
     interfaces.extend(inherent);
-    interfaces
+    let mut by_module = HashMap::<&str, Vec<usize>>::new();
+    let mut core = Vec::new();
+    for (id, declaration) in interfaces.iter().enumerate() {
+        // Core inherent extensions are available without a direct import.
+        // Keep the original scope check below for Core interfaces too.
+        if memobits_core::library::lookup(declaration.module).is_some() {
+            core.push(id);
+        } else {
+            by_module.entry(declaration.module).or_default().push(id);
+        }
+    }
+    ExtensionIndex {
+        ordered: interfaces,
+        by_module,
+        core,
+    }
 }
 
 fn extension_candidates_for(
@@ -10913,11 +10967,11 @@ fn extension_candidates_for(
     resolution: &Resolution,
     table: &Rc<TypeTable>,
     extension_ids: &HashMap<(ExtensionIdentity, String), FunctionId>,
-    declarations: &[ExtensionDecl<'_>],
+    declarations: &ExtensionIndex<'_>,
 ) -> Vec<ExtensionCandidate> {
     let mut candidates = Vec::new();
     let direct_imports = resolution.module_imports.get(caller);
-    for declaration in declarations {
+    for declaration in declarations.scoped(caller, resolution) {
         let declaration_module = declaration.module;
         let declaration_span = declaration.item.span;
         let (
