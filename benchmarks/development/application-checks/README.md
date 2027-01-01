@@ -522,3 +522,20 @@ Core builds used default options for Mini VM and stripped libraries for
 the two local applications. Bytes matched. Shrinking can cost a reallocation.
 The isolated Mini VM pair moved from 22.90 to 23.80 ms, so the memory
 improvement is stronger evidence than timing on that control.
+
+On the identical stripped RGB art library, call `mix(7)` once and feed its
+result back through 100,000 host calls. All nine runs per engine ended at
+signed i32 −535598383. Median milliseconds per stage follow.
+
+| Engine | Engine + module | Instance + lookup | First | Remaining 100k |
+|---|---|---|---|---|
+| Wasmi | 0.419 | 0.085 | 0.053 | 6.69 |
+| Wasmtime | 29.39 | 0.035 | 0.012 | 1.27 |
+| Chromium | 0.40 | below resolution | 0.10 | 1.70 |
+
+Native runs used fresh processes and typed calls. Chromium used fresh pages
+within a single browser, with byte array construction in module time. Timer
+resolution was about 0.1 ms and browser caches can persist between pages.
+The batch includes the host boundary, guest work and possible tiering.
+It does not isolate the cost of an instruction or predict whole-frame time.
+No guest rewrite was justified by this comparison.

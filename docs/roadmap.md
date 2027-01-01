@@ -39,14 +39,15 @@ trade-off is explicitly approved.
    [sparse liveness](https://rustc-dev-guide.rust-lang.org/borrow-check/region-inference/constraint-propagation.html)
    and [worklists](https://clang.llvm.org/docs/DataFlowAnalysisIntro.html)
    if measurements show material residual costs.
-3. **Many small functions.** Hold instruction count constant while varying
+3. **P2 · Many small functions.** See the [measurements and limits for P2–P5](../benchmarks/development/application-checks/README.md#function-count-and-signature-diversity).
+   Hold instruction count constant while varying
    function count and signature diversity. Record per-function setup, pass
    invalidations and encoding time. Compare adjacent pass grouping with
    selective analysis reuse using [LLVM pass management](https://llvm.org/docs/NewPassManager.html).
    Use repeated process pairs in both starting orders following
    [LLVM benchmarking guidance](https://llvm.org/docs/Benchmarking.html).
    Keep timing observations separate from deterministic operation counts.
-4. **Incremental break-even.** Compare no cache, exact hits, body edits,
+4. **P3 · Incremental break-even.** Compare no cache, exact hits, body edits,
    public signature changes, moved source IDs, changed assets and failed
    edits in [the edit matrix](../benchmarks/optimizer/edit_matrix.py).
    Measure hashing, validation, serialization, reads and writes separately.
@@ -55,12 +56,12 @@ trade-off is explicitly approved.
    Reuse only with complete tracked inputs and a matching compiler/target.
    Invalidate on unknown inputs and compare diagnostics and bytes to a fresh
    process. Estimate the hit rate needed to recover miss overhead per shape.
-5. **Peak memory.** Use [Massif](https://valgrind.org/docs/manual/ms-manual.html)
+5. **P4 · Peak memory.** Use [Massif](https://valgrind.org/docs/manual/ms-manual.html)
    separately from timing runs to identify overlapping AST, checked facts,
    IR and encoding buffers. Compare earlier release and bounded scratch
    reuse. Test one large function followed by many tiny ones. Keep original
    source mapping and Component declarations until their last consumers.
-6. **Guest execution.** Split startup, initialization, first call, steady
+6. **P5 · Guest execution.** Split startup, initialization, first call, steady
    state and host transfer costs. Use [Wasmtime profiling](https://docs.wasmtime.dev/examples-profiling.html)
    and separate cold and warm Chromium runs given [V8 tiering](https://v8.dev/blog/liftoff).
    Compare Wasmi and Wasmtime on the same Core artifact. Check RGB pixels,
