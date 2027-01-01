@@ -278,6 +278,34 @@ RSS in KiB. No guest executes here. Use the
 [guest pairs](../guest-pairs/run.py) for guest execution and the
 [editor probes](../../../docs/development/editor.md) for single-function edits.
 
+### Module graph comparison
+
+Select only the graph probes with `--modules N` instead of `--units`.
+N counts source modules including main (4 to 2,000), except for the
+single-file control. Use the same Linux setup and paired sampling above.
+
+```sh
+for n in 250 500 1000 2000; do
+  python3 -B benchmarks/development/application-checks/scale.py "$BEFORE" "$AFTER" \
+    --modules "$n" --rounds 6 > "modules-$n.json" || exit 1
+done
+```
+
+| Probe | Shape |
+| --- | --- |
+| modules | Original fan-out. Main imports N−1 leaves and sums one call to each. |
+| imports | Same imports and leaf definitions. Main returns 42, leaving all leaves unreachable from the entry point. |
+| monolith | One file with N−1 local functions. Main sums one call to each. |
+| tree | Binary tree of N modules with at most two imports per node. Each function adds its own constant to its children’s results. |
+| shared | Main sums N−2 leaf calls. Each leaf also calls the same zero-valued function in a common dependency. |
+| extensions | Same imports and constant main as imports. Each leaf defines its own Counter type and read method. Its value function constructs a Counter and calls read. |
+
+The four summing probes compute (N−1)(N−2)/2. The driver checks byte
+equality across compilers for each case, without executing this result.
+Compare imports with modules to include the cost of reachable code and
+a growing main body. Compare imports with extensions for extra type
+and method work. Neither comparison isolates resolver time by itself.
+
 ### Local scale comparison
 
 Linux x86-64 release builds from dcdf2028 and 31f6b8fe, four measured
@@ -306,3 +334,48 @@ The [edit matrix](../../optimizer/edit_matrix.py) with disk cache, case
 10 functions and 7.77 → 7.84 ms for 100. Neither shows a large change.
 See the [build comparison](../../../docs/compiler/verification.md#release-build-measurements-from-dcdf2028)
 for application CPU and memory measurements by pass.
+
+#### Module scaling results against 179c521b
+
+Linux x86-64, GNU time and plain release builds, two warmup pairs then
+eight measured pairs in alternating order. These are local medians.
+The time columns show before → after in ms. The last column is maximum
+resident memory per process at N=2,000, median in KiB.
+
+| Shape | 500 | 1,000 | 2,000 | RSS |
+| --- | --- | --- | --- | --- |
+| modules | 33.44 → 27.01 | 82.58 → 52.00 | 226.61 → 104.27 | 75100 → 36142 |
+| imports | 23.16 → 22.14 | 45.96 → 41.54 | 97.23 → 82.59 | 29428 → 29364 |
+| monolith | 17.14 → 11.94 | 42.86 → 21.53 | 122.88 → 40.91 | 65810 → 27088 |
+| tree | 30.06 → 26.49 | 65.07 → 52.90 | 143.43 → 103.30 | 33496 → 33608 |
+| shared | 42.63 → 35.24 | 103.73 → 64.99 | 333.07 → 169.38 | 80676 → 38576 |
+| extensions | 46.61 → 45.01 | 105.43 → 92.77 | 273.00 → 201.48 | 60292 → 60188 |
+
+All 24 comparisons, including N=10, preserved artifact hashes. At N=10
+the monolith and extensions cases changed from 4.17 to 4.23 and 4.76 to
+4.88 ms respectively. Do not infer a general small-project speedup.
+The shared graph still grew by 2.61 times from 1,000 to 2,000 on this run.
+The fixed-body imports control isolates module work better than the original
+fan-out. Its timing still includes parsing, checking and publication.
+
+Separate instrumented builds at N=2,000 showed 4,014,000 → 16,000 IR
+verification allocation requests for modules. Ordinary scalar captures had
+searched later instructions for exemptions from diagnostics that could never
+apply. Skipping boundary storage without loan metadata also reduced cumulative
+ownership allocation bytes from 54,152,706 to 5,764,804. Neither change
+depends on module count. The monolith reproduces the same issue. Semantic
+analysis on extensions measured 107.0 → 49.4 ms with counters enabled.
+These timings include instrumentation overhead.
+
+On the three application checks above, 24 measured fresh CLI builds per
+revision gave Mini 21.83 → 21.31 ms, Art 15.26 → 15.00 ms and Gelgit
+35.67 → 35.10 ms. Peak RSS changed by at most 4 KiB. These differences are
+small. See the [next experiments](../../../docs/roadmap.md#compiler-scaling-experiments).
+
+With the starting order reversed over 16 measured pairs, modules at 2,000
+took 297.79 → 146.02 ms and shared took 571.38 → 248.32 ms. The absolute
+times varied considerably. At 10 units over 32 reversed pairs, modules
+took 4.77 → 4.78 ms and monolith 4.46 → 4.64 ms. The small monolith
+warrants further sampling. These observations do not establish linear
+scaling. At 10 and 100 units all six controls returned their expected i32
+on source execution, Core Wasmi, Core Wasmtime and Component Wasmtime.

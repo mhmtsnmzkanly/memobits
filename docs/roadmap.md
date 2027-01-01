@@ -14,6 +14,59 @@ both engines. See the [performance checks](compiler/refactor/README.md) and
 | What must a change preserve? | [Compatibility](compatibility.md), [compiler architecture](compiler/architecture.md) and [verification](compiler/verification.md) |
 | How do I measure a change? | [Tools](compiler/tools/README.md), [incremental builds](development/syntax-reuse.md) and [application checks](development/maturity/README.md) |
 
+## Compiler scaling experiments
+
+These are proposed experiments after the [module graph comparison](../benchmarks/development/application-checks/README.md#module-graph-comparison).
+Keep stable source IDs, diagnostics, dependency visibility, ownership, and
+artifact bytes as acceptance gates. For each experiment, retain the old
+implementation as a test oracle until equivalence is established. Reject a
+repeatable regression on the tiny control or real applications unless its
+trade-off is explicitly approved.
+
+1. **Resolution cost.** Separate directory traversal, source reads, parsing,
+   alias expansion and visibility checks. Count distinct modules, references,
+   path segments and direct imports. Compare stars, trees, shared leaves,
+   package re-exports and deep names with fixed main bodies. Include missing
+   and cyclic imports. Compare a sorted index with a per-session name table
+   only if string comparison dominates. Avoid interning unbounded inputs
+   across sessions. [Clang modules](https://clang.llvm.org/docs/Modules.html)
+   illustrate the cost of repeated processing across importers.
+2. **Residual IR and loan costs.** Compare reverse destination indexes with
+   forward suffix scans for long blocks containing owned aggregates and
+   read-only captures. Compare dense liveness rows with sparse changed-slot
+   sets on loops, swaps, branch joins and a long block with one loan. Use
+   [sparse liveness](https://rustc-dev-guide.rust-lang.org/borrow-check/region-inference/constraint-propagation.html)
+   and [worklists](https://clang.llvm.org/docs/DataFlowAnalysisIntro.html)
+   as alternative representations. Test errors and secondary labels, peak
+   bytes and CPU on both sparse and dense inputs before choosing.
+3. **Many small functions.** Hold instruction count constant while varying
+   function count and signature diversity. Record per-function setup, pass
+   invalidations and encoding time. Compare adjacent pass grouping with
+   selective analysis reuse using [LLVM pass management](https://llvm.org/docs/NewPassManager.html).
+   Use repeated process pairs in both starting orders following
+   [LLVM benchmarking guidance](https://llvm.org/docs/Benchmarking.html).
+   Keep timing observations separate from deterministic operation counts.
+4. **Incremental break-even.** Compare no cache, exact hits, body edits,
+   public signature changes, moved source IDs, changed assets and failed
+   edits in [the edit matrix](../benchmarks/optimizer/edit_matrix.py).
+   Measure hashing, validation, serialization, reads and writes separately.
+   Compare [red-green evaluation](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html)
+   with [change pruning](https://cr.bazel.build/designs/skyframe.html).
+   Reuse only with complete tracked inputs and a matching compiler/target.
+   Invalidate on unknown inputs and compare diagnostics and bytes to a fresh
+   process. Estimate the hit rate needed to recover miss overhead per shape.
+5. **Peak memory.** Use [Massif](https://valgrind.org/docs/manual/ms-manual.html)
+   separately from timing runs to identify overlapping AST, checked facts,
+   IR and encoding buffers. Compare earlier release and bounded scratch
+   reuse. Test one large function followed by many tiny ones. Keep original
+   source mapping and Component declarations until their last consumers.
+6. **Guest execution.** Split startup, initialization, first call, steady
+   state and host transfer costs. Use [Wasmtime profiling](https://docs.wasmtime.dev/examples-profiling.html)
+   and separate cold and warm Chromium runs given [V8 tiering](https://v8.dev/blog/liftoff).
+   Compare Wasmi and Wasmtime on the same Core artifact. Check RGB pixels,
+   Gelgit state, traps, fixed memory and resource cleanup. Require guest
+   evidence before changing generated instructions.
+
 ## Local development checks
 
 - Compare [source layouts](compiler/tools/README.md) and the

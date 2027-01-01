@@ -32,12 +32,58 @@ def fixtures(n):
         calls = " ".join(f"x = part{i}(x);" for i in range(n))
         code.append("fn main() -> i32 { var x := 0; " + calls + " x }")
         yield case, {"main": "\n".join(code) + "\n"}
-    modules = {f"unit{i}": f"pub fn value() -> i32 {{ {i} }}\n" for i in range(10 * n - 1)}
+    yield "modules", fanout(10 * n)
+
+
+def fanout(count):
+    modules = {f"unit{i}": f"pub fn value() -> i32 {{ {i} }}\n" for i in range(count - 1)}
     code = [f"use {name};" for name in modules]
     code.append("fn main() -> i32 { var x := 0;")
     code.extend(f"x += {name}::value();" for name in modules)
     modules["main"] = "\n".join(code) + "\nx }\n"
+    return modules
+
+
+def module_fixtures(count):
+    """Keep the result of each fully reachable variant equal to sum(range(count - 1))."""
+    modules = fanout(count)
     yield "modules", modules
+    # Keep the import list and all definitions, but make only main reachable.
+    imports = modules["main"].split("fn main", 1)[0]
+    yield "imports", {**modules, "main": imports + "fn main() -> i32 { 42 }\n"}
+
+    leaves = range(count - 1)
+    code = [f"fn unit{i}() -> i32 {{ {i} }}" for i in leaves]
+    code.append("fn main() -> i32 { var x := 0;")
+    code.extend(f"x += unit{i}();" for i in leaves)
+    yield "monolith", {"main": "\n".join(code) + "\nx }\n"}
+
+    tree = {}
+    for i in range(count):
+        children = [f"unit{j}" for j in (2 * i + 1, 2 * i + 2) if j < count]
+        header = "".join(f"use {child};\n" for child in children)
+        value = str(max(0, i - 1)) + "".join(f" + {child}::value()" for child in children)
+        signature = "pub fn value" if i else "fn main"
+        tree[f"unit{i}" if i else "main"] = header + f"{signature}() -> i32 {{ {value} }}\n"
+    yield "tree", tree
+
+    # Make the zero-valued leaf a shared dependency of every direct child.
+    shared = fanout(count - 1)
+    shared["common"] = "pub fn zero() -> i32 { 0 }\n"
+    for i in range(count - 2):
+        shared[f"unit{i}"] = f"use common;\npub fn value() -> i32 {{ {i + 1} + common::zero() }}\n"
+    yield "shared", shared
+
+    # Every receiver is a distinct module-local type with the same spelling.
+    extensions = {"main": imports + "fn main() -> i32 { 42 }\n"}
+    for i in leaves:
+        extensions[f"unit{i}"] = (
+            "type Counter { n: i32 } extend {\n"
+            "    fn read(borrow self) -> i32 { self.n }\n"
+            "}\n"
+            f"pub fn value() -> i32 {{ let c := Counter {{ n: {i} }}; c.read() }}\n"
+        )
+    yield "extensions", extensions
 
 
 def digest(path):
@@ -75,15 +121,25 @@ def probe(tools, root, sources, rounds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tools", nargs=2, type=lambda p: Path(p).resolve(strict=True))
-    parser.add_argument("--units", type=int, default=100)
+    size = parser.add_mutually_exclusive_group()
+    size.add_argument("--units", type=int, default=100)
+    size.add_argument("--modules", type=int, help="only graph probes, 4–2000 modules including main")
     parser.add_argument("--rounds", type=int, default=6)
     args = parser.parse_args()
     if not 1 <= args.units <= 100 or args.rounds < 2 or args.rounds % 2:
         parser.error("choose 1–100 units and a positive even number of rounds")
+    if args.modules is not None:
+        if not 4 <= args.modules <= 2000:
+            parser.error("choose 4–2000 modules")
+        probes = module_fixtures(args.modules)
+        size_info = dict(modules=args.modules)
+    else:
+        probes = fixtures(args.units)
+        size_info = dict(units=args.units)
     with tempfile.TemporaryDirectory() as folder:
         cases = {name: probe(args.tools, Path(folder) / name, sources, args.rounds)
-                 for name, sources in fixtures(args.units)}
-    print(json.dumps(dict(compilers=list(map(digest, args.tools)), units=args.units,
+                 for name, sources in probes}
+    print(json.dumps(dict(compilers=list(map(digest, args.tools)), **size_info,
                           columns=["wall_ms", "peak_rss_kib"], cases=cases)))
 
 
