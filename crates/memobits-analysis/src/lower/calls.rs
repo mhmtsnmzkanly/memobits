@@ -102,12 +102,10 @@ impl Builder<'_> {
 
     /// The function a path expression names, if it names one directly.
     fn paths_function(&self, expr: &Expr) -> Option<memobits_ir::FunctionId> {
-        match self.paths.get(
-            &self
-                .expression_ids
-                .get(&(expr as *const Expr as usize))
-                .copied()?,
-        )? {
+        match self
+            .paths
+            .get(&self.expressions.get(&(expr as *const Expr as usize))?.id)?
+        {
             PathTarget::Function(id) => Some(*id),
             PathTarget::Local(_) | PathTarget::Const(_) => None,
         }
@@ -163,14 +161,13 @@ impl Builder<'_> {
             } if (direct_string || direct_list || direct_aggregate_lend)
                 && matches!(parameter.access, Access::Borrow | Access::Share) =>
             {
-                let ref_access = self
-                    .expressions
-                    .get(&self.id(argument))
-                    .and_then(|fact| fact.builtin_method)
-                    .and_then(|method| match method {
-                        BuiltinMethod::Reference(access) => Some(access),
-                        _ => None,
-                    });
+                let ref_access =
+                    self.expression(argument)
+                        .builtin_method
+                        .and_then(|method| match method {
+                            BuiltinMethod::Reference(access) => Some(access),
+                            _ => None,
+                        });
                 match &conversion.kind {
                     ExprKind::Field { base, .. }
                         if ((ref_access == Some(Access::Borrow)
@@ -281,7 +278,7 @@ impl Builder<'_> {
         callee: &Expr,
         arguments: &[Expr],
     ) -> Option<Operand> {
-        let selected = self.selected_calls[&self.id(expr)].clone();
+        let selected = self.selected_calls[&self.id(expr)];
         let ExprKind::Field { base, .. } = &callee.kind else {
             unreachable!("selected call has a receiver method callee")
         };
@@ -348,7 +345,7 @@ impl Builder<'_> {
             self.emit_selected_call_with_receiver_arg(
                 expr,
                 receiver_arg,
-                &selected,
+                selected,
                 arguments,
                 self.ty(expr),
             )
@@ -448,7 +445,7 @@ impl Builder<'_> {
         left: &Expr,
         right: &Expr,
     ) -> Option<Operand> {
-        let selected = self.selected_operators[&self.id(expr)].clone();
+        let selected = self.selected_operators[&self.id(expr)];
         let negate_result = self.negated_operators.contains(&self.id(expr));
         let scope_start = self.owned_locals.len();
         let result = (|| {
@@ -489,7 +486,7 @@ impl Builder<'_> {
         expr: &Expr,
         operand: &Expr,
     ) -> Option<Operand> {
-        let selected = self.selected_operators[&self.id(expr)].clone();
+        let selected = self.selected_operators[&self.id(expr)];
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let value = self.lower_expr(operand)?;

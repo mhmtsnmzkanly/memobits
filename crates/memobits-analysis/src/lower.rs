@@ -1016,9 +1016,8 @@ struct Builder<'a> {
     function: Function,
     facts: &'a FunctionFacts,
     types: &'a [TypeFact],
-    expression_ids: HashMap<usize, ExprId>,
     local_ids: HashMap<usize, LocalId>,
-    expressions: HashMap<ExprId, &'a crate::types::ExpressionFact>,
+    expressions: HashMap<usize, &'a crate::types::ExpressionFact>,
     paths: HashMap<ExprId, PathTarget>,
     variants: HashMap<ExprId, VariantUse>,
     explicit_drops: HashSet<ExprId>,
@@ -1041,10 +1040,10 @@ struct Builder<'a> {
     /// Box depth of expressions whose type is a `Box` (by node address).
     box_exprs: HashMap<usize, u32>,
     box_coercions: HashMap<usize, u32>,
-    selected_calls: HashMap<ExprId, SelectedCall>,
-    selected_operators: HashMap<ExprId, SelectedCall>,
+    selected_calls: HashMap<ExprId, &'a SelectedCall>,
+    selected_operators: HashMap<ExprId, &'a SelectedCall>,
     negated_operators: HashSet<ExprId>,
-    selected_assignments: HashMap<ExprId, SelectedCall>,
+    selected_assignments: HashMap<ExprId, &'a SelectedCall>,
     matches: HashMap<ExprId, &'a MatchFact>,
     tuple_projections: HashMap<usize, u32>,
     tuple_initializers: HashMap<usize, Vec<u32>>,
@@ -1176,16 +1175,13 @@ impl<'a> Builder<'a> {
         interpolations: interpolation::SharedInterpolations,
         anonymous: &'a AnonymousFunctions<'a>,
     ) -> Self {
-        let expression_ids = facts
-            .expressions
-            .iter()
-            .map(|f| (f.node_addr, f.id))
-            .collect();
+        // Index facts directly by syntax address. Repeated nodes keep the last
+        // recorded fact, as in the old address-to-ID lookup.
+        let expressions = facts.expressions.iter().map(|f| (f.node_addr, f)).collect();
         // Some synthetic bindings share an address. Keep the first fact,
         // matching the previous ordered search within this function.
         let local_ids =
             index_local_ids(facts.locals.iter().map(|local| (local.node_addr, local.id)));
-        let expressions = facts.expressions.iter().map(|f| (f.id, f)).collect();
         let paths = facts
             .path_uses
             .iter()
@@ -1215,19 +1211,16 @@ impl<'a> Builder<'a> {
         let selected_calls = facts
             .selected_calls
             .iter()
-            .cloned()
             .map(|call| (call.expression, call))
             .collect();
         let selected_operators = facts
             .selected_operators
             .iter()
-            .cloned()
             .map(|operator| (operator.expression, operator))
             .collect();
         let selected_assignments = facts
             .selected_assignments
             .iter()
-            .cloned()
             .map(|assignment| (assignment.expression, assignment))
             .collect();
         let owned_locals = function
@@ -1250,7 +1243,6 @@ impl<'a> Builder<'a> {
             function,
             facts,
             types,
-            expression_ids,
             local_ids,
             expressions,
             paths,
@@ -1306,11 +1298,14 @@ impl<'a> Builder<'a> {
             .copied()
             .unwrap_or(0)
     }
+    fn expression(&self, expr: &Expr) -> &'a crate::types::ExpressionFact {
+        self.expressions[&(expr as *const Expr as usize)]
+    }
     fn id(&self, expr: &Expr) -> ExprId {
-        self.expression_ids[&(expr as *const Expr as usize)]
+        self.expression(expr).id
     }
     fn ty(&self, expr: &Expr) -> Option<Type> {
-        self.expressions[&self.id(expr)].ty.clone()
+        self.expression(expr).ty.clone()
     }
     fn path(&self, expr: &Expr) -> PathTarget {
         self.paths[&self.id(expr)]
@@ -2234,9 +2229,7 @@ impl<'a> Builder<'a> {
     }
 
     fn is_concat_call(&self, expr: &Expr) -> bool {
-        self.expressions
-            .get(&self.id(expr))
-            .is_some_and(|fact| fact.string_method == Some(StrOp::Concat))
+        self.expression(expr).string_method == Some(StrOp::Concat)
     }
 
     fn is_fresh_string(&self, expr: &Expr) -> bool {
@@ -3617,7 +3610,7 @@ impl<'a> Builder<'a> {
     ) -> Option<()> {
         let (root, positions) = self.lower_place(target)?;
         if operator != "=" {
-            if let Some(selected) = self.selected_assignments.get(&self.id(target)).cloned() {
+            if let Some(selected) = self.selected_assignments.get(&self.id(target)).copied() {
                 let scope_start = self.owned_locals.len();
                 let result = (|| {
                     // Capture the narrowest safely addressable owner before RHS.
@@ -4416,7 +4409,7 @@ impl<'a> Builder<'a> {
         // A projected Option belongs to its enclosing place. Hold its address
         // across the switch, as for an in-place match, so indices run once.
         let result = &self.types[result_enum_id.0 as usize].variants[0].payload[0];
-        let core_method = self.expressions[&self.id(expr)].core_method;
+        let core_method = self.expression(expr).core_method;
         let in_place = if core_method.is_some() {
             self.optional_base_is_place(base)
                 || (matches!(base.kind, ExprKind::Path(_))
@@ -4532,11 +4525,11 @@ impl<'a> Builder<'a> {
                 ty,
             )
         } else if let Some(arguments) = arguments {
-            let selected = self.selected_calls[&self.id(expr)].clone();
+            let selected = self.selected_calls[&self.id(expr)];
             self.lower_selected_call_on_operand(
                 expr,
                 op(Source::Local(payload_local), span),
-                &selected,
+                selected,
                 arguments,
             )
         } else if let Type::Struct(struct_id) = &payload_ty {
@@ -5322,11 +5315,9 @@ impl<'a> Builder<'a> {
                 // Signed minimum is a single negative constant: its positive
                 // literal cannot be represented in the target signed type.
                 if op == UnaryOp::Negate
-                    && self
-                        .facts
+                    && !self
                         .expressions
-                        .iter()
-                        .all(|f| f.node_addr != operand.as_ref() as *const Expr as usize)
+                        .contains_key(&(operand.as_ref() as *const Expr as usize))
                 {
                     if let ExprKind::Number(raw) = &operand.kind {
                         return self.constant(
@@ -5552,7 +5543,7 @@ impl<'a> Builder<'a> {
                 callee, arguments, ..
             } => {
                 if let ExprKind::Field { base, .. } = &callee.kind {
-                    let fact = self.expressions[&self.id(expr)];
+                    let fact = self.expression(expr);
                     if let Some(method) = fact.core_method {
                         let receiver = self.lower_expr(base)?;
                         return self.lower_integer_method(
