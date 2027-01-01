@@ -98,6 +98,10 @@ impl Program {
     ) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         let type_count = self.types.len();
+        // Each validation worker owns its scratch space. Clear even when
+        // consecutive functions have the same value count and reuse IDs.
+        let mut defined = Vec::new();
+        let mut read_only = Vec::new();
         for (offset, is_unique) in unique.enumerate() {
             let index = start + offset;
             let function = &self.functions[index];
@@ -250,8 +254,10 @@ impl Program {
             }
             // Valid IDs form a dense range. Size both rows from the validated
             // table extent, never from the ID supplied by an instruction.
-            let mut defined = vec![false; function.values.len()];
-            let mut read_only = vec![false; function.values.len()];
+            defined.clear();
+            defined.resize(function.values.len(), false);
+            read_only.clear();
+            read_only.resize(function.values.len(), false);
             let mut loans = HashSet::new();
             let mut borrow_option_initializers = HashSet::new();
             for (block_index, block) in function.blocks.iter().enumerate() {
@@ -364,7 +370,7 @@ impl Program {
                 id,
                 heap_strings,
                 taken,
-                read_only,
+                &mut read_only,
                 &mut errors,
             );
         }

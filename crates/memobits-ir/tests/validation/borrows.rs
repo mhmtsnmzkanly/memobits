@@ -283,4 +283,23 @@ fn copy_requires_a_primitive_read_source_with_matching_output() {
         .any(|m| m.contains("copy is available only for primitive values")));
 }
 
+#[test]
+fn validation_resets_definition_and_read_only_flags_between_functions() {
+    let borrowed = copy_function(i32_ty(), i32_ty(), UseMode::Read);
+    let mut owned = borrowed.clone();
+    owned.path.name = "owned".into();
+    // Both functions define IDs 0 and 1. Only the first loads ID 0
+    // through a reference. The second can return ID 0 directly.
+    owned.blocks[0].instructions[0].kind =
+        InstructionKind::Constant(Constant::Integer("42".into()));
+    owned.blocks[0].terminator.kind = TerminatorKind::Return(Some(val(0, UseMode::Consume)));
+
+    Program {
+        functions: vec![borrowed, owned],
+        ..Program::default()
+    }
+    .validate()
+    .unwrap();
+}
+
 // ---- user-defined struct types ----

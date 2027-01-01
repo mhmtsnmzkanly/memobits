@@ -20,10 +20,10 @@ pub(super) fn validate_operand_escapes(
     id: FunctionId,
     heap_strings: &[HeapStrings],
     taken: &[(usize, usize)],
-    mut read_only: Vec<bool>,
+    read_only: &mut [bool],
     errors: &mut Vec<ValidationError>,
 ) {
-    propagate_read_only(function, &mut read_only);
+    propagate_read_only(function, read_only);
     let shares = share_borrows(function);
 
     validate_call_and_capture_shapes(program, function, id, heap_strings, taken, &shares, errors);
@@ -284,7 +284,7 @@ struct EscapeChecker<'a> {
     id: FunctionId,
     heap_strings: &'a [HeapStrings],
     taken: &'a [(usize, usize)],
-    read_only: Vec<bool>,
+    read_only: &'a [bool],
     errors: &'a mut Vec<ValidationError>,
     borrowed_payload_extractions: Vec<BlockId>,
 }
@@ -641,7 +641,7 @@ impl EscapeChecker<'_> {
                     // and values the loan analysis marks are possible.
                     None => true,
                 };
-                if !owned_temporary || operand_is_read_only(base, &self.read_only) {
+                if !owned_temporary || operand_is_read_only(base, self.read_only) {
                     self.borrowed_payload_extractions.push(block_id);
                 }
             }
@@ -1015,7 +1015,7 @@ impl EscapeChecker<'_> {
                 },
             );
         }
-        if operand_is_read_only(operand, &self.read_only)
+        if operand_is_read_only(operand, self.read_only)
             && (escape || operand.mode != UseMode::Read)
             && !self.is_borrowed_payload_load(operand)
         {
