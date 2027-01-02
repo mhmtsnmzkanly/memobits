@@ -227,6 +227,7 @@ PBKDF2, authenticated encryption and public signature verification.
 | [nagel-schreckenberg](apps/nagel-schreckenberg/README.md) | Nagel-Schreckenberg highway traffic cellular automaton on a 30-cell ring | `Result: Ok(i32(0))` |
 | [disk-sweep](apps/disk-sweep/README.md) | Continuous disk collision with a rationalized quadratic root | `Result: Ok(i32(400))` |
 | [xpbd-rope](apps/xpbd-rope/README.md) | A pinned chain with compliant distance constraints and timestep controls | `Result: Ok(i32(4985))` |
+| [dop853](apps/dop853/README.md) | Adaptive Kepler orbits with energy and angular momentum checks | `Result: Ok(i32(1600000))` |
 | [nbody](apps/nbody/README.md) | Fixed-point (Q43.20) 3D N-body gravity simulation | `Result: Ok(i32(0))` |
 | [pid-robot](apps/pid-robot/README.md) | PID line-follower with a noisy 5-channel sensor array | `Result: Ok(i32(0))` |
 | [predator-prey](apps/predator-prey/README.md) | Toroidal predator-prey ecosystem simulation | `Result: Ok(i32(0))` |
