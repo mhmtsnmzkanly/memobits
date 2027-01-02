@@ -1,0 +1,6 @@
+[package]
+name = "xpbd-rope"
+version = "0.1.0"
+
+[host.cli]
+entry = "main::main"

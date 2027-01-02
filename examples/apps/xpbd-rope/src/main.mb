@@ -1,0 +1,177 @@
+// Coordinates in metres, unit masses, positive y downward. Point zero is pinned.
+type Rope {
+    x: array<f64, 9>,
+    y: array<f64, 9>,
+    old_x: array<f64, 9>,
+    old_y: array<f64, 9>,
+}
+
+fn horizontal() -> Rope {
+    Rope {
+        x: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+        y: [0.0; 9],
+        old_x: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+        old_y: [0.0; 9],
+    }
+}
+
+// One Gauss-Seidel projection. Carry the multiplier between sweeps of this step.
+fn project(s: share Rope, i: u32, alpha: f64, lambda: f64) -> f64 {
+    let j := i + 1u32;
+    let dx := s.x[j] - s.x[i];
+    let dy := s.y[j] - s.y[i];
+    let length := (dx * dx + dy * dy).sqrt();
+    if length < 0.000000000001 {
+        return lambda;
+    }
+    var w := 1.0f64;
+    if i == 0u32 {
+        w = 0.0;
+    }
+    let delta := (1.0 - length - alpha * lambda) / (1.0 + w + alpha);
+    let cx := delta * (dx / length);
+    let cy := delta * (dy / length);
+    s.x[i] = s.x[i] - w * cx;
+    s.y[i] = s.y[i] - w * cy;
+    s.x[j] = s.x[j] + cx;
+    s.y[j] = s.y[j] + cy;
+    lambda + delta
+}
+
+fn step(s: share Rope, dt: f64, compliance: f64, iterations: u32) -> bool {
+    if !(dt >= 0.0001 && dt <= 0.1 && compliance >= 0.0 && compliance <= 1.0)
+        || iterations == 0u32
+        || iterations > 64u32 {
+        return false;
+    }
+    var i := 1u32;
+    loop if i < 9u32 {
+        let x := s.x[i];
+        let y := s.y[i];
+        s.x[i] = x + (x - s.old_x[i]);
+        s.y[i] = y + (y - s.old_y[i]) + 9.81 * dt * dt;
+        s.old_x[i] = x;
+        s.old_y[i] = y;
+        i = i + 1u32;
+    }
+    let alpha := compliance / (dt * dt);
+    var lambda: array<f64, 8> = [0.0; 8];
+    var pass := 0u32;
+    loop if pass < iterations {
+        i = 0u32;
+        loop if i < 8u32 {
+            let prior := lambda[i];
+            lambda[i] = project(s.share(), i, alpha, prior);
+            i = i + 1u32;
+        }
+        pass = pass + 1u32;
+    }
+    true
+}
+
+fn main() -> i32 ! Error {
+    var rope := horizontal();
+    var frame := 0u32;
+    loop if frame < 60u32 {
+        if !step(rope.share(), 1.0 / 60.0, 0.0001, 8u32) {
+            return Err(Error { code: 1 });
+        }
+        frame = frame + 1u32;
+    }
+    Ok((rope.y[8] * 1000.0).nearest() as i32)
+}
+
+test fn compliant_link_remembers_load() {
+    var rope := horizontal();
+    rope.x[1] = 2.0;
+    let force := project(rope.share(), 0u32, 1.0, 0.0);
+    assert(force == -0.5);
+    assert(rope.x[1] == 1.5);
+    assert(project(rope.share(), 0u32, 1.0, force) == force);
+    assert(rope.x[1] == 1.5);
+}
+
+test fn free_link_preserves_midpoint() {
+    var rope := horizontal();
+    rope.x[2] = 4.0;
+    assert(project(rope.share(), 1u32, 0.0, 0.0) == -1.0);
+    assert(rope.x[1] == 2.0);
+    assert(rope.x[2] == 3.0);
+}
+
+test fn zero_distance_has_no_normal() {
+    var rope := horizontal();
+    rope.x[1] = 0.0;
+    assert(project(rope.share(), 0u32, 0.0, 0.0) == 0.0);
+    assert(rope.x[1] == 0.0);
+}
+
+test fn bad_controls_are_atomic() {
+    var rope := horizontal();
+    assert(!step(rope.share(), 0.0, 0.0, 4u32));
+    assert(!step(rope.share(), 0.01, -1.0, 4u32));
+    assert(!step(rope.share(), 0.01, 0.0, 0u32));
+    assert(!step(rope.share(), 0.01, 0.0, 65u32));
+    assert(rope.y[8] == 0.0);
+}
+
+// The reference integrates explicit velocities instead of storing old positions.
+fn check_frame(
+    hz: u32,
+    iterations: u32,
+    target_x: f64,
+    target_y: f64,
+    target_stretch: f64,
+) -> bool {
+    var rope := horizontal();
+    let dt := 1.0f64 / (hz as f64);
+    var frame := 0u32;
+    loop if frame < hz {
+        if !step(rope.share(), dt, 0.0001, iterations) {
+            return false;
+        }
+        frame = frame + 1u32;
+    }
+    var worst := 0.0f64;
+    var i := 0u32;
+    loop if i < 8u32 {
+        let dx := rope.x[i + 1u32] - rope.x[i];
+        let dy := rope.y[i + 1u32] - rope.y[i];
+        let stretch := ((dx * dx + dy * dy).sqrt() - 1.0).abs();
+        if !stretch.is_finite() {
+            return false;
+        }
+        if stretch > worst {
+            worst = stretch;
+        }
+        i = i + 1u32;
+    }
+    rope
+        .x[0] == 0.0
+        && rope
+        .y[0] == 0.0
+        && (rope.x[8] - target_x)
+        .abs() < 0.00000001
+        && (rope.y[8] - target_y)
+        .abs() < 0.00000001
+        && (worst - target_stretch)
+        .abs() < 0.00000001
+}
+
+test fn one_second_at_30_hz() {
+    assert(check_frame(30u32, 1u32, 5.9971404259, 5.0663774309, 0.1178870142));
+    assert(check_frame(30u32, 8u32, 5.4813049634, 5.0649358988, 0.0212647956));
+    assert(check_frame(30u32, 32u32, 5.4390200051, 5.0647777031, 0.0123260213));
+}
+
+test fn one_second_at_60_hz() {
+    assert(check_frame(60u32, 1u32, 5.6054284014, 4.9854814174, 0.0414904552));
+    assert(check_frame(60u32, 8u32, 5.4430252181, 4.9852873542, 0.0131677082));
+    assert(check_frame(60u32, 32u32, 5.4397832364, 4.9852825830, 0.0124016527));
+}
+
+test fn one_second_at_120_hz() {
+    assert(check_frame(120u32, 1u32, 5.4822105750, 4.9451128920, 0.0202493127));
+    assert(check_frame(120u32, 8u32, 5.4378871953, 4.9450809806, 0.0126322188));
+    assert(check_frame(120u32, 32u32, 5.4378748252, 4.9450809634, 0.0126281064));
+}
